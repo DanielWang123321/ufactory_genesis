@@ -101,7 +101,7 @@ class ToolTcpSpec:
         orientation_rpy_rad: Sequence[float] = GRIPPER_DOWN_RPY_RAD,
     ) -> FloatArray:
         """Convert base-frame TCP xyz (m) to flange (link6) xyz (m) at the given tool orientation."""
-        xyz = np.asarray(tcp_xyz_base_m, dtype=np.float64).reshape(3)
+        xyz: FloatArray = np.asarray(tcp_xyz_base_m, dtype=np.float64).reshape(3)
         rpy = tuple(float(v) for v in orientation_rpy_rad)
         tcp_pose_mm_rpy = [xyz[0] * 1000.0, xyz[1] * 1000.0, xyz[2] * 1000.0, rpy[0], rpy[1], rpy[2]]
         flange_pose_mm_rpy = pose_tcp_to_flange(tcp_pose_mm_rpy, self.tcp_offset_mm_rad)
@@ -115,7 +115,7 @@ class ToolTcpSpec:
         orientation_rpy_rad: Sequence[float] = GRIPPER_DOWN_RPY_RAD,
     ) -> FloatArray:
         """Convert base-frame flange (link6) xyz (m) to TCP xyz (m) at the given tool orientation."""
-        xyz = np.asarray(flange_xyz_base_m, dtype=np.float64).reshape(3)
+        xyz: FloatArray = np.asarray(flange_xyz_base_m, dtype=np.float64).reshape(3)
         rpy = tuple(float(v) for v in orientation_rpy_rad)
         flange_pose_mm_rpy = [xyz[0] * 1000.0, xyz[1] * 1000.0, xyz[2] * 1000.0, rpy[0], rpy[1], rpy[2]]
         tcp_pose_mm_rpy = pose_flange_to_tcp(flange_pose_mm_rpy, self.tcp_offset_mm_rad)

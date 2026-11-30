@@ -267,7 +267,7 @@ class ArmMotionController:
     def set_tcp_offset(self, offset: Sequence[float] | FloatArray, *, is_radian: bool = True) -> int:
         """Set tool-center-point offset ``[x_mm, y_mm, z_mm, roll, pitch, yaw]``."""
 
-        arr = np.asarray(offset, dtype=np.float64).reshape(-1)
+        arr: FloatArray = np.asarray(offset, dtype=np.float64).reshape(-1)
         if arr.shape != (6,) or not np.all(np.isfinite(arr)):
             return ERROR_INVALID_ARG
         offset_rad = arr.copy()
@@ -321,7 +321,7 @@ class ArmMotionController:
         """Compute TCP pose ``[x_mm, y_mm, z_mm, roll, pitch, yaw]`` from joint angles."""
 
         try:
-            q = np.asarray(angles, dtype=np.float64).reshape(-1)[: self.dof]
+            q: FloatArray = np.asarray(angles, dtype=np.float64).reshape(-1)[: self.dof]
             if not input_is_radian:
                 q = np.deg2rad(q)
             pose = self._chain.forward_pose_mm_rpy(q, include_tcp=True)
@@ -342,7 +342,7 @@ class ArmMotionController:
         """Solve exact IK for TCP pose ``[x_mm, y_mm, z_mm, roll, pitch, yaw]``."""
 
         try:
-            pose_arr = np.asarray(pose, dtype=np.float64).reshape(-1)
+            pose_arr: FloatArray = np.asarray(pose, dtype=np.float64).reshape(-1)
             if pose_arr.shape != (6,) or not np.all(np.isfinite(pose_arr)):
                 return (ERROR_INVALID_ARG, [])
             pose_rad = pose_arr.copy()
@@ -415,7 +415,7 @@ class ArmMotionController:
 
         if self._mode != MODE_POSITION or self._state != STATE_READY or self._error_code != ERROR_NONE:
             return ERROR_INVALID_MODE
-        raw = np.asarray(angle, dtype=np.float64).reshape(-1)
+        raw: FloatArray = np.asarray(angle, dtype=np.float64).reshape(-1)
         if raw.shape != (self.dof,) or not np.all(np.isfinite(raw)):
             return ERROR_INVALID_ARG
         target_rad = raw if is_radian else np.deg2rad(raw)
@@ -692,7 +692,7 @@ class ArmMotionController:
 
         if self._mode != MODE_SERVO or self._state != STATE_READY or self._error_code != ERROR_NONE:
             return ERROR_INVALID_MODE
-        raw = np.asarray(angles, dtype=np.float64).reshape(-1)
+        raw: FloatArray = np.asarray(angles, dtype=np.float64).reshape(-1)
         if raw.shape != (self.dof,) or not np.all(np.isfinite(raw)):
             return ERROR_INVALID_ARG
         q_target = raw if is_radian else np.deg2rad(raw)
@@ -718,7 +718,7 @@ class ArmMotionController:
 
         if self._mode != MODE_SERVO or self._state != STATE_READY or self._error_code != ERROR_NONE:
             return ERROR_INVALID_MODE
-        raw = np.asarray(mvpose, dtype=np.float64).reshape(-1)
+        raw: FloatArray = np.asarray(mvpose, dtype=np.float64).reshape(-1)
         if raw.shape != (6,) or not np.all(np.isfinite(raw)):
             return ERROR_INVALID_ARG
         pose_rad = raw.copy()

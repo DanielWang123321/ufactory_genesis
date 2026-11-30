@@ -73,7 +73,7 @@ def rotation_to_quat_xyzw(rotation: FloatArray) -> FloatArray:
 def quat_xyzw_to_rotation(quat_xyzw: Sequence[float] | FloatArray) -> FloatArray:
     """Convert quaternion ``[x, y, z, w]`` to a 3x3 rotation matrix."""
 
-    q = np.asarray(quat_xyzw, dtype=np.float64).reshape(-1)
+    q: FloatArray = np.asarray(quat_xyzw, dtype=np.float64).reshape(-1)
     if q.shape != (4,) or not np.all(np.isfinite(q)):
         raise ValueError("quaternion must contain 4 finite values [x, y, z, w]")
     norm = float(np.linalg.norm(q))
@@ -143,7 +143,7 @@ def slerp_rotation(rot_a: FloatArray, rot_b: FloatArray, alpha: float) -> FloatA
 def pose_to_se3(pose: Sequence[float] | FloatArray, *, position_in_mm: bool = False) -> FloatArray:
     """Convert ``xyz+rpy`` (len 6) or ``xyz+quat_xyzw`` (len 7) to a 4x4 SE(3) matrix in metres."""
 
-    arr = np.asarray(pose, dtype=np.float64).reshape(-1)
+    arr: FloatArray = np.asarray(pose, dtype=np.float64).reshape(-1)
     if not np.all(np.isfinite(arr)):
         raise ValueError("pose must contain only finite values")
     scale = 1e-3 if position_in_mm else 1.0
@@ -186,7 +186,7 @@ def _origin_matrix(row: FloatArray) -> FloatArray:
 
 
 def _tcp_offset_matrix_m(tcp_offset_mm_rpy: Sequence[float] | FloatArray) -> tuple[FloatArray, FloatArray]:
-    arr = np.asarray(tcp_offset_mm_rpy, dtype=np.float64).reshape(-1)
+    arr: FloatArray = np.asarray(tcp_offset_mm_rpy, dtype=np.float64).reshape(-1)
     if arr.shape != (6,) or not np.all(np.isfinite(arr)):
         raise ValueError("tcp_offset must contain 6 finite values [x_mm, y_mm, z_mm, roll, pitch, yaw]")
     mat_mm = pose_to_matrix(arr)
@@ -326,7 +326,7 @@ class CalibratedKinematicsChain:
         )
 
     def validate_q(self, q_rad: Sequence[float] | FloatArray) -> FloatArray:
-        q = np.asarray(q_rad, dtype=np.float64).reshape(-1)
+        q: FloatArray = np.asarray(q_rad, dtype=np.float64).reshape(-1)
         if q.shape != (self.dof,) or not np.all(np.isfinite(q)):
             raise ValueError(f"joint vector must contain {self.dof} finite values, got shape {q.shape}")
         return q

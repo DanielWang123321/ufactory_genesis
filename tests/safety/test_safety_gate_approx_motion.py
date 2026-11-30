@@ -6,10 +6,12 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import yaml
 
 from ufactory.cli.pick_place import _build_program
 from ufactory.config import load_runtime_config
 from ufactory.control import ArmMotionController
+from ufactory.kinematics.controller_fk import CALIBRATION_FIELDS, load_nominal_chain
 from ufactory.manipulation.commands import build_arm_controller, model_and_hashes
 from ufactory.safety import (
     CartesianStepController,
@@ -37,6 +39,35 @@ class _PlainKinematics:
         return np.asarray(seed, dtype=np.float64)
 
 
+def _write_synthetic_calibration(
+    tmp_path: Path,
+    robot_type: str,
+    serial_number: str,
+    deltas: dict[str, dict[str, float]],
+) -> Path:
+    """Write a deterministic synthetic schema-v1 calibration YAML for CI-safe testing."""
+    cfg = load_runtime_config(robot_type)
+    nominal_urdf, _, _ = model_and_hashes(cfg, None, None)
+    chain = load_nominal_chain(nominal_urdf, cfg.robot.joint_names)
+    joints = {
+        name: {
+            field: float(value) + float(deltas.get(name, {}).get(field, 0.0))
+            for field, value in zip(CALIBRATION_FIELDS, row, strict=True)
+        }
+        for name, row in zip(chain.joint_names, chain.origins, strict=True)
+    }
+    payload = {
+        "schema_version": 1,
+        "robot_key": cfg.robot.key,
+        "serial_number": serial_number,
+        "units": {"position": "m", "angle": "rad"},
+        "joints": joints,
+    }
+    path = tmp_path / f"{cfg.robot.key}_synthetic_calibration.yaml"
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
+
+
 def test_arm_motion_controller_satisfies_safety_protocols() -> None:
     ctrl = ArmMotionController.from_robot("uf850")
     assert isinstance(ctrl, JacobianKinematicsBackend)
@@ -44,8 +75,13 @@ def test_arm_motion_controller_satisfies_safety_protocols() -> None:
     assert ctrl.is_approx_motion is False
 
 
-def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on() -> None:
-    cal = Path("assets/urdf/robots/uf850/kinematics/user/uf850_kinematics_F54B07.yaml")
+def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: Path) -> None:
+    cal = _write_synthetic_calibration(
+        tmp_path,
+        "uf850",
+        "FX851000TEST01",
+        {"joint4": {"y": 0.002, "roll": 0.004}},
+    )
     cfg_off = load_runtime_config("uf850")
     urdf, _, cal_hash = model_and_hashes(cfg_off, cal, None)
     ctrl_off = build_arm_controller(cfg_off, urdf)
@@ -159,8 +195,18 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     assert ViolationType.INVALID_INPUT in {v.type for v in rep_m2.violations}
 
 
-def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_ik() -> None:
-    cal = Path("assets/urdf/robots/xarm5/kinematics/user/xarm5_kinematics_D43A02.yaml")
+def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_ik(
+    tmp_path: Path,
+) -> None:
+    cal = _write_synthetic_calibration(
+        tmp_path,
+        "xarm5",
+        "XF130500TEST01",
+        {
+            "joint2": {"roll": 0.004, "pitch": -0.003},
+            "joint4": {"y": 0.0015, "roll": -0.003, "pitch": 0.002},
+        },
+    )
     cfg = load_runtime_config("xarm5")
     urdf, _, cal_hash = model_and_hashes(cfg, cal, None)
     ctrl = build_arm_controller(cfg, urdf)
