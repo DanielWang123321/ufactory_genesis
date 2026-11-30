@@ -23,7 +23,7 @@ No arm + end-effector URDFs are stored: `ufactory.robots.assembly` composes them
 
 - 22 hulls in total. xArm5 J4/J5 are xArm6 J5/J6.
 - `test_xarm5_is_xarm6_with_j4_locked` (`tests/robots/test_asset_integrity.py`) checks that the link poses and mesh placements equal the xArm6's at J4 = 0.
-- Moving-link inertials are not shared: xArm5 link3 is 2.121 kg, 1.07 kg lighter than xArm6 link3 + link4 (no J4 module). `link_base` shares the unified xArm5/6/7 inertial parameters (`2.788411 kg`; see [xArm6 shared parts](../xarm6/README.md#shared-parts)).
+- Moving-link inertials are not shared and use official upstream `xarm_ros2` `UJ_BR_2403` parameters (`>= 1305` hardware, moving mass `8.5270 kg`): xArm5 `link3` is `2.240 kg`, `1.14 kg` lighter than xArm6 `link3 + link4` (`2.019 + 1.361 = 3.380 kg`, no J4 module). `link_base` shares the unified xArm5/6/7 inertial parameters (`2.788411 kg`; see [xArm6 shared parts](../xarm6/README.md#shared-parts)).
 - Why the links use several hulls: see [xArm6 collision meshes](../xarm6/README.md#collision-meshes).
 
 ## Source / License

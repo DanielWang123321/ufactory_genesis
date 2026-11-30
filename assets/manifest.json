@@ -81,8 +81,8 @@
     "assets/urdf/mounts/xarm_mounting_plate/xarm_mounting_plate.urdf": "9bfd40e2034fdf02d78b231ecdc835190982ea3586485517e284ee3165001bdc",
     "assets/urdf/robots/lite6/lite6.urdf": "8b8a64aae696811f7e10be9e2d583704ab1edd679b8bdd3a3127e3a1e6e78508",
     "assets/urdf/robots/uf850/uf850.urdf": "93638fa86db8ca2ad918540764f6c4aee003c1876502cd08ac86326e6023372d",
-    "assets/urdf/robots/xarm5/xarm5_1305.urdf": "62325923a392dadd79c901135476b6422c5f375bc7a6a43343c025a45c0e0350",
-    "assets/urdf/robots/xarm6/xarm6_1305.urdf": "c42cb8dd772a3eb155dbbc2141c96f3721155830c18408f7dd47a6eaf3a7ab2a",
-    "assets/urdf/robots/xarm7/xarm7_1305.urdf": "703c66329704ea79ffa5fe7ff88394ea72f96be9c9100c44e3b201dc9c671517"
+    "assets/urdf/robots/xarm5/xarm5_1305.urdf": "99a81c665cb33292c1c811158a7f027aa59abfaacb9d3ad43e02e6f11720d707",
+    "assets/urdf/robots/xarm6/xarm6_1305.urdf": "7c13f419574a5a23b4de711ca4373d029bd8ab51095aac7a2a56ce181b09aa51",
+    "assets/urdf/robots/xarm7/xarm7_1305.urdf": "74f4c7ddf14f8bbef9856550104032aea818f85d5126f6712584ef6aa147215c"
   }
 }

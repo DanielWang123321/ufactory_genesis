@@ -1096,6 +1096,248 @@ def test_uf850_base_uses_solidworks_inertial_parameters() -> None:
     np.testing.assert_allclose(eig, expected_principal, rtol=0.0, atol=1e-11)
 
 
+def test_xarm_1305_moving_links_use_uj_br_2403_inertials() -> None:
+    """xArm5/6/7 STL and GLB URDFs use official xarm_ros2 UJ_BR_2403 moving-link inertials (>= 1305)."""
+    expected_moving_mass = {"xarm5": 8.5270, "xarm6": 9.6710, "xarm7": 11.7844}
+    expected_links: dict[str, dict[str, tuple[float, tuple[float, float, float], dict[str, float]]]] = {
+        "xarm5": {
+            "link1": (
+                2.527,
+                (-0.000164, 0.03594, -0.0065),
+                {
+                    "ixx": 0.005692,
+                    "ixy": -2.375e-05,
+                    "ixz": 3.47e-07,
+                    "iyy": 0.003851,
+                    "iyz": -0.000607,
+                    "izz": 0.004606,
+                },
+            ),
+            "link2": (
+                2.242,
+                (0.04084, -0.2403, 0.03254),
+                {
+                    "ixx": 0.023064,
+                    "ixy": 0.004092,
+                    "ixz": 0.0005122,
+                    "iyy": 0.0059781,
+                    "iyz": -0.003718,
+                    "izz": 0.021902,
+                },
+            ),
+            "link3": (
+                2.24,
+                (0.072, 0.2363, 0.00083),
+                {
+                    "ixx": 0.035477,
+                    "ixy": -0.0030302,
+                    "ixz": 0.0010594,
+                    "iyy": 0.005848,
+                    "iyz": 0.00612,
+                    "izz": 0.033753,
+                },
+            ),
+            "link4": (
+                1.345,
+                (0.06824, 0.03342, 0.00264),
+                {
+                    "ixx": 0.001624,
+                    "ixy": -0.0003378,
+                    "ixz": 0.00024388,
+                    "iyy": 0.00173,
+                    "iyz": 0.00011526,
+                    "izz": 0.0022881,
+                },
+            ),
+            "link5": (
+                0.173,
+                (0.0008, -0.00359, -0.01326),
+                {"ixx": 0.0001119, "ixy": 0.0, "ixz": 0.0, "iyy": 8.951e-05, "iyz": -2.94e-06, "izz": 0.00017916},
+            ),
+        },
+        "xarm6": {
+            "link1": (
+                2.531,
+                (-0.00017, 0.03575, -0.00647),
+                {"ixx": 0.005645, "ixy": -2.2e-05, "ixz": 0.0, "iyy": 0.0038, "iyz": -0.000597, "izz": 0.004567},
+            ),
+            "link2": (
+                2.242,
+                (0.04084, -0.2403, 0.0324),
+                {"ixx": 0.023006, "ixy": 0.00408, "ixz": 0.000515, "iyy": 0.005974, "iyz": -0.003713, "izz": 0.02183},
+            ),
+            "link3": (
+                2.019,
+                (0.0714, 0.1268, 0.0109),
+                {"ixx": 0.007602, "ixy": -0.001578, "ixz": 0.000916, "iyy": 0.004263, "iyz": 0.0021, "izz": 0.00708},
+            ),
+            "link4": (
+                1.361,
+                (0.000185, 0.01466, -0.02197),
+                {"ixx": 0.004888, "ixy": -1.2e-05, "ixz": -4e-06, "iyy": 0.004184, "iyz": 7e-06, "izz": 0.001731},
+            ),
+            "link5": (
+                1.345,
+                (0.0682, 0.03342, 0.00263),
+                {"ixx": 0.001622, "ixy": -0.000335, "ixz": 0.000246, "iyy": 0.00171, "iyz": 0.000114, "izz": 0.002286},
+            ),
+            "link6": (
+                0.173,
+                (0.00084, -0.00359, -0.01326),
+                {"ixx": 0.000112, "ixy": 0.0, "ixz": 0.0, "iyy": 9e-05, "iyz": -3e-06, "izz": 0.00018},
+            ),
+        },
+        "xarm7": {
+            "link1": (
+                2.507,
+                (0.0002, 0.03578, -0.006443),
+                {"ixx": 0.0056406, "ixy": 3e-05, "ixz": -1.7e-06, "iyy": 0.003777, "iyz": -0.0005894, "izz": 0.0045654},
+            ),
+            "link2": (
+                2.2812,
+                (-0.00022, -0.13322, 0.02018),
+                {
+                    "ixx": 0.014141,
+                    "ixy": 1.46e-05,
+                    "ixz": -1.97e-05,
+                    "iyy": 0.0054715,
+                    "iyz": -0.004761,
+                    "izz": 0.011189,
+                },
+            ),
+            "link3": (
+                2.0,
+                (0.0464, -0.022, -0.00804),
+                {
+                    "ixx": 0.004105,
+                    "ixy": 0.0003006,
+                    "ixz": -0.00073,
+                    "iyy": 0.0034706,
+                    "iyz": 0.0003843,
+                    "izz": 0.0038088,
+                },
+            ),
+            "link4": (
+                2.1212,
+                (0.0703, -0.12318, 0.0131),
+                {
+                    "ixx": 0.008728,
+                    "ixy": 0.001837,
+                    "ixz": 0.0010806,
+                    "iyy": 0.0048968,
+                    "iyz": -0.0025029,
+                    "izz": 0.0080239,
+                },
+            ),
+            "link5": (
+                1.36,
+                (0.000192, 0.014597, -0.02198),
+                {
+                    "ixx": 0.0048876,
+                    "ixy": -1.13e-05,
+                    "ixz": -3.8e-06,
+                    "iyy": 0.0041832,
+                    "iyz": 7.5e-06,
+                    "izz": 0.001731,
+                },
+            ),
+            "link6": (
+                1.345,
+                (0.06824, 0.033418, 0.00264),
+                {
+                    "ixx": 0.001624,
+                    "ixy": -0.0003378,
+                    "ixz": 0.0002439,
+                    "iyy": 0.0017304,
+                    "iyz": 0.0001153,
+                    "izz": 0.002288,
+                },
+            ),
+            "link7": (
+                0.17,
+                (0.0, -0.0036, -0.01325),
+                {"ixx": 0.00011, "ixy": 0.0, "ixz": 0.0, "iyy": 8.95e-05, "iyz": -2.9e-06, "izz": 0.00018},
+            ),
+        },
+    }
+
+    for robot_dir, links_spec in expected_links.items():
+        variant_blocks: list[dict[str, str]] = []
+        for variant in _XARM_URDF_VARIANTS:
+            urdf = _URDF_ROOT / "robots" / robot_dir / variant.format(robot_dir)
+            root = ET.parse(urdf).getroot()
+            blocks: dict[str, str] = {}
+            moving_mass = 0.0
+            for link_name, (exp_mass, exp_com, exp_inertia) in links_spec.items():
+                inertial = root.find(f"./link[@name='{link_name}']/inertial")
+                assert inertial is not None, (_rel(urdf), link_name)
+                mass = float(inertial.find("mass").attrib["value"])
+                assert mass == pytest.approx(exp_mass, rel=0.0, abs=1e-12), (_rel(urdf), link_name)
+                moving_mass += mass
+
+                origin = inertial.find("origin")
+                xyz = tuple(float(v) for v in origin.attrib["xyz"].split())
+                rpy = tuple(float(v) for v in origin.attrib.get("rpy", "0 0 0").split())
+                assert xyz == pytest.approx(exp_com, rel=0.0, abs=1e-12), (_rel(urdf), link_name)
+                assert rpy == pytest.approx((0.0, 0.0, 0.0), rel=0.0, abs=1e-12), (_rel(urdf), link_name)
+
+                inertia = {k: float(v) for k, v in inertial.find("inertia").attrib.items()}
+                for key, expected_val in exp_inertia.items():
+                    assert inertia[key] == pytest.approx(expected_val, rel=0.0, abs=1e-12), (_rel(urdf), link_name, key)
+
+                tensor = np.array(
+                    [
+                        [inertia["ixx"], inertia["ixy"], inertia["ixz"]],
+                        [inertia["ixy"], inertia["iyy"], inertia["iyz"]],
+                        [inertia["ixz"], inertia["iyz"], inertia["izz"]],
+                    ],
+                    dtype=np.float64,
+                )
+                eig = np.linalg.eigvalsh(tensor)
+                assert eig.min() > 0.0, (_rel(urdf), link_name, eig)
+                assert eig[0] + eig[1] > eig[2], (_rel(urdf), link_name, eig)
+                blocks[link_name] = ET.tostring(inertial, encoding="unicode").strip()
+
+            assert moving_mass == pytest.approx(expected_moving_mass[robot_dir], rel=0.0, abs=1e-12), _rel(urdf)
+            variant_blocks.append(blocks)
+        assert variant_blocks[0] == variant_blocks[1], robot_dir
+
+
+def test_lite6_stl_and_glb_urdfs_share_identical_inertials() -> None:
+    """Lite 6 STL and GLB URDFs share identical physical inertials on link_base and link1..link6."""
+    stl_root = ET.parse(_URDF_ROOT / "robots" / "lite6" / "lite6.urdf").getroot()
+    glb_root = ET.parse(_URDF_ROOT / "robots" / "lite6" / "lite6_visual.glb.urdf").getroot()
+
+    for link_name in ("link_base", *(f"link{i}" for i in range(1, 7))):
+        stl_in = stl_root.find(f"./link[@name='{link_name}']/inertial")
+        glb_in = glb_root.find(f"./link[@name='{link_name}']/inertial")
+        assert stl_in is not None and glb_in is not None, link_name
+
+        assert float(glb_in.find("mass").attrib["value"]) == pytest.approx(
+            float(stl_in.find("mass").attrib["value"]), rel=0.0, abs=1e-12
+        ), link_name
+        stl_xyz = tuple(float(v) for v in stl_in.find("origin").attrib["xyz"].split())
+        glb_xyz = tuple(float(v) for v in glb_in.find("origin").attrib["xyz"].split())
+        assert glb_xyz == pytest.approx(stl_xyz, rel=0.0, abs=1e-12), link_name
+
+        stl_i = {k: float(v) for k, v in stl_in.find("inertia").attrib.items()}
+        glb_i = {k: float(v) for k, v in glb_in.find("inertia").attrib.items()}
+        for comp in ("ixx", "ixy", "ixz", "iyy", "iyz", "izz"):
+            assert glb_i[comp] == pytest.approx(stl_i[comp], rel=0.0, abs=1e-12), (link_name, comp)
+
+        tensor = np.array(
+            [
+                [glb_i["ixx"], glb_i["ixy"], glb_i["ixz"]],
+                [glb_i["ixy"], glb_i["iyy"], glb_i["iyz"]],
+                [glb_i["ixz"], glb_i["iyz"], glb_i["izz"]],
+            ],
+            dtype=np.float64,
+        )
+        eig = np.linalg.eigvalsh(tensor)
+        assert eig.min() > 0.0, (link_name, eig)
+        assert eig[0] + eig[1] > eig[2], (link_name, eig)
+
+
 def test_xarm_flange_visual_is_centred_on_the_flange_frame() -> None:
     """xArm5/6/7 share one flange link; its GLB stays centred on the flange axis like the STL.
 
