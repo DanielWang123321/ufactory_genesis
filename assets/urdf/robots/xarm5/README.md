@@ -26,6 +26,10 @@ No arm + end-effector URDFs are stored: `ufactory.robots.assembly` composes them
 - Moving-link inertials are not shared and use official upstream `xarm_ros2` `UJ_BR_2403` parameters (`>= 1305` hardware, moving mass `8.5270 kg`): xArm5 `link3` is `2.240 kg`, `1.14 kg` lighter than xArm6 `link3 + link4` (`2.019 + 1.361 = 3.380 kg`, no J4 module). `link_base` shares the unified xArm5/6/7 inertial parameters (`2.788411 kg`; see [xArm6 shared parts](../xarm6/README.md#shared-parts)).
 - Why the links use several hulls: see [xArm6 collision meshes](../xarm6/README.md#collision-meshes).
 
+## Joint dynamics
+
+URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [xarm5_1305.yaml](../../../configs/runtime/robots/xarm5_1305.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
+
 ## Source / License
 
 - URDF derives from the upstream xArm ROS descriptions (see [NOTICE](../../../../NOTICE); typically BSD-3-Clause).

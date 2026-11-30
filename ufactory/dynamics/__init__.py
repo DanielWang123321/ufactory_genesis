@@ -4,6 +4,14 @@ Simulation probes, hardware sampling, plotting and CLI functions are internal
 implementation modules and are intentionally not bulk re-exported.
 """
 
+from ufactory.dynamics.calibration import (
+    DynamicsCalibration,
+    JointDynamicsOverride,
+    apply_arm_joint_dynamics,
+    apply_dynamics_calibration,
+    load_dynamics_calibration,
+    resolve_arm_joint_dynamics,
+)
 from ufactory.dynamics.report import (
     REPORT_SCHEMA_VERSION,
     DynamicsRunConfig,
@@ -15,6 +23,8 @@ from ufactory.dynamics.report import (
 )
 
 __all__ = [
+    "DynamicsCalibration",
+    "JointDynamicsOverride",
     "REPORT_SCHEMA_VERSION",
     "DynamicsRunConfig",
     "DynamicsSample",
@@ -22,4 +32,8 @@ __all__ = [
     "SafePose",
     "UrdfDynamicsIssue",
     "ValidationStatus",
+    "apply_arm_joint_dynamics",
+    "apply_dynamics_calibration",
+    "load_dynamics_calibration",
+    "resolve_arm_joint_dynamics",
 ]

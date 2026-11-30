@@ -259,7 +259,8 @@ def build_reach_task_configs(
             "use_gjk_collision": config.simulation.use_gjk_collision,
         }
     )
-    robot_cfg = {
+    joint_dyn = config.arm.resolve_joint_dynamics()
+    robot_cfg: dict[str, Any] = {
         "urdf_path": robot_urdf(config.robot.key, config.robot.urdf),
         "base_pos": [0.0, 0.0, 0.0],
         "ee_link_name": config.robot.ee_link,
@@ -269,5 +270,10 @@ def build_reach_task_configs(
         "kv": list(config.arm.kv),
         "force_lower": list(config.arm.force_lower_nm),
         "force_upper": list(config.arm.force_upper_nm),
+        "dynamics_profile": config.arm.dynamics_profile,
     }
+    if joint_dyn is not None:
+        robot_cfg["armature"] = list(joint_dyn.armature)
+        robot_cfg["damping"] = list(joint_dyn.damping)
+        robot_cfg["frictionloss"] = list(joint_dyn.frictionloss)
     return env_cfg, deepcopy(recipe["reward"]), robot_cfg

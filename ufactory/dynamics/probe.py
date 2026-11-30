@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ufactory.dynamics.calibration import DynamicsCalibration, apply_arm_joint_dynamics
 from ufactory.dynamics.report import (
     POS_ERR_TOL,
     SATURATION_MARGIN,
@@ -60,16 +61,17 @@ def build_genesis_scene(
     sim_substeps: int = SIM_SUBSTEPS,
     backend: str = "gpu",
     zero_joint_frictionloss: bool = False,
-    default_armature: float | None = 0.1,
+    default_armature: float | None = None,
+    dynamics_profile: str | None = None,
+    dynamics_calibration: DynamicsCalibration | None = None,
 ):
     """Create a minimal fixed-base Genesis scene for dynamics checks.
 
-    ``default_armature`` is forwarded to ``gs.morphs.URDF`` and matches Genesis's
-    own default (0.1 kg*m^2 reflected rotor inertia applied uniformly to every
-    joint). Override to ``None`` (disable) or a smaller value to diagnose
-    simulation-side torque anomalies on light distal joints -- see
-    ``uf_dynamics.md`` section 4.8 (Lite6 wrist anomaly) -- without touching the
-    production default used by the CLI entry points.
+    Joint ``armature``, ``damping`` and ``frictionloss`` are applied from the
+    model-level ``dynamics_profile`` (``compensated`` by default, or ``raw``)
+    in ``assets/configs/runtime/robots/*.yaml`` plus optional per-unit
+    ``dynamics_calibration``. Pass an explicit scalar ``default_armature``
+    only for diagnostic overrides.
     """
     gs = require_genesis_runtime()
 
@@ -95,7 +97,7 @@ def build_genesis_scene(
             file=str(Path(urdf_path).resolve()),
             pos=(0, 0, 0),
             fixed=True,
-            default_armature=default_armature,
+            default_armature=0.0 if default_armature is None else default_armature,
         )
     )
     scene.build()
@@ -106,9 +108,27 @@ def build_genesis_scene(
         for name in runtime.arm.joint_names
     ]
     ee_link = robot.get_link(resolve_entity_name(robot, runtime.arm.ee_link, "link"))
-    if zero_joint_frictionloss:
-        robot.set_dofs_frictionloss(np.zeros(len(dof_idx), dtype=np.float32), dof_idx)
+    apply_arm_joint_dynamics(
+        robot,
+        dof_idx,
+        runtime,
+        dynamics_profile=dynamics_profile,
+        dynamics_calibration=dynamics_calibration,
+        zero_joint_frictionloss=zero_joint_frictionloss,
+    )
+    if default_armature is not None and hasattr(robot, "set_dofs_armature"):
+        robot.set_dofs_armature(np.full(len(dof_idx), float(default_armature), dtype=np.float32), dof_idx)
     return scene, robot, ee_link, dof_idx
+
+
+def read_joint_armature(robot, dof_idx: Sequence[int]) -> np.ndarray:
+    """Read per-joint reflected rotor armature (kg*m^2) applied on the robot DOFs."""
+    return _to_np(robot.get_dofs_armature(dof_idx)).flatten().astype(np.float64)
+
+
+def read_joint_damping(robot, dof_idx: Sequence[int]) -> np.ndarray:
+    """Read per-joint passive viscous damping (Nm*s/rad) applied on the robot DOFs."""
+    return _to_np(robot.get_dofs_damping(dof_idx)).flatten().astype(np.float64)
 
 
 def read_joint_frictionloss(robot, dof_idx: Sequence[int]) -> np.ndarray:

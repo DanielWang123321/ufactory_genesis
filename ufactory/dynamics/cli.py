@@ -16,8 +16,12 @@ from typing import Any
 
 import numpy as np
 
+from ufactory.config.models import DYNAMICS_PROFILE_COMPENSATED, VALID_DYNAMICS_PROFILES
+from ufactory.dynamics.calibration import DynamicsCalibration, load_dynamics_calibration
 from ufactory.dynamics.probe import (
     build_genesis_scene,
+    read_joint_armature,
+    read_joint_damping,
     read_joint_frictionloss,
     compute_ee_z_table_from_sim,
     genesis_pd_hold_torque_at_q,
@@ -404,6 +408,18 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--include-stress", action="store_true", help="Include stress/saturation pose set")
     parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio is unavailable")
     parser.add_argument(
+        "--dynamics-profile",
+        choices=VALID_DYNAMICS_PROFILES,
+        default=DYNAMICS_PROFILE_COMPENSATED,
+        help="Arm joint dynamics profile: compensated (default) or raw (full dry friction)",
+    )
+    parser.add_argument(
+        "--dynamics-calibration",
+        type=str,
+        default=None,
+        help="Optional per-unit schema-v1 dynamics calibration YAML (validated against robot & SN)",
+    )
+    parser.add_argument(
         "--zero-joint-frictionloss",
         action="store_true",
         help="Set per-joint frictionloss to 0 for this run (friction-noise-floor control run)",
@@ -467,6 +483,14 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
         serial_number=resolved_sn,
     )
 
+    dyn_calib: DynamicsCalibration | None = None
+    if args.dynamics_calibration:
+        dyn_calib = load_dynamics_calibration(
+            args.dynamics_calibration,
+            robot_key=runtime.model.key,
+            serial_number=resolved_sn,
+        )
+
     print("=" * 78)
     print(f"{runtime.model.key} Static Dynamics Validation: Genesis PD hold vs Real Robot")
     print(f"PD hold torque: {_PD_HOLD_TORQUE_DEF}")
@@ -474,9 +498,11 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     print(f"URDF : {urdf_path_str}")
     if kinematics_yaml_path:
         print(f"Calib: {kinematics_yaml_path}")
+    if dyn_calib is not None:
+        print(f"DynCl: {dyn_calib.source_path} (SN={dyn_calib.serial_number})")
     print(
         f"z_min: {args.z_min_mm:.1f} mm  speed: {args.speed:.4f} rad/s  move_strategy: {args.move_strategy}  "
-        f"zero_joint_frictionloss: {args.zero_joint_frictionloss}"
+        f"dynamics_profile: {args.dynamics_profile}  zero_joint_frictionloss: {args.zero_joint_frictionloss}"
     )
 
     urdf_issues = validate_urdf_dynamics(urdf_path_str)
@@ -503,6 +529,8 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
         runtime_profile=runtime,
         show_viewer=args.vis,
         zero_joint_frictionloss=args.zero_joint_frictionloss,
+        dynamics_profile=args.dynamics_profile,
+        dynamics_calibration=dyn_calib,
     )
     ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
     safe_poses, rejected = filter_safe_configs(configs, ee_z_table, args.z_min_mm)
@@ -586,6 +614,8 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
 
             sn = get_robot_sn(session.arm)
             run_config.robot_sn = sn or run_config.robot_sn
+            if dyn_calib is not None:
+                dyn_calib.validate_serial(sn)
             validate_kinematics_calibration_request(
                 sn,
                 runtime.model.robot_name,
@@ -757,6 +787,11 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
         jsonl_report=args.jsonl_report,
         stamp=stamp,
     )
+    run_config.dynamics_profile = args.dynamics_profile
+    run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
+    run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
+    run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
+    run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
     run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
     write_csv_report(results, csv_path, runtime_profile=runtime)
     write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=urdf_issues, runtime_profile=runtime)
@@ -818,6 +853,18 @@ def cli_sim_check(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--z-min-mm", type=float, default=None)
     parser.add_argument("--random-count", type=int, default=100)
     parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio is unavailable")
+    parser.add_argument(
+        "--dynamics-profile",
+        choices=VALID_DYNAMICS_PROFILES,
+        default=DYNAMICS_PROFILE_COMPENSATED,
+        help="Arm joint dynamics profile: compensated (default) or raw (full dry friction)",
+    )
+    parser.add_argument(
+        "--dynamics-calibration",
+        type=str,
+        default=None,
+        help="Optional per-unit schema-v1 dynamics calibration YAML (validated against robot & SN)",
+    )
     parser.add_argument(
         "--zero-joint-frictionloss",
         action="store_true",
@@ -882,10 +929,20 @@ def cli_sim_check(argv: Sequence[str] | None = None) -> int:
     ]
     configs = merge_test_configs(dynamics_default_configs(runtime.model.key), random_configs)
 
+    dyn_calib: DynamicsCalibration | None = None
+    if args.dynamics_calibration:
+        dyn_calib = load_dynamics_calibration(
+            args.dynamics_calibration,
+            robot_key=runtime.model.key,
+            serial_number=resolved_sn,
+        )
+
     scene, robot, ee_link, dof_idx = build_genesis_scene(
         urdf_path_str,
         runtime_profile=runtime,
         zero_joint_frictionloss=args.zero_joint_frictionloss,
+        dynamics_profile=args.dynamics_profile,
+        dynamics_calibration=dyn_calib,
     )
     ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
     safe_poses, rejected = filter_safe_configs(configs, ee_z_table, args.z_min_mm)
@@ -924,6 +981,11 @@ def cli_sim_check(argv: Sequence[str] | None = None) -> int:
         jsonl_report=args.jsonl_report,
         stamp=stamp,
     )
+    run_config.dynamics_profile = args.dynamics_profile
+    run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
+    run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
+    run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
+    run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
     run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
     write_csv_report(results, csv_path, runtime_profile=runtime)
     write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=issues, runtime_profile=runtime)

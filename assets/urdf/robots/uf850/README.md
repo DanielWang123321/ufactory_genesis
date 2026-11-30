@@ -27,6 +27,10 @@ Why the links use several hulls: see [xArm6 collision meshes](../xarm6/README.md
 
 `uf850.urdf` and `uf850_visual.glb.urdf` share the `link_base` inertial parameters evaluated in SolidWorks on the `Arm850_P01` base assembly (`5.869631 kg`, CoM `(-0.762, -0.044, 117.610) mm`, standard URDF negative off-diagonal product-of-inertia convention; total bare-arm mass `19.844631 kg`).
 
+## Joint dynamics
+
+URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [uf850.yaml](../../../configs/runtime/robots/uf850.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
+
 ## Source / License
 
 - URDF and STL derive from the upstream UFACTORY / xArm ROS descriptions (see [NOTICE](../../../../NOTICE)).

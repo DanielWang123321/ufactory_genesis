@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 import math
 import xml.etree.ElementTree as ET
 
+from ufactory.config.models import (
+    ArmDynamicsSpec,
+    DYNAMICS_PROFILE_COMPENSATED,
+    JointDynamicsValues,
+)
 from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names, robot_cli_choices
 from ufactory.grippers.bio_g2 import (
     BIO_G2_JOINT_NAMES,
@@ -47,6 +52,14 @@ class ArmControlParams:
     force_lower: FloatTuple
     force_upper: FloatTuple
     effort_limits: FloatTuple
+    dynamics_profile: str = DYNAMICS_PROFILE_COMPENSATED
+    dynamics: ArmDynamicsSpec | None = None
+
+    def resolve_joint_dynamics(self, profile_name: str | None = None) -> JointDynamicsValues | None:
+        if self.dynamics is None:
+            return None
+        chosen = self.dynamics_profile if profile_name is None else str(profile_name)
+        return self.dynamics.profile(chosen)
 
 
 @dataclass(frozen=True)
@@ -345,6 +358,11 @@ def _arm_params(profile: RobotModelSpec) -> ArmControlParams:
     else:
         kp = _fit((3000.0, 3000.0, 2000.0, 2000.0, 1000.0, 1000.0, 800.0), profile.dof, fill=800.0)
         kv = _fit((300.0, 300.0, 200.0, 200.0, 100.0, 100.0, 80.0), profile.dof, fill=80.0)
+    from ufactory.config.loader import load_arm_dynamics_spec
+
+    loaded_dyn = load_arm_dynamics_spec(profile.key)
+    dyn_profile_name = loaded_dyn[0] if loaded_dyn is not None else DYNAMICS_PROFILE_COMPENSATED
+    dyn_spec = loaded_dyn[1] if loaded_dyn is not None else None
     return ArmControlParams(
         joint_names=joint_names(profile),
         ee_link=profile.ee_link,
@@ -355,6 +373,8 @@ def _arm_params(profile: RobotModelSpec) -> ArmControlParams:
         force_lower=tuple(-abs(v) for v in efforts),
         force_upper=efforts,
         effort_limits=efforts,
+        dynamics_profile=dyn_profile_name,
+        dynamics=dyn_spec,
     )
 
 

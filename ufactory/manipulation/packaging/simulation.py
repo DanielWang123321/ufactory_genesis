@@ -153,6 +153,9 @@ def _setup_robot(robot, layout, config, *, arm_kp_scale: float | None = None, ca
         torch.tensor(config.arm.force_upper_nm, device=gs.device, dtype=gs.tc_float),
         arm_dof_idx,
     )
+    from ufactory.dynamics.calibration import apply_arm_joint_dynamics
+
+    apply_arm_joint_dynamics(robot, arm_dof_idx, config)
     robot.set_dofs_kp(
         torch.full((len(opening_gripper_dof_idx),), gripper.kp, device=gs.device, dtype=gs.tc_float),
         opening_gripper_dof_idx,

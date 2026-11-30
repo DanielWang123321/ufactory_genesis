@@ -552,6 +552,9 @@ def build_scene(
         torch.tensor(runtime_arm.force_upper, device=gs.device, dtype=gs.tc_float),
         arm_dof_idx,
     )
+    from ufactory.dynamics.calibration import apply_arm_joint_dynamics
+
+    apply_arm_joint_dynamics(robot, arm_dof_idx, runtime)
     if has_actuated_joints and gripper_spec is not None:
         robot.set_dofs_kp(
             torch.tensor([gripper_spec.kp], device=gs.device, dtype=gs.tc_float),
