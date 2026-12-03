@@ -37,11 +37,11 @@ Measured on an **NVIDIA GeForce RTX 4060 Ti (8 GB)** with the [one-command run](
 
 | `--robot` | VRAM | 300-iteration training time (total / PPO iterations) | Selected checkpoint | Validation success rate (17000 / 17001) | Mean terminal distance (17000 / 17001) |
 |---|---|---|---|---|---|
-| `xarm5` | 1.82 GB | 192 s / 159 s | `model_299.pt` | 99.6% / 99.8% | 4.48 / 4.50 mm |
-| `xarm6` | 2.16 GB | 257 s / 240 s | `model_299.pt` | 100% / 100% | 4.23 / 4.24 mm |
-| `xarm7` | 2.60 GB | 272 s / 255 s | `model_299.pt` | 99.8% / 99.2% | 4.39 / 4.52 mm |
-| `uf850` | 2.32 GB | 297 s / 280 s | `model_299.pt` | 99.6% / 99.6% | 4.26 / 4.34 mm |
-| `lite6` | 1.94 GB | 200 s / 167 s | `model_299.pt` | 99.8% / 99.6% | 4.66 / 4.71 mm |
+| `xarm5` | 1.92 GB | 193 s / 152 s | `model_250.pt` | 97.1% / 97.9% | 5.78 / 5.71 mm |
+| `xarm6` | 2.11 GB | 171 s / 125 s | `model_275.pt` | 99.2% / 98.8% | 4.45 / 4.49 mm |
+| `xarm7` | 2.56 GB | 215 s / 176 s | `model_299.pt` | 100% / 100% | 4.30 / 4.30 mm |
+| `uf850` | 2.26 GB | 170 s / 130 s | `model_299.pt` | 99.8% / 99.8% | 4.23 / 4.19 mm |
+| `lite6` | 2.04 GB | 176 s / 136 s | `model_299.pt` | 100% / 99.6% | 4.72 / 4.71 mm |
 
 - VRAM is the training process peak; total time includes Genesis initialization and scene building.
 - Reduce `-B` (number of parallel environments) if VRAM is insufficient. When resuming, `-B` must match the original run.
@@ -121,17 +121,17 @@ hf download UFACTORY-Developer/ufactory_genesis_rl --include "reach/xarm6-reach/
 The selected checkpoint is not necessarily the last one. Check the selection result first:
 
 ```bash
-# Example output: "selected_checkpoint": "model_299.pt",
+# Example output: "selected_checkpoint": "model_275.pt",
 grep selected_checkpoint outputs/rl/reach/xarm6-reach/seed-7/checkpoint-selection.json
 ```
 
-The examples below use `outputs/rl/reach/xarm6-reach/seed-7/model_299.pt`; replace `--checkpoint` with the file name shown above.
+The examples below use `outputs/rl/reach/xarm6-reach/seed-7/model_275.pt`; replace `--checkpoint` with the file name shown above.
 
 ### Evaluate a checkpoint
 
 ```bash
 python -m examples.rl.reach.evaluate \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt \
   -B 128 --episodes 512 --seed 17000 \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 \
   --quiet-episodes --summary-json outputs/rl/reach/xarm6-reach/seed-7/evaluation-17000.json
@@ -146,11 +146,11 @@ python -m examples.rl.reach.evaluate \
 ```bash
 # Single arm
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt
 
 # Four arms
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt -b 4
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt -b 4
 ```
 
 - Robots are rendered with GLB visual models. Each arm holds for 1 s after success before starting its next episode. Close the window or press Ctrl+C to exit.

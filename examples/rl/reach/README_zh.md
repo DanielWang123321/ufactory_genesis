@@ -37,11 +37,11 @@
 
 | `--robot` | 显存占用 | 300 轮训练时间（总 / PPO 迭代） | 选中检查点 | 验收成功率（17000 / 17001） | 平均终止距离（17000 / 17001） |
 |---|---|---|---|---|---|
-| `xarm5` | 1.82 GB | 192 s / 159 s | `model_299.pt` | 99.6% / 99.8% | 4.48 / 4.50 mm |
-| `xarm6` | 2.16 GB | 257 s / 240 s | `model_299.pt` | 100% / 100% | 4.23 / 4.24 mm |
-| `xarm7` | 2.60 GB | 272 s / 255 s | `model_299.pt` | 99.8% / 99.2% | 4.39 / 4.52 mm |
-| `uf850` | 2.32 GB | 297 s / 280 s | `model_299.pt` | 99.6% / 99.6% | 4.26 / 4.34 mm |
-| `lite6` | 1.94 GB | 200 s / 167 s | `model_299.pt` | 99.8% / 99.6% | 4.66 / 4.71 mm |
+| `xarm5` | 1.92 GB | 193 s / 152 s | `model_250.pt` | 97.1% / 97.9% | 5.78 / 5.71 mm |
+| `xarm6` | 2.11 GB | 171 s / 125 s | `model_275.pt` | 99.2% / 98.8% | 4.45 / 4.49 mm |
+| `xarm7` | 2.56 GB | 215 s / 176 s | `model_299.pt` | 100% / 100% | 4.30 / 4.30 mm |
+| `uf850` | 2.26 GB | 170 s / 130 s | `model_299.pt` | 99.8% / 99.8% | 4.23 / 4.19 mm |
+| `lite6` | 2.04 GB | 176 s / 136 s | `model_299.pt` | 100% / 99.6% | 4.72 / 4.71 mm |
 
 - 显存占用为训练进程峰值；总时间包含 Genesis 初始化与场景构建。
 - 显存不足时减小 `-B`（并行环境数），续训时 `-B` 须与原训练一致。
@@ -121,17 +121,17 @@ hf download UFACTORY-Developer/ufactory_genesis_rl --include "reach/xarm6-reach/
 筛选选中的检查点不一定是最后一个，可先通过以下命令查看：
 
 ```bash
-# 输出示例："selected_checkpoint": "model_299.pt",
+# 输出示例："selected_checkpoint": "model_275.pt",
 grep selected_checkpoint outputs/rl/reach/xarm6-reach/seed-7/checkpoint-selection.json
 ```
 
-以下以 `outputs/rl/reach/xarm6-reach/seed-7/model_299.pt` 为例，按实际查到的文件名替换 `--checkpoint`。
+以下以 `outputs/rl/reach/xarm6-reach/seed-7/model_275.pt` 为例，按实际查到的文件名替换 `--checkpoint`。
 
 ### 单独评估
 
 ```bash
 python -m examples.rl.reach.evaluate \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt \
   -B 128 --episodes 512 --seed 17000 \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 \
   --quiet-episodes --summary-json outputs/rl/reach/xarm6-reach/seed-7/evaluation-17000.json
@@ -146,11 +146,11 @@ python -m examples.rl.reach.evaluate \
 ```bash
 # 单臂
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt
 
 # 四臂
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt -b 4
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt -b 4
 ```
 
 - 使用 GLB 外观模型显示；每台机械臂成功后独立保持 1 s 再开始下一回合。关闭窗口或按 Ctrl+C 退出。
