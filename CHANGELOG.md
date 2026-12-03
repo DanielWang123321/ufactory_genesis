@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Breaking (config `sha256`):** Added identified arm joint dynamics to the five runtime robot configs (`assets/configs/runtime/robots/{xarm5_1305,xarm6_1305,xarm7_1305,uf850,lite6}.yaml`): `arm.dynamics_profile` (default `compensated`) and `arm.dynamics` (`kt_output_nm_per_a`, `profiles.{compensated,raw}.{armature,damping,frictionloss}`, and `domain_randomization` relative ranges, which are validated but not yet applied). `compensated` uses the identified rotor armature and viscous damping with zero Coulomb friction, because the controller compensates dry friction; `raw` adds the identified Coulomb `frictionloss`. `apply_arm_joint_dynamics(...)` (`ufactory.dynamics.calibration`) applies the selected profile in the pick-place and packaging scenes, the robot viewers and both RL environments. Previously Genesis used the URDF `<dynamics>` damping/friction (kept as the upstream `xarm_ros2` baseline) and its default armature of `0.1`. The new fields are part of the runtime config `sha256` (`xarm6` + `gripper_g2`: `f4ecfc73…` → `f2ef50f1…`). The published v0.3.11 Pick & Place checkpoint is therefore refused at load (runtime config hash); Reach checkpoints do not bind this hash and still pass their acceptance thresholds under the new dynamics (seed `17000`, 512 episodes: `>= 509/512`, mean distance `<= 4.77 mm`).
+- Added per-unit dynamics calibration overlays (`ufactory.dynamics.calibration.load_dynamics_calibration`; schema 1, bound to `robot_key` and the full serial number; optional per-joint `armature` / `damping` / `frictionloss`, where `frictionloss` applies only under `raw`) and `--dynamics-profile {compensated,raw}` / `--dynamics-calibration` in the dynamics checks, whose reports now record the profile, the calibration path and `sha256`, and the applied joint armature and damping.
+
+### Changed
+
+- Updated the moving-link (`link1..linkN`) inertials of `xarm5_1305`, `xarm6_1305` and `xarm7_1305` (STL and GLB URDFs) from `xarm_ros2` `HT_BR2` to the official `UJ_BR_2403` parameters for `>= 1305` hardware (moving mass: xArm5 `8.1568 → 8.5270 kg`, xArm6 `9.35164 → 9.6710 kg`, xArm7 `10.4315 → 11.7844 kg`), keeping the unified `Xarm+_P01` `link_base`, and refreshed `assets/manifest.json`. On a bare-flange xArm7 the mean static gravity-torque error of the reference poses fell from `1.47` to `0.15 N·m`. `urdf_sha256` bindings of xArm5/6/7 and composed URDFs change.
+- `lite6_visual.glb.urdf` now carries the same `link_base` inertia tensor as `lite6.urdf` (it was zero; no effect on the fixed-base arm).
+
+### Fixed
+
+- `scripts/gen_kinematics_params.py` skips a unit whose SN model code rules out per-unit kinematics compensation (Lite6 `< 1006`, xArm `< 1304`) with exit code `2` before it picks a file suffix. Previously the auto-filled suffix made the eligibility check raise `ValueError`, or print a misleading "loading it anyway" warning when a matching user YAML existed. `--force` still exports such units.
+
 ## [0.3.11] — 2026-11-28
 
 ### Added
