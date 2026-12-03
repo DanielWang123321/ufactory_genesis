@@ -96,18 +96,9 @@ def _export(arm, args: argparse.Namespace) -> int:
     if not sn:
         print("[Failed] controller did not report a serial number")
         return 1
-    if not args.kinematics_suffix:
-        args.kinematics_suffix = kinematics_suffix_from_sn(sn)
-        print(f"kinematics_suffix: {args.kinematics_suffix} (auto from SN {sn})")
-
     print(f"robot_name     : {robot_name}")
-    log_kinematics_sn_status(
-        sn,
-        robot_name,
-        kinematics_suffix=args.kinematics_suffix,
-        allow_sn_override=args.force,
-    )
     if not args.force and not has_per_unit_kinematics_calibration(sn, robot_name):
+        log_kinematics_sn_status(sn, robot_name)
         print(
             "[Skipped] SN model code {} indicates no per-unit kinematics compensation. "
             "Use nominal URDF without --kinematics-suffix. Pass --force to export anyway.".format(
@@ -115,6 +106,18 @@ def _export(arm, args: argparse.Namespace) -> int:
             )
         )
         return 2
+
+    if not args.kinematics_suffix:
+        args.kinematics_suffix = kinematics_suffix_from_sn(sn)
+        print(f"kinematics_suffix: {args.kinematics_suffix} (auto from SN {sn})")
+
+    log_kinematics_sn_status(
+        sn,
+        robot_name,
+        kinematics_suffix=args.kinematics_suffix,
+        allow_sn_override=args.force,
+        kinematics_yaml_dir=args.output_dir,
+    )
 
     tcp_offset = read_tcp_offset(arm)
     world_offset = _read_world_offset(arm)
