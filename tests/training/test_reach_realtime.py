@@ -536,3 +536,13 @@ def test_evaluate_batches_multiple_checkpoints_and_seeds_on_single_env(tmp_path,
         ("model_25.pt", 17000, True),
         ("model_25.pt", 17001, True),
     ]
+
+
+def test_realtime_viewer_falls_back_from_zero_display_size(monkeypatch):
+    from examples.rl.reach import realtime_viewer
+    from ufactory.visualization.viewer import resolve_default_viewer_res
+
+    monkeypatch.setattr(realtime_viewer.gs.utils, "try_get_display_size", lambda: (0, 0, 1.0), raising=False)
+    viewer_api = SimpleNamespace(default_aspect_ratio=0.75, default_height_ratio=0.5)
+
+    assert resolve_default_viewer_res(realtime_viewer.gs, viewer_api) == (640, 480)

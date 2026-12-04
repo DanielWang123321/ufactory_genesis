@@ -492,3 +492,19 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
     fake_session.sample_at_hold.assert_not_called()
     fake_session.return_home.assert_not_called()
     fake_session.disconnect.assert_called_once()
+
+
+def test_capture_self_contacts_handles_none_contacts_and_forces():
+    from ufactory.dynamics.probe import capture_self_contacts
+
+    assert capture_self_contacts(MagicMock(get_contacts=MagicMock(return_value=None))) == []
+    stale_robot = MagicMock(
+        get_contacts=MagicMock(
+            return_value={
+                "link_a": np.array([1]),
+                "link_b": np.array([2]),
+                "force_a": None,
+            }
+        )
+    )
+    assert capture_self_contacts(stale_robot) == []

@@ -549,11 +549,18 @@ def _object_finger_contact_links(
         contacts = ctx.obj.get_contacts(with_entity=ctx.robot, exclude_self_contact=True)
     except Exception:
         return set()
-    link_a = _contact_to_numpy(contacts.get("link_a", np.zeros(0)))
-    link_b = _contact_to_numpy(contacts.get("link_b", np.zeros(0)))
+    if not contacts or contacts.get("link_a") is None or contacts.get("link_b") is None:
+        return set()
+    link_a = _contact_to_numpy(contacts["link_a"])
+    link_b = _contact_to_numpy(contacts["link_b"])
     if link_a.size == 0 or link_b.size == 0:
         return set()
-    valid = _contact_to_numpy(contacts.get("valid_mask", np.ones(link_a.shape, dtype=bool))).astype(bool).reshape(-1)
+    raw_valid = contacts.get("valid_mask")
+    valid = (
+        np.ones(link_a.shape, dtype=bool)
+        if raw_valid is None
+        else _contact_to_numpy(raw_valid).astype(bool).reshape(-1)
+    )
     link_a = link_a.reshape(-1)
     link_b = link_b.reshape(-1)
     if valid.size != link_a.size:
@@ -581,7 +588,10 @@ def _object_finger_contact_links(
 
 
 def _contact_force_array(contacts: dict, name: str, rows: int) -> np.ndarray:
-    force = _contact_to_numpy(contacts.get(name, np.zeros((rows, 3), dtype=np.float64)))
+    raw = contacts.get(name)
+    if raw is None:
+        return np.zeros((rows, 3), dtype=np.float64)
+    force = _contact_to_numpy(raw)
     if force.size == 0:
         return np.zeros((rows, 3), dtype=np.float64)
     force = force.reshape((-1, force.shape[-1]))

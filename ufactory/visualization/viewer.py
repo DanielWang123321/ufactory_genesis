@@ -9,6 +9,34 @@ from ufactory.simulation.compat import load_deferred_viewer_api
 from ufactory.visualization.render_patch import install_present_hold
 
 
+def patch_pyglet_screen() -> None:
+    """Pyglet's RandR fallback reads ``is_primary`` on the plain Xlib screen."""
+    if sys.platform != "linux":
+        return
+    try:
+        from pyglet.display.xlib import XlibScreen
+    except ImportError:
+        return
+
+    if not hasattr(XlibScreen, "is_primary"):
+        XlibScreen.is_primary = False
+
+
+def resolve_default_viewer_res(gs: Any, viewer_api: Any) -> tuple[int, int]:
+    """Resolve default viewer window size, falling back when RandR reports 0x0."""
+    patch_pyglet_screen()
+    try:
+        screen_height, _screen_width, screen_scale = gs.utils.try_get_display_size()
+    except Exception as exc:
+        gs.raise_exception_from("No display detected. Use `show_viewer=False` for headless mode.", exc)
+    # Xwayland/RandR sessions can return (0, 0) instead of raising; mirror Genesis' 960p fallback.
+    if not screen_height or screen_height <= 0 or not screen_scale or screen_scale <= 0:
+        screen_height, screen_scale = 960, 1.0
+    viewer_height = (screen_height * screen_scale) * viewer_api.default_height_ratio
+    viewer_width = viewer_height / viewer_api.default_aspect_ratio
+    return (int(viewer_width), int(viewer_height))
+
+
 def prime_visual_states(scene: Any) -> None:
     """Upload current physics poses into the rasterizer before any window exists.
 
@@ -65,14 +93,12 @@ def start_deferred_viewer(scene, *, kinematic_mirror: bool = False) -> None:
         # An in-process mirror uploads poses at up to 15 Hz. Repainting the unchanged frame at
         # the simulation default (50-60 Hz) only competes with the real sender.
         viewer_options.refresh_rate = min(int(viewer_options.refresh_rate), 15)
+        if hasattr(viewer_options, "update_on_setters"):
+            viewer_options.update_on_setters = False
     if viewer_options.res is None:
-        try:
-            screen_height, _screen_width, screen_scale = gs.utils.try_get_display_size()
-        except Exception as exc:
-            gs.raise_exception_from("No display detected. Use `show_viewer=False` for headless mode.", exc)
-        viewer_height = (screen_height * screen_scale) * viewer_api.default_height_ratio
-        viewer_width = viewer_height / viewer_api.default_aspect_ratio
-        viewer_options.res = (int(viewer_width), int(viewer_height))
+        viewer_options.res = resolve_default_viewer_res(gs, viewer_api)
+    else:
+        patch_pyglet_screen()
     if viewer_options.run_in_thread is None:
         if sys.platform == "linux":
             viewer_options.run_in_thread = True

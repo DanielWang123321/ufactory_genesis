@@ -34,8 +34,8 @@ The GLBs are Draco-compressed, 0.21 MB in total (test budget < 1 MB). With `visu
 ```python
 from ufactory.robots.assembly import compose_robot_urdf
 
-urdf = compose_robot_urdf("xarm6_1305", "gripper_g2")               # per-link GLBs
-urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", visual="stl") # STL visuals
+urdf = compose_robot_urdf("xarm6_1305", "gripper_g2")  # per-link GLBs
+urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", visual="stl")  # STL visuals
 ```
 
 Composed URDFs are written to `.cache/ufactory/urdf/composed/`. Runtime configurations reference this assembly as `urdf: "assembly:gripper_g2"`.

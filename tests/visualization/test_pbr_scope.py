@@ -95,3 +95,38 @@ def test_concurrent_scopes_share_patch_but_have_thread_local_queues(monkeypatch)
 
     assert sorted(observed) == [("a",), ("b",)]
     assert events == ["install", "restore"]
+
+
+def test_glb_pbr_surfaces_preserves_emissive_factor_alongside_metallic(monkeypatch):
+    from types import SimpleNamespace
+
+    np = pytest.importorskip("numpy")
+    trimesh = pytest.importorskip("trimesh")
+    gs = pytest.importorskip("genesis")
+    import genesis.utils.gltf as gltf_utils
+    import genesis.utils.mesh as mesh_utils
+
+    monkeypatch.setattr(glb, "require_genesis_version", lambda: None)
+    monkeypatch.setattr(glb, "require_pbr_hooks", lambda *_args: None)
+
+    base_tex = SimpleNamespace(color=(0.7, 0.7, 0.7, 1.0), is_black=False)
+    emissive_tex = gs.textures.ColorTexture(color=(0.1, 0.8, 0.2))
+    surface = SimpleNamespace(
+        metallic_texture=SimpleNamespace(color=(0.85, 0.85, 0.85, 1.0)),
+        roughness_texture=SimpleNamespace(color=(0.2, 0.2, 0.2, 1.0)),
+        texture=base_tex,
+        emission=emissive_tex,
+        double_sided=True,
+        get_rgba=lambda: gs.textures.ColorTexture(color=(0.7, 0.7, 0.7, 1.0)),
+    )
+    with glb.glb_pbr_surfaces():
+        visual = mesh_utils.surface_uvs_to_trimesh_visual(
+            surface,
+            uvs=np.zeros((4, 2), dtype=np.float32),
+            n_verts=4,
+        )
+    assert isinstance(visual.material, trimesh.visual.material.PBRMaterial)
+    assert visual.material.metallicFactor == pytest.approx(0.85)
+    assert visual.material.roughnessFactor == pytest.approx(0.2)
+    assert list(visual.material.emissiveFactor) == pytest.approx([0.1, 0.8, 0.2])
+    del gltf_utils

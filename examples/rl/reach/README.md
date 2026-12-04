@@ -6,7 +6,7 @@ A robot arm without an end-effector tool starts from its default joint pose and 
 
 ## Requirements
 
-- Linux with an NVIDIA GPU is recommended; install with `pip install -e ".[sim,rl]"` (see the [examples overview](../../README.md)).
+- Linux with an NVIDIA GPU is recommended; pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) and install with `pip install -e ".[sim,rl]"` (see the [examples overview](../../README.md)).
 - CPU and other Genesis backends are supported via `--backend {cpu,gpu,cuda,amdgpu,metal}` (aligned with the `genesis-world` CLI; defaults to `simulation.backend` in the runtime config, normally `gpu`). When no GPU is available, pass `--backend cpu` explicitly (no silent fallback).
 - Run the commands as modules from the repository root, for example `python -m examples.rl.reach.train`.
 - Real-time GLB inference requires a desktop display.

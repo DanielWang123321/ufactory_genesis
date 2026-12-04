@@ -9,9 +9,13 @@ Thanks for your interest in contributing! This guide explains how to set up your
 git clone https://github.com/xArm-Developer/ufactory_genesis.git
 cd ufactory_genesis
 
-# Create a virtual environment (Python >= 3.12 required)
+# Create a virtual environment (Python >= 3.12 required; 3.12–3.14 validated)
 python -m venv .venv
 source .venv/bin/activate
+
+# Pre-install PyTorch >= 2.8 matching your platform (Python 3.14 >= 2.9; Apple Metal >= 2.12;
+# for CUDA 12.x drivers < 580 use e.g. --index-url https://download.pytorch.org/whl/cu128)
+pip install torch
 
 # Recommended contributor install (reference Genesis baseline + test tools)
 pip install -e ".[sim,dev]"
@@ -26,9 +30,9 @@ pip install -e ".[real]"
 pip install -e ".[sim,rl]"   # public Reach + Pick-and-Place RL examples + ufactory.training
 ```
 
-The `[sim]` extra requires `genesis-world>=1.4.2,<=1.4.7`; `pyproject.toml` is the only dependency declaration. The tracked lock file pins the **reference baseline** Genesis World 1.4.7 and Quadrants 1.4.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6`, and the lock file pins 5.4.2. Genesis 1.4.2 brings Quadrants 1.3.0, Genesis 1.4.3–1.4.5 bring Quadrants 1.3.3, and Genesis 1.4.6–1.4.7 bring Quadrants 1.4.0. Genesis 1.4.1 and older are unsupported. 1.4.2 to 1.4.6 still run and emit one warning. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` while Genesis carries the SupportField azimuth index underflow (default simulations use `precision="32"`). Releases above 1.4.7 are rejected at install and at runtime (`ufactory.simulation.compat.MAX_GENESIS_VERSION`) until they pass the maintainer sim/hardware checks and the bound is raised. `torch` is pinned to the validated baseline 2.10.0 (`[sim]` and the lock file agree); upgrading it requires rerunning `project-check sim` and a recheck on the 5090 server. Install Genesis from PyPI or follow platform notes at https://genesis-world.readthedocs.io/.
+The `[sim]` extra requires `genesis-world>=1.4.2` (no upper version cap) and does not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.5.0 and Quadrants 1.4.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), and `[real]` / `[dynamics]` pin `pin==4.0.0` and `coal==3.0.3`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.5.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` while Genesis carries the SupportField azimuth index underflow (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
 
-The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.4.7 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
+The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.5.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
 
 The `tests/` suite is for **contributors and maintainers**, not end-user onboarding. Library users should start from `examples/` and the dynamics CLI entry points.
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -502,3 +503,21 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
     assert sim_executor._should_weld_grasp(no_contact, 0.08) is False
     assert sim_executor._should_weld_grasp(near_left_only, 0.08) is False
     assert sim_executor._should_weld_grasp(near_both, 0.08) is True
+
+
+def test_object_finger_contact_links_handles_none_contacts_and_forces() -> None:
+    stale_obj = SimpleNamespace(get_contacts=lambda **_kwargs: None)
+    stale_ctx = SimpleNamespace(obj=stale_obj, robot=object())
+    assert sim_executor._object_finger_contact_links(stale_ctx, {10, 11}, min_force_n=0.1) == set()
+
+    no_force_obj = SimpleNamespace(
+        get_contacts=lambda **_kwargs: {
+            "link_a": torch.tensor([10, 11], dtype=torch.int32),
+            "link_b": torch.full((2,), 20, dtype=torch.int32),
+            "force_a": None,
+            "force_b": None,
+        }
+    )
+    no_force_ctx = SimpleNamespace(obj=no_force_obj, robot=object())
+    assert sim_executor._object_finger_contact_links(no_force_ctx, {10, 11}, min_force_n=0.0) == {10, 11}
+    assert sim_executor._object_finger_contact_links(no_force_ctx, {10, 11}, min_force_n=0.1) == set()

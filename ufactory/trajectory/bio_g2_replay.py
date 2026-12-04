@@ -1029,8 +1029,16 @@ class BioG2PickPlaceSimulation:
     def contact_telemetry(self, base_quat) -> tuple[float, float, int]:
         """Read bilateral finger-kit normal forces and finger-nest contact count in one call."""
         contacts = self.robot.get_contacts(exclude_self_contact=True)
+        if not contacts:
+            self.last_environment_contacts = {
+                "robot_table_contacts": 0,
+                "robot_nest_contacts": 0,
+            }
+            return 0.0, 0.0, 0
         la, lb = numpy(contacts["link_a"]).reshape(-1), numpy(contacts["link_b"]).reshape(-1)
-        fa, fb = numpy(contacts["force_a"]).reshape(-1, 3), numpy(contacts["force_b"]).reshape(-1, 3)
+        raw_fa, raw_fb = contacts.get("force_a"), contacts.get("force_b")
+        fa = np.zeros((la.size, 3), dtype=np.float64) if raw_fa is None else numpy(raw_fa).reshape(-1, 3)
+        fb = np.zeros((lb.size, 3), dtype=np.float64) if raw_fb is None else numpy(raw_fb).reshape(-1, 3)
         quat = np.asarray(base_quat).reshape(4)
         quat = quat / np.linalg.norm(quat)
         w, x, y, z = quat

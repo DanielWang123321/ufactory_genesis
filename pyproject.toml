@@ -28,6 +28,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 
@@ -40,7 +41,7 @@ Issues = "https://github.com/xArm-Developer/ufactory_genesis/issues"
 dev = [
     "pytest>=8.0",
     "pytest-cov>=6.0",
-    "ruff==0.15.21",
+    "ruff==0.17.1",
     "mypy>=1.16",
     "pip-audit>=2.9",
     "types-PyYAML",
@@ -56,10 +57,8 @@ real = [
     "coal==3.0.3",
 ]
 sim = [
-    "genesis-world>=1.4.2,<=1.4.7",
-    # Validated baseline. Last release whose PyPI default build is CUDA 12.x (driver >= 570);
-    # local builds such as 2.10.0+cu126 / +cu130 / +cpu also satisfy this pin.
-    "torch==2.10.0",
+    "genesis-world>=1.4.2",
+    # Pre-install torch>=2.8 matching your platform before .[sim] (Python 3.14 requires >=2.9; Apple Metal >=2.12).
     "trimesh>=4.8.2",
 ]
 rl = [

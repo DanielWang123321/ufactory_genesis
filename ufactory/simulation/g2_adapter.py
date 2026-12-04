@@ -64,6 +64,7 @@ def object_finger_contact_forces_n(
     force compared against the calibrated static force.
     """
 
+    contacts = {} if contacts is None else contacts
     link_a = torch.as_tensor(contacts.get("link_a", torch.empty(0, dtype=torch.int64)))
     link_b = torch.as_tensor(contacts.get("link_b", torch.empty(0, dtype=torch.int64)), device=link_a.device)
     unbatched = link_a.ndim == 1
@@ -73,7 +74,12 @@ def object_finger_contact_forces_n(
     if link_a.ndim != 2 or link_b.shape != link_a.shape:
         raise ValueError("contact link arrays must have shape (contacts,) or (envs, contacts)")
 
-    force_a = torch.as_tensor(contacts.get("force_a", torch.zeros((*link_a.shape, 3))), device=link_a.device)
+    raw_force_a = contacts.get("force_a")
+    force_a = (
+        torch.zeros((*link_a.shape, 3), device=link_a.device)
+        if raw_force_a is None
+        else torch.as_tensor(raw_force_a, device=link_a.device)
+    )
     if unbatched and force_a.ndim == 2:
         force_a = force_a.unsqueeze(0)
     if force_a.shape != (*link_a.shape, 3):

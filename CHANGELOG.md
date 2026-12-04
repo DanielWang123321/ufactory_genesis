@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Upgraded the validated simulation reference baseline to `genesis-world==1.5.0` and Python `3.12–3.14` (extended CI matrix to `3.14`; `ruff==0.17.1`).
+- Removed the upper version cap on `genesis-world` (`[sim]` now requires `genesis-world>=1.4.2`, keeping `VALIDATED_GENESIS_VERSION = 1.5.0` and fail-fast runtime capability checks); gated `patch_mesh_decimate` to `< 1.5.0` (fixed natively in 1.5.0).
+- Removed `torch` from `[sim]` to match upstream `genesis-world` (users pre-install `torch>=2.8` for their platform: `>=2.9` on Python 3.14, `>=2.12` on Apple Metal), while keeping `pin==4.0.0`, `coal==3.0.3`, and `rsl-rl-lib>=5.4.2,<6` unchanged.
+- Refreshed `uv.lock` to `genesis-world==1.5.0`, `torch==2.15.0`, `pillow==13.0.0` (dropping `moviepy`), and cleared all 62 legacy `pillow 11.3.0` / `torch 2.10.0` CVE ignores from `PIP_AUDIT_IGNORED_VULNS` (`0` known vulnerabilities).
+
+### Fixed
+
+- Unified `patch_pyglet_screen` and added `resolve_default_viewer_res` with a `(0, 0) -> (640, 480)` Xwayland/RandR fallback in `ufactory.visualization.viewer`, reused by `examples/rl/reach/realtime_viewer.py`; disabled `ViewerOptions.update_on_setters` during `kinematic_mirror=True`.
+- Preserved `emissiveFactor` / `emissiveTexture` alongside metallic PBR materials in `ufactory.visualization.glb.glb_pbr_surfaces`.
+- Added stale-state `None` / `force=None` guards around `RigidEntity.get_contacts()` for Genesis 1.5.0 `TrackedCache` semantics in `g2_adapter`, `sim_executor`, `bio_g2_replay`, `dynamics/probe`, and `examples/rl/pick_place/contacts`.
+
 ## [0.3.12] — 2026-12-04
 
 ### Added

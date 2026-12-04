@@ -300,6 +300,18 @@ def test_table_contact_forces_filter_padding_pairs_and_side_order():
     support, robot = table_contact_loads(empty, table_link_idx=2, object_link_idx=1)
     assert support.tolist() == robot.tolist() == [0.0, 0.0]
 
+    with pytest.raises(ValueError, match="table contacts unavailable"):
+        table_contact_loads(None, table_link_idx=2, object_link_idx=1)
+    stale = {
+        "link_a": contacts["link_a"],
+        "link_b": contacts["link_b"],
+        "force_a": None,
+        "force_b": None,
+        "valid_mask": contacts["valid_mask"],
+    }
+    support_stale, robot_stale = table_contact_loads(stale, table_link_idx=2, object_link_idx=1)
+    assert support_stale.tolist() == robot_stale.tolist() == [0.0, 0.0]
+
 
 def artifact(tmp_path: Path, env: dict, contract: str):
     config = tmp_path / "config.yaml"

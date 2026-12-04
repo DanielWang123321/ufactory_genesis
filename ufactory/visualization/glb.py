@@ -59,12 +59,30 @@ def _install_patch() -> None:
         if not isinstance(rgba, gs.textures.ColorTexture):
             return original_surface_visual(surface, uvs, n_verts)
         color = tuple(float(channel) for channel in rgba.color)
+        emissive_kwargs: dict[str, Any] = {}
+        base = getattr(surface, "texture", None)
+        emission = getattr(surface, "emission", None)
+        if emission is not None and base is not None and base is not emission and not getattr(base, "is_black", False):
+            if (
+                isinstance(emission, gs.textures.ImageTexture)
+                and getattr(emission, "image_array", None) is not None
+                and uvs is not None
+            ):
+                from PIL import Image
+
+                emissive_kwargs = {
+                    "emissiveTexture": Image.fromarray(emission.image_array),
+                    "emissiveFactor": tuple(float(c) for c in emission.image_color),
+                }
+            elif isinstance(emission, gs.textures.ColorTexture) and getattr(emission, "color", None) is not None:
+                emissive_kwargs = {"emissiveFactor": tuple(float(c) for c in emission.color)}
         material = trimesh.visual.material.PBRMaterial(
             baseColorFactor=color,
             metallicFactor=metallic,
             roughnessFactor=roughness,
             doubleSided=True if surface.double_sided is None else bool(surface.double_sided),
             alphaMode="OPAQUE" if len(color) < 4 or color[3] >= 1.0 else "BLEND",
+            **emissive_kwargs,
         )
         if uvs is not None:
             uvs = uvs.copy()

@@ -33,8 +33,8 @@ robotiq_mounting/
 ```python
 from ufactory.robots.assembly import compose_robot_urdf
 
-urdf = compose_robot_urdf("xarm6_1305", "robotiq_2f_85")                  # arm + adapter + 2F-85
-urdf = compose_robot_urdf("uf850", "robotiq_2f_140", accessory="d435")    # arm + stand + D435 + adapter + 2F-140
+urdf = compose_robot_urdf("xarm6_1305", "robotiq_2f_85")  # arm + adapter + 2F-85
+urdf = compose_robot_urdf("uf850", "robotiq_2f_140", accessory="d435")  # arm + stand + D435 + adapter + 2F-140
 ```
 
 ```bash

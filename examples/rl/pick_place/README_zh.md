@@ -6,7 +6,7 @@ xArm6 搭配 Gripper G2，在仿真中抓取随机位置的方块，搬运到固
 
 ## 准备
 
-在项目根目录运行以下命令。需要 Linux、NVIDIA GPU；交互式推理还需要桌面显示环境。
+在项目根目录运行以下命令。需要 Linux、NVIDIA GPU；交互式推理还需要桌面显示环境。请先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[sim,rl]`（见[示例总览](../../README_zh.md)）。
 
 ```bash
 pip install -e ".[sim,rl]"

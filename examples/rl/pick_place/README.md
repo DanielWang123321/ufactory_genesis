@@ -6,7 +6,7 @@ An xArm6 with Gripper G2 grasps a randomly spawned cube in simulation, transfers
 
 ## Setup
 
-Run the following commands from the repository root. Requires Linux and an NVIDIA GPU; interactive inference also requires a desktop display.
+Run the following commands from the repository root. Requires Linux and an NVIDIA GPU; interactive inference also requires a desktop display. Pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) before `.[sim,rl]` (see the [examples overview](../../README.md)).
 
 ```bash
 pip install -e ".[sim,rl]"

@@ -648,3 +648,28 @@ def test_playback_resets_debt_after_slow_step_to_prevent_return_fast_forward(mon
     assert len(list(pick_place.execute_trajectory(sim, ticks, 166, 50))) == 4
     assert len(sleeps) == 3
     assert sleeps[0] == pytest.approx(0.012)
+
+
+def test_contact_telemetry_handles_none_contacts_and_forces():
+    sim = object.__new__(pick_place.XArm6BioG2PickPlaceSimulation)
+    sim.left_link = SimpleNamespace(idx=10)
+    sim.right_link = SimpleNamespace(idx=11)
+    sim.kit_link_idx = 20
+    sim.nest_link_ids = {21}
+    sim.table_link_ids = {30}
+    sim.base_link_idx = 0
+    sim.robot = SimpleNamespace(get_contacts=lambda **_kwargs: None)
+
+    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (0.0, 0.0, 0)
+    assert sim.last_environment_contacts == {"robot_table_contacts": 0, "robot_nest_contacts": 0}
+
+    sim.robot = SimpleNamespace(
+        get_contacts=lambda **_kwargs: {
+            "link_a": np.array([10, 30]),
+            "link_b": np.array([21, 5]),
+            "force_a": None,
+            "force_b": None,
+        }
+    )
+    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (0.0, 0.0, 1)
+    assert sim.last_environment_contacts == {"robot_table_contacts": 1, "robot_nest_contacts": 1}

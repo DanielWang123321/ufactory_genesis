@@ -32,7 +32,7 @@ The hulls are cut from the upstream visual STL by part: flange (1), body (6), co
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import vacuum_gripper_urdf
 
-urdf = vacuum_gripper_urdf()                               # standalone part
+urdf = vacuum_gripper_urdf()  # standalone part
 urdf = compose_robot_urdf("xarm6_1305", "vacuum_gripper")  # on an arm; visual="stl" uses the STL visual
 ```
 

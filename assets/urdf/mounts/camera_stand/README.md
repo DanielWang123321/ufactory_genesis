@@ -37,9 +37,9 @@ The collision prisms are slices of the plate outline, merged greedily while keep
 from ufactory.robots.assembly import compose_robot_urdf
 
 urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="camera_stand")  # stand only
-urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="d435")          # stand + D435
-urdf = compose_robot_urdf("lite6", "lite6_gripper", accessory="d435")            # Lite 6 + stand + D435
-urdf = compose_robot_urdf("uf850", None, accessory="zed_x_nano")                 # bare arm + stand + ZED X Nano
+urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="d435")  # stand + D435
+urdf = compose_robot_urdf("lite6", "lite6_gripper", accessory="d435")  # Lite 6 + stand + D435
+urdf = compose_robot_urdf("uf850", None, accessory="zed_x_nano")  # bare arm + stand + ZED X Nano
 ```
 
 Runtime configurations accept the same as `urdf: assembly:gripper_g2+d435`, `urdf: assembly:lite6_gripper+d435`, or `urdf: assembly:bare+camera_stand`.

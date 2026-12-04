@@ -6,7 +6,7 @@
 
 ## 运行环境
 
-- 推荐 Linux + NVIDIA GPU，安装 `pip install -e ".[sim,rl]"`（见[示例总览](../../README_zh.md)）。
+- 推荐 Linux + NVIDIA GPU；先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `pip install -e ".[sim,rl]"`（见[示例总览](../../README_zh.md)）。
 - 支持通过 `--backend {cpu,gpu,cuda,amdgpu,metal}` 指定仿真与训练后端（与 `genesis-world` 官方 CLI 一致；默认读取运行时配置中的 `simulation.backend`，通常为 `gpu`）。无可用 GPU 时须显式传入 `--backend cpu`（禁止静默回退到 CPU）。
 - 在项目根目录以模块方式运行，例如 `python -m examples.rl.reach.train`。
 - GLB 实时推理需要桌面显示环境。

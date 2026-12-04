@@ -94,3 +94,20 @@ def test_object_finger_contact_forces_requires_both_normals() -> None:
     contacts = {"link_a": torch.tensor([10]), "link_b": torch.tensor([11]), "force_a": torch.ones(1, 3)}
     with pytest.raises(ValueError, match="given together"):
         object_finger_contact_forces_n(contacts, left_link_idx=10, right_link_idx=11, left_normal=torch.ones(3))
+
+
+def test_object_finger_contact_forces_handles_stale_none_contacts_and_forces() -> None:
+    left_none, right_none = object_finger_contact_forces_n(None, left_link_idx=10, right_link_idx=11)
+    torch.testing.assert_close(left_none, torch.tensor([0.0]))
+    torch.testing.assert_close(right_none, torch.tensor([0.0]))
+
+    stale_forces = {
+        "link_a": torch.tensor([[10, 11]]),
+        "link_b": torch.tensor([[20, 20]]),
+        "force_a": None,
+        "force_b": None,
+        "valid_mask": torch.tensor([[True, True]]),
+    }
+    left_zero, right_zero = object_finger_contact_forces_n(stale_forces, left_link_idx=10, right_link_idx=11)
+    torch.testing.assert_close(left_zero, torch.tensor([0.0]))
+    torch.testing.assert_close(right_zero, torch.tensor([0.0]))
