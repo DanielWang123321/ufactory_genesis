@@ -7,7 +7,7 @@ Lite6 arm description.
 | Path | Content |
 |---|---|
 | `lite6.urdf` | Default URDF, STL visuals |
-| `lite6_visual.glb.urdf` | GLB visuals. Same physics, except that the `link_base` inertia tensor is zero (fixed base, no effect on dynamics) |
+| `lite6_visual.glb.urdf` | Same physics and inertials, GLB visuals |
 | `meshes/lite6/visual/*.stl` | STL visuals (7) |
 | `meshes/lite6/visual_glb/*.glb` | Draco-compressed GLB visuals (7), 0.75 MB in total (test budget < 1 MB); `link_base.glb` sits flush at `z = 0` matching `link_base.stl` |
 | `meshes/lite6/collision/lite6_link*_col_*.stl` | Convex collision hulls (19) |
@@ -24,6 +24,10 @@ End effectors for the `lite6` flange: [`lite6_gripper`](../../end_effectors/lite
 `link6` is split into three exact convex hulls from `visual/link6.stl` (flange body `col_00`, recessed neck `col_01`, and side connector boss `col_02`) so the convex envelope does not bridge across the concave neck/connector steps and falsely reduce the `link4`/`link6` wrist clearance below 5 mm under per-unit calibration.
 
 Why the other links use several hulls: see [xArm6 collision meshes](../xarm6/README.md#collision-meshes).
+
+## Joint dynamics
+
+URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [lite6.yaml](../../../configs/runtime/robots/lite6.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
 
 ## Source / License
 

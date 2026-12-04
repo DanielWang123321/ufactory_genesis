@@ -102,7 +102,15 @@ def update_tcp_marker(marker, ee_link) -> None:
     marker.set_pos(ee_link.get_pos())
 
 
-def setup_arm_pd(robot, dof_idx: list[int], profile: RobotModelSpec) -> None:
+def setup_arm_pd(
+    robot,
+    dof_idx: list[int],
+    profile: RobotModelSpec,
+    *,
+    dynamics_profile: str | None = None,
+) -> None:
+    from ufactory.dynamics.calibration import apply_arm_joint_dynamics
+
     runtime = get_robot_runtime_profile(profile.key)
     robot.set_dofs_kp(np.array(runtime.arm.kp), dof_idx)
     robot.set_dofs_kv(np.array(runtime.arm.kv), dof_idx)
@@ -111,6 +119,7 @@ def setup_arm_pd(robot, dof_idx: list[int], profile: RobotModelSpec) -> None:
         np.array(runtime.arm.force_upper),
         dof_idx,
     )
+    apply_arm_joint_dynamics(robot, dof_idx, runtime, dynamics_profile=dynamics_profile)
 
 
 def _to_numpy3(pos) -> np.ndarray:

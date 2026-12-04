@@ -17,6 +17,22 @@ arm:
   force_lower_nm: [-382.5, -382.5, -243.525, -117.3, -38.25, -38.25]
   force_upper_nm: [382.5, 382.5, 243.525, 117.3, 38.25, 38.25]
   effort_limits_nm: [382.5, 382.5, 243.525, 117.3, 38.25, 38.25]
+  dynamics_profile: compensated
+  dynamics:
+    kt_output_nm_per_a: [14.0, 14.0, 12.51, 10.4286, 10.887, 10.887]
+    profiles:
+      compensated:
+        armature: [1.382, 1.008, 0.354, 0.429, 0.368, 0.286]
+        damping: [16.48, 9.71, 6.23, 4.53, 2.48, 1.92]
+        frictionloss: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+      raw:
+        armature: [1.382, 1.008, 0.354, 0.429, 0.368, 0.286]
+        damping: [16.48, 9.71, 6.23, 4.53, 2.48, 1.92]
+        frictionloss: [5.67, 4.92, 4.81, 2.03, 1.78, 1.49]
+    domain_randomization:
+      armature_rel_range: [0.85, 1.15]
+      damping_rel_range: [0.65, 1.35]
+      frictionloss_rel_range: [0.80, 1.20]
 gripper:
   adapter: g2
   drive_joint: drive_joint

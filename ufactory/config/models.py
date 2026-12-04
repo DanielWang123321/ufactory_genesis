@@ -12,6 +12,9 @@ from ufactory.safety.models import SafetyPolicy
 
 FloatTuple = tuple[float, ...]
 TcpOffsetTuple = tuple[float, float, float, float, float, float]
+DYNAMICS_PROFILE_COMPENSATED = "compensated"
+DYNAMICS_PROFILE_RAW = "raw"
+VALID_DYNAMICS_PROFILES: tuple[str, str] = (DYNAMICS_PROFILE_COMPENSATED, DYNAMICS_PROFILE_RAW)
 G2_PHYSICS_PROFILE = "g2_calibrated_v1"
 ROBOTIQ_2F_85_PHYSICS_PROFILE = "robotiq_2f_85_calibrated_v1"
 ROBOTIQ_2F_140_PHYSICS_PROFILE = "robotiq_2f_140_calibrated_v1"
@@ -60,6 +63,69 @@ class RobotSpec:
 
 
 @dataclass(frozen=True)
+class JointDynamicsValues:
+    """Per-joint passive dynamics applied to Genesis arm DOFs."""
+
+    armature: FloatTuple
+    damping: FloatTuple
+    frictionloss: FloatTuple
+
+    def validate_dof(self, dof: int, *, prefix: str = "arm.dynamics") -> None:
+        for name in ("armature", "damping", "frictionloss"):
+            values = getattr(self, name)
+            if len(values) != dof:
+                raise ValueError(f"{prefix}.{name} expected {dof} values")
+            if any(not math.isfinite(val) or val < 0.0 for val in values):
+                raise ValueError(f"{prefix}.{name} values must be finite and non-negative")
+
+
+@dataclass(frozen=True)
+class DynamicsDomainRandomization:
+    """Recommended relative scale ranges for cross-unit RL domain randomization."""
+
+    armature_rel_range: tuple[float, float]
+    damping_rel_range: tuple[float, float]
+    frictionloss_rel_range: tuple[float, float]
+
+    def __post_init__(self) -> None:
+        for name in ("armature_rel_range", "damping_rel_range", "frictionloss_rel_range"):
+            pair = getattr(self, name)
+            if len(pair) != 2:
+                raise ValueError(f"arm.dynamics.domain_randomization.{name} expected 2 values")
+            lo, hi = float(pair[0]), float(pair[1])
+            if not (math.isfinite(lo) and math.isfinite(hi)) or lo <= 0.0 or lo > hi:
+                raise ValueError(
+                    f"arm.dynamics.domain_randomization.{name} must satisfy 0 < low <= high, got ({lo}, {hi})"
+                )
+            object.__setattr__(self, name, (lo, hi))
+
+
+@dataclass(frozen=True)
+class ArmDynamicsSpec:
+    """Model-level nominal joint dynamics profiles and torque constants."""
+
+    kt_output_nm_per_a: FloatTuple
+    compensated: JointDynamicsValues
+    raw: JointDynamicsValues
+    domain_randomization: DynamicsDomainRandomization
+
+    def validate_dof(self, dof: int) -> None:
+        if len(self.kt_output_nm_per_a) != dof:
+            raise ValueError(f"arm.dynamics.kt_output_nm_per_a expected {dof} values")
+        if any(not math.isfinite(val) or val <= 0.0 for val in self.kt_output_nm_per_a):
+            raise ValueError("arm.dynamics.kt_output_nm_per_a values must be finite and positive")
+        self.compensated.validate_dof(dof, prefix="arm.dynamics.profiles.compensated")
+        self.raw.validate_dof(dof, prefix="arm.dynamics.profiles.raw")
+
+    def profile(self, name: str) -> JointDynamicsValues:
+        if name == DYNAMICS_PROFILE_COMPENSATED:
+            return self.compensated
+        if name == DYNAMICS_PROFILE_RAW:
+            return self.raw
+        raise ValueError(f"unknown dynamics_profile: {name!r}; expected one of {VALID_DYNAMICS_PROFILES}")
+
+
+@dataclass(frozen=True)
 class ArmControlProfile:
     """Joint-space controller defaults, with explicit SI-unit field names."""
 
@@ -69,6 +135,20 @@ class ArmControlProfile:
     force_lower_nm: FloatTuple
     force_upper_nm: FloatTuple
     effort_limits_nm: FloatTuple
+    dynamics_profile: str = DYNAMICS_PROFILE_COMPENSATED
+    dynamics: ArmDynamicsSpec | None = None
+
+    def __post_init__(self) -> None:
+        if self.dynamics_profile not in VALID_DYNAMICS_PROFILES:
+            raise ValueError(
+                f"arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}, got {self.dynamics_profile!r}"
+            )
+
+    def resolve_joint_dynamics(self, profile_name: str | None = None) -> JointDynamicsValues | None:
+        if self.dynamics is None:
+            return None
+        chosen = self.dynamics_profile if profile_name is None else str(profile_name)
+        return self.dynamics.profile(chosen)
 
     def validate_dof(self, dof: int) -> None:
         for name in (
@@ -81,6 +161,8 @@ class ArmControlProfile:
         ):
             if len(getattr(self, name)) != dof:
                 raise ValueError(f"arm.{name} expected {dof} values")
+        if self.dynamics is not None:
+            self.dynamics.validate_dof(dof)
 
 
 @dataclass(frozen=True)

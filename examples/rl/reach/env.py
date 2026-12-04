@@ -135,6 +135,12 @@ class ReachEnv:
             torch.tensor(robot_cfg["force_upper"], device=self.device),
             self.dof_idx,
         )
+        if "armature" in robot_cfg and hasattr(self.robot, "set_dofs_armature"):
+            self.robot.set_dofs_armature(torch.tensor(robot_cfg["armature"], device=self.device), self.dof_idx)
+        if "damping" in robot_cfg and hasattr(self.robot, "set_dofs_damping"):
+            self.robot.set_dofs_damping(torch.tensor(robot_cfg["damping"], device=self.device), self.dof_idx)
+        if "frictionloss" in robot_cfg and hasattr(self.robot, "set_dofs_frictionloss"):
+            self.robot.set_dofs_frictionloss(torch.tensor(robot_cfg["frictionloss"], device=self.device), self.dof_idx)
         self.default_qpos = torch.tensor(robot_cfg["default_qpos"], dtype=gs.tc_float, device=self.device)
         lower, upper = parse_joint_limits(robot_cfg["urdf_path"], self.joint_names)
         self.joint_lower = torch.tensor(lower, device=self.device, dtype=gs.tc_float)

@@ -15,15 +15,20 @@ import yaml
 from ufactory.config.assets import RepositoryAssetStore
 from ufactory.config.models import (
     ArmControlProfile,
+    ArmDynamicsSpec,
+    DYNAMICS_PROFILE_COMPENSATED,
+    DynamicsDomainRandomization,
     G2_NOSLIP_ITERATIONS,
     GripperProfile,
     G2SimulationConfig,
+    JointDynamicsValues,
     MotionConfig,
     ResolvedRuntimeConfig,
     RobotiqSimulationConfig,
     RobotSpec,
     SimulationConfig,
     TaskProfile,
+    VALID_DYNAMICS_PROFILES,
 )
 from ufactory.robots.assembly import AssemblyError, validate_assembly, validate_robot_urdf
 from ufactory.robots.registry import get_profile_key_for_robot_name
@@ -125,6 +130,79 @@ def config_sha256(payload: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def _parse_joint_dynamics_values(raw: Any, *, field: str, dof: int) -> JointDynamicsValues:
+    if not isinstance(raw, Mapping):
+        raise ConfigError(f"{field} must be a mapping")
+    armature = _tuple_floats(raw["armature"], field=f"{field}.armature", size=dof)
+    damping = _tuple_floats(raw["damping"], field=f"{field}.damping", size=dof)
+    frictionloss = _tuple_floats(raw["frictionloss"], field=f"{field}.frictionloss", size=dof)
+    for name, vals in (("armature", armature), ("damping", damping), ("frictionloss", frictionloss)):
+        if any(v < 0.0 for v in vals):
+            raise ConfigError(f"{field}.{name} values must be non-negative")
+    return JointDynamicsValues(armature=armature, damping=damping, frictionloss=frictionloss)
+
+
+def _parse_arm_dynamics(raw: Any, *, dof: int) -> ArmDynamicsSpec:
+    if not isinstance(raw, Mapping):
+        raise ConfigError("arm.dynamics must be a mapping")
+    kt = _tuple_floats(raw["kt_output_nm_per_a"], field="arm.dynamics.kt_output_nm_per_a", size=dof)
+    if any(v <= 0.0 for v in kt):
+        raise ConfigError("arm.dynamics.kt_output_nm_per_a values must be positive")
+    profiles_raw = raw["profiles"]
+    if not isinstance(profiles_raw, Mapping):
+        raise ConfigError("arm.dynamics.profiles must be a mapping")
+    compensated = _parse_joint_dynamics_values(
+        profiles_raw["compensated"], field="arm.dynamics.profiles.compensated", dof=dof
+    )
+    raw_profile = _parse_joint_dynamics_values(profiles_raw["raw"], field="arm.dynamics.profiles.raw", dof=dof)
+    dr_raw = raw["domain_randomization"]
+    if not isinstance(dr_raw, Mapping):
+        raise ConfigError("arm.dynamics.domain_randomization must be a mapping")
+    ranges: dict[str, tuple[float, float]] = {}
+    for key in ("armature_rel_range", "damping_rel_range", "frictionloss_rel_range"):
+        pair = _tuple_floats(dr_raw[key], field=f"arm.dynamics.domain_randomization.{key}", size=2)
+        if pair[0] <= 0.0 or pair[0] > pair[1]:
+            raise ConfigError(f"arm.dynamics.domain_randomization.{key} must satisfy 0 < low <= high")
+        ranges[key] = (pair[0], pair[1])
+    dr = DynamicsDomainRandomization(
+        armature_rel_range=ranges["armature_rel_range"],
+        damping_rel_range=ranges["damping_rel_range"],
+        frictionloss_rel_range=ranges["frictionloss_rel_range"],
+    )
+    return ArmDynamicsSpec(
+        kt_output_nm_per_a=kt,
+        compensated=compensated,
+        raw=raw_profile,
+        domain_randomization=dr,
+    )
+
+
+def load_arm_dynamics_spec(
+    robot_key: str,
+    *,
+    asset_store: RepositoryAssetStore | None = None,
+) -> tuple[str, ArmDynamicsSpec] | None:
+    """Load the model-level default dynamics profile name and spec from robot YAML."""
+    store = asset_store or RepositoryAssetStore.discover()
+    try:
+        canonical = get_profile_key_for_robot_name(robot_key)
+    except ValueError:
+        return None
+    rel = f"assets/configs/runtime/robots/{canonical}.yaml"
+    yaml_path = store.root / rel
+    if not yaml_path.is_file():
+        return None
+    data = _read_yaml(yaml_path)
+    dof = int(data["robot"]["dof"])
+    arm_data = data["arm"]
+    if "dynamics" not in arm_data:
+        return None
+    profile_name = str(arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED))
+    if profile_name not in VALID_DYNAMICS_PROFILES:
+        raise ConfigError(f"{yaml_path}: arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}")
+    return profile_name, _parse_arm_dynamics(arm_data["dynamics"], dof=dof)
+
+
 def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedRuntimeConfig:
     _validate_finite(data)
     robot_data = data["robot"]
@@ -144,6 +222,10 @@ def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedR
         ),
     )
     arm_data = data["arm"]
+    raw_dyn_profile = arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED)
+    if not isinstance(raw_dyn_profile, str) or raw_dyn_profile not in VALID_DYNAMICS_PROFILES:
+        raise ConfigError(f"arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}, got {raw_dyn_profile!r}")
+    arm_dynamics = _parse_arm_dynamics(arm_data["dynamics"], dof=dof) if "dynamics" in arm_data else None
     arm = ArmControlProfile(
         default_qpos_rad=_tuple_floats(arm_data["default_qpos_rad"], field="arm.default_qpos_rad", size=dof),
         kp=_tuple_floats(arm_data["kp"], field="arm.kp", size=dof),
@@ -151,6 +233,8 @@ def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedR
         force_lower_nm=_tuple_floats(arm_data["force_lower_nm"], field="arm.force_lower_nm", size=dof),
         force_upper_nm=_tuple_floats(arm_data["force_upper_nm"], field="arm.force_upper_nm", size=dof),
         effort_limits_nm=_tuple_floats(arm_data["effort_limits_nm"], field="arm.effort_limits_nm", size=dof),
+        dynamics_profile=raw_dyn_profile,
+        dynamics=arm_dynamics,
     )
     if any(lo >= hi for lo, hi in zip(arm.force_lower_nm, arm.force_upper_nm, strict=True)):
         raise ConfigError("each arm force lower bound must be below its upper bound")

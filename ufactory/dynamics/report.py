@@ -97,6 +97,11 @@ class DynamicsRunConfig:
     robot_sn: str | None = None
     tcp_load: list[float] | None = None
     gravity_direction: list[float] | None = None
+    dynamics_profile: str | None = None
+    dynamics_calibration_path: str | None = None
+    dynamics_calibration_sha256: str | None = None
+    joint_armature: list[float] | None = None
+    joint_damping: list[float] | None = None
     # Joint-frictionloss actually applied during this run (per joint, Nm).
     joint_frictionloss: list[float] | None = None
     git_sha: str | None = None

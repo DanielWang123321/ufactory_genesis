@@ -25,7 +25,11 @@ xArm7 arm description (1305 variant).
 
 ## Shared parts
 
-`link_base` and `link7` use the visual and collision meshes of xArm6 `link_base` and `link6` (see [xArm6 shared parts](../xarm6/README.md#shared-parts)): the production base (version A, also sharing the unified `2.788411 kg` / CoM `(-2.587, -0.269, 103.569) mm` `link_base` inertial parameters), and the flange link that xArm5/6/7 share.
+`link_base` and `link7` use the visual and collision meshes of xArm6 `link_base` and `link6` (see [xArm6 shared parts](../xarm6/README.md#shared-parts)): the production base (version A, also sharing the unified `2.788411 kg` / CoM `(-2.587, -0.269, 103.569) mm` `link_base` inertial parameters), and the flange link that xArm5/6/7 share. Moving links (`link1..link7`, `11.7844 kg`) use the official upstream `xarm_ros2` `UJ_BR_2403` inertial parameters (`>= 1305` hardware).
+
+## Joint dynamics
+
+URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [xarm7_1305.yaml](../../../configs/runtime/robots/xarm7_1305.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
 
 ## Source / License
 

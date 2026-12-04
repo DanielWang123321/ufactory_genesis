@@ -265,9 +265,9 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     assert bio_cfg.gripper is not None and bio_cfg.gripper.tcp_offset == pytest.approx(
         (157.64, 0.0, 59.5, 0.0, 0.0, 0.0)
     )
-    assert g2_cfg.sha256 == "f4ecfc73c965d1163e44c68a42867cfe8157e569912ec8d2ccc6efd5be95b88c"
-    assert robotiq_cfg.sha256 == "119a0c44439e3f6495f50209c05457b41eae78318ccb5105fe839d1b97bc20e0"
-    assert bio_cfg.sha256 == "154ddbc4baf6485c00da7cfc11612887953d97b7629a54e9c64de2594a458454"
+    assert g2_cfg.sha256 == "f2ef50f14da18f7b5ba7516f061506b32f7bd66d91198e5150739b5360e663d8"
+    assert robotiq_cfg.sha256 == "ac29036844145ffe1be1fcb728f97c3928f2f8c2ee15eddb58ae15f5d4ac9a3c"
+    assert bio_cfg.sha256 == "d636c5f31b5247e171dbc344462ca35342f2bf9b2e18c1599989005a86706267"
 
     overridden = load_runtime_config("xarm6", overrides={"gripper.tcp_offset": [0.0, 0.0, 180.0, 0.0, 0.0, 0.0]})
     assert overridden.sha256 != g2_cfg.sha256
@@ -305,3 +305,48 @@ def test_allow_approx_motion_and_sim_rate_overrides_change_hash_and_validate(tmp
     bad_yaml.write_text("schema_version: 1\nmotion:\n  allow_approx_motion: 1\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="boolean"):
         load_runtime_config("uf850", config_path=bad_yaml)
+
+
+@pytest.mark.parametrize("robot", ROBOTS)
+def test_all_robots_define_compensated_and_raw_joint_dynamics(robot: str) -> None:
+    cfg = load_runtime_config(robot)
+    dof = cfg.robot.dof
+    assert cfg.arm.dynamics_profile == "compensated"
+    assert cfg.arm.dynamics is not None
+    assert len(cfg.arm.dynamics.kt_output_nm_per_a) == dof
+    assert all(val > 0.0 for val in cfg.arm.dynamics.kt_output_nm_per_a)
+
+    comp = cfg.arm.resolve_joint_dynamics("compensated")
+    raw = cfg.arm.resolve_joint_dynamics("raw")
+    assert comp is not None and raw is not None
+    assert comp == cfg.arm.resolve_joint_dynamics()
+    assert comp.frictionloss == tuple(0.0 for _ in range(dof))
+    assert any(val > 0.0 for val in raw.frictionloss)
+    assert comp.armature == raw.armature
+    assert comp.damping == raw.damping
+
+    raw_cfg = load_runtime_config(robot, overrides={"arm.dynamics_profile": "raw"})
+    assert raw_cfg.arm.dynamics_profile == "raw"
+    assert raw_cfg.arm.resolve_joint_dynamics() == raw
+    assert raw_cfg.sha256 != cfg.sha256
+
+
+def test_invalid_dynamics_profile_and_values_are_rejected(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="arm.dynamics_profile"):
+        load_runtime_config("xarm6", overrides={"arm.dynamics_profile": "unknown"})
+
+    bad_neg = tmp_path / "bad_dyn.yaml"
+    bad_neg.write_text(
+        "schema_version: 1\narm:\n  dynamics:\n    profiles:\n      raw:\n        frictionloss: [-1.0, 0, 0, 0, 0, 0]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="non-negative"):
+        load_runtime_config("xarm6", config_path=bad_neg)
+
+    bad_dr = tmp_path / "bad_dr.yaml"
+    bad_dr.write_text(
+        "schema_version: 1\narm:\n  dynamics:\n    domain_randomization:\n      damping_rel_range: [1.5, 0.5]\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="0 < low <= high"):
+        load_runtime_config("xarm6", config_path=bad_dr)

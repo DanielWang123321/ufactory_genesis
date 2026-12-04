@@ -119,12 +119,21 @@ def test_matrix_rpy_round_trips_including_gimbal_lock(rpy):
 
 
 class FakeArm:
-    """Controller double: SDK FK returns the TCP pose (mm, rad) of a synthetic xArm6."""
+    """Controller double: SDK FK returns the TCP pose (mm, rad) of a synthetic arm."""
 
-    axis, device_type = 6, 6
-
-    def __init__(self, *, world_offset=(0.0,) * 6, fail=False):
-        chain = _chain("xarm6")
+    def __init__(
+        self,
+        *,
+        robot: str = "xarm6",
+        sn: str = "XI130505TEST01",
+        world_offset=(0.0,) * 6,
+        fail=False,
+    ):
+        profile = get_robot_profile(robot)
+        self.axis = profile.dof
+        self.device_type = profile.controller_device_type
+        self._sn = sn
+        chain = _chain(robot)
         self.flange = _controller(chain)
         self.tcp_offset = [1.0, -2.0, 174.0, 0.0, 0.01, 0.0]
         self.world_offset = list(world_offset)
@@ -132,7 +141,7 @@ class FakeArm:
         self.calls = 0
 
     def get_robot_sn(self):
-        return 0, "XI130505TEST01"
+        return 0, self._sn
 
     def get_forward_kinematics(self, angles, input_is_radian=None, return_is_radian=None):
         assert input_is_radian and return_is_radian
@@ -189,3 +198,88 @@ def test_export_refuses_a_world_offset_and_writes_nothing(tmp_path, capsys):
     assert script._export(arm, args) == 1
     assert "world_offset" in capsys.readouterr().out
     assert arm.calls == 0 and not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("robot", "sn", "expected_code"),
+    [
+        ("lite6", "LI100307TEST01", "1003"),
+        ("lite6", "LI100501TEST01", "1005"),
+        ("xarm6", "XI130312TEST01", "1303"),
+    ],
+)
+@pytest.mark.parametrize("kinematics_suffix", [None, "custom"])
+def test_export_skips_low_batch_sn_without_force(
+    tmp_path, monkeypatch, capsys, robot, sn, expected_code, kinematics_suffix
+):
+    script = _script()
+    monkeypatch.setattr(script, "_read_world_offset", lambda arm: np.asarray(arm.world_offset))
+    arm = FakeArm(robot=robot, sn=sn)
+    args = argparse.Namespace(kinematics_suffix=kinematics_suffix, output_dir=str(tmp_path), force=False)
+
+    assert script._export(arm, args) == 2
+    out = capsys.readouterr().out
+    assert "[Skipped]" in out
+    assert expected_code in out
+    assert "loading it anyway" not in out
+    assert arm.calls == 0 and not list(tmp_path.iterdir())
+
+
+def test_export_skips_low_batch_sn_even_when_existing_yaml_present(tmp_path, monkeypatch, capsys):
+    script = _script()
+    monkeypatch.setattr(script, "_read_world_offset", lambda arm: np.asarray(arm.world_offset))
+    existing = tmp_path / "lite6_kinematics_TEST01.yaml"
+    sentinel = "# keep existing calibration\n"
+    existing.write_text(sentinel, encoding="utf-8")
+    arm = FakeArm(robot="lite6", sn="LI100307TEST01")
+    args = argparse.Namespace(kinematics_suffix=None, output_dir=str(tmp_path), force=False)
+
+    assert script._export(arm, args) == 2
+    out = capsys.readouterr().out
+    assert "[Skipped]" in out
+    assert "loading it anyway" not in out
+    assert arm.calls == 0
+    assert existing.read_text(encoding="utf-8") == sentinel
+
+
+@pytest.mark.parametrize(
+    ("robot", "sn"),
+    [
+        ("lite6", "LI100307TEST01"),
+        ("xarm6", "XI130312TEST01"),
+    ],
+)
+def test_export_allows_low_batch_sn_with_force(tmp_path, monkeypatch, capsys, robot, sn):
+    script = _script()
+    monkeypatch.setattr(script, "_read_world_offset", lambda arm: np.asarray(arm.world_offset))
+    arm = FakeArm(robot=robot, sn=sn)
+    args = argparse.Namespace(kinematics_suffix=None, output_dir=str(tmp_path), force=True)
+
+    assert script._export(arm, args) == 0
+    out = capsys.readouterr().out
+    assert "SN rule overridden" in out
+    profile = get_robot_profile(robot)
+    path = tmp_path / f"{profile.kinematics_prefix}_kinematics_TEST01.yaml"
+    calibration = load_kinematics_calibration(str(path), robot_key=robot, serial_number=sn)
+    assert calibration.serial_number == sn
+
+
+@pytest.mark.parametrize(
+    ("robot", "sn"),
+    [
+        ("lite6", "LI100609TEST01"),
+        ("xarm6", "XI130412TEST01"),
+        ("uf850", "FX851005TEST01"),
+    ],
+)
+def test_export_accepts_threshold_and_uf850_without_force(tmp_path, monkeypatch, robot, sn):
+    script = _script()
+    monkeypatch.setattr(script, "_read_world_offset", lambda arm: np.asarray(arm.world_offset))
+    arm = FakeArm(robot=robot, sn=sn)
+    args = argparse.Namespace(kinematics_suffix=None, output_dir=str(tmp_path), force=False)
+
+    assert script._export(arm, args) == 0
+    profile = get_robot_profile(robot)
+    path = tmp_path / f"{profile.kinematics_prefix}_kinematics_TEST01.yaml"
+    calibration = load_kinematics_calibration(str(path), robot_key=robot, serial_number=sn)
+    assert calibration.serial_number == sn
