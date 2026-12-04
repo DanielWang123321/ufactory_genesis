@@ -89,7 +89,19 @@ def warmup(env, policy, *, steps: int = 3) -> None:
     scene_state = env.scene.get_state()
     episode_state = env.training_state_dict()
     holds = env.hold_steps_left.clone()
-    rng = (random.getstate(), np.random.get_state(), torch.get_rng_state(), torch.cuda.get_rng_state_all())
+    device_str = str(getattr(env, "device", ""))
+    cuda_rng = torch.cuda.get_rng_state_all() if device_str.startswith("cuda") and torch.cuda.is_available() else None
+    mps_rng = (
+        torch.mps.get_rng_state()
+        if device_str.startswith("mps")
+        and hasattr(torch, "mps")
+        and hasattr(torch.mps, "get_rng_state")
+        and hasattr(torch.mps, "set_rng_state")
+        and hasattr(torch.backends, "mps")
+        and torch.backends.mps.is_available()
+        else None
+    )
+    rng = (random.getstate(), np.random.get_state(), torch.get_rng_state(), cuda_rng, mps_rng)
     try:
         observation = env.get_observations()
         with torch.inference_mode():
@@ -103,7 +115,10 @@ def warmup(env, policy, *, steps: int = 3) -> None:
         random.setstate(rng[0])
         np.random.set_state(rng[1])
         torch.set_rng_state(rng[2])
-        torch.cuda.set_rng_state_all(rng[3])
+        if rng[3] is not None:
+            torch.cuda.set_rng_state_all(rng[3])
+        if rng[4] is not None:
+            torch.mps.set_rng_state(rng[4])
 
 
 def start_viewer(env):

@@ -6,7 +6,8 @@
 
 ## 运行环境
 
-- Linux + NVIDIA GPU，安装 `pip install -e ".[sim,rl]"`（见[示例总览](../../README_zh.md)）。
+- 推荐 Linux + NVIDIA GPU，安装 `pip install -e ".[sim,rl]"`（见[示例总览](../../README_zh.md)）。
+- 支持通过 `--backend {cpu,gpu,cuda,amdgpu,metal}` 指定仿真与训练后端（与 `genesis-world` 官方 CLI 一致；默认读取运行时配置中的 `simulation.backend`，通常为 `gpu`）。无可用 GPU 时须显式传入 `--backend cpu`（禁止静默回退到 CPU）。
 - 在项目根目录以模块方式运行，例如 `python -m examples.rl.reach.train`。
 - GLB 实时推理需要桌面显示环境。
 
@@ -44,7 +45,7 @@
 | `lite6` | 2.04 GB | 176 s / 136 s | `model_299.pt` | 100% / 99.6% | 4.72 / 4.71 mm |
 
 - 显存占用为训练进程峰值；总时间包含 Genesis 初始化与场景构建。
-- 显存不足时减小 `-B`（并行环境数），续训时 `-B` 须与原训练一致。
+- 显存或 CPU 算力受限时减小 `-B`（并行环境数）；未传入 `-B` 时仍沿用 `recipe.yaml` 默认值 `4096`。续训时 `-B` 须与原训练一致。
 
 ## 训练、筛选与验收
 
@@ -93,6 +94,23 @@ python -m examples.rl.reach.run_experiments \
 - 筛选与验收按 `<output>/seed-<种子>/` 查找检查点，`--log-dir` 需按此结构命名。
 - 训练目录已存在时报错，可更换名称，或加 `--overwrite` 删除原目录后重新训练。
 - 训练曲线：`tensorboard --logdir outputs/rl/reach/xarm6-reach`。
+
+### CPU 训练与评估（可选）
+
+```bash
+# 在 CPU 上训练（调试可减小 -B，如 -B 64；默认仍为 4096）
+python -m examples.rl.reach.train \
+  --robot xarm6 --backend cpu \
+  --log-dir outputs/rl/reach/xarm6-reach-cpu/seed-7 \
+  --seed 7 -B 64 --max-iterations 300
+
+# 在 CPU 上评估检查点（兼容 GPU 训练得到的检查点）
+python -m examples.rl.reach.evaluate \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt \
+  --backend cpu -B 32 --episodes 64 --seed 17000
+```
+
+`run_experiments.py` 与 `visualize.py` 同样支持 `--backend {cpu,gpu,cuda,amdgpu,metal}`。
 
 ### 续训（可选）
 
@@ -161,7 +179,7 @@ python -m examples.rl.reach.visualize \
 | 文件 | 说明 |
 |---|---|
 | `recipe.yaml` | 并行环境数、奖励权重、PPO 超参数 |
-| `assets/configs/runtime/tasks/reach.yaml` | 公共任务参数：控制周期、回合时长、成功距离、动作缩放、默认目标空间 |
+| `assets/configs/runtime/tasks/reach.yaml` | 公共任务参数：控制周期、仿真子步（默认 `8`、`2.5 ms`）、回合时长、成功距离、动作缩放、默认目标空间 |
 | `assets/configs/runtime/tasks/robots/*_reach.yaml` | 各机型裸臂 URDF 与初始关节角；`lite6` 另设较小目标空间 |
 | `env.py` | 训练与评估环境：状态初始化、动作执行、奖励和回合统计 |
 | `realtime_env.py`、`realtime_viewer.py` | 实时推理：复用训练环境，另设场景布局、成功保持和实时步进 |

@@ -58,7 +58,7 @@
     "assets/configs/runtime/simulation/default.yaml": "b779c272ecd951d555be22a7420cfa284ad08e678624ca1eff7da7a66ff75bea",
     "assets/configs/runtime/tasks/packaging_showcase.yaml": "164aff6a872a60bd241a7edb2b807371b26616a3c154f6ea672e37e7b57f203a",
     "assets/configs/runtime/tasks/pick_place.yaml": "269ae8ad342132a7907609d8fff7b4147f6399727bf60266a9483729a8958f9e",
-    "assets/configs/runtime/tasks/reach.yaml": "15fce661d05c20b2e179eb54f5e585d6bcdbee70a0a0df0893c07c5fc934cd82",
+    "assets/configs/runtime/tasks/reach.yaml": "9a70abcbbf5af1b7c5e28d12f5b152ae4a8f290783fff011e6c840b8c288fa05",
     "assets/configs/runtime/tasks/robots/lite6_packaging_showcase.yaml": "6c3b455f0a6f43186376a72caa605b65b426f993b8a5b1cebdc79f1925aff5b7",
     "assets/configs/runtime/tasks/robots/lite6_pick_place.yaml": "e54053bcc5a86b8b5d344b92c7016280246b591a8c3ad97fcc0b4f8a142424af",
     "assets/configs/runtime/tasks/robots/lite6_reach.yaml": "62754e5f4041bf7b137a8295402d614254d3a68b259752082c88ee930278545f",

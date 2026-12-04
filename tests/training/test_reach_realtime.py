@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import os
+from pathlib import Path
 import random
 import sys
 from types import SimpleNamespace
@@ -319,3 +321,218 @@ def test_realtime_clock_delays_deadline_after_overrun(monkeypatch):
     now[0] = 0.101
     clock.wait()
     assert sleeps[-1] == pytest.approx(0.019)
+
+
+def _write_dummy_reach_checkpoint(directory: Path) -> Path:
+    from examples.rl.reach.runtime import DEFAULT_RECIPE
+    from ufactory.training import (
+        build_reach_task_configs,
+        load_training_config,
+        write_checkpoint_manifest,
+        write_training_config,
+    )
+
+    env_cfg, reward_cfg, robot_cfg = build_reach_task_configs("xarm6", recipe_path=DEFAULT_RECIPE)
+    config_path = directory / "config.yaml"
+    write_training_config(
+        config_path,
+        task="reach",
+        robot_key="xarm6_1305",
+        env=env_cfg,
+        reward=reward_cfg,
+        robot=robot_cfg,
+        train={"seed": 7, "runner": {"max_iterations": 1}},
+    )
+    checkpoint = directory / "model_0.pt"
+    torch.save({"actor_state_dict": {}, "critic_state_dict": {}, "iter": 0}, checkpoint)
+    write_checkpoint_manifest(
+        checkpoint,
+        training_config=load_training_config(config_path),
+        executor_action_contract="normalized_joint_position_delta",
+    )
+    return checkpoint
+
+
+class _StopAfterInit(RuntimeError):
+    pass
+
+
+@pytest.mark.parametrize("entry", ["train", "evaluate", "visualize"])
+@pytest.mark.parametrize("backend", ["cpu", "cuda", "amdgpu", "metal"])
+def test_reach_cli_entries_forward_selected_backend_to_gs_init(entry, backend, tmp_path, monkeypatch):
+    from importlib import import_module
+    from examples.rl.reach.runtime import reach_backend_constant
+
+    module = import_module("examples.rl.reach." + entry)
+    recorded = {}
+
+    def fake_init(**kwargs):
+        recorded.update(kwargs)
+        raise _StopAfterInit("stop after gs.init")
+
+    monkeypatch.setattr(module, "require_genesis_runtime", lambda _gs: module.gs)
+    monkeypatch.setattr(module.gs, "init", fake_init)
+    if entry == "train":
+        argv = ["train", "--log-dir", str(tmp_path / "run"), "-B", "4", "--max-iterations", "1", "--backend", backend]
+    else:
+        checkpoint = _write_dummy_reach_checkpoint(tmp_path)
+        argv = [entry, "--checkpoint", str(checkpoint), "--backend", backend]
+        if entry == "visualize":
+            monkeypatch.setattr(module, "glb_pbr_surfaces", contextlib.nullcontext)
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(_StopAfterInit):
+        module.main()
+    assert recorded["backend"] == reach_backend_constant(module.gs, backend)
+
+
+def test_train_rejects_silent_gpu_fallback_and_destroys_genesis(tmp_path, monkeypatch):
+    from examples.rl.reach import train
+
+    destroyed = []
+    monkeypatch.setattr(train, "require_genesis_runtime", lambda _gs: train.gs)
+    monkeypatch.setattr(
+        train.gs,
+        "init",
+        lambda **kwargs: (
+            monkeypatch.setattr(train.gs, "device", torch.device("cpu"), raising=False),
+            monkeypatch.setattr(train.gs, "backend", train.gs.cpu, raising=False),
+        ),
+    )
+    monkeypatch.setattr(train.gs, "destroy", lambda: destroyed.append(True), raising=False)
+    monkeypatch.setattr(sys, "argv", ["train", "--log-dir", str(tmp_path / "run"), "-B", "4", "--max-iterations", "1"])
+    with pytest.raises(RuntimeError, match="use --backend cpu explicitly"):
+        train.main()
+    assert len(destroyed) >= 1
+
+
+def test_warmup_on_cpu_never_touches_cuda_rng(env, monkeypatch):
+    monkeypatch.setattr(
+        torch.cuda,
+        "get_rng_state_all",
+        lambda: (_ for _ in ()).throw(AssertionError("torch.cuda.get_rng_state_all called on CPU")),
+    )
+    monkeypatch.setattr(
+        torch.cuda,
+        "set_rng_state_all",
+        lambda _state: (_ for _ in ()).throw(AssertionError("torch.cuda.set_rng_state_all called on CPU")),
+    )
+    warmup(env, lambda _obs: torch.zeros(4, 6))
+
+
+def test_evaluate_rejects_mismatched_summary_json_count_before_gs_init(tmp_path, monkeypatch):
+    from examples.rl.reach import evaluate
+
+    monkeypatch.setattr(
+        evaluate,
+        "require_genesis_runtime",
+        lambda _gs: (_ for _ in ()).throw(AssertionError("gs should not be touched")),
+    )
+    with pytest.raises(SystemExit) as exc_info:
+        evaluate.main(
+            [
+                "--checkpoint",
+                str(tmp_path / "model_0.pt"),
+                str(tmp_path / "model_25.pt"),
+                "--seed",
+                "17000",
+                "17001",
+                "--summary-json",
+                str(tmp_path / "only_one.json"),
+            ]
+        )
+    assert exc_info.value.code == 2
+
+
+def test_evaluate_batches_multiple_checkpoints_and_seeds_on_single_env(tmp_path, monkeypatch):
+    import json
+    from examples.rl.reach import evaluate
+    from ufactory.training import load_training_config, write_checkpoint_manifest
+
+    ckpt_dir = tmp_path / "seed-7"
+    ckpt_dir.mkdir()
+    ckpt_a = _write_dummy_reach_checkpoint(ckpt_dir)
+    ckpt_b = ckpt_dir / "model_25.pt"
+    torch.save({"actor_state_dict": {"weight": 1}, "critic_state_dict": {}, "iter": 25}, ckpt_b)
+    write_checkpoint_manifest(
+        ckpt_b,
+        training_config=load_training_config(ckpt_dir / "config.yaml"),
+        executor_action_contract="normalized_joint_position_delta",
+    )
+
+    env_builds = []
+    loaded_iters = []
+    destroyed = []
+
+    class _FakeEnv:
+        def __init__(self, **_kwargs):
+            env_builds.append(True)
+
+    class _FakeAlg:
+        def load(self, loaded, *_args, **_kwargs):
+            loaded_iters.append(loaded["iter"])
+
+    class _FakeRunner:
+        def __init__(self, *_args, **_kwargs):
+            self.alg = _FakeAlg()
+
+        def get_inference_policy(self, **_kwargs):
+            return lambda obs: obs
+
+    def _fake_eval(_env, _policy, targets):
+        dist = 0.015 if len(loaded_iters) == 1 else 0.004
+        return [
+            {
+                "index": i,
+                "success": dist <= 0.010,
+                "terminal_distance_m": dist,
+                "elapsed_s": 0.5,
+                "target_pos": [float(x) for x in targets[i].tolist()],
+            }
+            for i in range(len(targets))
+        ]
+
+    monkeypatch.setattr(evaluate, "require_genesis_runtime", lambda _gs: evaluate.gs)
+    monkeypatch.setattr(evaluate.gs, "init", lambda **_kwargs: None)
+    monkeypatch.setattr(evaluate.gs, "destroy", lambda: destroyed.append(True), raising=False)
+    monkeypatch.setattr(evaluate.gs, "device", torch.device("cpu"), raising=False)
+    monkeypatch.setattr(evaluate, "require_backend", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(evaluate, "ReachEnv", _FakeEnv)
+    monkeypatch.setattr(evaluate, "OnPolicyRunner", _FakeRunner)
+    monkeypatch.setattr(evaluate, "evaluate_fixed_targets", _fake_eval)
+
+    reports = [tmp_path / f"r{i}.json" for i in range(4)]
+    with pytest.raises(SystemExit) as exc_info:
+        evaluate.main(
+            [
+                "--checkpoint",
+                str(ckpt_a),
+                str(ckpt_b),
+                "--seed",
+                "17000",
+                "17001",
+                "--episodes",
+                "4",
+                "-B",
+                "4",
+                "--min-success-rate",
+                "0.95",
+                "--max-mean-distance-m",
+                "0.010",
+                "--quiet-episodes",
+                "--backend",
+                "cpu",
+                "--summary-json",
+                *[str(path) for path in reports],
+            ]
+        )
+    assert exc_info.value.code == 1
+    assert len(env_builds) == 1
+    assert len(destroyed) == 1
+    assert loaded_iters == [0, 25]
+    payloads = [json.loads(path.read_text()) for path in reports]
+    assert [(Path(p["checkpoint"]).name, p["seed"], p["passed"]) for p in payloads] == [
+        ("model_0.pt", 17000, False),
+        ("model_0.pt", 17001, False),
+        ("model_25.pt", 17000, True),
+        ("model_25.pt", 17001, True),
+    ]

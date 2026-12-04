@@ -12,3 +12,7 @@ task:
     target_position_upper_m: [0.55, 0.30, 0.50]
   allowed_contacts:
     reach: []
+simulation:
+  # Bare-arm reach has no G2/Robotiq mimic linkage or grasp contact;
+  # 8 substeps at 50 Hz (2.5 ms) aligns with constraint_time_constant_s=0.005 s (2 * substep_dt).
+  substeps: 8

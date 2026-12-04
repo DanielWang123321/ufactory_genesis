@@ -548,20 +548,25 @@ def load_runtime_config(
     canonical = get_profile_key_for_robot_name(robot_key)
     base_paths = (
         store.require(f"assets/configs/runtime/robots/{canonical}.yaml"),
-        store.require(f"assets/configs/runtime/tasks/{task}.yaml"),
         store.require("assets/configs/runtime/motion/default.yaml"),
         store.require("assets/configs/runtime/simulation/default.yaml"),
         store.require("assets/configs/runtime/safety/default.yaml"),
     )
+    task_path = store.require(f"assets/configs/runtime/tasks/{task}.yaml")
     data: dict[str, Any] = {"schema_version": 1}
     sources: list[str] = []
     for path in base_paths:
         layer = _read_yaml(path)
-        if "simulation" in layer and data.get("gripper", {}).get("adapter") in {
-            "g2",
-            "robotiq_2f_85",
-            "robotiq_2f_140",
-        }:
+        if (
+            "simulation" in layer
+            and task != "reach"
+            and data.get("gripper", {}).get("adapter")
+            in {
+                "g2",
+                "robotiq_2f_85",
+                "robotiq_2f_140",
+            }
+        ):
             layer["simulation"]["constraint_time_constant_s"] = 0.00125
             layer["simulation"]["noslip_iterations"] = G2_NOSLIP_ITERATIONS
         for key, value in layer.items():
@@ -570,6 +575,14 @@ def load_runtime_config(
                     raise ConfigError(f"duplicate default configuration section: {key}")
                 data[key] = value
         sources.append(str(path.relative_to(store.root)))
+    task_layer = _read_yaml(task_path)
+    if "task" not in task_layer:
+        raise ConfigError(f"{task_path}: missing required 'task' section")
+    data["task"] = task_layer["task"]
+    task_overrides = {key: value for key, value in task_layer.items() if key not in {"schema_version", "task"}}
+    if task_overrides:
+        _merge_strict(data, task_overrides)
+    sources.append(str(task_path.relative_to(store.root)))
     for relative in (
         f"assets/configs/runtime/tasks/robots/{canonical}_{task}.yaml",
         f"assets/configs/runtime/safety/robots/{canonical}.yaml",

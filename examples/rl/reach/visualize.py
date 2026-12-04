@@ -13,10 +13,14 @@ from pathlib import Path
 
 from .runtime import (
     DEFAULT_RECIPE,
+    REACH_BACKENDS,
     configure_runtime,
     patch_pyglet_screen,
+    reach_backend_constant,
+    require_backend,
     require_checkpoint,
     require_rsl_runtime,
+    resolve_reach_backend,
     resolve_reach_robot,
 )
 
@@ -54,6 +58,12 @@ def main() -> None:
     parser.add_argument("--runtime-config", type=Path)
     parser.add_argument("-b", "--num-envs", type=int, default=1, help="parallel environments shown in the viewer")
     parser.add_argument("--seed", type=int, default=17002)
+    parser.add_argument(
+        "--backend",
+        choices=REACH_BACKENDS,
+        default=None,
+        help="Genesis backend: cpu, gpu, cuda, amdgpu, or metal (default: runtime config simulation.backend, normally gpu)",
+    )
     args = parser.parse_args()
     if args.num_envs < 1:
         parser.error("--num-envs must be positive")
@@ -62,6 +72,7 @@ def main() -> None:
     config_path = checkpoint.parent / "config.yaml"
     robot = resolve_reach_robot(args.robot, config_path)
     runtime_config = load_runtime_config(robot, task="reach", config_path=args.runtime_config)
+    backend = resolve_reach_backend(args.backend, runtime_config)
     expected_env, _reward, robot_cfg = build_reach_task_configs(
         robot, recipe_path=args.recipe, runtime_config_path=args.runtime_config
     )
@@ -85,12 +96,13 @@ def main() -> None:
         with glb_pbr_surfaces():
             print("Preparing GLB simulation and policy; the window opens when the scene is ready.", flush=True)
             gs.init(
-                backend=gs.gpu,
+                backend=reach_backend_constant(gs, backend),
                 precision="32",
                 logging_level="warning",
                 seed=args.seed,
                 performance_mode=bool(env_cfg.get("genesis_performance_mode", False)),
             )
+            require_backend(gs, backend)
             env = RealtimeReachEnv(
                 env_cfg=env_cfg,
                 reward_cfg=dict(artifact["reward"]),

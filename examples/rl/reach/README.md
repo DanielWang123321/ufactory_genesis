@@ -6,7 +6,8 @@ A robot arm without an end-effector tool starts from its default joint pose and 
 
 ## Requirements
 
-- Linux with an NVIDIA GPU; install with `pip install -e ".[sim,rl]"` (see the [examples overview](../../README.md)).
+- Linux with an NVIDIA GPU is recommended; install with `pip install -e ".[sim,rl]"` (see the [examples overview](../../README.md)).
+- CPU and other Genesis backends are supported via `--backend {cpu,gpu,cuda,amdgpu,metal}` (aligned with the `genesis-world` CLI; defaults to `simulation.backend` in the runtime config, normally `gpu`). When no GPU is available, pass `--backend cpu` explicitly (no silent fallback).
 - Run the commands as modules from the repository root, for example `python -m examples.rl.reach.train`.
 - Real-time GLB inference requires a desktop display.
 
@@ -44,7 +45,7 @@ Measured on an **NVIDIA GeForce RTX 4060 Ti (8 GB)** with the [one-command run](
 | `lite6` | 2.04 GB | 176 s / 136 s | `model_299.pt` | 100% / 99.6% | 4.72 / 4.71 mm |
 
 - VRAM is the training process peak; total time includes Genesis initialization and scene building.
-- Reduce `-B` (number of parallel environments) if VRAM is insufficient. When resuming, `-B` must match the original run.
+- Reduce `-B` (number of parallel environments) if VRAM or CPU resources are limited; `recipe.yaml` keeps `num_envs: 4096` as the default unless `-B` is passed. When resuming, `-B` must match the original run.
 
 ## Train, select and validate
 
@@ -93,6 +94,23 @@ python -m examples.rl.reach.run_experiments \
 - Selection and validation look for checkpoints in `<output>/seed-<seed>/`, so name `--log-dir` accordingly.
 - An existing training directory raises an error; choose another name, or pass `--overwrite` to delete it and retrain.
 - Training curves: `tensorboard --logdir outputs/rl/reach/xarm6-reach`.
+
+### CPU training and evaluation (optional)
+
+```bash
+# Train on CPU (reduce -B such as -B 64 for fast debugging; default remains 4096)
+python -m examples.rl.reach.train \
+  --robot xarm6 --backend cpu \
+  --log-dir outputs/rl/reach/xarm6-reach-cpu/seed-7 \
+  --seed 7 -B 64 --max-iterations 300
+
+# Evaluate a checkpoint (including GPU-trained checkpoints) on CPU
+python -m examples.rl.reach.evaluate \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt \
+  --backend cpu -B 32 --episodes 64 --seed 17000
+```
+
+`run_experiments.py` and `visualize.py` also accept `--backend {cpu,gpu,cuda,amdgpu,metal}`.
 
 ### Resume training (optional)
 
@@ -161,7 +179,7 @@ python -m examples.rl.reach.visualize \
 | File | Description |
 |---|---|
 | `recipe.yaml` | Number of parallel environments, reward weights, PPO hyperparameters |
-| `assets/configs/runtime/tasks/reach.yaml` | Shared task parameters: control period, episode length, success distance, action scaling, default target workspace |
+| `assets/configs/runtime/tasks/reach.yaml` | Shared task parameters: control period, simulation substeps (`8`, `2.5 ms`), episode length, success distance, action scaling, default target workspace |
 | `assets/configs/runtime/tasks/robots/*_reach.yaml` | Per-robot bare-arm URDF and initial joint pose; `lite6` also sets a smaller target workspace |
 | `env.py` | Training and evaluation environment: state initialization, action execution, rewards and episode metrics |
 | `realtime_env.py`, `realtime_viewer.py` | Real-time inference: reuses the training environment with its own scene layout, success hold and real-time stepping |
