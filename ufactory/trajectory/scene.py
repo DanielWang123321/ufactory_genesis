@@ -31,9 +31,12 @@ from ufactory.simulation import (
     DEFAULT_NOSLIP_ITERATIONS,
     DEFAULT_SOLVER_ITERATIONS,
     GenesisRuntimeManager,
+    JointServoDrive,
     configure_g2_mimic_constraints,
     configure_robotiq_mimic_constraints,
     make_rigid_options,
+    reset_arm_servo,
+    step_arm_servo,
     validate_g2_contact_substeps,
     validate_robotiq_contact_substeps,
 )
@@ -118,6 +121,8 @@ class TrajSceneContext:
     simulation_parameters: dict = field(default_factory=dict)
     sim_rate_hz: float = 50.0
     arm_controller: object | None = None
+    arm_servo: object | None = None
+    arm_feedforward: bool = False
     gripper_dof_multipliers: tuple[float, ...] = ()
     tool_tip_link: object | None = None
     tcp_offset_flange_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -336,6 +341,10 @@ def build_scene(
     excluded_geometry_pairs: tuple[tuple[str, str], ...] | None = None,
     arm_controller: object | None = None,
     home_xy_base: tuple[float, float] | None = None,
+    arm_servo_delay: bool = False,
+    arm_servo_integral: bool = True,
+    arm_feedforward: bool = False,
+    dynamics_profile: str | None = None,
 ) -> TrajSceneContext:
     """Build the single-env Genesis scene and configure PD gains + finger offsets.
 
@@ -538,23 +547,12 @@ def build_scene(
         gripper_dof_idx = []
         all_gripper_dof_idx = []
 
-    runtime_arm = runtime.arm
-    robot.set_dofs_kp(
-        torch.tensor(runtime_arm.kp, device=gs.device, dtype=gs.tc_float),
+    JointServoDrive.configure_entity(
+        robot,
         arm_dof_idx,
+        runtime_profile=runtime,
+        dynamics_profile=dynamics_profile,
     )
-    robot.set_dofs_kv(
-        torch.tensor(runtime_arm.kv, device=gs.device, dtype=gs.tc_float),
-        arm_dof_idx,
-    )
-    robot.set_dofs_force_range(
-        torch.tensor(runtime_arm.force_lower, device=gs.device, dtype=gs.tc_float),
-        torch.tensor(runtime_arm.force_upper, device=gs.device, dtype=gs.tc_float),
-        arm_dof_idx,
-    )
-    from ufactory.dynamics.calibration import apply_arm_joint_dynamics
-
-    apply_arm_joint_dynamics(robot, arm_dof_idx, runtime)
     if has_actuated_joints and gripper_spec is not None:
         robot.set_dofs_kp(
             torch.tensor([gripper_spec.kp], device=gs.device, dtype=gs.tc_float),
@@ -679,6 +677,24 @@ def build_scene(
     pre_grasp_link6_z = grasp_link6_z + 0.10
     lift_link6_z = lift_z
     home_qpos_np = init_qpos[0].detach().cpu().numpy().astype(np.float64).copy()
+    servo_controller = arm_controller if arm_controller is not None else home_controller
+    if servo_controller is None and robot_urdf_path:
+        from ufactory.control import ArmController
+
+        servo_controller = ArmController.from_robot(
+            profile.key,
+            urdf_path=robot_urdf_path,
+            check_torque_limits=False,
+        )
+    arm_servo = JointServoDrive.from_runtime_profile(
+        runtime,
+        enable_delay=bool(arm_servo_delay),
+        enable_integral=bool(arm_servo_integral),
+        num_envs=1,
+        device=gs.device,
+        dtype=gs.tc_float,
+    )
+    reset_arm_servo(arm_servo, home_qpos_np[arm_dof_idx], arm_controller=servo_controller)
 
     ctx = TrajSceneContext(
         scene=scene,
@@ -728,23 +744,44 @@ def build_scene(
             "use_gjk_collision": use_gjk_collision,
         },
         sim_rate_hz=float(rate),
-        arm_controller=arm_controller if arm_controller is not None else home_controller,
+        arm_controller=servo_controller,
+        arm_servo=arm_servo,
+        arm_feedforward=bool(arm_feedforward),
         gripper_dof_multipliers=multipliers,
         tool_tip_link=tool_tip_link,
         tcp_offset_flange_m=(tcp_offset_flange_m[0], tcp_offset_flange_m[1], tcp_offset_flange_m[2]),
     )
+    zero_qd = np.zeros(len(arm_dof_idx), dtype=np.float64)
     if is_calibrated_g2:
         from ufactory.simulation.g2_adapter import G2GenesisController
 
         robot.set_qpos(init_qpos, zero_velocity=True)
-        robot.control_dofs_position(init_qpos[:, arm_dof_idx], arm_dof_idx)
+        step_arm_servo(
+            robot,
+            arm_dof_idx,
+            init_qpos[:, arm_dof_idx],
+            dt_s=dt,
+            arm_servo=arm_servo,
+            target_qd=zero_qd,
+            arm_controller=servo_controller,
+            enable_feedforward=bool(arm_feedforward),
+        )
         obj.set_pos(init_qpos.new_tensor([obj_pos_world]), zero_velocity=True)
         ctx.g2_controller = G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link)
     elif is_calibrated_robotiq:
         from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
 
         robot.set_qpos(init_qpos, zero_velocity=True)
-        robot.control_dofs_position(init_qpos[:, arm_dof_idx], arm_dof_idx)
+        step_arm_servo(
+            robot,
+            arm_dof_idx,
+            init_qpos[:, arm_dof_idx],
+            dt_s=dt,
+            arm_servo=arm_servo,
+            target_qd=zero_qd,
+            arm_controller=servo_controller,
+            enable_feedforward=bool(arm_feedforward),
+        )
         obj.set_pos(init_qpos.new_tensor([obj_pos_world]), zero_velocity=True)
         ctx.robotiq_controller = RobotiqGenesisController(
             robot,

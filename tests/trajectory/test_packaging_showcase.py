@@ -32,8 +32,8 @@ def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
     assert layout.object_position_m == pytest.approx(grasp_config.task.parameters["fixed_object_position_m"])
     assert layout.home_position_m == pytest.approx(grasp_config.task.parameters["default_ee_position_m"])
     assert layout.home_position_m[:2] == pytest.approx(layout.object_position_m[:2])
-    assert layout.simulation_grasp_center_compensation_xy_m == pytest.approx((0.0025, 0.0))
-    assert layout.simulation_arm_kp_scale == pytest.approx(1.5)
+    assert layout.simulation_grasp_center_compensation_xy_m == pytest.approx((0.0, 0.0))
+    assert layout.simulation_arm_kp_scale == pytest.approx(1.0)
     assert layout.target_position_m == pytest.approx((0.300, 0.300, 0.018))
     assert layout.target_position_m[:2] == pytest.approx(grasp_config.task.parameters["fixed_target_position_m"][:2])
     assert layout.box_center_xy_m == pytest.approx(layout.target_position_m[:2])
@@ -204,7 +204,7 @@ def test_display_home_is_directly_above_cube_center() -> None:
     home_world = _world_home(display_layout)
 
     assert home_world[0] == pytest.approx(display_layout.obj_spawn_xy[0])
-    assert home_world[1] == pytest.approx(display_layout.obj_spawn_xy[1] + 0.0025)
+    assert home_world[1] == pytest.approx(display_layout.obj_spawn_xy[1])
     assert home_world[2] == pytest.approx(display_layout.table_top_z + 0.300)
 
 

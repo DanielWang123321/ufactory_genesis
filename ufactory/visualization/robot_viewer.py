@@ -108,10 +108,27 @@ def setup_arm_pd(
     profile: RobotModelSpec,
     *,
     dynamics_profile: str | None = None,
-) -> None:
+):
     from ufactory.dynamics.calibration import apply_arm_joint_dynamics
 
     runtime = get_robot_runtime_profile(profile.key)
+    if hasattr(torch, "Tensor"):
+        from ufactory.simulation import JointServoDrive
+
+        JointServoDrive.configure_entity(
+            robot,
+            dof_idx,
+            runtime_profile=runtime,
+            dynamics_profile=dynamics_profile,
+        )
+        return JointServoDrive.from_runtime_profile(
+            runtime,
+            enable_delay=False,
+            enable_integral=True,
+            num_envs=max(1, int(getattr(robot, "n_envs", 0))),
+            device=getattr(gs, "device", "cpu"),
+            dtype=getattr(gs, "tc_float", torch.float32),
+        )
     robot.set_dofs_kp(np.array(runtime.arm.kp), dof_idx)
     robot.set_dofs_kv(np.array(runtime.arm.kv), dof_idx)
     robot.set_dofs_force_range(
@@ -120,6 +137,32 @@ def setup_arm_pd(
         dof_idx,
     )
     apply_arm_joint_dynamics(robot, dof_idx, runtime, dynamics_profile=dynamics_profile)
+    return None
+
+
+def _hold_viewer_arm(
+    robot,
+    arm_dof_idx: list[int],
+    target_q: np.ndarray,
+    *,
+    arm_servo: object | None,
+    dt_s: float,
+) -> None:
+    if arm_servo is not None and all(
+        hasattr(robot, attr) for attr in ("get_dofs_position", "get_dofs_velocity", "control_dofs_position_velocity")
+    ):
+        from ufactory.simulation import step_arm_servo
+
+        step_arm_servo(
+            robot,
+            arm_dof_idx,
+            target_q,
+            dt_s=dt_s,
+            arm_servo=arm_servo,
+            target_qd=np.zeros(len(arm_dof_idx), dtype=np.float64),
+        )
+    else:
+        robot.control_dofs_position(target_q, arm_dof_idx)
 
 
 def _to_numpy3(pos) -> np.ndarray:
@@ -523,17 +566,27 @@ def run_glb_viewer(
             all_robotiq_dof_idx=all_robotiq_dof_idx,
             robotiq_open_drive=robotiq_open_drive,
         )
+    arm_servo = None
+    step_dt = 0.02 if calibrated_dynamic else 0.01
     if pd_demo and arm_dof_idx:
-        setup_arm_pd(robot, arm_dof_idx, profile)
+        arm_servo = setup_arm_pd(robot, arm_dof_idx, profile)
         robot.set_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
-        robot.control_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
+        if arm_servo is not None:
+            from ufactory.simulation import reset_arm_servo
+
+            reset_arm_servo(arm_servo, home[: len(arm_dof_idx)])
+        _hold_viewer_arm(robot, arm_dof_idx, home[: len(arm_dof_idx)], arm_servo=arm_servo, dt_s=step_dt)
     elif calibrated_dynamic and arm_dof_idx:
         # A dynamic gripper needs a physically held arm. Zeroing arm effort
         # and teleporting it after each tick injects acceleration into the
         # compliant mimic linkage during every intermediate substep.
-        setup_arm_pd(robot, arm_dof_idx, profile)
+        arm_servo = setup_arm_pd(robot, arm_dof_idx, profile)
         robot.set_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx, zero_velocity=True)
-        robot.control_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
+        if arm_servo is not None:
+            from ufactory.simulation import reset_arm_servo
+
+            reset_arm_servo(arm_servo, home[: len(arm_dof_idx)])
+        _hold_viewer_arm(robot, arm_dof_idx, home[: len(arm_dof_idx)], arm_servo=arm_servo, dt_s=step_dt)
     if gripper_demo and gripper_dof_idx:
         robot._ufactory_g2_demo_settings = (resolved_position_mm, speed_percent, force_percent)
         setup_gripper_pd(robot, gripper_dof_idx, all_gripper_dof_idx)
@@ -570,7 +623,7 @@ def run_glb_viewer(
         elif calibrated_bio_g2:
             bio_gripper.control_pose(BioGripperG2.OPEN_POS)
         if pd_demo and arm_dof_idx:
-            robot.control_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
+            _hold_viewer_arm(robot, arm_dof_idx, home[: len(arm_dof_idx)], arm_servo=arm_servo, dt_s=step_dt)
         if tcp_marker is not None and ee_link is not None:
             update_tcp_marker(tcp_marker, ee_link)
         _kinematic_step(
@@ -605,7 +658,6 @@ def run_glb_viewer(
     step = 0
     last_gripper_phase: str | None = None
     g2_gaps = []
-    step_dt = 0.02 if calibrated_dynamic else 0.01
     while True:
         tick_start = time.perf_counter()
         arm_target = None
@@ -620,7 +672,7 @@ def run_glb_viewer(
             robot.set_dofs_position(joint_demo.current, arm_dof_idx, zero_velocity=True)
             arm_target = joint_demo.current
         elif pd_demo and arm_dof_idx:
-            robot.control_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
+            _hold_viewer_arm(robot, arm_dof_idx, home[: len(arm_dof_idx)], arm_servo=arm_servo, dt_s=step_dt)
         active_cycle = None
         if gripper_demo and gripper_dof_idx:
             active_cycle = get_g2_demo_cycle(robot, dt=step_dt)

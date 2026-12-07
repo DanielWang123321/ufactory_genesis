@@ -44,7 +44,13 @@ from ufactory.manipulation.packaging.scene import (
     make_layout,
 )
 from ufactory.robots.runtime import get_robot_runtime_profile
-from ufactory.simulation import G2_PHYSICS_PROFILE, GenesisRuntimeManager
+from ufactory.simulation import (
+    G2_PHYSICS_PROFILE,
+    GenesisRuntimeManager,
+    JointServoDrive,
+    reset_arm_servo,
+    step_arm_servo,
+)
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.scene import TrajSceneContext
@@ -77,6 +83,8 @@ class ShowcaseRobotCtx:
     robotiq_controller: object | None = None
     sim_dt: float = SIM_DT
     arm_controller: object | None = None
+    arm_servo: object | None = None
+    arm_feedforward: bool = False
 
 
 def _scale_steps(steps: int, speed: float) -> int:
@@ -117,7 +125,15 @@ def _world_down_quat() -> torch.Tensor:
     return transform_quat_by_quat(tcp_base_quat, base_yaw_quat)
 
 
-def _setup_robot(robot, layout, config, *, arm_kp_scale: float | None = None, calibrated_g2: bool = True):
+def _setup_robot(
+    robot,
+    layout,
+    config,
+    *,
+    arm_kp_scale: float | None = None,
+    calibrated_g2: bool = True,
+    dynamics_profile: str | None = None,
+):
     gripper = config.gripper
     if gripper is None:
         raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
@@ -136,26 +152,13 @@ def _setup_robot(robot, layout, config, *, arm_kp_scale: float | None = None, ca
         else [gripper_dof_idx[0], all_gripper_dof_idx[3]]
     )
     applied_arm_kp_scale = layout.simulation_arm_kp_scale if arm_kp_scale is None else float(arm_kp_scale)
-    robot.set_dofs_kp(
-        torch.tensor(
-            np.asarray(config.arm.kp) * applied_arm_kp_scale,
-            device=gs.device,
-            dtype=gs.tc_float,
-        ),
+    JointServoDrive.configure_entity(
+        robot,
         arm_dof_idx,
+        runtime_profile=config,
+        dynamics_profile=dynamics_profile,
+        kp_scale=applied_arm_kp_scale,
     )
-    robot.set_dofs_kv(
-        torch.tensor(config.arm.kv, device=gs.device, dtype=gs.tc_float),
-        arm_dof_idx,
-    )
-    robot.set_dofs_force_range(
-        torch.tensor(config.arm.force_lower_nm, device=gs.device, dtype=gs.tc_float),
-        torch.tensor(config.arm.force_upper_nm, device=gs.device, dtype=gs.tc_float),
-        arm_dof_idx,
-    )
-    from ufactory.dynamics.calibration import apply_arm_joint_dynamics
-
-    apply_arm_joint_dynamics(robot, arm_dof_idx, config)
     robot.set_dofs_kp(
         torch.full((len(opening_gripper_dof_idx),), gripper.kp, device=gs.device, dtype=gs.tc_float),
         opening_gripper_dof_idx,
@@ -260,6 +263,10 @@ def init_showcase_robot(
     cartesian_xy_offset_m: tuple[float, float] | None = None,
     arm_kp_scale: float | None = None,
     calibrated_g2: bool = True,
+    arm_servo_delay: bool = False,
+    arm_servo_integral: bool = True,
+    arm_feedforward: bool = False,
+    dynamics_profile: str | None = None,
 ) -> ShowcaseRobotCtx:
     """Apply PD gains, set home qpos via IK, and prime finger geometry."""
     config = runtime_config or load_runtime_config(layout.robot_key, task="packaging_showcase")
@@ -273,6 +280,7 @@ def init_showcase_robot(
         config,
         arm_kp_scale=arm_kp_scale,
         calibrated_g2=calibrated_g2,
+        dynamics_profile=dynamics_profile,
     )
     from ufactory.simulation.g2_model import G2Model
     from ufactory.simulation.robotiq_model import RobotiqModel
@@ -329,6 +337,17 @@ def init_showcase_robot(
         if is_robotiq
         else None
     )
+    applied_arm_kp_scale = task_layout.simulation_arm_kp_scale if arm_kp_scale is None else float(arm_kp_scale)
+    arm_servo = JointServoDrive.from_runtime_profile(
+        config,
+        enable_delay=bool(arm_servo_delay),
+        enable_integral=bool(arm_servo_integral),
+        kp_scale=applied_arm_kp_scale,
+        num_envs=1,
+        device=gs.device,
+        dtype=gs.tc_float,
+    )
+    reset_arm_servo(arm_servo, home_qpos_saved[0, arm_dof_idx], arm_controller=arm_controller)
     return ShowcaseRobotCtx(
         ik_link=ik_link,
         left_finger=left_finger,
@@ -350,6 +369,8 @@ def init_showcase_robot(
         home_settle_steps=max(1, int(round(task_layout.simulation_home_settle_s * config.simulation.rate_hz))),
         sim_dt=1.0 / float(config.simulation.rate_hz),
         arm_controller=arm_controller,
+        arm_servo=arm_servo,
+        arm_feedforward=bool(arm_feedforward),
     )
 
 
@@ -357,8 +378,21 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
     target_qpos = ctx.home_qpos_saved
     gripper_open = torch.full((1, 1), ctx.gripper_open_drive, device=gs.device, dtype=gs.tc_float)
     step_dt = float(getattr(ctx, "sim_dt", SIM_DT))
+    arm_servo = getattr(ctx, "arm_servo", None)
+    arm_controller = getattr(ctx, "arm_controller", None)
+    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    zero_qd = np.zeros(len(ctx.arm_dof_idx), dtype=np.float64)
     for _ in range(steps):
-        robot.control_dofs_position(target_qpos[:, ctx.arm_dof_idx], ctx.arm_dof_idx)
+        step_arm_servo(
+            robot,
+            ctx.arm_dof_idx,
+            target_qpos[:, ctx.arm_dof_idx],
+            dt_s=step_dt,
+            arm_servo=arm_servo,
+            target_qd=zero_qd,
+            arm_controller=arm_controller,
+            enable_feedforward=arm_feedforward,
+        )
         if ctx.g2_controller is not None:
             ctx.g2_controller.command(84)
             ctx.g2_controller.apply(step_dt)
@@ -402,6 +436,13 @@ def prepare_packaging_cycle(
         ctx.g2_controller.reset(84)
     elif getattr(ctx, "robotiq_controller", None) is not None:
         ctx.robotiq_controller.reset(ctx.robotiq_controller.model.spec.open_gap_mm)
+    arm_servo = getattr(ctx, "arm_servo", None)
+    if arm_servo is not None:
+        reset_arm_servo(
+            arm_servo,
+            ctx.home_qpos_saved[0, ctx.arm_dof_idx],
+            arm_controller=getattr(ctx, "arm_controller", None),
+        )
     _reset_block(block, layout)
     hold_robot_home(robot, scene, ctx, steps=_scale_steps(getattr(ctx, "home_settle_steps", SETTLE_STEPS), speed))
 
@@ -550,6 +591,8 @@ def _trajectory_context(
         },
         sim_rate_hz=float(config.simulation.rate_hz),
         arm_controller=getattr(ctx, "arm_controller", None),
+        arm_servo=getattr(ctx, "arm_servo", None),
+        arm_feedforward=bool(getattr(ctx, "arm_feedforward", False)),
     )
 
 
@@ -745,6 +788,8 @@ class PackagingSimulationOptions:
     csv: Path | None = None
     sim_report: Path | None = None
     report: Path | None = None
+    arm_servo_delay: bool = False
+    arm_feedforward: bool = False
 
 
 def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config) -> int:
@@ -789,7 +834,14 @@ def _run_packaging_sim_body(args: PackagingSimulationOptions, runtime_config) ->
     task_layout = packaging_layout(runtime_config)
     print(f"  table_top_z={layout.table_top_z:.2f}m  speed={args.speed}  cycles={cycle_limit}")
 
-    ctx = init_showcase_robot(robot, layout, scene, runtime_config=runtime_config)
+    ctx = init_showcase_robot(
+        robot,
+        layout,
+        scene,
+        runtime_config=runtime_config,
+        arm_servo_delay=bool(args.arm_servo_delay),
+        arm_feedforward=bool(args.arm_feedforward),
+    )
     hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, args.speed))
 
     if args.visual:

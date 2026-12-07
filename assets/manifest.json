@@ -54,7 +54,7 @@
     "assets/configs/runtime/robots/xarm7_1305.yaml": "799823b86be4cd844ce7c7af09af2c76087e876c9f2fb3f03728394f1922fbb4",
     "assets/configs/runtime/safety/default.yaml": "29fd72f5863759e2b9167b34fe25723868fc5a633cf1837e7776e12112d71c06",
     "assets/configs/runtime/simulation/default.yaml": "b779c272ecd951d555be22a7420cfa284ad08e678624ca1eff7da7a66ff75bea",
-    "assets/configs/runtime/tasks/packaging_showcase.yaml": "164aff6a872a60bd241a7edb2b807371b26616a3c154f6ea672e37e7b57f203a",
+    "assets/configs/runtime/tasks/packaging_showcase.yaml": "6e03ee619e7050b4ff7ee2c3677273117c41d1831c9ef350290762eff18371c3",
     "assets/configs/runtime/tasks/pick_place.yaml": "269ae8ad342132a7907609d8fff7b4147f6399727bf60266a9483729a8958f9e",
     "assets/configs/runtime/tasks/reach.yaml": "9a70abcbbf5af1b7c5e28d12f5b152ae4a8f290783fff011e6c840b8c288fa05",
     "assets/configs/runtime/tasks/robots/lite6_packaging_showcase.yaml": "6c3b455f0a6f43186376a72caa605b65b426f993b8a5b1cebdc79f1925aff5b7",

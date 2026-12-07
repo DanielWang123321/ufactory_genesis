@@ -12,6 +12,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from ufactory.config import load_runtime_config  # noqa: E402
 from ufactory.control import ArmController  # noqa: E402
 from ufactory.dynamics.probe import make_rigid_options  # noqa: E402
 from ufactory.robots import robot_urdf  # noqa: E402
@@ -20,6 +21,8 @@ from ufactory.simulation import (  # noqa: E402
     JOINT_SERVO_LAG_PRESETS,
     JointServoConfig,
     JointServoDrive,
+    reset_arm_servo,
+    step_arm_servo,
 )
 
 CANONICAL_ROBOTS = ("lite6", "xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850")
@@ -252,6 +255,85 @@ def test_degenerate_bias_and_apply_batch_shapes() -> None:
     )
     drv_batch.apply(capture(4), [0, 1], out_b)
     assert seen[-1] == ((4, 2), (4, 2))
+
+
+def test_resolved_runtime_config_kp_scale_and_shared_helpers() -> None:
+    cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    with pytest.raises(ValueError, match="kp_scale"):
+        JointServoDrive.from_runtime_profile(cfg, kp_scale=0.0)
+    with pytest.raises(ValueError, match="kp_scale"):
+        JointServoDrive.configure_entity(SimpleNamespace(), [0, 1, 2, 3, 4, 5], runtime_profile=cfg, kp_scale=-1.0)
+
+    drv = JointServoDrive.from_runtime_profile(cfg, enable_delay=False, kp_scale=1.5, dtype=torch.float64)
+    expected_kp = torch.tensor(cfg.arm.kp, dtype=torch.float64) * 1.5
+    assert torch.allclose(drv.kp, expected_kp)
+
+    recorded: dict[str, object] = {}
+
+    class _FakeEntity:
+        n_envs = 1
+
+        def set_dofs_kp(self, values, _idx):
+            recorded["kp"] = np.asarray(values, dtype=np.float64)
+
+        def set_dofs_kv(self, values, _idx):
+            recorded["kv"] = np.asarray(values, dtype=np.float64)
+
+        def set_dofs_force_range(self, lo, hi, _idx):
+            recorded["lo"] = np.asarray(lo, dtype=np.float64)
+            recorded["hi"] = np.asarray(hi, dtype=np.float64)
+
+        def set_dofs_armature(self, values, _idx):
+            recorded["armature"] = np.asarray(values, dtype=np.float64)
+
+        def set_dofs_damping(self, values, _idx):
+            recorded["damping"] = np.asarray(values, dtype=np.float64)
+
+        def set_dofs_frictionloss(self, values, _idx):
+            recorded["frictionloss"] = np.asarray(values, dtype=np.float64)
+
+        def get_dofs_position(self, _idx):
+            return self._q
+
+        def get_dofs_velocity(self, _idx):
+            return torch.zeros((1, 6), dtype=torch.float64)
+
+        def control_dofs_position(self, target, _idx):
+            recorded["pd_target"] = target
+
+        def control_dofs_position_velocity(self, pos, vel, _idx):
+            recorded["servo_cmd"] = (pos.clone(), vel.clone())
+
+    entity = _FakeEntity()
+    JointServoDrive.configure_entity(entity, list(range(6)), runtime_profile=cfg, kp_scale=1.5)
+    np.testing.assert_allclose(recorded["kp"], np.asarray(cfg.arm.kp) * 1.5, rtol=1e-5)
+
+    ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
+    q0 = np.array([0.0, -0.4, -0.5, 0.0, 0.3, 0.0], dtype=np.float64)
+    entity._q = torch.as_tensor(q0, dtype=torch.float64).unsqueeze(0)
+
+    reset_arm_servo(drv, q0, arm_controller=ctrl, seed_gravity_integral=True)
+    tau_g = ctrl.compute_gravity(q0)
+    np.testing.assert_allclose(drv.integral_torque_nm[0].numpy(), tau_g, atol=1e-10)
+
+    out = step_arm_servo(
+        entity,
+        list(range(6)),
+        q0,
+        dt_s=0.02,
+        arm_servo=drv,
+        target_qd=np.zeros(6),
+        arm_controller=ctrl,
+        enable_feedforward=True,
+    )
+    assert out is not None and "servo_cmd" in recorded
+    np.testing.assert_allclose(out.feedforward_torque_nm[0].numpy(), tau_g, atol=1e-10)
+
+    reset_arm_servo(drv, q0, arm_controller=None)
+    assert torch.allclose(drv.integral_torque_nm, torch.zeros((1, 6), dtype=torch.float64))
+
+    assert step_arm_servo(entity, list(range(6)), q0, dt_s=0.02, arm_servo=None) is None
+    np.testing.assert_allclose(recorded["pd_target"], q0)
 
 
 def _build_xarm6_with_3kg_payload_urdf(tmp_path: Path) -> Path:

@@ -256,6 +256,8 @@ def _build_ik_scene(
     show_viewer: bool = False,
     calibrated_g2: bool = False,
     arm_controller: Any | None = None,
+    arm_servo_delay: bool = False,
+    arm_feedforward: bool = False,
 ) -> Any:
     from ufactory.trajectory.scene import build_scene
 
@@ -283,6 +285,8 @@ def _build_ik_scene(
         excluded_geometry_pairs=config.gripper.excluded_geometry_pairs if config.gripper is not None else (),
         arm_controller=arm_controller,
         home_xy_base=home_xy_base,
+        arm_servo_delay=arm_servo_delay,
+        arm_feedforward=arm_feedforward,
         **_scene_layout_kwargs(config),
     )
 
@@ -483,6 +487,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=0.5,
         help="With --visual on real mode: hold the initial mirror pose before streaming (seconds)",
     )
+    parser.add_argument(
+        "--arm-servo-delay",
+        action="store_true",
+        help="Sim: enable per-joint servo lag presets (delay_ms + lpf_tau_ms) on JointServoDrive",
+    )
+    parser.add_argument(
+        "--arm-feedforward",
+        action="store_true",
+        help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
+    )
     args = parser.parse_args(argv)
     if args.visual_start_hold_s < 0.0:
         parser.error("--visual-start-hold-s must be non-negative")
@@ -655,6 +669,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                     calibration=args.calibration,
                     calibrated_g2=True,
                     arm_controller=arm_controller,
+                    arm_servo_delay=bool(args.arm_servo_delay),
+                    arm_feedforward=bool(args.arm_feedforward),
                 )
                 urdf = Path(ik_ctx.robot_urdf_path)
                 urdf_hash = sha256_file(urdf)

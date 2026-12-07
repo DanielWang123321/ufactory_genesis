@@ -211,12 +211,13 @@ class JointServoDrive:
     @classmethod
     def from_runtime_profile(
         cls,
-        runtime_profile: RobotRuntimeProfile,
+        runtime_profile: RobotRuntimeProfile | Any,
         *,
         enable_delay: bool = False,
         enable_integral: bool = True,
         integral_time_s: float | None = 0.08,
         integral_limit_ratio: float = 1.0,
+        kp_scale: float = 1.0,
         delay_ms: Sequence[float] | None = None,
         lpf_tau_ms: Sequence[float] | None = None,
         velocity_limit_rad_s: Sequence[float] | None = None,
@@ -224,15 +225,15 @@ class JointServoDrive:
         device: Any = "cpu",
         dtype: torch.dtype = torch.float32,
     ) -> JointServoDrive:
-        """Instantiate :class:`JointServoDrive` from a :class:`RobotRuntimeProfile`."""
+        """Instantiate :class:`JointServoDrive` from a :class:`RobotRuntimeProfile` or :class:`ResolvedRuntimeConfig`."""
 
         if not math.isfinite(integral_limit_ratio) or integral_limit_ratio < 0.0:
             raise ValueError("integral_limit_ratio must be finite and non-negative")
+        key, kp, kv, _fl, _fu, efforts = _extract_arm_profile(runtime_profile, kp_scale=kp_scale)
         eff_ti = integral_time_s if enable_integral else None
         eff_delay: Sequence[float] | None = delay_ms
         eff_lpf: Sequence[float] | None = lpf_tau_ms
         if enable_delay and (eff_delay is None or eff_lpf is None):
-            key = runtime_profile.model.key
             if key not in JOINT_SERVO_LAG_PRESETS:
                 key = get_profile_key_for_robot_name(key)
             preset = JOINT_SERVO_LAG_PRESETS[key]
@@ -240,11 +241,10 @@ class JointServoDrive:
                 eff_delay = preset.delay_ms
             if eff_lpf is None:
                 eff_lpf = preset.lpf_tau_ms
-        efforts = runtime_profile.arm.effort_limits
         ilim = tuple(float(e) * float(integral_limit_ratio) for e in efforts)
         cfg = JointServoConfig(
-            kp=runtime_profile.arm.kp,
-            kv=runtime_profile.arm.kv,
+            kp=kp,
+            kv=kv,
             effort_limits=efforts,
             integral_time_s=eff_ti,
             integral_limit_nm=ilim,
@@ -259,18 +259,20 @@ class JointServoDrive:
         robot: Any,
         dof_idx: Sequence[int],
         *,
-        runtime_profile: RobotRuntimeProfile,
+        runtime_profile: RobotRuntimeProfile | Any,
         dynamics_profile: str | None = None,
         dynamics_calibration: DynamicsCalibration | None = None,
         zero_joint_frictionloss: bool = False,
+        kp_scale: float = 1.0,
     ) -> Any:
         """Apply arm PD gains, force range, and electromechanical joint dynamics to a Genesis entity."""
 
-        robot.set_dofs_kp(np.asarray(runtime_profile.arm.kp, dtype=np.float32), dof_idx)
-        robot.set_dofs_kv(np.asarray(runtime_profile.arm.kv, dtype=np.float32), dof_idx)
+        _key, kp, kv, force_lower, force_upper, _eff = _extract_arm_profile(runtime_profile, kp_scale=kp_scale)
+        robot.set_dofs_kp(np.asarray(kp, dtype=np.float32), dof_idx)
+        robot.set_dofs_kv(np.asarray(kv, dtype=np.float32), dof_idx)
         robot.set_dofs_force_range(
-            np.asarray(runtime_profile.arm.force_lower, dtype=np.float32),
-            np.asarray(runtime_profile.arm.force_upper, dtype=np.float32),
+            np.asarray(force_lower, dtype=np.float32),
+            np.asarray(force_upper, dtype=np.float32),
             dof_idx,
         )
         return apply_arm_joint_dynamics(
@@ -517,10 +519,113 @@ class JointServoDrive:
         robot.control_dofs_position_velocity(pos, vel, dof_idx)
 
 
+def _as_numpy_f64(value: Any) -> np.ndarray:
+    if hasattr(value, "detach"):
+        value = value.detach().cpu().numpy()
+    elif hasattr(value, "cpu"):
+        value = value.cpu().numpy()
+    return np.asarray(value, dtype=np.float64)
+
+
+def _extract_arm_profile(
+    arm_source: Any,
+    *,
+    kp_scale: float = 1.0,
+) -> tuple[str, FloatTuple, FloatTuple, FloatTuple, FloatTuple, FloatTuple]:
+    scale = float(kp_scale)
+    if not math.isfinite(scale) or scale <= 0.0:
+        raise ValueError(f"kp_scale must be finite and positive, got {kp_scale!r}")
+    arm = getattr(arm_source, "arm", None)
+    if arm is None:
+        raise ValueError(f"Unsupported arm profile object: {type(arm_source)!r}")
+    model = getattr(arm_source, "model", None)
+    robot = getattr(arm_source, "robot", None)
+    if model is not None and hasattr(model, "key"):
+        robot_key = str(model.key)
+    elif robot is not None and hasattr(robot, "key"):
+        robot_key = str(robot.key)
+    else:
+        raise ValueError(f"Unsupported arm profile object without model/robot key: {type(arm_source)!r}")
+    kp = tuple(float(v) * scale for v in arm.kp)
+    kv = tuple(float(v) for v in arm.kv)
+    force_lower = tuple(float(v) for v in (arm.force_lower_nm if hasattr(arm, "force_lower_nm") else arm.force_lower))
+    force_upper = tuple(float(v) for v in (arm.force_upper_nm if hasattr(arm, "force_upper_nm") else arm.force_upper))
+    efforts = tuple(float(v) for v in (arm.effort_limits_nm if hasattr(arm, "effort_limits_nm") else arm.effort_limits))
+    return robot_key, kp, kv, force_lower, force_upper, efforts
+
+
+def reset_arm_servo(
+    arm_servo: JointServoDrive | None,
+    initial_q: Any,
+    *,
+    arm_controller: Any | None = None,
+    seed_gravity_integral: bool = True,
+) -> None:
+    """Reset ``arm_servo`` at ``initial_q``, optionally pre-seeding its integrator with ``G(initial_q)``."""
+
+    if arm_servo is None:
+        return
+    q0_arr = _as_numpy_f64(initial_q)
+    q0_reset = q0_arr.reshape(-1) if (q0_arr.ndim == 2 and q0_arr.shape[0] == 1 and arm_servo.num_envs == 1) else q0_arr
+    tau_g0: np.ndarray | None = None
+    if (
+        seed_gravity_integral
+        and arm_servo.integral_time_s is not None
+        and getattr(arm_controller, "dynamics", None) is not None
+    ):
+        if q0_reset.ndim == 1:
+            tau_g0 = arm_controller.compute_gravity(q0_reset)
+        elif q0_reset.ndim == 2:
+            tau_g0 = np.stack([arm_controller.compute_gravity(row) for row in q0_reset], axis=0)
+    arm_servo.reset(initial_q=q0_reset, initial_tau_i=tau_g0)
+
+
+def step_arm_servo(
+    robot: Any,
+    arm_dof_idx: Sequence[int],
+    target_q: Any,
+    *,
+    dt_s: float,
+    arm_servo: JointServoDrive | None = None,
+    target_qd: Any = None,
+    arm_controller: Any | None = None,
+    enable_feedforward: bool = False,
+) -> JointServoOutput | None:
+    """Step ``arm_servo`` and apply to Genesis, or fall back to pure PD if ``arm_servo`` is ``None``."""
+
+    if arm_servo is None:
+        robot.control_dofs_position(target_q, arm_dof_idx)
+        return None
+    q_meas = robot.get_dofs_position(arm_dof_idx)
+    qd_meas = robot.get_dofs_velocity(arm_dof_idx)
+    tau_ff: np.ndarray | None = None
+    if enable_feedforward and getattr(arm_controller, "dynamics", None) is not None:
+        q_np = _as_numpy_f64(q_meas)
+        if arm_servo.num_envs == 1:
+            tau_ff = arm_controller.compute_gravity(q_np.reshape(arm_servo.dof))
+        else:
+            tau_ff = np.stack(
+                [arm_controller.compute_gravity(row) for row in q_np.reshape(arm_servo.num_envs, arm_servo.dof)],
+                axis=0,
+            )
+    output = arm_servo.step(
+        target_q,
+        q_meas,
+        qd_meas,
+        dt_s=dt_s,
+        target_qd=target_qd,
+        feedforward_torque_nm=tau_ff,
+    )
+    arm_servo.apply(robot, arm_dof_idx, output)
+    return output
+
+
 __all__ = [
     "JOINT_SERVO_LAG_PRESETS",
     "JointServoConfig",
     "JointServoDrive",
     "JointServoLagSpec",
     "JointServoOutput",
+    "reset_arm_servo",
+    "step_arm_servo",
 ]

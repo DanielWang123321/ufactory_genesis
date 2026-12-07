@@ -521,3 +521,90 @@ def test_object_finger_contact_links_handles_none_contacts_and_forces() -> None:
     no_force_ctx = SimpleNamespace(obj=no_force_obj, robot=object())
     assert sim_executor._object_finger_contact_links(no_force_ctx, {10, 11}, min_force_n=0.0) == {10, 11}
     assert sim_executor._object_finger_contact_links(no_force_ctx, {10, 11}, min_force_n=0.1) == set()
+
+
+def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
+    from ufactory.control import ArmController
+    from ufactory.robots.runtime import get_robot_runtime_profile
+    from ufactory.simulation.joint_servo import JointServoDrive
+
+    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
+    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+
+    runtime = get_robot_runtime_profile("xarm6_1305")
+    arm_ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
+    arm_servo = JointServoDrive.from_runtime_profile(
+        runtime,
+        enable_delay=False,
+        enable_integral=True,
+        num_envs=1,
+        device="cpu",
+        dtype=torch.float32,
+    )
+
+    # Seed with stale integral torque before replay_sim to verify automatic reset at home
+    arm_servo.reset(initial_tau_i=np.full(6, 12.0))
+
+    class _ServoRobot(_FakeRobot):
+        n_envs = 1
+
+        def __init__(self) -> None:
+            super().__init__(contact_limited_drive=0.0)
+            self.arm_servo_calls: list[tuple[np.ndarray, np.ndarray]] = []
+            self.q_arm = np.zeros(6, dtype=np.float32)
+
+        def get_dofs_position(self, dofs_idx):
+            if tuple(dofs_idx) == tuple(range(6)):
+                return torch.as_tensor(self.q_arm, dtype=torch.float32).unsqueeze(0)
+            return super().get_dofs_position(dofs_idx)
+
+        def get_dofs_velocity(self, dofs_idx):
+            return torch.zeros((1, len(dofs_idx)), dtype=torch.float32)
+
+        def control_dofs_position_velocity(self, pos, vel, dofs_idx) -> None:
+            assert tuple(dofs_idx) == tuple(range(6))
+            self.arm_servo_calls.append((pos.detach().cpu().numpy().copy(), vel.detach().cpu().numpy().copy()))
+
+    robot = _ServoRobot()
+    q_home_arm = np.array([0.0, -0.3, -0.4, 0.0, 0.7, 0.0], dtype=np.float64)
+    robot.q_arm = q_home_arm.astype(np.float32)
+    home_qpos = np.r_[q_home_arm, 0.0]
+
+    ctx = SimpleNamespace(
+        robot=robot,
+        scene=_FakeScene(),
+        obj=_FakeObj(),
+        ik_link=_FakeLink(),
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[6],
+        all_gripper_dof_idx=[6],
+        home_qpos=home_qpos,
+        left_finger=None,
+        right_finger=None,
+        obj_size=(0.030, 0.030, 0.030),
+        place_xy=(0.30, 0.30),
+        place_pos_base=(0.30, 0.30, 0.020),
+        gripper=LITE6_GRIPPER_PARAMS,
+        arm_controller=arm_ctrl,
+        arm_servo=arm_servo,
+        arm_feedforward=True,
+        home_pos_base=(0.30, 0.0, 0.30),
+        base_to_world=lambda pos: pos,
+    )
+    q_end_arm = q_home_arm + np.array([0.05, 0.0, 0.0, 0.0, 0.0, 0.0])
+    program = Program(
+        rate=50.0,
+        segments=[Segment(kind="movej", duration=0.06, v_max=2.0, a_max=20.0, q_start=q_home_arm, q_end=q_end_arm)],
+    )
+
+    report = replay_sim(program, ctx, final_metric_settle_s=0.02)
+    assert report.completed
+    _, n_motion = program.segments[0].samples(50.0)
+    assert len(robot.arm_servo_calls) == n_motion + 1
+    expected_g = arm_ctrl.compute_gravity(q_home_arm)
+    # Joints 1..5 are stationary at q_home_arm: their integrals remain seeded at G(q_home_arm)
+    # rather than the pre-test stale 12.0 Nm; moving joint 0 integrates positive velocity error.
+    np.testing.assert_allclose(arm_servo.integral_torque_nm[0, 1:].numpy(), expected_g[1:], atol=1e-5)
+    assert arm_servo.integral_torque_nm[0, 0].item() > 12.0 or abs(
+        arm_servo.integral_torque_nm[0, 0].item()
+    ) != pytest.approx(12.0)
