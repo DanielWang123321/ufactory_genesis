@@ -1,4 +1,4 @@
-"""Phase 2 SafetyGate integration tests for ArmMotionController and allow_approx_motion."""
+"""Phase 2 SafetyGate integration tests for ArmController and allow_approx_motion."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import yaml
 
 from ufactory.cli.pick_place import _build_program
 from ufactory.config import load_runtime_config
-from ufactory.control import ArmMotionController
+from ufactory.control import ArmController
 from ufactory.kinematics.controller_fk import CALIBRATION_FIELDS, load_nominal_chain
 from ufactory.manipulation.commands import build_arm_controller, model_and_hashes
 from ufactory.safety import (
@@ -68,8 +68,8 @@ def _write_synthetic_calibration(
     return path
 
 
-def test_arm_motion_controller_satisfies_safety_protocols() -> None:
-    ctrl = ArmMotionController.from_robot("uf850")
+def test_arm_controller_satisfies_safety_protocols() -> None:
+    ctrl = ArmController.from_robot("uf850")
     assert isinstance(ctrl, JacobianKinematicsBackend)
     assert isinstance(ctrl, CartesianStepController)
     assert ctrl.is_approx_motion is False
@@ -169,7 +169,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     assert ViolationType.BACKEND_UNAVAILABLE in {v.type for v in rep_plain.violations}
 
     # 2. config enables approx motion, controller disables it
-    ctrl_off = ArmMotionController.from_robot("uf850", allow_approx_motion=False)
+    ctrl_off = ArmController.from_robot("uf850", allow_approx_motion=False)
     gate_mismatch_1 = create_safety_gate(
         cfg_on,
         kinematics=ctrl_off,
@@ -182,7 +182,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     assert ViolationType.INVALID_INPUT in {v.type for v in rep_m1.violations}
 
     # 3. config disables approx motion, controller enables it
-    ctrl_on = ArmMotionController.from_robot("uf850", allow_approx_motion=True)
+    ctrl_on = ArmController.from_robot("uf850", allow_approx_motion=True)
     gate_mismatch_2 = create_safety_gate(
         cfg_off,
         kinematics=ctrl_on,

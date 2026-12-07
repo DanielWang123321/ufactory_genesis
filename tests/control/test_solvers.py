@@ -209,12 +209,12 @@ def axis_angle_matrix_y(theta: float) -> np.ndarray:
 
 
 def test_nominal_uf850_continuous_tracking_across_q5_zero_avoids_urdf_rounding_spike() -> None:
-    from ufactory.control import ArmMotionController
+    from ufactory.control import ArmController
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.trajectory.profile import linear_cartesian_samples
 
-    ctrl = ArmMotionController.from_robot("uf850", allow_approx_motion=False)
+    ctrl = ArmController.from_robot("uf850", allow_approx_motion=False)
     _, q0_list = ctrl.get_inverse_kinematics(
         [300.0, 0.0, 288.6, math.pi, 0.0, 0.0], input_is_radian=True, return_is_radian=True
     )

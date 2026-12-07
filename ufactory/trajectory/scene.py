@@ -616,9 +616,9 @@ def build_scene(
     home_link6_pos = torch.tensor([home_pos], device=gs.device, dtype=gs.tc_float)
     home_controller = arm_controller
     if home_controller is None and profile.dof == 5:
-        from ufactory.control import ArmMotionController
+        from ufactory.control import ArmController
 
-        home_controller = ArmMotionController.from_robot(profile.key, urdf_path=robot_urdf_path)
+        home_controller = ArmController.from_robot(profile.key, urdf_path=robot_urdf_path)
     home_qpos_result = solve_home_ik(
         robot,
         ik_link,

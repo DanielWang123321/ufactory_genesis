@@ -92,9 +92,91 @@ def _lspb_displacement(u: np.ndarray, d: float, alpha: float) -> np.ndarray:
     return out
 
 
+def _lspb_velocity(u: np.ndarray, d: float, alpha: float, duration: float) -> np.ndarray:
+    """Analytical LSPB speed ds/dt over normalized time ``u`` in ``[0, 1]``."""
+    dur = float(duration)
+    if dur <= _EPS or abs(float(d)) < _EPS:
+        return np.zeros_like(u, dtype=np.float64)
+    a = max(alpha, _EPS)
+    area = 1.0 - a
+    out = np.empty_like(u, dtype=np.float64)
+    accel = u <= a
+    decel = u >= (1.0 - a)
+    cruise = ~(accel | decel)
+    out[accel] = d * u[accel] / (a * area * dur)
+    out[cruise] = d / (area * dur)
+    out[decel] = d * np.maximum(1.0 - u[decel], 0.0) / (a * area * dur)
+    return out
+
+
+def _lspb_acceleration(u: np.ndarray, d: float, alpha: float, duration: float) -> np.ndarray:
+    """Analytical LSPB acceleration d²s/dt² over normalized time ``u`` in ``[0, 1]``."""
+    dur = float(duration)
+    if dur <= _EPS or abs(float(d)) < _EPS:
+        return np.zeros_like(u, dtype=np.float64)
+    a = max(alpha, _EPS)
+    area = 1.0 - a
+    acc_mag = d / (a * area * dur * dur)
+    out = np.zeros_like(u, dtype=np.float64)
+    accel = u <= a
+    decel = u >= (1.0 - a)
+    out[accel] = acc_mag
+    out[decel] = -acc_mag
+    return out
+
+
 def _sample_grid(n: int) -> np.ndarray:
     n = max(1, int(n))
     return np.arange(1, n + 1, dtype=np.float64) / float(n)
+
+
+def joint_lspb_trajectory(
+    q0: np.ndarray,
+    q1: np.ndarray,
+    *,
+    rate: float,
+    v_max: float,
+    a_max: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, float]:
+    """Synchronized multi-DOF LSPB joint trajectory with analytical velocity and acceleration.
+
+    All DOFs share one duration (the bottleneck DOF), so joint endpoints are
+    reached simultaneously. Returns ``(Q[N, ndof], Qd[N, ndof], Qdd[N, ndof], N, duration_s)``
+    where the last row of ``Q`` equals ``q1`` and row 0 is the first streamed
+    target after ``q0``.
+    """
+    q0 = np.asarray(q0, dtype=np.float64).reshape(-1)
+    q1 = np.asarray(q1, dtype=np.float64).reshape(-1)
+    if q0.shape != q1.shape:
+        raise ValueError(f"joint shape mismatch q0={q0.shape} q1={q1.shape}")
+    delta = q1 - q0
+    dist = np.abs(delta)
+    if np.max(dist) < _EPS:
+        zeros = np.zeros((1, q0.size), dtype=np.float64)
+        return q1.reshape(1, -1).copy(), zeros, zeros.copy(), 1, 0.0
+    durations = [lspb_duration(d_ii, v_max, a_max) for d_ii in dist]
+    duration = max(durations)
+    if duration <= _EPS:
+        duration = max(_EPS, float(np.max(dist)) / max(v_max, _EPS))
+    # Never round a time-optimal duration down: doing so silently violates the
+    # requested velocity/acceleration limits on the discrete command stream.
+    n = max(1, int(math.ceil(duration * rate - _EPS)))
+    duration = float(n) / float(rate)
+    u = _sample_grid(n)
+    q = np.empty((n, q0.size), dtype=np.float64)
+    qd = np.zeros((n, q0.size), dtype=np.float64)
+    qdd = np.zeros((n, q0.size), dtype=np.float64)
+    for i in range(q0.size):
+        d_i = float(dist[i])
+        if d_i < _EPS:
+            q[:, i] = q1[i]
+            continue
+        s = 1.0 if q1[i] >= q0[i] else -1.0
+        alpha = _lspb_alpha_for_duration(d_i, v_max, a_max, duration)
+        q[:, i] = q0[i] + s * _lspb_displacement(u, d_i, alpha)
+        qd[:, i] = s * _lspb_velocity(u, d_i, alpha, duration)
+        qdd[:, i] = s * _lspb_acceleration(u, d_i, alpha, duration)
+    return q, qd, qdd, n, duration
 
 
 def joint_lspb_samples(
@@ -111,33 +193,7 @@ def joint_lspb_samples(
     reached simultaneously. Returns ``(Q[N, ndof], N, duration_s)`` where the
     last row equals ``q1`` and row 0 is the first streamed target after ``q0``.
     """
-    q0 = np.asarray(q0, dtype=np.float64).reshape(-1)
-    q1 = np.asarray(q1, dtype=np.float64).reshape(-1)
-    if q0.shape != q1.shape:
-        raise ValueError(f"joint shape mismatch q0={q0.shape} q1={q1.shape}")
-    delta = q1 - q0
-    dist = np.abs(delta)
-    if np.max(dist) < _EPS:
-        return q1.reshape(1, -1).copy(), 1, 0.0
-    durations = [lspb_duration(d_ii, v_max, a_max) for d_ii in dist]
-    duration = max(durations)
-    if duration <= _EPS:
-        duration = max(_EPS, float(np.max(dist)) / max(v_max, _EPS))
-    # Never round a time-optimal duration down: doing so silently violates the
-    # requested velocity/acceleration limits on the discrete command stream.
-    n = max(1, int(math.ceil(duration * rate - _EPS)))
-    duration = float(n) / float(rate)
-    u = _sample_grid(n)
-    q = np.empty((n, q0.size), dtype=np.float64)
-    for i in range(q0.size):
-        d_i = float(dist[i])
-        if d_i < _EPS:
-            q[:, i] = q1[i]
-            continue
-        s = 1.0 if q1[i] >= q0[i] else -1.0
-        alpha = _lspb_alpha_for_duration(d_i, v_max, a_max, duration)
-        disp = _lspb_displacement(u, d_i, alpha)
-        q[:, i] = q0[i] + s * disp
+    q, _, _, n, duration = joint_lspb_trajectory(q0, q1, rate=rate, v_max=v_max, a_max=a_max)
     return q, n, duration
 
 

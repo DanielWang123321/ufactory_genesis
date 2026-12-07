@@ -1,4 +1,4 @@
-"""Genesis integration, symmetric split-drive servo adapter, URDF gravity feedforward, and grasp geometry for Bio Gripper G2."""
+"""Genesis integration, symmetric split-drive servo adapter, and grasp geometry for Bio Gripper G2."""
 
 from __future__ import annotations
 
@@ -239,73 +239,6 @@ def origin_transform(node: ET.Element | None) -> np.ndarray:
             axis_rotation([0, 0, 1], yaw) @ axis_rotation([0, 1, 0], pitch) @ axis_rotation([1, 0, 0], roll)
         )
     return result
-
-
-class URDFGravity:
-    """Sum COM Jacobian transposes times weight, returning holding torques."""
-
-    def __init__(self, path: str | Path, controlled_joints: tuple[str, ...]) -> None:
-        root = ET.parse(path).getroot()
-        self.names = controlled_joints
-        self.children: dict[str, list] = {}
-        child_links = set()
-        for joint in root.findall("joint"):
-            parent = joint.find("parent").get("link")
-            child = joint.find("child").get("link")
-            child_links.add(child)
-            axis_node = joint.find("axis")
-            axis = np.fromstring(axis_node.get("xyz"), sep=" ") if axis_node is not None else np.array([1.0, 0.0, 0.0])
-            self.children.setdefault(parent, []).append(
-                (
-                    joint.get("name"),
-                    child,
-                    joint.get("type"),
-                    origin_transform(joint.find("origin")),
-                    axis,
-                )
-            )
-        self.roots = [link.get("name") for link in root.findall("link") if link.get("name") not in child_links]
-        self.inertials = {}
-        for link in root.findall("link"):
-            inertial = link.find("inertial")
-            if inertial is not None:
-                self.inertials[link.get("name")] = (
-                    float(inertial.find("mass").get("value")),
-                    origin_transform(inertial.find("origin"))[:3, 3],
-                )
-
-    def compute(self, positions: dict[str, float]) -> tuple[np.ndarray, float]:
-        torque = dict.fromkeys(self.names, 0.0)
-        potential = 0.0
-
-        def visit(link: str, transform: np.ndarray, ancestors: list) -> None:
-            nonlocal potential
-            if link in self.inertials:
-                mass, local_com = self.inertials[link]
-                com = transform[:3, :3] @ local_com + transform[:3, 3]
-                weight = np.array([0.0, 0.0, -9.81 * mass])
-                potential += 9.81 * mass * com[2]
-                for name, kind, point, axis in ancestors:
-                    if name in torque:
-                        jac = np.cross(axis, com - point) if kind in ("revolute", "continuous") else axis
-                        torque[name] -= float(jac @ weight)
-            for name, child, kind, origin, axis in self.children.get(link, []):
-                at_joint = transform @ origin
-                active = kind in ("revolute", "continuous", "prismatic")
-                chain = ancestors
-                if active:
-                    chain = ancestors + [(name, kind, at_joint[:3, 3], at_joint[:3, :3] @ axis)]
-                motion = np.eye(4)
-                value = positions.get(name, 0.0)
-                if kind in ("revolute", "continuous"):
-                    motion[:3, :3] = axis_rotation(axis, value)
-                elif kind == "prismatic":
-                    motion[:3, 3] = axis * value
-                visit(child, at_joint @ motion, chain)
-
-        for link in self.roots:
-            visit(link, np.eye(4), [])
-        return np.array(list(torque.values()), dtype=np.float64), potential
 
 
 def collision_gripping_planes(path: str | Path) -> tuple[tuple[np.ndarray, np.ndarray], ...]:

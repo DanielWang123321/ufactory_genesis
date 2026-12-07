@@ -7,8 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pure-NumPy multi-body dynamics chain `ufactory.control.ArmDynamicsChain` / `load_dynamics_chain` (static RNEA, flange `TcpLoad`, arbitrary `gravity_direction`, armature/damping/smooth Coulomb friction, articulated non-arm subtrees such as Bio Gripper G2 fingers, cross-checked against Pinocchio 4.0.0 to `<= 1e-10 Nm`) and analytical LSPB velocity/acceleration helper `joint_lspb_trajectory` (`ufactory.trajectory.profile`).
+- Effort-limit overload protection (`ERROR_OVERLOAD = 31`, configurable `overload_duration_s` defaulting to `0.0` s) across Mode 0 MoveJ/MoveL (`plan_move_j`/`plan_move_l`) and Mode 1 `set_servo_angle_j`/`set_servo_cartesian`.
+- Batched Torch per-joint motor servo drive `ufactory.simulation.JointServoDrive` (`JOINT_SERVO_LAG_PRESETS`, per-joint pure delay + 1st-order LPF, cascaded Position-P -> Velocity-PI with conditional anti-windup, optional `feedforward_torque_nm` port, lazy-exported in `ufactory.simulation` for Torch-less CI compatibility).
+
 ### Changed
 
+- **Breaking:** Renamed `ArmMotionController` to `ArmController` across `ufactory` and `tests` (no legacy alias) and added SDK-parity dynamics methods (`set_tcp_load`/`get_tcp_load`, `set_gravity_direction`/`get_gravity_direction`, `get_joints_torque`, `compute_gravity`, `compute_feedforward`).
+- Removed hand-written `URDFGravity` from `ufactory.simulation.bio_g2_adapter` and consolidated Bio Gripper G2 arm gravity compensation in `ufactory.trajectory.bio_g2_replay` onto `ArmController.compute_gravity` + `JointServoDrive`.
 - Upgraded the validated simulation reference baseline to `genesis-world==1.5.0` and Python `3.12–3.14` (extended CI matrix to `3.14`; `ruff==0.17.1`).
 - Removed the upper version cap on `genesis-world` (`[sim]` now requires `genesis-world>=1.4.2`, keeping `VALIDATED_GENESIS_VERSION = 1.5.0` and fail-fast runtime capability checks); gated `patch_mesh_decimate` to `< 1.5.0` (fixed natively in 1.5.0).
 - Removed `torch` from `[sim]` to match upstream `genesis-world` (users pre-install `torch>=2.8` for their platform: `>=2.9` on Python 3.14, `>=2.12` on Apple Metal), while keeping `pin==4.0.0`, `coal==3.0.3`, and `rsl-rl-lib>=5.4.2,<6` unchanged.

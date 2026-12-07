@@ -671,7 +671,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif args.executor == "servo_j":
                 kinematics, collision = _backends(config, urdf)
                 print(
-                    "[ik-compile] compiling servo_j trajectory with ArmMotionController...",
+                    "[ik-compile] compiling servo_j trajectory with ArmController...",
                     flush=True,
                 )
                 ik_started = time.perf_counter()

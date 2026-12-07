@@ -54,7 +54,7 @@ def solve_home_ik(
     """Solve a held start pose to micrometres on the joint branch Genesis's default IK picks.
 
     When ``arm_controller`` and ``target_pos_base`` are provided, uses the unified
-    pure-NumPy :class:`~ufactory.control.ArmMotionController` (Pieper analytical +
+    pure-NumPy :class:`~ufactory.control.ArmController` (Pieper analytical +
     polish for Lite6/UF850, 5-DOF position-priority IK for xArm5, iterative SE(3)
     for xArm6/xArm7) so preflight, simulation, and hardware start on the identical
     exact joint configuration. Otherwise falls back to two-pass Genesis IK.

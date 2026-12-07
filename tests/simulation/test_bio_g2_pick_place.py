@@ -525,19 +525,31 @@ def test_ik_tolerances_and_error_validation(error, should_fail, ik_sim):
 
 
 def test_gravity_is_applied_as_position_bias_at_measured_configuration(ik_sim):
+    torch = pytest.importorskip("torch")
+    from ufactory.simulation.joint_servo import JointServoDrive
+
     calls = []
     sim = ik_sim
     sim.arm_dof_idx = list(range(6))
     measured = np.arange(8) * 0.01
     sim.adapter = SimpleNamespace(indices=[7, 6], positions=lambda: measured)
 
-    def gravity(positions):
-        assert positions[pick_place.RIGHT] == measured[7]
-        assert positions[pick_place.LEFT] == measured[6]
-        assert positions["joint2"] == measured[1]
-        return np.arange(6) + 1.0, 0.0
+    def gravity(q_rad, *, extra_joint_positions=None):
+        np.testing.assert_allclose(q_rad, measured[:6])
+        assert extra_joint_positions is not None
+        assert extra_joint_positions[pick_place.RIGHT] == measured[7]
+        assert extra_joint_positions[pick_place.LEFT] == measured[6]
+        return np.arange(6) + 1.0
 
-    sim.gravity = SimpleNamespace(compute=gravity)
+    sim.arm_controller = SimpleNamespace(compute_gravity=gravity)
+    sim.arm_servo = JointServoDrive.from_runtime_profile(
+        sim.runtime,
+        enable_delay=False,
+        enable_integral=False,
+        num_envs=1,
+        device="cpu",
+        dtype=torch.float64,
+    )
     sim.robot = SimpleNamespace(
         get_dofs_position=lambda: measured,
         control_dofs_position_velocity=lambda *args: calls.append(args),
@@ -546,7 +558,7 @@ def test_gravity_is_applied_as_position_bias_at_measured_configuration(ik_sim):
     dq = np.full(6, 0.1)
     sim.control_arm(target, dq)
     np.testing.assert_allclose(calls[0][0], target + (np.arange(6) + 1) / pick_place.XARM6_KP)
-    np.testing.assert_array_equal(calls[0][1], dq)
+    np.testing.assert_allclose(calls[0][1], dq)
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])

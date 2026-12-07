@@ -8,9 +8,9 @@ import xml.etree.ElementTree as ET
 import numpy as np
 import pytest
 
+from ufactory.control.dynamics_chain import ArmDynamicsChain
 from ufactory.simulation import bio_g2_microplate as microplate
 from ufactory.simulation.bio_g2_adapter import (
-    URDFGravity,
     axis_rotation,
     collision_gripping_planes,
     signed_plate_gaps_mm,
@@ -21,16 +21,21 @@ from ufactory.trajectory import bio_g2_replay as pick_place
 
 @pytest.mark.parametrize("q", [(0, -0.5, 0.2, -0.3, 0.5, 0.2), (0.4, -0.8, -0.2, 0.6, 0.9, -0.4)])
 def test_gravity_matches_potential_gradient_including_fixed_gripper(q):
-    model = URDFGravity(pick_place.COMBO_MODEL_PATH, pick_place.ARM_JOINT_NAMES)
-    positions = dict(zip(pick_place.ARM_JOINT_NAMES, q)) | {RIGHT: 0.025, LEFT: -0.025}
-    torque, _ = model.compute(positions)
-    for idx, name in enumerate(pick_place.ARM_JOINT_NAMES):
-        _, plus = model.compute(positions | {name: positions[name] + 1e-6})
-        _, minus = model.compute(positions | {name: positions[name] - 1e-6})
+    model = ArmDynamicsChain.from_urdf(pick_place.COMBO_MODEL_PATH, pick_place.ARM_JOINT_NAMES, robot_key="xarm6")
+    q_arr = np.asarray(q, dtype=np.float64)
+    extra = {RIGHT: 0.025, LEFT: -0.025}
+    torque, _ = model.gravity_and_potential(q_arr, extra_joint_positions=extra)
+    for idx in range(len(pick_place.ARM_JOINT_NAMES)):
+        q_plus = q_arr.copy()
+        q_plus[idx] += 1e-6
+        q_minus = q_arr.copy()
+        q_minus[idx] -= 1e-6
+        _, plus = model.gravity_and_potential(q_plus, extra_joint_positions=extra)
+        _, minus = model.gravity_and_potential(q_minus, extra_joint_positions=extra)
         assert torque[idx] == pytest.approx((plus - minus) / 2e-6, abs=1e-7)
     assert abs(torque[1]) > 1
-    assert sum(mass for mass, _ in model.inertials.values()) == pytest.approx(13.249411)
-    assert model.inertials["bio_gripper_g2_base_link"][0] > 0.7
+    assert model.total_urdf_mass_kg() == pytest.approx(13.249411)
+    assert model.link_inertias[-1].mass > 0.7
 
 
 def test_gravity_sign_for_analytic_pendulum(tmp_path):
@@ -41,8 +46,8 @@ def test_gravity_sign_for_analytic_pendulum(tmp_path):
         <joint name="hinge" type="revolute"><parent link="base"/><child link="bob"/>
         <axis xyz="0 1 0"/></joint></robot>"""
     )
-    model = URDFGravity(path, ("hinge",))
-    torque, _ = model.compute({"hinge": 0.3})
+    model = ArmDynamicsChain.from_urdf(path, ("hinge",), robot_key="pendulum")
+    torque = model.gravity(np.array([0.3]))
     assert torque[0] == pytest.approx(-2 * 9.81 * np.cos(0.3))
 
 

@@ -297,9 +297,9 @@ def init_showcase_robot(
     urdf_model_path = getattr(robot, "_ufactory_model_path", "")
     arm_controller = None
     if urdf_model_path:
-        from ufactory.control import ArmMotionController
+        from ufactory.control import ArmController
 
-        arm_controller = ArmMotionController.from_robot(
+        arm_controller = ArmController.from_robot(
             config.robot.key,
             urdf_path=urdf_model_path,
             servo_rate_hz=float(config.motion.rate_hz),

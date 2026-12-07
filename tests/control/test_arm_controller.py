@@ -18,7 +18,7 @@ from ufactory.control import (
     STATE_READY,
     STATE_STOP,
     ApproxMotionConfig,
-    ArmMotionController,
+    ArmController,
 )
 
 
@@ -53,7 +53,7 @@ class _FakeXArm:
 
 
 def test_controller_defaults_rates_and_sdk_switch_parity() -> None:
-    ctrl = ArmMotionController.from_robot("uf850")
+    ctrl = ArmController.from_robot("uf850")
     assert ctrl.control_rate_hz == DEFAULT_CONTROL_RATE_HZ == 250.0
     assert ctrl.servo_rate_hz == DEFAULT_SERVO_RATE_HZ == 50.0
     assert ctrl.is_approx_motion is False
@@ -78,7 +78,7 @@ def test_controller_defaults_rates_and_sdk_switch_parity() -> None:
 
 def test_sync_hardware_switches_restores_on_normal_and_error() -> None:
     fake = _FakeXArm(initial_approx=0)
-    ctrl = ArmMotionController.from_robot("lite6", allow_approx_motion=True)
+    ctrl = ArmController.from_robot("lite6", allow_approx_motion=True)
 
     with ctrl.sync_hardware_switches(fake):
         assert fake.approx == 1
@@ -92,7 +92,7 @@ def test_sync_hardware_switches_restores_on_normal_and_error() -> None:
 
 
 def test_mode0_250hz_movej_and_movel_and_tcp_offset() -> None:
-    ctrl = ArmMotionController.from_robot("uf850")
+    ctrl = ArmController.from_robot("uf850")
     assert ctrl.set_tcp_offset([0.0, 0.0, 100.0, 0.0, 0.0, 0.0], is_radian=True) == ERROR_NONE
     assert ctrl.set_mode(MODE_POSITION) == ERROR_NONE
     assert ctrl.set_state(STATE_READY) == ERROR_NONE
@@ -135,7 +135,7 @@ def test_mode0_and_mode1_singularity_c24_vs_approx_motion_with_calibrated_uf850(
     pose_b = [300.0, 0.0, 188.6, math.pi, 0.0, 0.0]
 
     # Mode 0 (250 Hz): approx=False aborts with C24 overspeed, approx=True passes cleanly
-    ctrl = ArmMotionController.from_robot("uf850", calibration_path=cal, allow_approx_motion=False)
+    ctrl = ArmController.from_robot("uf850", calibration_path=cal, allow_approx_motion=False)
     code_ik, q_a = ctrl.get_inverse_kinematics(pose_a, input_is_radian=True, return_is_radian=True)
     assert code_ik == 0
     ctrl.reset_state(q_a)
@@ -170,10 +170,10 @@ def test_mode0_and_mode1_singularity_c24_vs_approx_motion_with_calibrated_uf850(
 
 
 def test_mode1_servo_angle_j_and_invalid_inputs() -> None:
-    ctrl = ArmMotionController.from_robot("lite6")
+    ctrl = ArmController.from_robot("lite6")
     assert ctrl.set_servo_angle_j([0.0] * 6) == ERROR_INVALID_MODE  # Still in Mode 0
     assert ctrl.set_mode(MODE_SERVO) == 0
-    assert ctrl.set_servo_angle_j([0.1, 0.2, 0.5, 0.0, 0.2, 0.0]) == 0
+    assert ctrl.set_servo_angle_j([0.01, 0.02, 0.05, 0.0, 0.02, 0.0]) == 0
     assert ctrl.set_servo_angle_j([0.1, 0.2]) == ERROR_INVALID_ARG
     assert ctrl.set_servo_angle_j([0.0, 0.0, 99.0, 0.0, 0.0, 0.0]) == ERROR_INVALID_ARG
     assert ctrl.state == STATE_STOP

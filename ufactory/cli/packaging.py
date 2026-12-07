@@ -250,7 +250,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
             print(
-                "[ik-compile] compiling servo_j trajectory with ArmMotionController...",
+                "[ik-compile] compiling servo_j trajectory with ArmController...",
                 flush=True,
             )
             ik_started = time.perf_counter()

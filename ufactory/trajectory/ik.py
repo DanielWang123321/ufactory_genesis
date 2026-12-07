@@ -2,7 +2,7 @@
 
 The pick-place / packaging ``servo_j`` path keeps the Cartesian waypoint program
 as the source of truth, then compiles each MoveL tick into an explicit joint
-target using the unified pure-NumPy :class:`~ufactory.control.ArmMotionController`
+target using the unified pure-NumPy :class:`~ufactory.control.ArmController`
 (falling back to Genesis link6 IK only when no ``arm_controller`` is provided).
 
 After per-tick IK, the joint stream is plateau-collapsed and LSPB-retimed along
@@ -44,7 +44,7 @@ HOME_IK_MAX_ROT_ERR_RAD = 5e-3
 
 @dataclass(frozen=True)
 class ArmIKContext:
-    """Genesis-free context for compiling MoveL streams with ``ArmMotionController``."""
+    """Genesis-free context for compiling MoveL streams with ``ArmController``."""
 
     arm_controller: Any
     robot_key: str
@@ -65,7 +65,7 @@ def solve_arm_home_q(
     max_pos_err_m: float = HOME_IK_MAX_POS_ERR_M,
     max_rot_err_rad: float = HOME_IK_MAX_ROT_ERR_RAD,
 ) -> np.ndarray:
-    """Solve a gripper-down home pose to micrometres using pure-NumPy ``ArmMotionController``."""
+    """Solve a gripper-down home pose to micrometres using pure-NumPy ``ArmController``."""
     from ufactory.control.kinematics_chain import pose_to_se3
     from ufactory.control.solvers import solve_exact_ik
 
@@ -89,7 +89,7 @@ def solve_arm_home_q(
         res.position_error_m > max_pos_err_m or res.orientation_error_rad > max_rot_err_rad
     ):
         raise ValueError(
-            f"ArmMotionController home IK residual {res.position_error_m * 1e3:.4f} mm / "
+            f"ArmController home IK residual {res.position_error_m * 1e3:.4f} mm / "
             f"{res.orientation_error_rad * 1e3:.4f} mrad exceeds "
             f"{max_pos_err_m * 1e3:.3f} mm / {max_rot_err_rad * 1e3:.3f} mrad "
             f"for target {base_xyz.round(6).tolist()}"
