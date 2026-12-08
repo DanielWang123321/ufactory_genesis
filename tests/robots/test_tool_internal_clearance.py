@@ -110,9 +110,13 @@ def _sweep(robot: str, end_effector: str | None, accessory: str | None) -> tuple
     collisions: dict[frozenset[str], list[int]] = {}
     q_arm = np.zeros(profile.dof)
     for index, drive in enumerate(values):
-        for result in backend.check_all(q_arm, stage="sweep", gripper_drive=drive):
-            if result.colliding:
-                collisions.setdefault(frozenset((result.link_a, result.link_b)), []).append(index)
+        hit_pairs = {
+            frozenset((result.link_a, result.link_b))
+            for result in backend.check_all(q_arm, stage="sweep", gripper_drive=drive)
+            if result.colliding
+        }
+        for pair in hit_pairs:
+            collisions.setdefault(pair, []).append(index)
     return collisions, len(backend.geometry_model.collisionPairs)
 
 

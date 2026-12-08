@@ -65,20 +65,20 @@
     "assets/configs/runtime/tasks/robots/xarm6_1305_reach.yaml": "2898762a4baa11cbd2e567f69a72ba54b0b3483e47859f41df12ce77615258de",
     "assets/configs/runtime/tasks/robots/xarm7_1305_reach.yaml": "5059ce9b53123689726e2d3846f43c18ba92db7ca8bba7e87f9dccea9c4fc4d7",
     "assets/urdf/accessories/ft_sensor_ai1500/ft_sensor_ai1500.urdf": "55b35db04ac4eebbed383b03ba8326620732b04e97257d5b5597550e1774d162",
-    "assets/urdf/assembly.yaml": "3f676b74a333535e055739eb839e0437c836257970ae36b41205690cce82a7f9",
-    "assets/urdf/end_effectors/gripper_g2/gripper_g2_movable_visual.urdf": "1088891ca89d14b1912ac62bd00c1ae0bebc287e7663821c372bfc32984c1bea",
-    "assets/urdf/end_effectors/lite6_gripper/lite6_gripper_movable_visual.urdf": "d4013937766d7bdb1bd83f82f66cd4720f0ac2fb10ad179889b4bf3b50db1ede",
+    "assets/urdf/assembly.yaml": "2337ecb8bf1a768f0364f015c8a2c68d8a9ce115425342e46bdecaa019d0f951",
+    "assets/urdf/end_effectors/gripper_g2/gripper_g2_movable_visual.urdf": "3f83a8d2592343ecef04ec361e2b5e17de18e7ec3f6aa73f6d2c4931c5c717cf",
+    "assets/urdf/end_effectors/lite6_gripper/lite6_gripper_movable_visual.urdf": "1d7c7a27c487863b6106fe8558883838e26b08887a8e84b9e1a9d72ec45fe087",
     "assets/urdf/end_effectors/lite6_gripper/meshes/visual/visual_glb/shell.glb": "1ae8f67d1ddfa3b5a7f09265aa680eff72bc05f4c817470ac885333dde1cce57",
-    "assets/urdf/end_effectors/robotiq_2f_140/robotiq_2f_140_movable_visual.urdf": "9152fcfe21356c0ec1a12df7ff2599e791737b53dfe13bdb57c049f2008543b3",
-    "assets/urdf/end_effectors/robotiq_2f_85/robotiq_2f_85_movable_visual.urdf": "6b4981c2c9236137d843d6f22c936bbbf5cdf99bba1d08672ad6cd19eeec76f9",
+    "assets/urdf/end_effectors/robotiq_2f_140/robotiq_2f_140_movable_visual.urdf": "1b9786887bd49bbd868aa28b5c8ad1e51630b5c5227460cdbefff22c98cbd758",
+    "assets/urdf/end_effectors/robotiq_2f_85/robotiq_2f_85_movable_visual.urdf": "947b5ffbbe422c9a5761bc0ecfe0ae745df8c1d1486d385cf511b8ef899ac7e6",
     "assets/urdf/mounts/lite6_mounting_plate/lite6_mounting_plate.urdf": "d2f3d010554be07cf92cb9b02f00ce6989da886a690ad5e7935b9a6a0d0cec3b",
     "assets/urdf/mounts/robotiq_mounting/robotiq_mounting.urdf": "fd864a1e4061f4ba5d65bcc4234c34e099a4ccf6b9b4caa79dacb7a1d7fed808",
     "assets/urdf/mounts/uf850_mounting_plate/uf850_mounting_plate.urdf": "b292a29d8ef3630c4eac49372bc9632a8ca5ced276940e2c19a2cda58953b658",
-    "assets/urdf/mounts/xarm_mounting_plate/xarm_mounting_plate.urdf": "9bfd40e2034fdf02d78b231ecdc835190982ea3586485517e284ee3165001bdc",
+    "assets/urdf/mounts/xarm_mounting_plate/xarm_mounting_plate.urdf": "ffd911c7b51ed228895e2cb81b423250f0e58e0b76118c0cacc08e50b7eebd5c",
     "assets/urdf/robots/lite6/lite6.urdf": "8b8a64aae696811f7e10be9e2d583704ab1edd679b8bdd3a3127e3a1e6e78508",
     "assets/urdf/robots/uf850/uf850.urdf": "93638fa86db8ca2ad918540764f6c4aee003c1876502cd08ac86326e6023372d",
     "assets/urdf/robots/xarm5/xarm5_1305.urdf": "99a81c665cb33292c1c811158a7f027aa59abfaacb9d3ad43e02e6f11720d707",
     "assets/urdf/robots/xarm6/xarm6_1305.urdf": "7c13f419574a5a23b4de711ca4373d029bd8ab51095aac7a2a56ce181b09aa51",
-    "assets/urdf/robots/xarm7/xarm7_1305.urdf": "74f4c7ddf14f8bbef9856550104032aea818f85d5126f6712584ef6aa147215c"
+    "assets/urdf/robots/xarm7/xarm7_1305.urdf": "46f5b9fa77868f0320e719b712adfd5fcf9ff27a3c60d14a9be6d7fadf8e8edc"
   }
 }

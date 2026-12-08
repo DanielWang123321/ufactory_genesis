@@ -9,16 +9,17 @@ gripper_g2/
 ├── gripper_g2_movable_visual.urdf    # part URDF: composition source and standalone preview
 └── meshes/
     ├── collision/
-    │   ├── base_link_col_00.stl … base_link_col_09.stl   # base: 10 convex hulls
-    │   ├── left_finger.stl / right_finger.stl             # fingers and knuckles: full-density STLs
-    │   ├── left_inner_knuckle.stl / right_inner_knuckle.stl
-    │   └── left_outer_knuckle.stl / right_outer_knuckle.stl
+    │   ├── base_link_col_00.stl … base_link_col_09.stl                   # base: 10 convex hulls
+    │   ├── g2_{left,right}_finger_col_00.stl / _01.stl                   # fingers: 2 convex hulls each (pad first)
+    │   ├── g2_{left,right}_inner_knuckle_col_00.stl … _02.stl            # inner knuckles: 3 convex hulls each
+    │   └── g2_{left,right}_outer_knuckle_col_00.stl / _01.stl            # outer knuckles: 2 convex hulls each
     └── visual/
-        ├── base_link.stl             # full base mesh, the base's visual="stl" mesh
-        └── visual_glb/               # per-link GLBs: base, fingers, knuckles
+        ├── base_link.stl                                                 # full base STL
+        ├── {left,right}_{finger,inner_knuckle,outer_knuckle}.stl         # full moving-link STLs (visual="stl")
+        └── visual_glb/                                                   # per-link GLBs: base, fingers, knuckles
 ```
 
-The GLBs are Draco-compressed, 0.21 MB in total (test budget < 1 MB). With `visual="stl"` the base shows `visual/base_link.stl` (`stl_visuals` in [`assembly.yaml`](../../assembly.yaml)); the fingers and knuckles show their collision STLs.
+The GLBs are Draco-compressed, 0.21 MB in total (test budget < 1 MB). With `visual="stl"`, links show their full visual STLs (`stl_visuals` in [`assembly.yaml`](../../assembly.yaml)) while collision uses 24 watertight convex hulls across base and moving links.
 
 ## Model
 

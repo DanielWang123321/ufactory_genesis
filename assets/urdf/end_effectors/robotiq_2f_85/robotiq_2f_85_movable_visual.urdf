@@ -30,6 +30,12 @@
         <mesh filename="../robotiq_2f_85/meshes/collision/robotiq_2f_85_base_col_00.stl" />
       </geometry>
     </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../robotiq_2f_85/meshes/collision/robotiq_2f_85_base_col_01.stl" />
+      </geometry>
+    </collision>
   </link>
   <link name="robotiq_2f_85_left_outer_knuckle">
     <inertial>

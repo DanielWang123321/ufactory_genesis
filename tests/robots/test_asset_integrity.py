@@ -789,7 +789,7 @@ _EXPECTED_ARM_COLLISION_COUNTS: dict[str, dict[str, int]] = {
         "link1": 2,
         "link2": 5,
         "link3": 4,
-        "link4": 5,
+        "link4": 4,
         "link5": 5,
         "link6": 2,
     },
@@ -2111,11 +2111,18 @@ def test_lite6_gripper_finger_collision_gap_at_keyframes() -> None:
         )
 
 
-def test_lite6_vacuum_collision_uses_visual_stl() -> None:
+def test_lite6_vacuum_collision_uses_two_convex_hulls() -> None:
+    trimesh = pytest.importorskip("trimesh")
     expected = {
         (
-            _URDF_ROOT / "end_effectors" / "lite6_vacuum_gripper" / "meshes" / "visual" / "vacuum_gripper_lite.stl"
+            _URDF_ROOT
+            / "end_effectors"
+            / "lite6_vacuum_gripper"
+            / "meshes"
+            / "collision"
+            / f"lite6_vacuum_col_0{i}.stl"
         ).resolve()
+        for i in range(2)
     }
     urdfs = (
         _URDF_ROOT / "end_effectors" / "lite6_vacuum_gripper" / "lite6_vacuum_gripper.urdf",
@@ -2126,11 +2133,15 @@ def test_lite6_vacuum_collision_uses_visual_stl() -> None:
         actual = {
             (urdf.parent / filename).resolve()
             for filename in _collision_mesh_filenames(urdf)
-            if "vacuum_gripper_lite.stl" in filename
+            if "lite6_vacuum" in filename
         }
         if actual != expected:
             bad.append(f"{_rel(urdf)}: expected {sorted(expected)}, got {sorted(actual)}")
     assert bad == []
+    for path in sorted(expected):
+        mesh = trimesh.load(path, force="mesh")
+        assert mesh.is_watertight and 1.0 - mesh.volume / mesh.convex_hull.volume <= 1e-5
+        assert len(mesh.faces) <= 200
 
 
 def test_no_collision_obj_meshes_in_public_assets() -> None:
@@ -2169,12 +2180,20 @@ def test_vacuum_gripper_static_urdfs_and_parameters() -> None:
         for key, expected_val in expected_inertia.items():
             assert inertia[key] == pytest.approx(expected_val), (urdf, key)
 
+        expected_hulls = [
+            "vacuum_gripper_col_00_flange.stl",
+            "vacuum_gripper_col_01_body.stl",
+            "vacuum_gripper_col_02_cover.stl",
+            "vacuum_gripper_col_03_cup_01.stl",
+            "vacuum_gripper_col_04_cup_02.stl",
+            "vacuum_gripper_col_05_cup_03.stl",
+            "vacuum_gripper_col_06_cup_04.stl",
+            "vacuum_gripper_col_07_cup_05.stl",
+        ]
         collisions = tool_link.findall("collision")
-        assert len(collisions) == 33, urdf
+        assert len(collisions) == 8, urdf
         hull_names = [Path(c.find("./geometry/mesh").attrib["filename"]).name for c in collisions]
-        assert len(set(hull_names)) == 33, urdf
-        assert hull_names[0] == "hull_000_flange.stl"
-        assert hull_names[-1] == "hull_032_cup_05.stl"
+        assert hull_names == expected_hulls, urdf
 
         fix_joint = root.find("./joint[@name='vacuum_gripper_fix']")
         assert fix_joint is not None and fix_joint.attrib["type"] == "fixed", urdf
@@ -2269,3 +2288,69 @@ def test_lite6_link6_three_hull_enclosure_and_wrist_clearance() -> None:
     # Near the J5 mechanical limit, real link4/link6 contact is still detected.
     limit_min_mm = min(link4_link6_min_mm(2.1642, q6) for q6 in np.linspace(-np.pi, np.pi, 13))
     assert limit_min_mm < 0.5
+
+
+@pytest.mark.parametrize("variant", ("robotiq_2f_85", "robotiq_2f_140"))
+def test_robotiq_base_collides_as_two_convex_hulls_without_leak(variant: str) -> None:
+    """Robotiq 2F-85/140 bases collide as two z=43mm split hulls (~148F each) instead of one 9k-face hull."""
+    trimesh = pytest.importorskip("trimesh")
+    part = _URDF_ROOT / "end_effectors" / variant / f"{variant}_movable_visual.urdf"
+    base_link = f"{variant}_base_link"
+    expected_names = [f"{variant}_base_col_00.stl", f"{variant}_base_col_01.stl"]
+
+    for urdf in (part, *_assembly_urdfs(variant)):
+        names = _collision_meshes_by_link(urdf)[base_link]
+        assert [Path(name).name for name in names] == expected_names, urdf
+
+    hulls = [trimesh.load(part.parent / "meshes" / "collision" / name, force="mesh") for name in expected_names]
+    for name, mesh in zip(expected_names, hulls):
+        assert mesh.is_watertight and mesh.volume > 0.0, name
+        assert 1.0 - mesh.volume / mesh.convex_hull.volume <= 1e-5, name
+        assert len(mesh.faces) <= 200, (name, len(mesh.faces))
+
+    assert sum(mesh.volume for mesh in hulls) * 1e6 < 280.0
+    lower, upper = hulls
+    assert abs(float(lower.bounds[1, 2]) * 1000.0 - 43.0) < 0.05
+    assert abs(float(upper.bounds[0, 2]) * 1000.0 - 43.0) < 0.05
+    assert float(upper.bounds[1, 0] - upper.bounds[0, 0]) * 1000.0 <= 35.5
+
+    vis_tris = np.concatenate(
+        [tris for _, tris in _glb_material_triangles(part.parent / "meshes" / "visual" / "visual_glb" / "base.glb")],
+        axis=0,
+    )
+    pts_m = vis_tris.reshape(-1, 3) / 1000.0
+    min_outside = np.full(len(pts_m), np.inf, dtype=np.float64)
+    for mesh in hulls:
+        normals = np.asarray(mesh.face_normals, dtype=np.float64)
+        v0 = np.asarray(mesh.vertices[mesh.faces[:, 0]], dtype=np.float64)
+        outside = np.max(pts_m @ normals.T - np.sum(v0 * normals, axis=1)[None, :], axis=1)
+        min_outside = np.minimum(min_outside, outside)
+    assert float(np.max(min_outside)) * 1000.0 < 1e-3
+
+
+def test_all_public_collision_stls_are_watertight_convex_and_under_genesis_decimation_limit() -> None:
+    """Every collision STL across tracked URDFs is watertight, convex, positive-volume, and under Genesis's 500-face limit."""
+    trimesh = pytest.importorskip("trimesh")
+    urdfs = sorted(p for p in _URDF_ROOT.glob("**/*.urdf") if p.is_file())
+    meshes = sorted(
+        {(urdf.parent / filename).resolve() for urdf in urdfs for filename in _collision_mesh_filenames(urdf)}
+    )
+    assert meshes
+    bad: list[str] = []
+    for path in meshes:
+        if path.suffix.lower() != ".stl":
+            bad.append(f"{_rel(path)}: non-STL collision mesh")
+            continue
+        mesh = trimesh.load(path, force="mesh")
+        if not mesh.is_watertight:
+            bad.append(f"{_rel(path)}: not watertight")
+            continue
+        vol = float(mesh.volume)
+        if vol <= 1e-10:
+            bad.append(f"{_rel(path)}: degenerate volume {vol:.3e}")
+        conv_err = abs(1.0 - vol / float(mesh.convex_hull.volume))
+        if conv_err > 1e-5:
+            bad.append(f"{_rel(path)}: non-convex {conv_err:.3e}")
+        if len(mesh.faces) > 480:
+            bad.append(f"{_rel(path)}: {len(mesh.faces)} faces > 480 limit")
+    assert bad == []

@@ -15,16 +15,16 @@ Frame: `xarm_vacuum_gripper_link`, origin at the flange mounting face, axes alig
 
 ```
 vacuum_gripper/
-├── vacuum_gripper.urdf                # part URDF: GLB visual + 33 collision hulls; composition source
+├── vacuum_gripper.urdf                # part URDF: GLB visual + 8 collision hulls; composition source
 └── meshes/
-    ├── collision/convex/              # 33 watertight convex hulls, 11,358 faces
-    │   └── hull_000_flange.stl … hull_032_cup_05.stl
+    ├── collision/convex/              # 8 watertight convex hulls, 868 faces
+    │   └── vacuum_gripper_col_00_flange.stl … vacuum_gripper_col_07_cup_05.stl
     └── visual/
         ├── vacuum_gripper.glb         # Draco-compressed GLB: 209,604 triangles, 5 materials, 0.55 MB (test budget < 1 MB)
         └── vacuum_gripper_visual.stl  # upstream visual STL, 20,544 faces; used by visual="stl"
 ```
 
-The hulls are cut from the upstream visual STL by part: flange (1), body (6), cover (1) and the five cup columns (5 each). Cutting by part keeps the gaps between the cups. `test_vacuum_gripper_static_urdfs_and_parameters` checks the parameters and the hull list.
+The 8 hulls are outer-approximated convex hulls built per functional component: flange (`col_00`), body (`col_01`), top cover (`col_02`), and five individual suction cup columns (`col_03..07`), keeping inter-cup clearances open while eliminating small-part fragments. `test_vacuum_gripper_static_urdfs_and_parameters` checks the parameters and the hull list.
 
 ## Usage
 
@@ -45,4 +45,4 @@ python examples/visualization/view_robot.py --robot uf850 --vacuum-gripper
 ## Source / License
 
 - URDF parameters and STL come from upstream [xArm-Developer/xarm_ros2](https://github.com/xArm-Developer/xarm_ros2) (BSD-3-Clause; see [NOTICE](../../../../NOTICE)).
-- This repository maintains the Draco-compressed GLB and the 33 collision hulls.
+- This repository maintains the Draco-compressed GLB and the 8 convex collision hulls.

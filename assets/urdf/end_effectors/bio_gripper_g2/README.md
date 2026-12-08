@@ -42,7 +42,7 @@ bio_gripper_g2/
 
 Built from the visual GLBs, in the link frames (every `<collision><origin>` is zero).
 
-- Base: one hull of the GLB vertices above the adapter face, without the M6 screw tips. It fills the ~20 mm adapter overhang behind the housing, up to 13 mm outside the visual. It predates the adapter cleanup; the rounded rim lies up to 0.25 mm outside it.
+- Base: one conservative outer convex hull (260 faces, watertight, 0 mm leak vs original 2,374-face hull) of the GLB vertices above the adapter face, without the M6 screw tips. It fills the ~20 mm adapter overhang behind the housing, up to 13 mm outside the visual. It predates the adapter cleanup; the rounded rim lies up to 0.25 mm outside it.
 - Fingers: five hulls each, split in the finger frame (u = |y|, the distance from the gripper mid-plane):
 
 | File | Part | Range (mm) |

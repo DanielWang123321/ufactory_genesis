@@ -24,7 +24,13 @@
     <collision>
       <origin rpy="0 0 0" xyz="0 0 0" />
       <geometry>
-        <mesh filename="../lite6_gripper/meshes/collision/shell.stl" />
+        <mesh filename="../lite6_gripper/meshes/collision/lite6_gripper_shell_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin rpy="0 0 0" xyz="0 0 0" />
+      <geometry>
+        <mesh filename="../lite6_gripper/meshes/collision/lite6_gripper_shell_col_01.stl" />
       </geometry>
     </collision>
   </link>

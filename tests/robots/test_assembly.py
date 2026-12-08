@@ -145,8 +145,8 @@ def test_visual_modes_do_not_change_physics(robot: str, end_effector: str) -> No
 
 
 def test_stl_visual_override_keeps_the_stl_material(tmp_path: Path) -> None:
-    """The G2 base collides as 10 hulls, so visual "stl" shows its full mesh (stl_visuals) in its stl_materials colour;
-    the fingers still show their collision meshes."""
+    """The G2 base collides as 10 hulls and moving links collide as 14 convex hulls, so visual "stl" shows their full
+    CAD meshes (`stl_visuals`) in `stl_materials` colour."""
     path = Path(compose_robot_urdf("xarm6", "gripper_g2", visual="stl", out_dir=tmp_path))
     root = ET.parse(path).getroot()
     meshes = PROJECT_ROOT.resolve() / "assets/urdf/end_effectors/gripper_g2/meshes"
@@ -158,7 +158,9 @@ def test_stl_visual_override_keeps_the_stl_material(tmp_path: Path) -> None:
     base = root.find("./link[@name='xarm_gripper_base_link']")
     assert [shown(v) for v in base.findall("visual")] == [(meshes / "visual/base_link.stl", "White")]
     assert len(base.findall("collision")) == 10
-    assert shown(root.find("./link[@name='left_finger']/visual")) == (meshes / "collision/left_finger.stl", "Silver")
+    left_finger = root.find("./link[@name='left_finger']")
+    assert shown(left_finger.find("visual")) == (meshes / "visual/left_finger.stl", "Silver")
+    assert len(left_finger.findall("collision")) == 2
     vacuum = ET.parse(compose_robot_urdf("xarm6", "vacuum_gripper", visual="stl", out_dir=tmp_path)).getroot()
     assert vacuum.find("./link[@name='xarm_vacuum_gripper_link']/visual/material") is None
 

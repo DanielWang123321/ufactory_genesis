@@ -21,15 +21,15 @@ Frame: `camera_stand`, origin at the flange centre on the flange face. The plate
 
 ```
 camera_stand/
-├── camera_stand.urdf                 # part URDF: GLB visual + 45 collision prisms + hole frames; composition source
+├── camera_stand.urdf                      # part URDF: GLB visual + 15 collision prisms + hole frames; composition source
 └── meshes/
-    ├── collision/piece_000…044.stl   # 45 convex 2D prisms (3 mm), 888 faces
+    ├── collision/camera_stand_col_00…14.stl  # 15 convex 2D prisms (3 mm), 376 faces (max 36 faces/hull)
     └── visual/
-        ├── camera_stand.glb          # Draco-compressed GLB, 7,428 triangles, 1 material, 16 KB
-        └── camera_stand.stl          # same mesh in metres; visual="stl"
+        ├── camera_stand.glb               # Draco-compressed GLB, 7,428 triangles, 1 material, 16 KB
+        └── camera_stand.stl               # same mesh in metres; visual="stl"
 ```
 
-The collision prisms are slices of the plate outline, merged greedily while keeping the bore, the pin hole, the pogo cut-out, the camera-end opening and a positive gap to the Gripper G2 base hulls (+0.014 mm). Generic convex decomposition chords across the round holes and overlapped the G2 base by 0.35–1.45 mm.
+The collision geometry partitions the stand into 15 strictly convex 3 mm prisms (9 radial flange sectors, 2 locating-pin bridge bars, and 4 camera-wing bars) while preserving all three functional passthrough openings: the `Ø34.5 mm` centre flange bore (`gripper_g2` and `robotiq_mounting` centring bosses), the `Ø6.10 mm` locating-pin hole, and the camera-wing central opening (`zed_x_nano` rear GMSL2 connector).
 
 ## Usage
 

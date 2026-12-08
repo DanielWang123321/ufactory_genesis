@@ -12,7 +12,7 @@ This directory holds the standalone movable URDF, collision STL meshes, and visu
 - `robotiq_2f_85_movable_visual.urdf` — standalone movable Genesis URDF with Draco-compressed visual GLBs (`meshes/visual/visual_glb/*.glb`) and split/convex collision STLs (`meshes/collision/*.stl`).
 - `meshes/visual/robotiq_2f_85_base.stl` — base visual STL used when building combo STL-collision URDFs via `assets/urdf/assembly.yaml`.
 - `meshes/visual/visual_glb/` — Draco-compressed per-link visual GLBs (`base.glb`, `{left,right}_{outer_knuckle,finger,inner_knuckle}.glb`).
-- `meshes/collision/` — CoACD base convex hull (`robotiq_2f_85_base_col_00.stl`), split finger pad & body hulls, and linkage collision meshes.
+- `meshes/collision/` — two `z = 43 mm` split watertight convex base hulls (`robotiq_2f_85_base_col_00.stl` + `robotiq_2f_85_base_col_01.stl`, 296 faces total), split finger pad & body hulls, and linkage collision meshes.
 
 ## Kinematics & Frames
 

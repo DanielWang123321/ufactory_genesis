@@ -455,13 +455,19 @@ def test_part_assets_budget_inertia_and_license(part: str) -> None:
     assert (part_dir / "LICENSE").is_file() == (part in ("d405", "d435"))
 
 
-def test_stand_collision_is_45_prisms() -> None:
+def test_stand_collision_is_15_prisms() -> None:
+    trimesh = pytest.importorskip("trimesh")
     stand_dir = URDF_ROOT / "mounts" / "camera_stand"
     root = ET.parse(stand_dir / "camera_stand.urdf").getroot()
     meshes = [m.get("filename") for m in root.findall("./link[@name='camera_stand']/collision/geometry/mesh")]
-    assert meshes == [f"meshes/collision/piece_{i:03d}.stl" for i in range(45)]
+    assert meshes == [f"meshes/collision/camera_stand_col_{i:02d}.stl" for i in range(15)]
     files = sorted(p.name for p in (stand_dir / "meshes" / "collision").iterdir())
-    assert files == [f"piece_{i:03d}.stl" for i in range(45)]
+    assert files == [f"camera_stand_col_{i:02d}.stl" for i in range(15)]
+    for name in files:
+        mesh = trimesh.load(stand_dir / "meshes" / "collision" / name, force="mesh")
+        assert mesh.is_watertight and mesh.volume > 0.0
+        assert 1.0 - mesh.volume / mesh.convex_hull.volume <= 1e-5
+        assert len(mesh.faces) <= 64
 
 
 # --- Genesis ------------------------------------------------------------------------------------------------------

@@ -213,12 +213,6 @@
         <mesh filename="meshes/xarm7_1305/collision/xarm7_link4_col_03.stl" />
       </geometry>
     </collision>
-    <collision name="link4_col_4">
-      <origin xyz="0 0 0" rpy="0 0 0" />
-      <geometry>
-        <mesh filename="meshes/xarm7_1305/collision/xarm7_link4_col_04.stl" />
-      </geometry>
-    </collision>
   </link>
   <joint name="joint4" type="revolute">
     <origin rpy="1.5708 0 0" xyz="0.0525 0 0" />
