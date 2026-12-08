@@ -40,10 +40,8 @@ from ufactory.simulation.bio_g2_microplate import (
     plate_size_m,
 )
 from ufactory.simulation.bio_g2_model import (
-    LEFT_JOINT as LEFT,
     MAX_SPEED_MM_S,
     MIN_SPEED_MM_S,
-    RIGHT_JOINT as RIGHT,
     bio_g2_speed_mm_s_from_percent,
     bounded,
     finger_force_n,
@@ -652,17 +650,29 @@ class PickPlaceAdapter(GenesisAdapter):
         super().initialize(q_m)
         self._sample_step = None
 
-    def positions(self) -> np.ndarray:
+    def _refresh(self) -> None:
         step = self.scene.sim.cur_step_global
         if self._sample_step != step:
             self._q = numpy(self.entity.get_dofs_position()).reshape(-1)
-            self._v = numpy(self.entity.get_dofs_velocity(self.indices)).reshape(-1)
+            self._v = numpy(self.entity.get_dofs_velocity()).reshape(-1)
             self._sample_step = step
+
+    def positions(self) -> np.ndarray:
+        self._refresh()
         return self._q
 
+    def velocities(self) -> np.ndarray:
+        self._refresh()
+        return self._v
+
     def state(self) -> tuple[float, float, float, float]:
-        q = self.positions()
-        return float(q[self.right]), float(self._v[0]), float(q[self.left]), float(self._v[1])
+        self._refresh()
+        return (
+            float(self._q[self.right]),
+            float(self._v[self.right]),
+            float(self._q[self.left]),
+            float(self._v[self.left]),
+        )
 
 
 class BioG2PickPlaceSimulation:
@@ -731,7 +741,7 @@ class BioG2PickPlaceSimulation:
         self.arm_servo = JointServoDrive.from_runtime_profile(
             self.runtime,
             enable_delay=False,
-            enable_integral=False,
+            enable_integral=True,
             velocity_limit_rad_s=None,
             num_envs=1,
             device="cpu",
@@ -829,14 +839,11 @@ class BioG2PickPlaceSimulation:
             equality.set_sol_params(PICK_PLACE_MIMIC_SOL_PARAMS)
 
         self.arm_dof_idx = [self.robot.get_joint(name).dofs_idx_local[0] for name in self.arm_joint_names]
-        self.robot.set_dofs_kp(self.runtime.arm.kp, self.arm_dof_idx)
-        self.robot.set_dofs_kv(self.runtime.arm.kv, self.arm_dof_idx)
-        self.robot.set_dofs_force_range(
-            self.runtime.arm.force_lower,
-            self.runtime.arm.force_upper,
+        JointServoDrive.configure_entity(
+            self.robot,
             self.arm_dof_idx,
+            runtime_profile=self.runtime,
         )
-        self.robot.set_dofs_armature([0.0] * len(self.arm_dof_idx), self.arm_dof_idx)
 
         self.adapter = PickPlaceAdapter(self.robot, self.scene, parameters)
         self.controller = GripperController(self.adapter, parameters)
@@ -994,7 +1001,13 @@ class BioG2PickPlaceSimulation:
         self.controller.reset(initial_gap_mm)
         arm_servo = getattr(self, "arm_servo", None)
         if arm_servo is not None:
-            arm_servo.reset(initial_q=home_arm_q)
+            from ufactory.simulation.joint_servo import reset_arm_servo
+
+            reset_arm_servo(
+                arm_servo,
+                home_arm_q,
+                arm_controller=getattr(self, "arm_controller", None),
+            )
         self.joint_rows = []
         self.time_s = 0.0
         for _ in range(10):
@@ -1002,23 +1015,19 @@ class BioG2PickPlaceSimulation:
             self.controller.apply(DT)
             self.scene.step(update_visualizer=False)
 
-    def control_arm(self, target_q, target_dq):
-        actual = self.adapter.positions()
-        arm_q = np.asarray(actual[self.arm_dof_idx], dtype=np.float64)
-        extra = dict(zip((RIGHT, LEFT), map(float, actual[self.adapter.indices])))
-        torque = self.arm_controller.compute_gravity(arm_q, extra_joint_positions=extra)
+    def control_arm(self, target_q, target_dq) -> None:
+        arm_q = np.asarray(self.adapter.positions()[self.arm_dof_idx], dtype=np.float64)
+        arm_qd = np.asarray(self.adapter.velocities()[self.arm_dof_idx], dtype=np.float64)
         out = self.arm_servo.step(
             np.asarray(target_q, dtype=np.float64),
             arm_q,
-            np.zeros_like(arm_q),
+            arm_qd,
             dt_s=DT,
             target_qd=np.asarray(target_dq, dtype=np.float64),
-            feedforward_torque_nm=torque,
         )
         reference = out.position_ref_rad[0].detach().cpu().numpy()
         velocity_ref = out.velocity_ref_rad_s[0].detach().cpu().numpy()
         self.robot.control_dofs_position_velocity(reference, velocity_ref, self.arm_dof_idx)
-        return torque
 
     def gripper_poses(self):
         positions = numpy(self.robot.get_links_pos(self.gripper_link_indices)).reshape(3, 3)
@@ -1125,7 +1134,7 @@ class BioG2PickPlaceSimulation:
                     speed_mm_s=speed_mm_s,
                     force_percent=force_percent,
                 )
-        gravity_torque = self.control_arm(target_q, target_dq)
+        self.control_arm(target_q, target_dq)
         self.controller.apply(DT)
         self.scene.step(update_visualizer=False)
         self.time_s += DT
@@ -1213,7 +1222,6 @@ class BioG2PickPlaceSimulation:
             joint_row[f"actual_{name}_rad"] = float(actual_q[self.arm_dof_idx[idx]])
         joint_row["right_finger_m"], joint_row["left_finger_m"] = map(float, actual_q[self.adapter.indices])
         self.joint_rows.append(joint_row)
-        row.update({f"gravity_joint{idx + 1}_nm": float(value) for idx, value in enumerate(gravity_torque)})
         if not self.headless:
             self.scene.visualizer.viewer.update()
         row["compute_ms"] = (time.perf_counter() - compute_started) * 1000.0

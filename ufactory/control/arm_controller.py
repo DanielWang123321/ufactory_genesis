@@ -11,7 +11,7 @@ singularity avoidance.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 import math
@@ -398,7 +398,6 @@ class ArmController:
             self._dynamics = ArmDynamicsChain(
                 chain=self._chain,
                 link_inertias=self._dynamics.link_inertias,
-                extra_links=self._dynamics.extra_links,
                 effort_limits=self._dynamics.effort_limits,
                 armature=self._dynamics.armature,
                 damping=self._dynamics.damping,
@@ -530,15 +529,13 @@ class ArmController:
     def compute_gravity(
         self,
         q_rad: Sequence[float] | FloatArray | None = None,
-        *,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> FloatArray:
         """Compute static gravity compensation torques (Nm) including ``tcp_load``."""
 
         if self._dynamics is None:
             raise RuntimeError("ArmController dynamics chain is not configured")
         q = self._q_rad if q_rad is None else q_rad
-        return self._dynamics.gravity(q, extra_joint_positions=extra_joint_positions)
+        return self._dynamics.gravity(q)
 
     def compute_feedforward(
         self,
@@ -548,7 +545,6 @@ class ArmController:
         include_gravity: bool = True,
         include_damping: bool = True,
         include_friction: bool = False,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> FloatArray:
         """Compute controller-side feedforward torque (default ``G(q) + b * qd``)."""
 
@@ -562,7 +558,6 @@ class ArmController:
             include_gravity=include_gravity,
             include_damping=include_damping,
             include_friction=include_friction,
-            extra_joint_positions=extra_joint_positions,
         )
 
     def _evaluate_trajectory_torques(

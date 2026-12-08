@@ -147,7 +147,7 @@ def test_runtime_ik_precedes_physics_and_prefetches_only_one_sample(ik_sim, monk
 
     ik_sim.solve_arm_ik = solve
     ik_sim._joint_stream = ik_sim._new_joint_stream(home_q)
-    ik_sim.control_arm = lambda q, dq: calls.append(("arm", q.copy(), dq.copy())) or np.zeros(6)
+    ik_sim.control_arm = lambda q, dq: calls.append(("arm", q.copy(), dq.copy()))
     ik_sim.scene = SimpleNamespace(step=lambda **kwargs: calls.append(("physics",)))
     ik_sim.controller = SimpleNamespace(
         position_mm=150.0,

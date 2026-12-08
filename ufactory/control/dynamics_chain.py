@@ -2,14 +2,13 @@
 
 Reuses the calibrated kinematic geometry from :class:`CalibratedKinematicsChain`
 and URDF inertial properties (folding rigidly fixed end-effector/accessory links
-onto their parent arm link while tracking articulated tool subtrees such as
-gripper fingers). Zero runtime dependency on Pinocchio, Genesis, Torch, or
-xArm SDK.
+and downstream tool subtrees at their neutral pose onto their owning arm link).
+Zero runtime dependency on Pinocchio, Genesis, Torch, or xArm SDK.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
@@ -111,40 +110,6 @@ def combine_body_inertias(
     i_tot = i_a_shifted + i_b_shifted
     i_sym: FloatArray = np.asarray(0.5 * (i_tot + i_tot.T), dtype=np.float64)
     return BodyInertia(mass=m_tot, com=np.asarray(c_tot, dtype=np.float64), inertia=i_sym)
-
-
-@dataclass(frozen=True)
-class SubtreeSegment:
-    """Single non-arm joint segment along a descendant tool link's kinematic path."""
-
-    joint_name: str
-    joint_type: str  # "fixed" | "revolute" | "continuous" | "prismatic"
-    origin_transform: FloatArray  # (4, 4)
-    axis: FloatArray  # (3,) unit vector
-
-
-@dataclass(frozen=True)
-class ArticulatedSubtreeLink:
-    """Movable non-arm link (e.g. gripper finger) attached downstream of an arm link."""
-
-    owner_arm_index: int
-    link_name: str
-    inertia: BodyInertia
-    segments: tuple[SubtreeSegment, ...]
-
-    def transform_from_owner(self, extra_joint_positions: Mapping[str, float] | None = None) -> FloatArray:
-        """Compute 4x4 transform from the owning arm link frame to this link frame."""
-
-        t: FloatArray = np.eye(4, dtype=np.float64)
-        positions = extra_joint_positions or {}
-        for seg in self.segments:
-            t = t @ seg.origin_transform
-            val = float(positions.get(seg.joint_name, 0.0))
-            if seg.joint_type in ("revolute", "continuous"):
-                t[:3, :3] = t[:3, :3] @ axis_angle_matrix(seg.axis, val)
-            elif seg.joint_type == "prismatic":
-                t[:3, 3] = t[:3, 3] + t[:3, :3] @ (seg.axis * val)
-        return t
 
 
 @dataclass(frozen=True)
@@ -275,7 +240,6 @@ class ArmDynamicsChain:
 
     chain: CalibratedKinematicsChain
     link_inertias: tuple[BodyInertia, ...]  # (dof,) rigid folded inertia per arm link
-    extra_links: tuple[ArticulatedSubtreeLink, ...]
     effort_limits: FloatArray  # (dof,) Nm
     armature: FloatArray  # (dof,) kg*m^2
     damping: FloatArray  # (dof,) Nm*s/rad
@@ -306,7 +270,6 @@ class ArmDynamicsChain:
         return ArmDynamicsChain(
             chain=self.chain,
             link_inertias=self.link_inertias,
-            extra_links=self.extra_links,
             effort_limits=self.effort_limits,
             armature=self.armature,
             damping=self.damping,
@@ -326,7 +289,6 @@ class ArmDynamicsChain:
         return ArmDynamicsChain(
             chain=self.chain,
             link_inertias=self.link_inertias,
-            extra_links=self.extra_links,
             effort_limits=self.effort_limits,
             armature=self.armature,
             damping=self.damping,
@@ -341,29 +303,15 @@ class ArmDynamicsChain:
     def total_moving_mass_kg(self) -> float:
         """Return total mass of moving arm links, attached tools, and ``tcp_load``."""
 
-        return (
-            sum(b.mass for b in self.link_inertias)
-            + sum(e.inertia.mass for e in self.extra_links)
-            + self.tcp_load.mass_kg
-        )
+        return sum(b.mass for b in self.link_inertias) + self.tcp_load.mass_kg
 
     def total_urdf_mass_kg(self) -> float:
         """Return total mass including fixed base links and ``tcp_load``."""
 
         return self.base_mass_kg + self.total_moving_mass_kg()
 
-    def _effective_link_inertias(
-        self,
-        extra_joint_positions: Mapping[str, float] | None = None,
-    ) -> list[BodyInertia]:
+    def _effective_link_inertias(self) -> list[BodyInertia]:
         bodies = list(self.link_inertias)
-        for extra in self.extra_links:
-            t_extra = extra.transform_from_owner(extra_joint_positions)
-            bodies[extra.owner_arm_index] = combine_body_inertias(
-                bodies[extra.owner_arm_index],
-                extra.inertia,
-                t_extra,
-            )
         if self.tcp_load.mass_kg > 0.0 or self.tcp_load.inertia_kg_m2 is not None:
             bodies[-1] = combine_body_inertias(
                 bodies[-1],
@@ -377,8 +325,6 @@ class ArmDynamicsChain:
         q_rad: Sequence[float] | FloatArray,
         qd_rad_s: Sequence[float] | FloatArray | None = None,
         qdd_rad_s2: Sequence[float] | FloatArray | None = None,
-        *,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> FloatArray:
         """Compute rigid-body inverse dynamics ``M(q) qdd + C(q, qd) qd + G(q)`` via RNEA (Nm)."""
 
@@ -387,7 +333,7 @@ class ArmDynamicsChain:
         qd = np.zeros(n, dtype=np.float64) if qd_rad_s is None else self.chain.validate_q(qd_rad_s)
         qdd = np.zeros(n, dtype=np.float64) if qdd_rad_s2 is None else self.chain.validate_q(qdd_rad_s2)
 
-        bodies = self._effective_link_inertias(extra_joint_positions)
+        bodies = self._effective_link_inertias()
         r_local_steps: list[FloatArray] = []
         w_list: list[FloatArray] = []
         f_body: list[FloatArray] = []
@@ -454,14 +400,12 @@ class ArmDynamicsChain:
     def gravity_and_potential(
         self,
         q_rad: Sequence[float] | FloatArray,
-        *,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> tuple[FloatArray, float]:
         """Return ``(gravity_torque_nm, gravitational_potential_j)`` for static pose ``q_rad``."""
 
         q = self.chain.validate_q(q_rad)
-        tau = self.rnea_rigid(q, extra_joint_positions=extra_joint_positions)
-        bodies = self._effective_link_inertias(extra_joint_positions)
+        tau = self.rnea_rigid(q)
+        bodies = self._effective_link_inertias()
         pose: FloatArray = np.eye(4, dtype=np.float64)
         potential = 0.0
         for i in range(self.dof):
@@ -477,12 +421,10 @@ class ArmDynamicsChain:
     def gravity(
         self,
         q_rad: Sequence[float] | FloatArray,
-        *,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> FloatArray:
         """Return static gravity holding torque ``G(q)`` (Nm)."""
 
-        tau, _ = self.gravity_and_potential(q_rad, extra_joint_positions=extra_joint_positions)
+        tau, _ = self.gravity_and_potential(q_rad)
         return tau
 
     def joint_electromechanical_torque(
@@ -519,14 +461,13 @@ class ArmDynamicsChain:
         include_damping: bool = True,
         include_friction: bool = True,
         friction_vel_eps: float = DEFAULT_FRICTION_VEL_EPS_RAD_S,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> FloatArray:
         """Compute total required joint torque (rigid RNEA + joint electromechanical terms)."""
 
         q = self.chain.validate_q(q_rad)
         qd = np.zeros(self.dof, dtype=np.float64) if qd_rad_s is None else self.chain.validate_q(qd_rad_s)
         qdd = np.zeros(self.dof, dtype=np.float64) if qdd_rad_s2 is None else self.chain.validate_q(qdd_rad_s2)
-        tau_rigid = self.rnea_rigid(q, qd, qdd, extra_joint_positions=extra_joint_positions)
+        tau_rigid = self.rnea_rigid(q, qd, qdd)
         tau_joint = self.joint_electromechanical_torque(
             qd,
             qdd,
@@ -546,7 +487,6 @@ class ArmDynamicsChain:
         include_damping: bool = True,
         include_friction: bool = False,
         friction_vel_eps: float = DEFAULT_FRICTION_VEL_EPS_RAD_S,
-        extra_joint_positions: Mapping[str, float] | None = None,
     ) -> FloatArray:
         """Compute controller-side feedforward torque (default ``G(q) + b * qd``)."""
 
@@ -554,7 +494,7 @@ class ArmDynamicsChain:
         qd = np.zeros(self.dof, dtype=np.float64) if qd_rad_s is None else self.chain.validate_q(qd_rad_s)
         tau: FloatArray = np.zeros(self.dof, dtype=np.float64)
         if include_gravity:
-            tau = tau + self.gravity(q, extra_joint_positions=extra_joint_positions)
+            tau = tau + self.gravity(q)
         if include_damping or include_friction:
             tau = tau + self.joint_electromechanical_torque(
                 qd,
@@ -674,7 +614,7 @@ def load_dynamics_chain(
     root = ET.parse(str(resolved)).getroot()
     link_inertials = _parse_link_inertias(root)
 
-    children_by_parent: dict[str, list[tuple[str, str, str, FloatArray, FloatArray]]] = {}
+    children_by_parent: dict[str, list[tuple[str, str, FloatArray]]] = {}
     joints_by_name: dict[str, ET.Element] = {}
     child_links: set[str] = set()
     for joint in root.findall("joint"):
@@ -687,13 +627,8 @@ def load_dynamics_chain(
         parent = parent_el.get("link", "")
         child = child_el.get("link", "")
         child_links.add(child)
-        jtype = joint.get("type", "fixed")
         origin = _origin_matrix_from_node(joint.find("origin"))
-        axis_el = joint.find("axis")
-        axis_raw = _parse_vec3(None if axis_el is None else axis_el.get("xyz"), (1.0, 0.0, 0.0))
-        axis_norm = float(np.linalg.norm(axis_raw))
-        axis = axis_raw / axis_norm if axis_norm > 1e-12 else np.array([1.0, 0.0, 0.0], dtype=np.float64)
-        children_by_parent.setdefault(parent, []).append((jname, child, jtype, origin, axis))
+        children_by_parent.setdefault(parent, []).append((jname, child, origin))
 
     arm_joint_set = set(chain.joint_names)
     urdf_efforts: list[float] = []
@@ -720,58 +655,25 @@ def load_dynamics_chain(
         urdf_efforts.append(effort_val)
 
     link_inertias: list[BodyInertia] = []
-    extra_links: list[ArticulatedSubtreeLink] = []
     visited_links: set[str] = set()
 
-    for arm_idx, root_child in enumerate(arm_child_links):
+    for root_child in arm_child_links:
         folded = link_inertials.get(root_child, BodyInertia.zero())
         visited_links.add(root_child)
 
-        def _walk_fixed(link_name: str, transform: FloatArray) -> None:
+        def _walk_subtree(link_name: str, transform: FloatArray) -> None:
             nonlocal folded
-            for jname, child_link, jtype, origin, axis in children_by_parent.get(link_name, []):
+            for jname, child_link, origin in children_by_parent.get(link_name, []):
                 if jname in arm_joint_set:
                     continue
                 visited_links.add(child_link)
                 child_transform = transform @ origin
-                if jtype == "fixed":
-                    child_iner = link_inertials.get(child_link, BodyInertia.zero())
-                    if child_iner.mass > 0.0 or np.any(child_iner.inertia != 0.0):
-                        folded = combine_body_inertias(folded, child_iner, child_transform)
-                    _walk_fixed(child_link, child_transform)
-                else:
-                    seg = SubtreeSegment(
-                        joint_name=jname,
-                        joint_type=jtype,
-                        origin_transform=child_transform,
-                        axis=axis,
-                    )
-                    _walk_articulated(child_link, (seg,))
+                child_iner = link_inertials.get(child_link, BodyInertia.zero())
+                if child_iner.mass > 0.0 or np.any(child_iner.inertia != 0.0):
+                    folded = combine_body_inertias(folded, child_iner, child_transform)
+                _walk_subtree(child_link, child_transform)
 
-        def _walk_articulated(link_name: str, path: tuple[SubtreeSegment, ...]) -> None:
-            iner = link_inertials.get(link_name, BodyInertia.zero())
-            if iner.mass > 0.0 or np.any(iner.inertia != 0.0):
-                extra_links.append(
-                    ArticulatedSubtreeLink(
-                        owner_arm_index=arm_idx,
-                        link_name=link_name,
-                        inertia=iner,
-                        segments=path,
-                    )
-                )
-            for jname, child_link, jtype, origin, axis in children_by_parent.get(link_name, []):
-                if jname in arm_joint_set:
-                    continue
-                visited_links.add(child_link)
-                seg = SubtreeSegment(
-                    joint_name=jname,
-                    joint_type=jtype,
-                    origin_transform=origin,
-                    axis=axis,
-                )
-                _walk_articulated(child_link, (*path, seg))
-
-        _walk_fixed(root_child, np.eye(4, dtype=np.float64))
+        _walk_subtree(root_child, np.eye(4, dtype=np.float64))
         link_inertias.append(folded)
 
     base_mass = sum(iner.mass for name, iner in link_inertials.items() if name not in visited_links)
@@ -788,7 +690,6 @@ def load_dynamics_chain(
     return ArmDynamicsChain(
         chain=chain,
         link_inertias=tuple(link_inertias),
-        extra_links=tuple(extra_links),
         effort_limits=np.asarray(urdf_efforts, dtype=np.float64),
         armature=armature,
         damping=damping,
@@ -803,12 +704,10 @@ def load_dynamics_chain(
 
 __all__ = [
     "ArmDynamicsChain",
-    "ArticulatedSubtreeLink",
     "BodyInertia",
     "DEFAULT_FRICTION_VEL_EPS_RAD_S",
     "DEFAULT_GRAVITY_DIRECTION",
     "STANDARD_GRAVITY_M_S2",
-    "SubtreeSegment",
     "TcpLoad",
     "TorqueCheckResult",
     "combine_body_inertias",

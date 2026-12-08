@@ -15,7 +15,6 @@ from ufactory.simulation.bio_g2_adapter import (
     collision_gripping_planes,
     signed_plate_gaps_mm,
 )
-from ufactory.simulation.bio_g2_model import LEFT_JOINT as LEFT, RIGHT_JOINT as RIGHT
 from ufactory.trajectory import bio_g2_replay as pick_place
 
 
@@ -23,15 +22,14 @@ from ufactory.trajectory import bio_g2_replay as pick_place
 def test_gravity_matches_potential_gradient_including_fixed_gripper(q):
     model = ArmDynamicsChain.from_urdf(pick_place.COMBO_MODEL_PATH, pick_place.ARM_JOINT_NAMES, robot_key="xarm6")
     q_arr = np.asarray(q, dtype=np.float64)
-    extra = {RIGHT: 0.025, LEFT: -0.025}
-    torque, _ = model.gravity_and_potential(q_arr, extra_joint_positions=extra)
+    torque, _ = model.gravity_and_potential(q_arr)
     for idx in range(len(pick_place.ARM_JOINT_NAMES)):
         q_plus = q_arr.copy()
         q_plus[idx] += 1e-6
         q_minus = q_arr.copy()
         q_minus[idx] -= 1e-6
-        _, plus = model.gravity_and_potential(q_plus, extra_joint_positions=extra)
-        _, minus = model.gravity_and_potential(q_minus, extra_joint_positions=extra)
+        _, plus = model.gravity_and_potential(q_plus)
+        _, minus = model.gravity_and_potential(q_minus)
         assert torque[idx] == pytest.approx((plus - minus) / 2e-6, abs=1e-7)
     assert abs(torque[1]) > 1
     assert model.total_urdf_mass_kg() == pytest.approx(13.249411)

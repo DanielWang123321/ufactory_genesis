@@ -241,19 +241,15 @@ def test_pinocchio_bio_g2_subtree_gravity_parity() -> None:
     pin_data = pin_model.createData()
 
     q_arm = np.array([0.2, -0.6, 0.4, -0.3, 0.7, -0.2], dtype=np.float64)
-    extra = {pick_place.RIGHT: 0.02, pick_place.LEFT: -0.02}
 
     q_pin = pin.neutral(pin_model)
     for jname, val in zip(arm_joints, q_arm):
         jid = pin_model.getJointId(jname)
         q_pin[pin_model.joints[jid].idx_q] = val
-    for jname, val in extra.items():
-        jid = pin_model.getJointId(jname)
-        q_pin[pin_model.joints[jid].idx_q] = val
 
     g_pin_full = pin.computeGeneralizedGravity(pin_model, pin_data, q_pin)
     g_pin_arm = np.array([g_pin_full[pin_model.joints[pin_model.getJointId(j)].idx_v] for j in arm_joints])
-    g_our = dyn.gravity(q_arm, extra_joint_positions=extra)
+    g_our = dyn.gravity(q_arm)
     np.testing.assert_allclose(g_our, g_pin_arm, atol=1e-11)
 
 
