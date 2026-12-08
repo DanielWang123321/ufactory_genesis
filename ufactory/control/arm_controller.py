@@ -513,7 +513,20 @@ class ArmController:
         qd_rad_s: Sequence[float] | FloatArray | None = None,
         qdd_rad_s2: Sequence[float] | FloatArray | None = None,
     ) -> tuple[int, list[float]]:
-        """Compute joint torques (Nm) via inverse dynamics at the given or current state."""
+        """Compute model-based joint torques (Nm) via pure-NumPy inverse dynamics.
+
+        Returns the controller's analytical model torque ``M(q) qdd + C(q, qd) qd + G(q)``
+        plus electromechanical joint terms (armature, viscous damping, Coulomb friction),
+        without simulator or hardware current feedback.
+
+        At rest (``qd = 0``, ``qdd = 0``) this reduces to the configured static gravity
+        model ``G(q)`` (including ``tcp_load`` and ``gravity_direction``), matching the
+        steady-state real-robot SDK ``get_joints_torque`` / ``estimated_tau`` reading.
+        During motion or external-contact disturbances, real firmware instead reports
+        ``Kt * I`` (fluctuating hold) or ``Kt * I - f_friction(target_qd_lead, T)``
+        (moving); simulating that sensor-side behavior belongs in ``ufactory.simulation``
+        rather than this simulator-free controller layer.
+        """
 
         if self._dynamics is None:
             return (ERROR_INVALID_MODE, [])
