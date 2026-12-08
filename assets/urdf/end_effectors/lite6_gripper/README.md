@@ -9,10 +9,12 @@ lite6_gripper/
 ├── lite6_gripper_movable_visual.urdf       # part URDF: composition source and standalone preview
 └── meshes/
     ├── collision/
-    │   ├── shell.stl                       # shell collision
+    │   ├── lite6_gripper_shell_col_00.stl  # shell lower flange region (z <= 10.5 mm, 132 faces)
+    │   ├── lite6_gripper_shell_col_01.stl  # shell upper rail body (z >= 10.5 mm, 132 faces)
     │   └── finger1.stl / finger2.stl       # finger visuals (finger collision uses boxes)
-    └── visual/                             # Draco-compressed GLBs, 0.09 MB in total (test budget < 1 MB)
-        └── visual_glb/shell.glb            # shell visual
+    └── visual/                             # visual STLs and Draco-compressed GLBs (< 1 MB)
+        ├── shell.stl                       # full shell visual STL (used when visual="stl")
+        └── visual_glb/shell.glb            # shell GLB visual
 ```
 
 ## Model

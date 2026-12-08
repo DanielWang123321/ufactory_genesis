@@ -74,16 +74,19 @@ def test_filter_uv_export_lines_drops_comments_and_editables() -> None:
     assert filter_uv_export_lines(text) == ["torch==2.10.0", "pillow==11.3.0"]
 
 
-def test_build_pip_audit_command_skips_venv_resolution(tmp_path: Path) -> None:
+def test_build_pip_audit_command_skips_venv_resolution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     req = tmp_path / "requirements.txt"
-    req.write_text("torch==2.10.0\n", encoding="utf-8")
-    command = build_pip_audit_command(req, python="/usr/bin/python")
-    assert command[:3] == ["/usr/bin/python", "-m", "pip_audit"]
-    assert "--no-deps" in command
-    assert "--disable-pip" in command
-    assert "--strict" in command
-    assert command[command.index("-r") + 1] == str(req)
-    assert "--ignore-vuln" in command
+    req.write_text("torch==2.15.0\n", encoding="utf-8")
+    command_default = build_pip_audit_command(req, python="/usr/bin/python")
+    assert command_default[:3] == ["/usr/bin/python", "-m", "pip_audit"]
+    assert "--no-deps" in command_default
+    assert "--disable-pip" in command_default
+    assert "--strict" in command_default
+    assert command_default[command_default.index("-r") + 1] == str(req)
+
+    monkeypatch.setattr("ufactory.quality.project_check.PIP_AUDIT_IGNORED_VULNS", ("PYSEC-TEST-1",))
+    command_with_ignore = build_pip_audit_command(req, python="/usr/bin/python")
+    assert command_with_ignore[-2:] == ["--ignore-vuln", "PYSEC-TEST-1"]
 
 
 def test_compare_lock_to_installed_reports_drift_and_missing() -> None:

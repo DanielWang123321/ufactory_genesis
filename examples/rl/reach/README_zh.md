@@ -6,7 +6,8 @@
 
 ## 运行环境
 
-- Linux + NVIDIA GPU，安装 `pip install -e ".[sim,rl]"`（见[示例总览](../../README_zh.md)）。
+- 推荐 Linux + NVIDIA GPU；先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `pip install -e ".[sim,rl]"`（见[示例总览](../../README_zh.md)）。
+- 支持通过 `--backend {cpu,gpu,cuda,amdgpu,metal}` 指定仿真与训练后端（与 `genesis-world` 官方 CLI 一致；默认读取运行时配置中的 `simulation.backend`，通常为 `gpu`）。无可用 GPU 时须显式传入 `--backend cpu`（禁止静默回退到 CPU）。
 - 在项目根目录以模块方式运行，例如 `python -m examples.rl.reach.train`。
 - GLB 实时推理需要桌面显示环境。
 
@@ -37,14 +38,14 @@
 
 | `--robot` | 显存占用 | 300 轮训练时间（总 / PPO 迭代） | 选中检查点 | 验收成功率（17000 / 17001） | 平均终止距离（17000 / 17001） |
 |---|---|---|---|---|---|
-| `xarm5` | 1.92 GB | 193 s / 152 s | `model_250.pt` | 97.1% / 97.9% | 5.78 / 5.71 mm |
-| `xarm6` | 2.11 GB | 171 s / 125 s | `model_275.pt` | 99.2% / 98.8% | 4.45 / 4.49 mm |
-| `xarm7` | 2.56 GB | 215 s / 176 s | `model_299.pt` | 100% / 100% | 4.30 / 4.30 mm |
-| `uf850` | 2.26 GB | 170 s / 130 s | `model_299.pt` | 99.8% / 99.8% | 4.23 / 4.19 mm |
-| `lite6` | 2.04 GB | 176 s / 136 s | `model_299.pt` | 100% / 99.6% | 4.72 / 4.71 mm |
+| `xarm5` | 1.89 GB | 126 s / 85 s | `model_299.pt` | 100% / 100% | 4.16 / 4.16 mm |
+| `xarm6` | 2.11 GB | 122 s / 83 s | `model_299.pt` | 100% / 100% | 4.20 / 4.28 mm |
+| `xarm7` | 2.56 GB | 128 s / 88 s | `model_225.pt` | 100% / 100% | 4.23 / 4.26 mm |
+| `uf850` | 2.27 GB | 120 s / 81 s | `model_299.pt` | 100% / 99.8% | 4.10 / 4.11 mm |
+| `lite6` | 2.05 GB | 122 s / 82 s | `model_299.pt` | 100% / 100% | 4.28 / 4.29 mm |
 
 - 显存占用为训练进程峰值；总时间包含 Genesis 初始化与场景构建。
-- 显存不足时减小 `-B`（并行环境数），续训时 `-B` 须与原训练一致。
+- 显存或 CPU 算力受限时减小 `-B`（并行环境数）；未传入 `-B` 时仍沿用 `recipe.yaml` 默认值 `4096`。续训时 `-B` 须与原训练一致。
 
 ## 训练、筛选与验收
 
@@ -94,6 +95,23 @@ python -m examples.rl.reach.run_experiments \
 - 训练目录已存在时报错，可更换名称，或加 `--overwrite` 删除原目录后重新训练。
 - 训练曲线：`tensorboard --logdir outputs/rl/reach/xarm6-reach`。
 
+### CPU 训练与评估（可选）
+
+```bash
+# 在 CPU 上训练（调试可减小 -B，如 -B 64；默认仍为 4096）
+python -m examples.rl.reach.train \
+  --robot xarm6 --backend cpu \
+  --log-dir outputs/rl/reach/xarm6-reach-cpu/seed-7 \
+  --seed 7 -B 64 --max-iterations 300
+
+# 在 CPU 上评估检查点（兼容 GPU 训练得到的检查点）
+python -m examples.rl.reach.evaluate \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt \
+  --backend cpu -B 32 --episodes 64 --seed 17000
+```
+
+`run_experiments.py` 与 `visualize.py` 同样支持 `--backend {cpu,gpu,cuda,amdgpu,metal}`。
+
 ### 续训（可选）
 
 ```bash
@@ -121,17 +139,17 @@ hf download UFACTORY-Developer/ufactory_genesis_rl --include "reach/xarm6-reach/
 筛选选中的检查点不一定是最后一个，可先通过以下命令查看：
 
 ```bash
-# 输出示例："selected_checkpoint": "model_275.pt",
+# 输出示例："selected_checkpoint": "model_299.pt",
 grep selected_checkpoint outputs/rl/reach/xarm6-reach/seed-7/checkpoint-selection.json
 ```
 
-以下以 `outputs/rl/reach/xarm6-reach/seed-7/model_275.pt` 为例，按实际查到的文件名替换 `--checkpoint`。
+以下以 `outputs/rl/reach/xarm6-reach/seed-7/model_299.pt` 为例，按实际查到的文件名替换 `--checkpoint`。
 
 ### 单独评估
 
 ```bash
 python -m examples.rl.reach.evaluate \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt \
   -B 128 --episodes 512 --seed 17000 \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 \
   --quiet-episodes --summary-json outputs/rl/reach/xarm6-reach/seed-7/evaluation-17000.json
@@ -146,11 +164,11 @@ python -m examples.rl.reach.evaluate \
 ```bash
 # 单臂
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt
 
 # 四臂
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt -b 4
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt -b 4
 ```
 
 - 使用 GLB 外观模型显示；每台机械臂成功后独立保持 1 s 再开始下一回合。关闭窗口或按 Ctrl+C 退出。
@@ -161,7 +179,7 @@ python -m examples.rl.reach.visualize \
 | 文件 | 说明 |
 |---|---|
 | `recipe.yaml` | 并行环境数、奖励权重、PPO 超参数 |
-| `assets/configs/runtime/tasks/reach.yaml` | 公共任务参数：控制周期、回合时长、成功距离、动作缩放、默认目标空间 |
+| `assets/configs/runtime/tasks/reach.yaml` | 公共任务参数：控制周期、仿真子步（默认 `8`、`2.5 ms`）、回合时长、成功距离、动作缩放、默认目标空间 |
 | `assets/configs/runtime/tasks/robots/*_reach.yaml` | 各机型裸臂 URDF 与初始关节角；`lite6` 另设较小目标空间 |
 | `env.py` | 训练与评估环境：状态初始化、动作执行、奖励和回合统计 |
 | `realtime_env.py`、`realtime_viewer.py` | 实时推理：复用训练环境，另设场景布局、成功保持和实时步进 |

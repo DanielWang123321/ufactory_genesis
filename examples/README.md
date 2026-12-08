@@ -4,28 +4,28 @@
 
 ## Prerequisites
 
-Validated with Python 3.12/3.13 and Genesis World 1.4.7; the minimum Genesis version is 1.4.2. Versions 1.4.2 to 1.4.6 warn once; 1.4.7 is also the maximum, and newer versions are rejected. See the [version policy](../ROADMAP.md).
+Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.0; the minimum Genesis version is 1.4.2 with no upper version cap. Versions >= 1.4.2 other than 1.5.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
 1. Clone this repository and run commands from the repository root.
-2. Editable install (source-only; wheels/sdists are unsupported):
+2. Pre-install `torch>=2.8` matching your platform (Python 3.14 requires `>=2.9`; Apple Metal requires `>=2.12`; validated baseline `torch==2.15.0`), then run an editable install (source-only; wheels/sdists are unsupported):
 
 ```bash
 git clone https://github.com/xArm-Developer/ufactory_genesis.git
 cd ufactory_genesis
+
+# Pre-install PyTorch for your platform (see https://pytorch.org/get-started/locally/):
+#   pip install torch>=2.8                                                      # default PyPI CUDA build (driver >= 580 for cu132)
+#   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128  # CUDA 12.x drivers (< 580)
+#   pip install torch>=2.8 --index-url https://download.pytorch.org/whl/cpu       # CPU-only / no supported GPU
 pip install -e ".[sim]"
 
 # Optional:
-#   pip install -e ".[sim,rl]"        # Linux/NVIDIA reach and pick-place
-#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio/Coal for dry-run/sdk-sim/real safety
-#   pip install -e ".[sim,dynamics]"  # dynamics reference checks
-
-# Default: PyPI build of torch 2.10.0 (CUDA 12.8). Validated build: 2.10.0+cu128.
-# For another build, install the same torch version first (not validated: cu126, cu130, cpu):
-#   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu126   # or cu130 / cpu
-#   pip install -e ".[sim]"
+#   pip install -e ".[sim,rl]"        # Linux/NVIDIA reach and pick-place (rsl-rl-lib>=5.4.2,<6)
+#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3 for dry-run/sdk-sim/real safety
+#   pip install -e ".[sim,dynamics]"  # dynamics reference checks (Pinocchio 4.0.0 / Coal 3.0.3)
 ```
 
-`[sim]` pins `torch==2.10.0`; use a separate virtual environment for packages that require another torch version (for example lerobot).
+`[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`.
 
 3. Set a writable Numba cache directory before Genesis-backed runs:
 
@@ -39,7 +39,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch==2.10.0` from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"`. Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). RL requires Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"`. Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 

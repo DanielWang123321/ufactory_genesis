@@ -16,7 +16,7 @@ import time
 from ufactory.config import load_runtime_config
 from ufactory.training import REACH_RL_ROBOTS, build_reach_task_configs, load_training_recipe
 
-from .runtime import DEFAULT_RECIPE, OUTPUT_ROOT, ROOT, configure_runtime
+from .runtime import DEFAULT_RECIPE, OUTPUT_ROOT, REACH_BACKENDS, ROOT, configure_runtime, resolve_reach_backend
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -38,8 +38,19 @@ def stop_process(process: subprocess.Popen) -> None:
         process.wait()
 
 
+def _backend_from_arguments(arguments: list[str]) -> str:
+    for index, argument in enumerate(arguments):
+        if argument == "--backend" and index + 1 < len(arguments):
+            return arguments[index + 1]
+        if argument.startswith("--backend="):
+            return argument.split("=", 1)[1]
+    return "gpu"
+
+
 def run(output: Path, name: str, arguments: list[str], *, allowed: tuple[int, ...] = (0,)) -> int:
     command = [sys.executable, *arguments]
+    backend = _backend_from_arguments(arguments)
+    sample_nvidia_gpu = backend in ("gpu", "cuda")
     log = output / (name + ".log")
     record_path = output / (name + "-process.json")
     performance_path = output / (name + "-performance.jsonl")
@@ -64,47 +75,51 @@ def run(output: Path, name: str, arguments: list[str], *, allowed: tuple[int, ..
             next_sample = 0.0
             while process.poll() is None:
                 if time.monotonic() >= next_sample:
-                    process_memory_mib: int | None = None
-                    try:
-                        sampled = subprocess.run(
-                            [
-                                "nvidia-smi",
-                                "--query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu",
-                                "--format=csv,noheader,nounits",
-                            ],
-                            capture_output=True,
-                            text=True,
-                            timeout=3,
-                        )
-                        gpu = sampled.stdout.strip() or sampled.stderr.strip()
-                        apps = subprocess.run(
-                            [
-                                "nvidia-smi",
-                                "--query-compute-apps=pid,used_gpu_memory",
-                                "--format=csv,noheader,nounits",
-                            ],
-                            capture_output=True,
-                            text=True,
-                            timeout=3,
-                        )
-                        for line in apps.stdout.splitlines():
-                            parts = [part.strip() for part in line.split(",")]
-                            if len(parts) == 2 and parts[0].isdigit() and int(parts[0]) == process.pid:
-                                if parts[1].isdigit():
-                                    process_memory_mib = int(parts[1])
-                                break
-                    except (OSError, subprocess.TimeoutExpired) as exc:
-                        gpu = str(exc)
-                    performance.write(
-                        json.dumps(
-                            {
-                                "time_utc": datetime.now(timezone.utc).isoformat(),
-                                "gpu": gpu,
-                                "process_memory_mib": process_memory_mib,
-                            }
-                        )
-                        + "\n"
-                    )
+                    if sample_nvidia_gpu:
+                        process_memory_mib: int | None = None
+                        try:
+                            sampled = subprocess.run(
+                                [
+                                    "nvidia-smi",
+                                    "--query-gpu=utilization.gpu,memory.used,power.draw,temperature.gpu",
+                                    "--format=csv,noheader,nounits",
+                                ],
+                                capture_output=True,
+                                text=True,
+                                timeout=3,
+                            )
+                            gpu = sampled.stdout.strip() or sampled.stderr.strip()
+                            apps = subprocess.run(
+                                [
+                                    "nvidia-smi",
+                                    "--query-compute-apps=pid,used_gpu_memory",
+                                    "--format=csv,noheader,nounits",
+                                ],
+                                capture_output=True,
+                                text=True,
+                                timeout=3,
+                            )
+                            for line in apps.stdout.splitlines():
+                                parts = [part.strip() for part in line.split(",")]
+                                if len(parts) == 2 and parts[0].isdigit() and int(parts[0]) == process.pid:
+                                    if parts[1].isdigit():
+                                        process_memory_mib = int(parts[1])
+                                    break
+                        except (OSError, subprocess.TimeoutExpired) as exc:
+                            gpu = str(exc)
+                        sample = {
+                            "time_utc": datetime.now(timezone.utc).isoformat(),
+                            "gpu": gpu,
+                            "process_memory_mib": process_memory_mib,
+                        }
+                    else:
+                        sample = {
+                            "time_utc": datetime.now(timezone.utc).isoformat(),
+                            "backend": backend,
+                            "gpu": None,
+                            "process_memory_mib": None,
+                        }
+                    performance.write(json.dumps(sample) + "\n")
                     performance.flush()
                     next_sample = time.monotonic() + 5
                 try:
@@ -147,6 +162,7 @@ def record_source_hashes(output: Path, args: argparse.Namespace) -> None:
         {
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
             "robot": runtime.robot.key,
+            "backend": getattr(args, "backend", "gpu"),
             "recipe": str(args.recipe),
             "runtime_config": None if args.runtime_config is None else str(args.runtime_config),
             "runtime_config_sha256": runtime.sha256,
@@ -159,6 +175,9 @@ def common_options(args: argparse.Namespace) -> list[str]:
     options = ["--robot", str(args.robot), "--recipe", str(args.recipe)]
     if args.runtime_config is not None:
         options += ["--runtime-config", str(args.runtime_config)]
+    backend = getattr(args, "backend", None)
+    if backend is not None:
+        options += ["--backend", str(backend)]
     return options
 
 
@@ -229,32 +248,31 @@ def select_checkpoint(output: Path, directory: Path, seed: int, args: argparse.N
     checkpoints = sorted(directory.glob("model_*.pt"), key=lambda path: int(path.stem.split("_")[1]))
     if not checkpoints:
         raise FileNotFoundError(f"no checkpoints to select in {directory}")
-    candidates = []
-    for checkpoint in checkpoints:
-        report = directory / (checkpoint.stem + "-development.json")
-        run(
-            output,
-            f"seed-{seed}-{checkpoint.stem}-development",
-            [
-                "-m",
-                "examples.rl.reach.evaluate",
-                *common_options(args),
-                "--checkpoint",
-                str(checkpoint),
-                "-B",
-                "128",
-                "--episodes",
-                "128",
-                "--seed",
-                "17002",
-                "--quiet-episodes",
-                "--summary-json",
-                str(report),
-            ],
-        )
-        candidates.append(
-            {"checkpoint": checkpoint.name, "report": report.name, "summary": json.loads(report.read_text())["summary"]}
-        )
+    reports = [directory / (checkpoint.stem + "-development.json") for checkpoint in checkpoints]
+    run(
+        output,
+        f"seed-{seed}-select",
+        [
+            "-m",
+            "examples.rl.reach.evaluate",
+            *common_options(args),
+            "--checkpoint",
+            *[str(checkpoint) for checkpoint in checkpoints],
+            "-B",
+            "128",
+            "--episodes",
+            "128",
+            "--seed",
+            "17002",
+            "--quiet-episodes",
+            "--summary-json",
+            *[str(report) for report in reports],
+        ],
+    )
+    candidates = [
+        {"checkpoint": checkpoint.name, "report": report.name, "summary": json.loads(report.read_text())["summary"]}
+        for checkpoint, report in zip(checkpoints, reports, strict=True)
+    ]
     candidates.sort(
         key=lambda entry: (
             -entry["summary"]["success_rate"],
@@ -283,37 +301,38 @@ def accept_checkpoint(output: Path, directory: Path, selected: Path, seed: int, 
     result_path = directory / "acceptance-result.json"
     if result_path.exists():
         raise FileExistsError(f"acceptance result already exists: {result_path}")
+    evaluation_seeds = (17000, 17001)
+    reports = [directory / f"acceptance-{evaluation_seed}.json" for evaluation_seed in evaluation_seeds]
+    code = run(
+        output,
+        f"seed-{seed}-acceptance",
+        [
+            "-m",
+            "examples.rl.reach.evaluate",
+            *common_options(args),
+            "--checkpoint",
+            str(selected),
+            "-B",
+            "128",
+            "--episodes",
+            "512",
+            "--seed",
+            *[str(evaluation_seed) for evaluation_seed in evaluation_seeds],
+            "--min-success-rate",
+            "0.95",
+            "--max-mean-distance-m",
+            "0.010",
+            "--quiet-episodes",
+            "--summary-json",
+            *[str(report) for report in reports],
+        ],
+        allowed=(0, 1),
+    )
     holdouts = []
-    accepted = True
-    for evaluation_seed in (17000, 17001):
-        report = directory / f"acceptance-{evaluation_seed}.json"
-        code = run(
-            output,
-            f"seed-{seed}-acceptance-{evaluation_seed}",
-            [
-                "-m",
-                "examples.rl.reach.evaluate",
-                *common_options(args),
-                "--checkpoint",
-                str(selected),
-                "-B",
-                "128",
-                "--episodes",
-                "512",
-                "--seed",
-                str(evaluation_seed),
-                "--min-success-rate",
-                "0.95",
-                "--max-mean-distance-m",
-                "0.010",
-                "--quiet-episodes",
-                "--summary-json",
-                str(report),
-            ],
-            allowed=(0, 1),
-        )
+    accepted = code == 0
+    for evaluation_seed, report in zip(evaluation_seeds, reports, strict=True):
         payload = json.loads(report.read_text())
-        accepted &= code == 0 and payload["passed"]
+        accepted &= bool(payload["passed"])
         holdouts.append({"seed": evaluation_seed, "summary": payload["summary"], "report": report.name})
     result = {"training_seed": seed, "selected_checkpoint": selected.name, "passed": accepted, "holdouts": holdouts}
     write_json(result_path, result)
@@ -329,6 +348,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("-B", "--num-envs", type=int)
     parser.add_argument("--max-iterations", type=int)
     parser.add_argument("--seeds", type=int, nargs="+", default=[7])
+    parser.add_argument(
+        "--backend",
+        choices=REACH_BACKENDS,
+        default=None,
+        help="Genesis backend: cpu, gpu, cuda, amdgpu, or metal (default: runtime config simulation.backend, normally gpu)",
+    )
     parser.add_argument(
         "--stage",
         choices=("all", "train", "select", "accept"),
@@ -351,6 +376,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.recipe = args.recipe.expanduser().resolve()
     if args.runtime_config is not None:
         args.runtime_config = args.runtime_config.expanduser().resolve()
+    runtime_config = load_runtime_config(args.robot, task="reach", config_path=args.runtime_config)
+    args.backend = resolve_reach_backend(args.backend, runtime_config)
     build_reach_task_configs(args.robot, recipe_path=args.recipe, runtime_config_path=args.runtime_config)
     return args
 
@@ -371,6 +398,7 @@ def main(argv: list[str] | None = None) -> int:
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "stop_reason": "running",
         "robot": args.robot,
+        "backend": args.backend,
         "stage": args.stage,
         "training_seeds": args.seeds,
         "num_envs": args.num_envs,

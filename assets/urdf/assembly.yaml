@@ -65,9 +65,15 @@ end_effectors:
     base_link: xarm_gripper_base_link
     mount_joint: gripper_fix
     flange: xarm
-    # The base collides as 10 convex hulls, so its STL visual is the full mesh rather than its collision geometry.
+    # Base collides as 10 hulls and moving links collide as 14 convex hulls, so STL visual shows full visual CAD meshes.
     stl_visuals:
       xarm_gripper_base_link: end_effectors/gripper_g2/meshes/visual/base_link.stl
+      left_finger: end_effectors/gripper_g2/meshes/visual/left_finger.stl
+      right_finger: end_effectors/gripper_g2/meshes/visual/right_finger.stl
+      left_inner_knuckle: end_effectors/gripper_g2/meshes/visual/left_inner_knuckle.stl
+      right_inner_knuckle: end_effectors/gripper_g2/meshes/visual/right_inner_knuckle.stl
+      left_outer_knuckle: end_effectors/gripper_g2/meshes/visual/left_outer_knuckle.stl
+      right_outer_knuckle: end_effectors/gripper_g2/meshes/visual/right_outer_knuckle.stl
     stl_materials:
       xarm_gripper_base_link: White
       "*": Silver
@@ -119,6 +125,9 @@ end_effectors:
     base_link: uflite_gripper_link
     mount_joint: gripper_fix
     flange: lite6
+    # The shell collides as 2 convex hulls, so its STL visual shows the full CAD shell STL.
+    stl_visuals:
+      uflite_gripper_link: end_effectors/lite6_gripper/meshes/visual/shell.stl
     stl_materials:
       uflite_gripper_link: White
   lite6_vacuum_gripper:

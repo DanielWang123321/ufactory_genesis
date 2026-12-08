@@ -94,7 +94,13 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../gripper_g2/meshes/collision/left_outer_knuckle.stl" />
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_outer_knuckle_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_outer_knuckle_col_01.stl" />
       </geometry>
     </collision>
   </link>
@@ -121,7 +127,13 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../gripper_g2/meshes/collision/left_finger.stl" />
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_finger_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_finger_col_01.stl" />
       </geometry>
     </collision>
   </link>
@@ -149,7 +161,19 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../gripper_g2/meshes/collision/left_inner_knuckle.stl" />
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_inner_knuckle_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_inner_knuckle_col_01.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_left_inner_knuckle_col_02.stl" />
       </geometry>
     </collision>
   </link>
@@ -177,7 +201,13 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../gripper_g2/meshes/collision/right_outer_knuckle.stl" />
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_outer_knuckle_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_outer_knuckle_col_01.stl" />
       </geometry>
     </collision>
   </link>
@@ -205,7 +235,13 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../gripper_g2/meshes/collision/right_finger.stl" />
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_finger_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_finger_col_01.stl" />
       </geometry>
     </collision>
   </link>
@@ -233,7 +269,19 @@
     <collision>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="../gripper_g2/meshes/collision/right_inner_knuckle.stl" />
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_inner_knuckle_col_00.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_inner_knuckle_col_01.stl" />
+      </geometry>
+    </collision>
+    <collision>
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="../gripper_g2/meshes/collision/g2_right_inner_knuckle_col_02.stl" />
       </geometry>
     </collision>
   </link>

@@ -159,6 +159,16 @@ class DynamicsSample:
     tau_real_min: np.ndarray | None = None
     tau_real_max: np.ndarray | None = None
     tau_direct: np.ndarray | None = None
+    current_real: np.ndarray | None = None
+    current_real_median: np.ndarray | None = None
+    current_real_std: np.ndarray | None = None
+    current_real_min: np.ndarray | None = None
+    current_real_max: np.ndarray | None = None
+    tau_current_real: np.ndarray | None = None
+    tau_current_friction_band: np.ndarray | None = None
+    tau_current_excess: np.ndarray | None = None
+    tau_current_excess_l2: float | None = None
+    tau_current_band_status: str = ""
     abs_err: np.ndarray | None = None
     rel_err: np.ndarray | None = None
     signed_err: np.ndarray | None = None
@@ -322,6 +332,14 @@ def has_sdk_torque(sample: DynamicsSample) -> bool:
     return bool(arr.size and np.isfinite(arr).any())
 
 
+def has_current_torque(sample: DynamicsSample) -> bool:
+    tau_i = sample.tau_current_real
+    if tau_i is None:
+        return False
+    arr = np.asarray(tau_i, dtype=np.float64).reshape(-1)
+    return bool(arr.size and np.isfinite(arr).any())
+
+
 def status_reason(
     sample: DynamicsSample,
     *,
@@ -369,6 +387,11 @@ def joint_torque_rows(
     sdk_std = _fit_float_tuple(sample.tau_real_std, n)
     sdk_min = _fit_float_tuple(sample.tau_real_min, n)
     sdk_max = _fit_float_tuple(sample.tau_real_max, n)
+    cur_mean = _fit_float_tuple(sample.current_real, n)
+    cur_std = _fit_float_tuple(sample.current_real_std, n)
+    tau_cur = _fit_float_tuple(sample.tau_current_real, n)
+    fric_band = _fit_float_tuple(sample.tau_current_friction_band, n)
+    tau_cur_excess = _fit_float_tuple(sample.tau_current_excess, n)
     abs_err = _fit_float_tuple(sample.abs_err, n)
     rel_err = _fit_float_tuple(sample.rel_err, n)
 
@@ -400,6 +423,11 @@ def joint_torque_rows(
                 "sdk_tau_std_nm": _finite_or_none(sdk_std[j]),
                 "sdk_tau_min_nm": _finite_or_none(sdk_min[j]),
                 "sdk_tau_max_nm": _finite_or_none(sdk_max[j]),
+                "real_current_mean_a": _finite_or_none(cur_mean[j]),
+                "real_current_std_a": _finite_or_none(cur_std[j]),
+                "real_tau_current_nm": _finite_or_none(tau_cur[j]),
+                "friction_band_nm": _finite_or_none(fric_band[j]),
+                "tau_current_excess_nm": _finite_or_none(tau_cur_excess[j]),
                 "abs_err_nm": _finite_or_none(abs_err[j]),
                 "rel_err": _finite_or_none(rel_err[j]),
                 "abs_limit_nm": _finite_or_none(abs_limits[j]),
@@ -433,6 +461,9 @@ def torque_summary(
         "n_real_samples": n_samples,
         "warning_count": warnings,
         "has_sdk_torque": has_sdk_torque(sample),
+        "has_current_torque": has_current_torque(sample),
+        "tau_current_excess_l2_nm": _finite_or_none(sample.tau_current_excess_l2),
+        "tau_current_band_status": sample.tau_current_band_status,
     }
     summary["status_reason"] = status_reason(sample, runtime_profile=runtime_profile) if status != "PASS" else ""
     return summary
@@ -451,6 +482,8 @@ def sample_json_record(
     data["torque_compare"] = {
         "source_theory": "genesis_pd_hold_tau",
         "source_sdk": "get_joint_states_effort_mean",
+        "source_sdk_semantics": "controller_gravity_model_at_static_hold",
+        "source_physical_current": "kt_output_times_actual_current_mean",
         **summary,
         "joints": rows,
     }
@@ -611,6 +644,8 @@ def write_csv_report(
             "l3b_l2_err_nm",
             "pin_G_l2_nm",
             "clamp_slack_l2_nm",
+            "tau_current_excess_l2_nm",
+            "tau_current_band_status",
             "static_warns",
         ]
         for i in range(1, dof + 1):
@@ -624,6 +659,9 @@ def write_csv_report(
                     f"sdk_tau_std_J{i}_nm",
                     f"sdk_tau_min_J{i}_nm",
                     f"sdk_tau_max_J{i}_nm",
+                    f"real_current_mean_J{i}_a",
+                    f"real_tau_current_J{i}_nm",
+                    f"tau_current_excess_J{i}_nm",
                     f"abs_err_J{i}_nm",
                     f"rel_err_J{i}",
                     f"abs_limit_J{i}_nm",
@@ -656,6 +694,8 @@ def write_csv_report(
                 _csv_float(getattr(result, "l3b_l2_err", None)),
                 _csv_float(getattr(result, "pin_G_l2", None)),
                 _csv_float(getattr(result, "clamp_slack_l2", None)),
+                _csv_float(getattr(result, "tau_current_excess_l2", None)),
+                getattr(result, "tau_current_band_status", "") or "",
                 ";".join(getattr(result, "static_warnings", []) or []),
             ]
             joint_rows = joint_torque_rows(result, runtime_profile=runtime_profile)
@@ -671,6 +711,9 @@ def write_csv_report(
                         _csv_float(joint.get("sdk_tau_std_nm")),
                         _csv_float(joint.get("sdk_tau_min_nm")),
                         _csv_float(joint.get("sdk_tau_max_nm")),
+                        _csv_float(joint.get("real_current_mean_a")),
+                        _csv_float(joint.get("real_tau_current_nm")),
+                        _csv_float(joint.get("tau_current_excess_nm")),
                         _csv_float(joint.get("abs_err_nm")),
                         _csv_float(joint.get("rel_err")),
                         _csv_float(joint.get("abs_limit_nm")),

@@ -300,6 +300,18 @@ def test_table_contact_forces_filter_padding_pairs_and_side_order():
     support, robot = table_contact_loads(empty, table_link_idx=2, object_link_idx=1)
     assert support.tolist() == robot.tolist() == [0.0, 0.0]
 
+    with pytest.raises(ValueError, match="table contacts unavailable"):
+        table_contact_loads(None, table_link_idx=2, object_link_idx=1)
+    stale = {
+        "link_a": contacts["link_a"],
+        "link_b": contacts["link_b"],
+        "force_a": None,
+        "force_b": None,
+        "valid_mask": contacts["valid_mask"],
+    }
+    support_stale, robot_stale = table_contact_loads(stale, table_link_idx=2, object_link_idx=1)
+    assert support_stale.tolist() == robot_stale.tolist() == [0.0, 0.0]
+
 
 def artifact(tmp_path: Path, env: dict, contract: str):
     config = tmp_path / "config.yaml"
@@ -313,22 +325,26 @@ def artifact(tmp_path: Path, env: dict, contract: str):
 
 
 def test_old_phase_checkpoint_requires_retraining(tmp_path):
-    env = {"env_version": 2, "num_obs": 42, "num_actions": 4, "physics_profile": G2_PHYSICS_PROFILE}
-    checkpoint, config = artifact(tmp_path, env, "phase_guarded_cartesian_and_g2_gap_delta")
-    with pytest.raises(ArtifactError, match="v3.*retrain"):
-        validate_checkpoint_artifacts(
-            checkpoint,
-            config,
-            expected_task="pick_place",
-            expected_runtime_env={"env_version": 3},
-        )
+    for old_ver, old_obs, old_contract in (
+        (2, 42, "phase_guarded_cartesian_and_g2_gap_delta"),
+        (3, 70, "cartesian_and_g2_gap_delta_v3"),
+    ):
+        env = {"env_version": old_ver, "num_obs": old_obs, "num_actions": 4, "physics_profile": G2_PHYSICS_PROFILE}
+        checkpoint, config = artifact(tmp_path, env, old_contract)
+        with pytest.raises(ArtifactError, match="v4.*retrain"):
+            validate_checkpoint_artifacts(
+                checkpoint,
+                config,
+                expected_task="pick_place",
+                expected_runtime_env={"env_version": 4},
+            )
 
 
 @pytest.mark.parametrize("field,value", [("action_scale", 0.01), ("press_limit_m", 0.002), ("control", "guarded")])
 def test_v3_control_contract_is_validated(tmp_path, field, value):
     env = {
         "task_name": "pick_place",
-        "env_version": 3,
+        "env_version": 4,
         "num_obs": 70,
         "num_actions": 4,
         "action_scale": 0.005,
@@ -346,7 +362,7 @@ def test_v3_control_contract_is_validated(tmp_path, field, value):
 def test_v3_manifest_rejects_wrong_executor(tmp_path):
     env = {
         "task_name": "pick_place",
-        "env_version": 3,
+        "env_version": 4,
         "num_obs": 70,
         "num_actions": 4,
         "physics_profile": G2_PHYSICS_PROFILE,
@@ -715,3 +731,53 @@ def test_c10_gpu_flange_limits_and_finite_horizon_timeout() -> None:
     )
     assert data["timeout_dones"] == [True, True, True, True]
     assert data["time_outs"] == [False, False, False, False]
+
+
+def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypatch):
+    from ufactory.robots.runtime import get_robot_runtime_profile
+    from ufactory.simulation import JointServoDrive
+
+    env = controller(monkeypatch)
+    servo_calls: list[tuple[torch.Tensor, torch.Tensor]] = []
+    env.robot = SimpleNamespace(
+        control_dofs_position=lambda *args: (_ for _ in ()).throw(
+            AssertionError("unexpected raw control_dofs_position")
+        ),
+        get_dofs_position=lambda _idx: torch.zeros(2, 6),
+        get_dofs_velocity=lambda _idx: torch.zeros(2, 6),
+        control_dofs_position_velocity=lambda pos, vel, _idx: servo_calls.append((pos.clone(), vel.clone())),
+    )
+    env.arm_servo = JointServoDrive.from_runtime_profile(
+        get_robot_runtime_profile("xarm6"),
+        enable_delay=True,
+        enable_integral=True,
+        num_envs=2,
+        device="cpu",
+        dtype=torch.float32,
+    )
+    env.arm_servo.reset(initial_q=torch.zeros(2, 6), initial_tau_i=torch.zeros(2, 6))
+    env.obj = SimpleNamespace(
+        get_pos=lambda: torch.tensor([[0.30, 0.30, 0.016], [0.30, 0.30, 0.016]]),
+        get_quat=lambda: torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(2, 1),
+    )
+    env.target_xy = torch.tensor([[0.30, 0.30]])
+    env.near_table_m = 0.020
+    env.metrics = SimpleNamespace(
+        ever_lifted_clear=torch.tensor([True, True]),
+        release_confirmed=torch.tensor([False, False]),
+        high_release=torch.tensor([False, False]),
+        touchdown_seen=torch.tensor([True, True]),
+        touchdown_ee_z=torch.tensor([0.185, 0.185]),
+        hold_steps=torch.zeros(2, dtype=torch.long),
+        contact_steps=torch.zeros(2, dtype=torch.long),
+        ever_carried=torch.tensor([True, True]),
+        target_tol=0.020,
+        place_clearance=0.002,
+        release_max_height=0.003,
+    )
+    env.ee_setpoint = torch.tensor([[0.30, 0.30, 0.184], [0.30, 0.30, 0.184]])
+    env.ee_link = SimpleNamespace(get_pos=lambda: env.ee_setpoint.clone())
+    env._apply_action(torch.zeros(2, 4), torch.tensor([0.03, 0.03]))
+    assert len(servo_calls) == 1
+    # Without legacy +0.0036 m hack, target_z relaxes strictly to table_ee_z=0.185 (not 0.1886).
+    assert env.ee_setpoint[0, 2].item() == pytest.approx(0.185, abs=1e-6)

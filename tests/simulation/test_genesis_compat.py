@@ -1,4 +1,4 @@
-"""Version and private-hook contract tests for the Genesis 1.4.7 baseline."""
+"""Version and private-hook contract tests for the Genesis 1.5.0 baseline."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def test_version_below_minimum_is_rejected(monkeypatch):
 
 
 def test_validated_version_is_accepted_without_warning(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -43,48 +43,41 @@ def test_older_version_is_rejected(monkeypatch):
         compat.require_genesis_version()
 
 
-@pytest.mark.parametrize("version", ["1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6"])
+@pytest.mark.parametrize(
+    "version",
+    ["1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.5.0.post1", "1.5.1", "1.6.0", "2.0.0"],
+)
 def test_unvalidated_supported_version_warns_only_once(monkeypatch, version: str):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
 
-    with pytest.warns(RuntimeWarning, match="only 1.4.7 is the project's reference baseline") as caught:
-        compat.require_genesis_version()
-        compat.require_genesis_version()
+    with pytest.warns(RuntimeWarning, match="only 1.5.0 is the project's reference baseline") as caught:
+        assert compat.require_genesis_version() == compat.Version(version)
+        assert compat.require_genesis_version() == compat.Version(version)
     assert len(caught) == 1
 
 
-@pytest.mark.parametrize("version", ["1.4.7.post1", "1.4.8.dev0", "1.4.8", "1.5.0"])
-def test_version_above_maximum_is_rejected(monkeypatch, version: str):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(compat.GenesisCompatibilityError, match=r"Genesis<=1\.4\.7 is required"):
-            compat.require_genesis_version()
-    assert caught == []
-
-
-def test_maximum_matches_sim_extra_upper_bound():
+def test_sim_extra_enforces_minimum_without_upper_bound():
     import tomllib
     from pathlib import Path
 
     from packaging.requirements import Requirement
 
     pyproject = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
-    (genesis,) = [
-        Requirement(r) for r in pyproject["project"]["optional-dependencies"]["sim"] if r.startswith("genesis")
-    ]
-    assert genesis.specifier.contains(compat.MAX_GENESIS_VERSION)
+    sim_reqs = [Requirement(r) for r in pyproject["project"]["optional-dependencies"]["sim"]]
+    (genesis,) = [r for r in sim_reqs if r.name == "genesis-world"]
+    assert not any(r.name == "torch" for r in sim_reqs)
+    assert genesis.specifier.contains(compat.VALIDATED_GENESIS_VERSION)
     assert genesis.specifier.contains(compat.MIN_GENESIS_VERSION)
-    assert not genesis.specifier.contains("1.4.7.post1")
+    assert genesis.specifier.contains("1.5.0.post1")
+    assert genesis.specifier.contains("2.0.0")
     assert not genesis.specifier.contains("1.4.1")
 
 
 def test_unvalidated_version_with_complete_capabilities_passes_and_warns(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.5")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
     gs = pytest.importorskip("genesis")
 
-    with pytest.warns(RuntimeWarning, match="only 1.4.7 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.5.0 is the project's reference baseline") as caught:
         assert compat.require_genesis_capabilities(gs, pbr=True, deferred_viewer=True) is gs
     assert len(caught) == 1
 
@@ -241,6 +234,19 @@ def test_mesh_decimate_patch_skips_simplify_when_process_drops_faces_below_targe
     assert m2.visuals_cleared is True
 
 
+@pytest.mark.parametrize(("version", "expected_patch"), [("1.4.7", True), ("1.5.0", False), ("1.6.0", False)])
+def test_require_genesis_runtime_gates_mesh_decimate_patch_by_version(monkeypatch, version: str, expected_patch: bool):
+    pytest.importorskip("genesis")
+    called: list[object] = []
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
+    monkeypatch.setattr(compat, "patch_mesh_decimate", lambda cls: called.append(cls) or True)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        compat.require_genesis_runtime()
+    assert bool(called) is expected_patch
+
+
 def _parse_mesh_glb(path, group_by_material, scale, is_mesh_zup, surface):
     return path, group_by_material, scale, is_mesh_zup, surface
 
@@ -278,7 +284,7 @@ class _CompatibleMesh:
 
 
 def test_pbr_hook_contract_accepts_required_signatures(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
     gs = SimpleNamespace(Mesh=_CompatibleMesh)
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
     mesh = SimpleNamespace(surface_uvs_to_trimesh_visual=_surface_uvs_to_trimesh_visual)
@@ -298,7 +304,7 @@ def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
 
 
 def test_present_hold_hook_contract_accepts_required_methods(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
 
     class _Viewer:
         def _render(self, camera_node=None, renderer=None, normal=False):
@@ -327,7 +333,7 @@ def test_present_hold_hook_contract_accepts_required_methods(monkeypatch):
 
 
 def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
 
     class _Viewer:
         def _render(self, camera_node=None, renderer=None, normal=False):
@@ -354,7 +360,7 @@ def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
 
 
 def test_viewer_contract_rejects_missing_private_registry(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
 
     with pytest.raises(compat.GenesisCompatibilityError, match="_scene_registry"):
         compat.load_deferred_viewer_api(SimpleNamespace())
@@ -458,3 +464,60 @@ def test_start_deferred_viewer_primes_visual_states_before_build(monkeypatch):
     # reset() 不再由 start_deferred_viewer 显式调用，
     # 已由 viewer.build() → visualizer.build() 内部完成。
     assert calls == ["prime:force_render=True", "build"]
+
+
+def test_start_deferred_viewer_falls_back_from_zero_display_size(monkeypatch):
+    gs = pytest.importorskip("genesis")
+    from ufactory.visualization.viewer import start_deferred_viewer
+
+    class DummyViewer:
+        def __init__(self, opts, ctx):
+            self.lock = "dummy_lock"
+
+        def build(self, scene):
+            pass
+
+    monkeypatch.setattr(
+        "ufactory.visualization.viewer.load_deferred_viewer_api",
+        lambda _gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=0.75, default_height_ratio=0.5),
+    )
+    monkeypatch.setattr(gs.utils, "try_get_display_size", lambda: (0, 0, 1.0))
+    viewer_options = SimpleNamespace(res=None, run_in_thread=True, realtime_factor=1.0, refresh_rate=60)
+    visualizer = SimpleNamespace(viewer=None, _context=None, reset=lambda: None)
+    scene = SimpleNamespace(visualizer=visualizer, options=SimpleNamespace(viewer=viewer_options))
+
+    start_deferred_viewer(scene)
+
+    assert viewer_options.res == (640, 480)
+
+
+def test_start_deferred_viewer_disables_update_on_setters_for_kinematic_mirror(monkeypatch):
+    pytest.importorskip("genesis")
+    from ufactory.visualization.viewer import start_deferred_viewer
+
+    class DummyViewer:
+        def __init__(self, opts, ctx):
+            self.lock = "dummy_lock"
+
+        def build(self, scene):
+            pass
+
+    monkeypatch.setattr(
+        "ufactory.visualization.viewer.load_deferred_viewer_api",
+        lambda _gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=0.75, default_height_ratio=0.5),
+    )
+    viewer_options = SimpleNamespace(
+        res=(800, 600),
+        run_in_thread=True,
+        realtime_factor=1.0,
+        refresh_rate=60,
+        update_on_setters=True,
+    )
+    visualizer = SimpleNamespace(viewer=None, _context=None, reset=lambda: None)
+    scene = SimpleNamespace(visualizer=visualizer, options=SimpleNamespace(viewer=viewer_options))
+
+    start_deferred_viewer(scene, kinematic_mirror=True)
+
+    assert viewer_options.realtime_factor is None
+    assert viewer_options.refresh_rate == 15
+    assert viewer_options.update_on_setters is False

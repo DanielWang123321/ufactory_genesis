@@ -17,13 +17,17 @@ every step.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
+import numpy as np
 import torch
 from tensordict import TensorDict
 
 import genesis as gs
+from ufactory.control.dynamics_chain import ArmDynamicsChain
 from ufactory.dynamics.poses import parse_joint_limits
-from ufactory.simulation import make_rigid_options
+from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.simulation import JointServoDrive, make_rigid_options
 from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M
 from ufactory.training.logic import action_penalty, reach_action_delta_torch, reach_observation, reward_reach_position
 
@@ -150,6 +154,20 @@ class ReachEnv:
         if torch.any(self.default_qpos < self.joint_lower) or torch.any(self.default_qpos > self.joint_upper):
             raise ValueError("reach default pose exceeds URDF joint limits")
         self.position_command = self.default_qpos.expand(self.num_envs, -1).clone()
+        robot_key = str(robot_cfg.get("robot_key") or Path(robot_cfg["urdf_path"]).parent.name)
+        runtime_profile = get_robot_runtime_profile(robot_key)
+        self.arm_servo = JointServoDrive.from_runtime_profile(
+            runtime_profile,
+            enable_delay=True,
+            enable_integral=True,
+            integral_time_s=0.08,
+            num_envs=self.num_envs,
+            device=self.device,
+            dtype=gs.tc_float,
+        )
+        chain = ArmDynamicsChain.from_urdf(robot_cfg["urdf_path"], self.joint_names)
+        g0 = chain.gravity(np.asarray(robot_cfg["default_qpos"], dtype=np.float64))
+        self._home_tau_g0 = torch.tensor(g0, device=self.device, dtype=gs.tc_float)
 
         self.episode_length_buf = torch.zeros(self.num_envs, device=self.device, dtype=gs.tc_int)
         self.target_pos = torch.zeros(self.num_envs, 3, device=self.device, dtype=gs.tc_float)
@@ -164,6 +182,8 @@ class ReachEnv:
         self.reset_idx(torch.arange(self.num_envs, device=self.device))
         return self.get_observations(), self.extras
 
+    @torch.inference_mode(False)
+    @torch.no_grad()
     def reset_idx(self, envs_idx: torch.Tensor) -> None:
         if len(envs_idx) == 0:
             return
@@ -171,6 +191,10 @@ class ReachEnv:
         home = self.default_qpos.unsqueeze(0).expand(count, -1).contiguous()
         self.robot.set_dofs_position(home, self.dof_idx, envs_idx=envs_idx, zero_velocity=True)
         self.robot.control_dofs_position(home, self.dof_idx, envs_idx=envs_idx)
+        arm_servo = getattr(self, "arm_servo", None)
+        if arm_servo is not None:
+            tau_i = getattr(self, "_home_tau_g0", None)
+            arm_servo.reset(envs_idx, initial_q=self.default_qpos, initial_tau_i=tau_i)
         self.position_command[envs_idx] = home
         self.episode_length_buf[envs_idx] = 0
         self.metric_steps[envs_idx] = 0
@@ -182,6 +206,8 @@ class ReachEnv:
         for values in self.metric_sums.values():
             values[envs_idx] = 0.0
 
+    @torch.inference_mode(False)
+    @torch.no_grad()
     def _advance(
         self, actions: torch.Tensor, *, active: torch.Tensor | None = None, update_visualizer: bool = True
     ) -> None:
@@ -194,6 +220,9 @@ class ReachEnv:
 
         mask = 1 if active is None else active
         self.episode_length_buf += mask
+        arm_servo = getattr(self, "arm_servo", None)
+        if arm_servo is not None:
+            actions = actions.clone()
         joint_delta = reach_action_delta_torch(
             actions,
             action_scale=self.action_scale,
@@ -205,7 +234,13 @@ class ReachEnv:
         self.position_command.copy_(
             torch.clamp(self.position_command + joint_delta, self.joint_lower, self.joint_upper)
         )
-        self.robot.control_dofs_position(self.position_command, self.dof_idx)
+        if arm_servo is not None:
+            q_meas = self.robot.get_dofs_position(self.dof_idx)
+            qd_meas = self.robot.get_dofs_velocity(self.dof_idx)
+            out = arm_servo.step(self.position_command, q_meas, qd_meas, dt_s=self.ctrl_dt)
+            arm_servo.apply(self.robot, self.dof_idx, out)
+        else:
+            self.robot.control_dofs_position(self.position_command, self.dof_idx)
         if update_visualizer:
             self.scene.step()
         else:
@@ -288,7 +323,7 @@ class ReachEnv:
         return None
 
     def training_state_dict(self) -> dict:
-        return {
+        state = {
             "env_version": REACH_ENV_VERSION,
             "joint_pos": self.robot.get_dofs_position(self.dof_idx).detach().cpu().clone(),
             "joint_vel": self.robot.get_dofs_velocity(self.dof_idx).detach().cpu().clone(),
@@ -299,6 +334,10 @@ class ReachEnv:
             "metric_sums": {key: value.detach().cpu().clone() for key, value in self.metric_sums.items()},
             "metric_steps": self.metric_steps.detach().cpu().clone(),
         }
+        arm_servo = getattr(self, "arm_servo", None)
+        if arm_servo is not None:
+            state["servo_integral_torque_nm"] = arm_servo.integral_torque_nm.detach().cpu().clone()
+        return state
 
     def load_training_state_dict(self, state: dict) -> None:
         if state.get("env_version") != REACH_ENV_VERSION:
@@ -347,6 +386,14 @@ class ReachEnv:
             for key, value in values.items():
                 getattr(self, group)[key].copy_(value)
         self.robot.control_dofs_position(self.position_command, self.dof_idx)
+        arm_servo = getattr(self, "arm_servo", None)
+        if arm_servo is not None:
+            tau_i = state.get("servo_integral_torque_nm")
+            if tau_i is None:
+                tau_i = getattr(self, "_home_tau_g0", None)
+            else:
+                tau_i = tau_i.to(self.device)
+            arm_servo.reset(initial_q=tensors["position_command"], initial_tau_i=tau_i)
         self.target_marker.set_pos(self.target_pos)
 
     def _reward_reach(self) -> torch.Tensor:

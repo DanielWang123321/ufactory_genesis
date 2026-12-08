@@ -11,9 +11,13 @@ import shutil
 from .runtime import (
     DEFAULT_RECIPE,
     OUTPUT_ROOT,
+    REACH_BACKENDS,
     configure_runtime,
+    reach_backend_constant,
+    require_backend,
     require_checkpoint,
     require_rsl_runtime,
+    resolve_reach_backend,
     resolve_reach_robot,
 )
 
@@ -55,6 +59,12 @@ def main() -> None:
     parser.add_argument("-B", "--num-envs", type=int)
     parser.add_argument("--max-iterations", type=int)
     parser.add_argument("--seed", type=int)
+    parser.add_argument(
+        "--backend",
+        choices=REACH_BACKENDS,
+        default=None,
+        help="Genesis backend: cpu, gpu, cuda, amdgpu, or metal (default: runtime config simulation.backend, normally gpu)",
+    )
     parser.add_argument("--resume", type=Path, default=None)
     args = parser.parse_args()
     if args.num_envs is not None and args.num_envs < 1:
@@ -73,6 +83,7 @@ def main() -> None:
         args.max_iterations if args.max_iterations is not None else recipe["train"]["runner"]["max_iterations"]
     )
     runtime_config = load_runtime_config(robot, task="reach", config_path=args.runtime_config)
+    backend = resolve_reach_backend(args.backend, runtime_config)
     exp_name = args.exp_name or f"{runtime_config.robot.robot_name}-reach"
     env_cfg, reward_cfg, robot_cfg = build_reach_task_configs(
         robot,
@@ -143,7 +154,9 @@ def main() -> None:
         Path(robot_cfg["urdf_path"]),
         repo_root / "ufactory/simulation/__init__.py",
         repo_root / "ufactory/simulation/compat.py",
+        repo_root / "ufactory/simulation/joint_servo.py",
         repo_root / "ufactory/simulation/physics.py",
+        repo_root / "ufactory/control/dynamics_chain.py",
     ]
     provenance_sources.extend(repo_root / source for source in runtime_config.sources)
     for source in set(path.resolve() for path in provenance_sources):
@@ -159,44 +172,53 @@ def main() -> None:
 
     require_genesis_runtime(gs)
     gs.init(
-        backend=gs.gpu,
+        backend=reach_backend_constant(gs, backend),
         precision="32",
         logging_level="warning",
         seed=int(train_cfg["seed"]),
         performance_mode=performance_mode,
     )
-    env = ReachEnv(env_cfg=env_cfg, reward_cfg=reward_cfg, robot_cfg=robot_cfg, show_viewer=args.vis)
-    runner = ArtifactOnPolicyRunner(
-        env, train_cfg, log_dir=str(log_dir), device=gs.device, executor_action_contract=EXECUTOR_ACTION_CONTRACT
-    )
-    runner.checkpoint_training_config = artifact
-    runner.checkpoint_env = env
-    if resume_state is not None:
-        print(f"Resuming full training state from {args.resume}")
-        load_iteration = runner.alg.load(resume_state, None, strict=True)
-        if load_iteration:
-            runner.current_learning_iteration = int(resume_state["iter"])
-        resume_infos = resume_state.get("infos")
-        if isinstance(resume_infos, dict) and "ufactory_env_state" in resume_infos:
-            env.load_training_state_dict(resume_infos["ufactory_env_state"])
-        runner.current_learning_iteration = int(runner.current_learning_iteration) + 1
-    status = {"started_at_utc": datetime.now(timezone.utc).isoformat(), "stop_reason": "running"}
-    status_path = log_dir / "training_status.json"
-    status_path.write_text(json.dumps(status, indent=2) + "\n")
     try:
-        runner.learn(
-            num_learning_iterations=max_iterations,
-            init_at_random_ep_len=randomize_initial_episode_length and resume_state is None,
+        require_backend(gs, backend)
+        env = ReachEnv(env_cfg=env_cfg, reward_cfg=reward_cfg, robot_cfg=robot_cfg, show_viewer=args.vis)
+        runner = ArtifactOnPolicyRunner(
+            env, train_cfg, log_dir=str(log_dir), device=gs.device, executor_action_contract=EXECUTOR_ACTION_CONTRACT
         )
-        status["stop_reason"] = "completed_iterations"
-    except BaseException as exc:
-        status["stop_reason"] = type(exc).__name__
-        status["error"] = str(exc)
-        raise
-    finally:
-        status["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
-        status["last_iteration"] = int(runner.current_learning_iteration)
+        runner.checkpoint_training_config = artifact
+        runner.checkpoint_env = env
+        if resume_state is not None:
+            print(f"Resuming full training state from {args.resume}")
+            load_iteration = runner.alg.load(resume_state, None, strict=True)
+            if load_iteration:
+                runner.current_learning_iteration = int(resume_state["iter"])
+            resume_infos = resume_state.get("infos")
+            if isinstance(resume_infos, dict) and "ufactory_env_state" in resume_infos:
+                env.load_training_state_dict(resume_infos["ufactory_env_state"])
+            runner.current_learning_iteration = int(runner.current_learning_iteration) + 1
+        status = {
+            "started_at_utc": datetime.now(timezone.utc).isoformat(),
+            "stop_reason": "running",
+            "backend": backend,
+            "device": str(gs.device),
+        }
+        status_path = log_dir / "training_status.json"
         status_path.write_text(json.dumps(status, indent=2) + "\n")
+        try:
+            runner.learn(
+                num_learning_iterations=max_iterations,
+                init_at_random_ep_len=randomize_initial_episode_length and resume_state is None,
+            )
+            status["stop_reason"] = "completed_iterations"
+        except BaseException as exc:
+            status["stop_reason"] = type(exc).__name__
+            status["error"] = str(exc)
+            raise
+        finally:
+            status["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
+            status["last_iteration"] = int(runner.current_learning_iteration)
+            status_path.write_text(json.dumps(status, indent=2) + "\n")
+    finally:
+        gs.destroy()
     write_artifact_inventory(
         log_dir / "artifacts.yaml",
         training_config=artifact,

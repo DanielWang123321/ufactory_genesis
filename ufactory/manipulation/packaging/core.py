@@ -51,8 +51,6 @@ class PackagingLayout:
     grasp_settle_s: float
     pre_release_settle_s: float
     post_release_settle_s: float
-    simulation_grasp_center_compensation_xy_m: tuple[float, float]
-    simulation_arm_kp_scale: float
     simulation_release_duration_s: float
     simulation_pre_release_relax_gap_m: float
     simulation_pre_release_relax_duration_s: float
@@ -119,12 +117,6 @@ def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
     if config.gripper is None:
         raise ValueError("packaging showcase requires a configured gripper")
     gripper = config.gripper
-    sim_compensation = _vec2(p.get("simulation_grasp_center_compensation_xy_m", (0.0, 0.0)))
-    sim_arm_kp_scale = float(p.get("simulation_arm_kp_scale", 1.0))
-    if not all(np.isfinite(value) for value in sim_compensation):
-        raise ValueError("simulation grasp-center compensation must be finite")
-    if not np.isfinite(sim_arm_kp_scale) or sim_arm_kp_scale <= 0.0:
-        raise ValueError("simulation arm kp scale must be finite and positive")
     return PackagingLayout(
         object_size_m=obj.size_m,
         object_mass_kg=obj.mass_kg,
@@ -143,8 +135,6 @@ def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
         grasp_settle_s=float(p["grasp_settle_s"]),
         pre_release_settle_s=float(p["pre_release_settle_s"]),
         post_release_settle_s=float(p["post_release_settle_s"]),
-        simulation_grasp_center_compensation_xy_m=sim_compensation,
-        simulation_arm_kp_scale=sim_arm_kp_scale,
         simulation_release_duration_s=float(p["simulation_release_duration_s"]),
         simulation_pre_release_relax_gap_m=float(p["simulation_pre_release_relax_gap_m"]),
         simulation_pre_release_relax_duration_s=float(p["simulation_pre_release_relax_duration_s"]),

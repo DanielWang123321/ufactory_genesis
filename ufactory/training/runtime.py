@@ -9,14 +9,7 @@ import shutil
 import sys
 
 
-def patch_pyglet_screen() -> None:
-    """Pyglet's RandR fallback reads ``is_primary`` on the plain Xlib screen."""
-    if sys.platform != "linux":
-        return
-    from pyglet.display.xlib import XlibScreen
-
-    if not hasattr(XlibScreen, "is_primary"):
-        XlibScreen.is_primary = False
+from ufactory.visualization.viewer import patch_pyglet_screen as patch_pyglet_screen
 
 
 def configure_runtime(

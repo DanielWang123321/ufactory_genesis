@@ -45,7 +45,7 @@ PLATES: dict[str, dict[str, object]] = {
         "extent_mm": (136.0, 185.0),
         "x_bounds_mm": (-63.0, 73.0),
         "y_bounds_mm": (-92.5, 92.5),
-        "collision_count": 17,
+        "collision_count": 2,
         "mass_kg": 0.3554330342,
         "mount_xyz": (0.0, 0.0, 0.0),
         "solid_xy_mm": (0.0, 75.0),
@@ -215,7 +215,7 @@ def test_stl_mode_and_standalone_mounting_plates(tmp_path: Path) -> None:
     plate_link = root.find("./link[@name='xarm_mounting_plate']")
     assert plate_link is not None
     visuals = plate_link.findall("visual")
-    assert len(visuals) == 17
+    assert len(visuals) == 2
     assert all((v.find("material").get("name") == "PlateAluminum") for v in visuals)  # type: ignore[union-attr]
     assert all(
         (v.find("geometry/mesh").get("filename") or "").endswith(f"xarm_mounting_plate_col_{i:02d}.stl")

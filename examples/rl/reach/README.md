@@ -6,7 +6,8 @@ A robot arm without an end-effector tool starts from its default joint pose and 
 
 ## Requirements
 
-- Linux with an NVIDIA GPU; install with `pip install -e ".[sim,rl]"` (see the [examples overview](../../README.md)).
+- Linux with an NVIDIA GPU is recommended; pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) and install with `pip install -e ".[sim,rl]"` (see the [examples overview](../../README.md)).
+- CPU and other Genesis backends are supported via `--backend {cpu,gpu,cuda,amdgpu,metal}` (aligned with the `genesis-world` CLI; defaults to `simulation.backend` in the runtime config, normally `gpu`). When no GPU is available, pass `--backend cpu` explicitly (no silent fallback).
 - Run the commands as modules from the repository root, for example `python -m examples.rl.reach.train`.
 - Real-time GLB inference requires a desktop display.
 
@@ -37,14 +38,14 @@ Measured on an **NVIDIA GeForce RTX 4060 Ti (8 GB)** with the [one-command run](
 
 | `--robot` | VRAM | 300-iteration training time (total / PPO iterations) | Selected checkpoint | Validation success rate (17000 / 17001) | Mean terminal distance (17000 / 17001) |
 |---|---|---|---|---|---|
-| `xarm5` | 1.92 GB | 193 s / 152 s | `model_250.pt` | 97.1% / 97.9% | 5.78 / 5.71 mm |
-| `xarm6` | 2.11 GB | 171 s / 125 s | `model_275.pt` | 99.2% / 98.8% | 4.45 / 4.49 mm |
-| `xarm7` | 2.56 GB | 215 s / 176 s | `model_299.pt` | 100% / 100% | 4.30 / 4.30 mm |
-| `uf850` | 2.26 GB | 170 s / 130 s | `model_299.pt` | 99.8% / 99.8% | 4.23 / 4.19 mm |
-| `lite6` | 2.04 GB | 176 s / 136 s | `model_299.pt` | 100% / 99.6% | 4.72 / 4.71 mm |
+| `xarm5` | 1.89 GB | 126 s / 85 s | `model_299.pt` | 100% / 100% | 4.16 / 4.16 mm |
+| `xarm6` | 2.11 GB | 122 s / 83 s | `model_299.pt` | 100% / 100% | 4.20 / 4.28 mm |
+| `xarm7` | 2.56 GB | 128 s / 88 s | `model_225.pt` | 100% / 100% | 4.23 / 4.26 mm |
+| `uf850` | 2.27 GB | 120 s / 81 s | `model_299.pt` | 100% / 99.8% | 4.10 / 4.11 mm |
+| `lite6` | 2.05 GB | 122 s / 82 s | `model_299.pt` | 100% / 100% | 4.28 / 4.29 mm |
 
 - VRAM is the training process peak; total time includes Genesis initialization and scene building.
-- Reduce `-B` (number of parallel environments) if VRAM is insufficient. When resuming, `-B` must match the original run.
+- Reduce `-B` (number of parallel environments) if VRAM or CPU resources are limited; `recipe.yaml` keeps `num_envs: 4096` as the default unless `-B` is passed. When resuming, `-B` must match the original run.
 
 ## Train, select and validate
 
@@ -94,6 +95,23 @@ python -m examples.rl.reach.run_experiments \
 - An existing training directory raises an error; choose another name, or pass `--overwrite` to delete it and retrain.
 - Training curves: `tensorboard --logdir outputs/rl/reach/xarm6-reach`.
 
+### CPU training and evaluation (optional)
+
+```bash
+# Train on CPU (reduce -B such as -B 64 for fast debugging; default remains 4096)
+python -m examples.rl.reach.train \
+  --robot xarm6 --backend cpu \
+  --log-dir outputs/rl/reach/xarm6-reach-cpu/seed-7 \
+  --seed 7 -B 64 --max-iterations 300
+
+# Evaluate a checkpoint (including GPU-trained checkpoints) on CPU
+python -m examples.rl.reach.evaluate \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt \
+  --backend cpu -B 32 --episodes 64 --seed 17000
+```
+
+`run_experiments.py` and `visualize.py` also accept `--backend {cpu,gpu,cuda,amdgpu,metal}`.
+
 ### Resume training (optional)
 
 ```bash
@@ -121,17 +139,17 @@ hf download UFACTORY-Developer/ufactory_genesis_rl --include "reach/xarm6-reach/
 The selected checkpoint is not necessarily the last one. Check the selection result first:
 
 ```bash
-# Example output: "selected_checkpoint": "model_275.pt",
+# Example output: "selected_checkpoint": "model_299.pt",
 grep selected_checkpoint outputs/rl/reach/xarm6-reach/seed-7/checkpoint-selection.json
 ```
 
-The examples below use `outputs/rl/reach/xarm6-reach/seed-7/model_275.pt`; replace `--checkpoint` with the file name shown above.
+The examples below use `outputs/rl/reach/xarm6-reach/seed-7/model_299.pt`; replace `--checkpoint` with the file name shown above.
 
 ### Evaluate a checkpoint
 
 ```bash
 python -m examples.rl.reach.evaluate \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt \
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt \
   -B 128 --episodes 512 --seed 17000 \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 \
   --quiet-episodes --summary-json outputs/rl/reach/xarm6-reach/seed-7/evaluation-17000.json
@@ -146,11 +164,11 @@ python -m examples.rl.reach.evaluate \
 ```bash
 # Single arm
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt
 
 # Four arms
 python -m examples.rl.reach.visualize \
-  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_275.pt -b 4
+  --checkpoint outputs/rl/reach/xarm6-reach/seed-7/model_299.pt -b 4
 ```
 
 - Robots are rendered with GLB visual models. Each arm holds for 1 s after success before starting its next episode. Close the window or press Ctrl+C to exit.
@@ -161,7 +179,7 @@ python -m examples.rl.reach.visualize \
 | File | Description |
 |---|---|
 | `recipe.yaml` | Number of parallel environments, reward weights, PPO hyperparameters |
-| `assets/configs/runtime/tasks/reach.yaml` | Shared task parameters: control period, episode length, success distance, action scaling, default target workspace |
+| `assets/configs/runtime/tasks/reach.yaml` | Shared task parameters: control period, simulation substeps (`8`, `2.5 ms`), episode length, success distance, action scaling, default target workspace |
 | `assets/configs/runtime/tasks/robots/*_reach.yaml` | Per-robot bare-arm URDF and initial joint pose; `lite6` also sets a smaller target workspace |
 | `env.py` | Training and evaluation environment: state initialization, action execution, rewards and episode metrics |
 | `realtime_env.py`, `realtime_viewer.py` | Real-time inference: reuses the training environment with its own scene layout, success hold and real-time stepping |

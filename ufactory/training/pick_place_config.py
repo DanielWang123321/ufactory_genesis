@@ -1,10 +1,10 @@
 """Dependency-free contract for the end-to-end pick-place policy."""
 
-PICK_PLACE_ENV_VERSION = 3
+PICK_PLACE_ENV_VERSION = 4
 PICK_PLACE_NUM_OBS = 70
 PICK_PLACE_NUM_ACTIONS = 4
 PICK_PLACE_CONTROL = "cartesian_and_g2_gap_increment"
-PICK_PLACE_ACTION_CONTRACT = "cartesian_and_g2_gap_delta_v3"
+PICK_PLACE_ACTION_CONTRACT = "cartesian_and_g2_gap_delta_v4"
 
 # Fixed scene in robot-base coordinates, shared by configuration and metrics.
 SPAWN_X, SPAWN_Y = 0.300, 0.000

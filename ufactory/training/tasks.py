@@ -161,13 +161,13 @@ def build_pick_place_task_configs(
         env_cfg.get("num_actions"),
         env_cfg.get("control"),
     ) != (PICK_PLACE_ENV_VERSION, PICK_PLACE_NUM_OBS, PICK_PLACE_NUM_ACTIONS, PICK_PLACE_CONTROL):
-        raise ValueError("pick-place v3 requires 70 observations and 4 continuous command increments")
+        raise ValueError("pick-place v4 requires 70 observations and 4 continuous command increments")
     env_cfg["task_name"] = "pick_place"
     if float(env_cfg.get("reward_gamma", 0.995)) != float(recipe["train"]["algorithm"]["gamma"]):
         raise ValueError("pick-place reward_gamma must match PPO gamma for potential shaping")
     for key in ("place_clearance_m", "release_max_height_m", "press_limit_m"):
         if float(env_cfg.get(key, 0.0)) <= 0.0:
-            raise ValueError(f"pick-place v3 requires positive {key}")
+            raise ValueError(f"pick-place v4 requires positive {key}")
     env_cfg.update(
         {
             "runtime_config_sha256": config.sha256,
@@ -261,6 +261,7 @@ def build_reach_task_configs(
     )
     joint_dyn = config.arm.resolve_joint_dynamics()
     robot_cfg: dict[str, Any] = {
+        "robot_key": config.robot.key,
         "urdf_path": robot_urdf(config.robot.key, config.robot.urdf),
         "base_pos": [0.0, 0.0, 0.0],
         "ee_link_name": config.robot.ee_link,

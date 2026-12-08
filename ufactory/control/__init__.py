@@ -1,4 +1,4 @@
-"""Pure-NumPy unified motion controller for all 5 UFACTORY robotic arms."""
+"""Pure-NumPy unified kinematics & dynamics controller for all 5 UFACTORY robotic arms."""
 
 from ufactory.control.arm_controller import (
     DEFAULT_CONTROL_RATE_HZ,
@@ -7,6 +7,7 @@ from ufactory.control.arm_controller import (
     ERROR_INVALID_ARG,
     ERROR_INVALID_MODE,
     ERROR_NONE,
+    ERROR_OVERLOAD,
     ERROR_OVERSPEED,
     MAX_SERVO_RATE_HZ,
     MIN_SERVO_RATE_HZ,
@@ -15,8 +16,19 @@ from ufactory.control.arm_controller import (
     STATE_PAUSE,
     STATE_READY,
     STATE_STOP,
-    ArmMotionController,
+    ArmController,
     PlannedMotion,
+)
+from ufactory.control.dynamics_chain import (
+    DEFAULT_FRICTION_VEL_EPS_RAD_S,
+    DEFAULT_GRAVITY_DIRECTION,
+    STANDARD_GRAVITY_M_S2,
+    ArmDynamicsChain,
+    BodyInertia,
+    TcpLoad,
+    TorqueCheckResult,
+    combine_body_inertias,
+    load_dynamics_chain,
 )
 from ufactory.control.kinematics_chain import (
     CalibratedKinematicsChain,
@@ -38,26 +50,36 @@ from ufactory.control.solvers import (
 )
 
 __all__ = [
-    "ArmMotionController",
+    "ArmController",
+    "ArmDynamicsChain",
     "ApproxMotionConfig",
+    "BodyInertia",
     "CalibratedKinematicsChain",
     "IKStepResult",
     "PlannedMotion",
+    "TcpLoad",
+    "TorqueCheckResult",
     "DEFAULT_CONTROL_RATE_HZ",
+    "DEFAULT_FRICTION_VEL_EPS_RAD_S",
+    "DEFAULT_GRAVITY_DIRECTION",
     "DEFAULT_SERVO_RATE_HZ",
     "MIN_SERVO_RATE_HZ",
     "MAX_SERVO_RATE_HZ",
     "MODE_POSITION",
     "MODE_SERVO",
+    "STANDARD_GRAVITY_M_S2",
     "STATE_READY",
     "STATE_PAUSE",
     "STATE_STOP",
     "ERROR_NONE",
     "ERROR_IK_FAILED",
     "ERROR_OVERSPEED",
+    "ERROR_OVERLOAD",
     "ERROR_INVALID_MODE",
     "ERROR_INVALID_ARG",
     "SPHERICAL_WRIST_ROBOTS",
+    "combine_body_inertias",
+    "load_dynamics_chain",
     "pose_to_se3",
     "quat_xyzw_to_rotation",
     "rotation_to_quat_xyzw",

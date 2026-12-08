@@ -44,7 +44,7 @@ def test_shared_runner_logs_completed_episodes_and_saves_task_contract(
         robot_key="xarm6_1305",
         env={
             "task_name": task,
-            "env_version": 3 if task == "pick_place" else 2,
+            "env_version": 4 if task == "pick_place" else 3,
             "num_obs": obs,
             "num_actions": actions,
             "physics_profile": G2_PHYSICS_PROFILE,

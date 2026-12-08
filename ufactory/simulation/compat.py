@@ -1,12 +1,12 @@
 """Genesis version and private-hook compatibility checks.
 
-Genesis 1.4.2 remains the minimum and 1.4.7 is the maximum; newer releases are
-rejected until verified (keep ``MAX_GENESIS_VERSION`` in sync with the ``[sim]``
-extra). Genesis 1.4.7 is the reference baseline with maintainer simulation
-checks. 1.4.2 to 1.4.6 still run and emit one warning;
-their contact results are not part of that verification. Default runs use
-``precision="32"``; explicit GPU ``precision="64"`` is rejected while Genesis
-lacks the lower-bound SupportField azimuth wrap near ``-pi`` (see
+Genesis 1.4.2 is the minimum supported version with no upper version cap;
+newer releases run and are checked fail-fast against the required runtime
+capabilities and hook signatures. Genesis 1.5.0 is the reference baseline with
+maintainer simulation checks. Other versions >= 1.4.2 still run and emit one
+warning; their contact results are not part of that verification. Default runs
+use ``precision="32"``; explicit GPU ``precision="64"`` is rejected while
+Genesis lacks the lower-bound SupportField azimuth wrap near ``-pi`` (see
 ``require_gpu_fp64_support``).
 """
 
@@ -25,8 +25,7 @@ from packaging.version import InvalidVersion, Version
 
 
 MIN_GENESIS_VERSION = Version("1.4.2")
-VALIDATED_GENESIS_VERSION = Version("1.4.7")  # reference / pinned baseline alias
-MAX_GENESIS_VERSION = Version("1.4.7")  # keep in sync with the [sim] extra upper bound
+VALIDATED_GENESIS_VERSION = Version("1.5.0")  # reference / verified baseline alias
 
 _WARNING_LOCK = threading.Lock()
 _WARNED_UNVALIDATED = False
@@ -44,13 +43,13 @@ class DeferredViewerAPI:
 
 
 def require_genesis_version() -> Version:
-    """Return the installed Genesis version after enforcing the minimum and maximum."""
+    """Return the installed Genesis version after enforcing the minimum supported version."""
 
     try:
         raw_version = metadata.version("genesis-world")
     except metadata.PackageNotFoundError as exc:
         raise GenesisCompatibilityError(
-            f"Genesis is not installed; install genesis-world>={MIN_GENESIS_VERSION},<={MAX_GENESIS_VERSION}."
+            f"Genesis is not installed; install genesis-world>={MIN_GENESIS_VERSION}."
         ) from exc
     try:
         version = Version(raw_version)
@@ -58,11 +57,6 @@ def require_genesis_version() -> Version:
         raise GenesisCompatibilityError(f"Cannot parse installed Genesis version: {raw_version!r}.") from exc
     if version < MIN_GENESIS_VERSION:
         raise GenesisCompatibilityError(f"Genesis>={MIN_GENESIS_VERSION} is required; found {raw_version}.")
-    if version > MAX_GENESIS_VERSION:
-        raise GenesisCompatibilityError(
-            f"Genesis<={MAX_GENESIS_VERSION} is required; found {raw_version}. "
-            "Newer releases are not verified by this project."
-        )
     if version != VALIDATED_GENESIS_VERSION:
         _warn_unvalidated_version(version)
     return version
@@ -103,7 +97,7 @@ def _require_parameters(function: Callable[..., Any], required: set[str], contex
 def require_genesis_runtime(gs_module: ModuleType | Any | None = None) -> Any:
     """Validate the public runtime and kinematics entry points used by the project."""
 
-    require_genesis_version()
+    version = require_genesis_version()
     if gs_module is None:
         try:
             import genesis as gs_module
@@ -151,7 +145,7 @@ def require_genesis_runtime(gs_module: ModuleType | Any | None = None) -> Any:
         },
         "RigidEntity.inverse_kinematics",
     )
-    if getattr(gs_module, "__name__", None) == "genesis":
+    if getattr(gs_module, "__name__", None) == "genesis" and version < Version("1.5.0"):
         patch_mesh_decimate(getattr(gs_module, "Mesh", None))
     return gs_module
 

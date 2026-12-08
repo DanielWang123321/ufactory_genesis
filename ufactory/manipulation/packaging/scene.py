@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import torch
 
@@ -21,10 +20,6 @@ from ufactory.simulation import (
 )
 from ufactory.trajectory.scene import FINGER_FRICTION, OBJ_FRICTION
 from ufactory.simulation.collision import apply_collision_geometry_filters
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-TEXTURE_DIR = REPO_ROOT / "assets" / "scenes" / "packaging_showcase" / "textures"
-MESH_DIR = REPO_ROOT / "assets" / "scenes" / "packaging_showcase" / "meshes"
 
 # Layout (meters, world frame). Table X=1.2 m (long), Y=0.8 m (short).
 DEFAULT_TABLE_TOP_Z = 0.75
@@ -58,8 +53,8 @@ HOME_RPY_DEG = (180.0, 0.0, 0.0)
 OBJ_FRICTION_MU = OBJ_FRICTION
 FINGER_FRICTION_MU = FINGER_FRICTION
 
-# Cardboard color is baked into cardboard.jpg; keep image_color at 1.0 to avoid darkening.
-CARDBOARD_COLOR_SCALE = (1.0, 1.0, 1.0)
+CARDBOARD_COLOR = (0.652, 0.526, 0.318)
+CARDBOARD_FRICTION = 0.8
 
 TABLE_TOP_COLOR = (0.18, 0.38, 0.28)
 TABLE_LEG_COLOR = (0.12, 0.28, 0.20)
@@ -99,61 +94,8 @@ class PackagingSceneLayout:
     box_inner_floor_z: float
     place_xy: tuple[float, float]
     home_position_base: tuple[float, float, float]
-    simulation_grasp_center_compensation_xy: tuple[float, float]
-    simulation_arm_kp_scale: float
     robot_key: str
     gripper_adapter: str
-
-
-def texture_path(name: str) -> str:
-    path = TEXTURE_DIR / name
-    if not path.exists():
-        raise FileNotFoundError(f"Missing texture {path}")
-    return str(path.resolve())
-
-
-def mesh_path(name: str) -> str:
-    path = MESH_DIR / name
-    if not path.exists():
-        raise FileNotFoundError(f"Missing mesh {path}")
-    return str(path.resolve())
-
-
-def add_textured_box(
-    scene: gs.Scene,
-    size: tuple[float, float, float],
-    pos: tuple[float, float, float],
-    texture_file: str,
-    *,
-    color_scale: tuple[float, float, float] = (1.0, 1.0, 1.0),
-    fixed: bool = True,
-) -> None:
-    scene.add_entity(
-        gs.morphs.Mesh(
-            file=mesh_path("uv_box.obj"),
-            scale=size,
-            pos=pos,
-            fixed=fixed,
-            decimate=False,
-            convexify=not fixed,
-        ),
-        material=gs.materials.Rigid(friction=0.8),
-        surface=image_rough(texture_file, color_scale),
-    )
-
-
-def image_rough(
-    filename: str,
-    color_scale: tuple[float, float, float] = (1.0, 1.0, 1.0),
-) -> gs.surfaces.Rough:
-    surf = gs.surfaces.Rough(
-        diffuse_texture=gs.textures.ImageTexture(
-            image_path=texture_path(filename),
-            image_color=color_scale,
-            encoding="srgb",
-        )
-    )
-    return surf
 
 
 def color_rough(color: tuple[float, float, float]) -> gs.surfaces.Rough:
@@ -193,8 +135,6 @@ def make_layout(table_top_z: float = DEFAULT_TABLE_TOP_Z, runtime_config=None) -
         box_inner_floor_z=inner_floor_z,
         place_xy=place_xy,
         home_position_base=core.home_position_m,
-        simulation_grasp_center_compensation_xy=core.simulation_grasp_center_compensation_xy_m,
-        simulation_arm_kp_scale=core.simulation_arm_kp_scale,
         robot_key=config.robot.key,
         gripper_adapter=config.gripper.adapter,
     )
@@ -236,60 +176,21 @@ def add_cardboard_box(scene: gs.Scene, layout: PackagingSceneLayout) -> None:
     t = layout.box_wall
     floor_z = layout.table_top_z
     floor_thickness = layout.box_floor_thickness
+    inner_z0 = layout.box_inner_floor_z
 
-    add_textured_box(
-        scene,
-        (ox, oy, floor_thickness),
-        (cx, cy, floor_z + floor_thickness / 2),
-        "cardboard.jpg",
-        color_scale=CARDBOARD_COLOR_SCALE,
-        fixed=True,
+    panels = (
+        ((ox, oy, floor_thickness), (cx, cy, floor_z + floor_thickness / 2)),
+        ((ox, t, oz), (cx, cy - oy / 2 + t / 2, inner_z0 + oz / 2)),
+        ((ox, t, oz), (cx, cy + oy / 2 - t / 2, inner_z0 + oz / 2)),
+        ((t, oy - 2 * t, oz), (cx - ox / 2 + t / 2, cy, inner_z0 + oz / 2)),
+        ((t, oy - 2 * t, oz), (cx + ox / 2 - t / 2, cy, inner_z0 + oz / 2)),
     )
-    inner_z0 = floor_z + t
-    add_textured_box(
-        scene,
-        (ox, t, oz),
-        (cx, cy - oy / 2 + t / 2, inner_z0 + oz / 2),
-        "cardboard.jpg",
-        color_scale=CARDBOARD_COLOR_SCALE,
-        fixed=True,
-    )
-    add_textured_box(
-        scene,
-        (ox, t, oz),
-        (cx, cy + oy / 2 - t / 2, inner_z0 + oz / 2),
-        "cardboard.jpg",
-        color_scale=CARDBOARD_COLOR_SCALE,
-        fixed=True,
-    )
-    add_textured_box(
-        scene,
-        (t, oy - 2 * t, oz),
-        (cx - ox / 2 + t / 2, cy, inner_z0 + oz / 2),
-        "cardboard.jpg",
-        color_scale=CARDBOARD_COLOR_SCALE,
-        fixed=True,
-    )
-    add_textured_box(
-        scene,
-        (t, oy - 2 * t, oz),
-        (cx + ox / 2 - t / 2, cy, inner_z0 + oz / 2),
-        "cardboard.jpg",
-        color_scale=CARDBOARD_COLOR_SCALE,
-        fixed=True,
-    )
-
-    scene.add_entity(
-        gs.morphs.Mesh(
-            file=mesh_path("uv_box.obj"),
-            scale=(ox * 0.55, 0.012, 0.002),
-            pos=(cx, cy + oy / 2 - 0.006, inner_z0 + oz - 0.001),
-            fixed=True,
-            decimate=False,
-            convexify=False,
-        ),
-        surface=image_rough("cardboard.jpg", CARDBOARD_COLOR_SCALE),
-    )
+    for size, pos in panels:
+        scene.add_entity(
+            gs.morphs.Box(size=size, pos=pos, fixed=True),
+            material=gs.materials.Rigid(friction=CARDBOARD_FRICTION),
+            surface=color_rough(CARDBOARD_COLOR),
+        )
 
 
 def _add_packaging_robot(scene: gs.Scene, layout: PackagingSceneLayout, urdf_path: str):

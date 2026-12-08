@@ -32,8 +32,6 @@ def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
     assert layout.object_position_m == pytest.approx(grasp_config.task.parameters["fixed_object_position_m"])
     assert layout.home_position_m == pytest.approx(grasp_config.task.parameters["default_ee_position_m"])
     assert layout.home_position_m[:2] == pytest.approx(layout.object_position_m[:2])
-    assert layout.simulation_grasp_center_compensation_xy_m == pytest.approx((0.0025, 0.0))
-    assert layout.simulation_arm_kp_scale == pytest.approx(1.5)
     assert layout.target_position_m == pytest.approx((0.300, 0.300, 0.018))
     assert layout.target_position_m[:2] == pytest.approx(grasp_config.task.parameters["fixed_target_position_m"][:2])
     assert layout.box_center_xy_m == pytest.approx(layout.target_position_m[:2])
@@ -155,6 +153,47 @@ def test_packaging_robot_import_preserves_glb_pbr_materials(monkeypatch: pytest.
     assert events == ["pbr-enter", "add-robot", "pbr-exit"]
 
 
+def test_cardboard_box_uses_five_solid_box_primitives(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ufactory.manipulation.packaging import scene as packaging_scene
+
+    recorded: list[tuple[dict[str, object], dict[str, object], tuple[float, float, float]]] = []
+
+    class _Scene:
+        def add_entity(self, morph, *, material, surface) -> None:
+            recorded.append((morph, material, surface))
+
+    monkeypatch.setattr(packaging_scene.gs.morphs, "Box", lambda **kwargs: kwargs)
+    monkeypatch.setattr(packaging_scene.gs.materials, "Rigid", lambda **kwargs: kwargs)
+    monkeypatch.setattr(packaging_scene, "color_rough", lambda color: color)
+
+    layout = packaging_scene.make_layout()
+    packaging_scene.add_cardboard_box(_Scene(), layout)
+
+    cx, cy = layout.box_center_xy
+    ox, oy, oz = layout.box_outer
+    t = layout.box_wall
+    floor_z = layout.table_top_z
+    floor_thickness = layout.box_floor_thickness
+    inner_z0 = layout.box_inner_floor_z
+    expected_panels = [
+        ((ox, oy, floor_thickness), (cx, cy, floor_z + floor_thickness / 2)),
+        ((ox, t, oz), (cx, cy - oy / 2 + t / 2, inner_z0 + oz / 2)),
+        ((ox, t, oz), (cx, cy + oy / 2 - t / 2, inner_z0 + oz / 2)),
+        ((t, oy - 2 * t, oz), (cx - ox / 2 + t / 2, cy, inner_z0 + oz / 2)),
+        ((t, oy - 2 * t, oz), (cx + ox / 2 - t / 2, cy, inner_z0 + oz / 2)),
+    ]
+
+    assert len(recorded) == 5
+    for (morph, material, surface), (exp_size, exp_pos) in zip(recorded, expected_panels, strict=True):
+        assert morph["fixed"] is True
+        assert morph["size"] == pytest.approx(exp_size)
+        assert morph["pos"] == pytest.approx(exp_pos)
+        assert material["friction"] == pytest.approx(0.8)
+        assert surface == packaging_scene.CARDBOARD_COLOR
+
+    assert not (Path(__file__).resolve().parents[2] / "assets" / "scenes" / "packaging_showcase").exists()
+
+
 def test_display_home_is_directly_above_cube_center() -> None:
     from ufactory.manipulation.packaging.scene import make_layout
     from ufactory.manipulation.packaging.simulation import _world_home
@@ -163,7 +202,7 @@ def test_display_home_is_directly_above_cube_center() -> None:
     home_world = _world_home(display_layout)
 
     assert home_world[0] == pytest.approx(display_layout.obj_spawn_xy[0])
-    assert home_world[1] == pytest.approx(display_layout.obj_spawn_xy[1] + 0.0025)
+    assert home_world[1] == pytest.approx(display_layout.obj_spawn_xy[1])
     assert home_world[2] == pytest.approx(display_layout.table_top_z + 0.300)
 
 
@@ -516,8 +555,6 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         source = build_packaging_program(
             config,
             q_home=traj_ctx.home_qpos[traj_ctx.arm_dof_idx],
-            cartesian_xy_offset_m=packaging_layout(config).simulation_grasp_center_compensation_xy_m,
-            place_xy_offset_m=(0.0, 0.0),
         )
         program = compile_cartesian_program_to_joint_stream(source, traj_ctx)
         program = prepare_g2_program(program, config.simulation.g2)

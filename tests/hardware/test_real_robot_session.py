@@ -260,3 +260,40 @@ def test_collect_hold_timeseries_records_current_and_tau(monkeypatch, make_joint
     assert samples[0].tau.shape == (6,)
     assert samples[1].tau[0] == pytest.approx(-11.0)
     assert samples[5].tau[0] == pytest.approx(-15.0)
+
+
+def test_collect_hold_samples_records_current_stats_when_available(monkeypatch, make_joint_arm, make_session):
+    clock = {"t": 0.0}
+    monkeypatch.setattr("ufactory.hardware.session.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda dt: clock.__setitem__("t", clock["t"] + dt))
+    arm = make_joint_arm(np.zeros(6))
+    arm.get_joint_states.side_effect = None
+    arm.get_joint_states.return_value = (0, [np.zeros(6).tolist(), np.zeros(6).tolist(), np.ones(6).tolist()])
+    arm.get_joints_torque.return_value = (0, np.ones(6).tolist())
+    arm.currents = [0.2, -0.5, -1.2, 0.1, -0.3, 0.05, 0.0]
+    session = make_session(arm)
+
+    sample = session.collect_hold_samples(duration_s=0.2, poll_s=0.1)
+
+    assert sample.current is not None
+    assert sample.current.tolist() == pytest.approx([0.2, -0.5, -1.2, 0.1, -0.3, 0.05])
+    assert sample.current_median is not None
+    assert sample.current_std is not None
+    assert sample.current_std.tolist() == pytest.approx([0.0] * 6)
+
+
+def test_collect_hold_samples_ignores_unavailable_currents(monkeypatch, make_joint_arm, make_session):
+    clock = {"t": 0.0}
+    monkeypatch.setattr("ufactory.hardware.session.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda dt: clock.__setitem__("t", clock["t"] + dt))
+    arm = make_joint_arm(np.zeros(6))
+    arm.get_joint_states.side_effect = None
+    arm.get_joint_states.return_value = (0, [np.zeros(6).tolist(), np.zeros(6).tolist(), np.ones(6).tolist()])
+    arm.get_joints_torque.return_value = (0, np.ones(6).tolist())
+    arm.currents = None
+    session = make_session(arm)
+
+    sample = session.collect_hold_samples(duration_s=0.1, poll_s=0.1)
+
+    assert sample.current is None
+    assert sample.tau.tolist() == pytest.approx([1.0] * 6)

@@ -1,10 +1,12 @@
-"""Unified hardware-parity virtual ArmMotionController (pure NumPy).
+"""Unified hardware-parity ArmController (pure NumPy kinematics + dynamics).
 
 Supports all 5 UFACTORY arms (xArm5 / xArm6 / xArm7 / UF850 / Lite6), per-unit
-kinematics calibration, TCP offset, Mode 0 (default 250 Hz MoveJ/MoveL planning
-via ``set_servo_angle`` / ``set_position``), Mode 1 (default 50 Hz, 30-250 Hz
-configurable servo streaming via ``set_servo_angle_j`` / ``set_servo_cartesian``),
-and xArm-SDK-compatible ``set_allow_approx_motion`` singularity avoidance.
+kinematics & dynamics calibration, TCP offset and TCP load, configurable gravity
+direction, Mode 0 (default 250 Hz MoveJ/MoveL planning via ``set_servo_angle`` /
+``set_position``), Mode 1 (default 50 Hz, 30-250 Hz configurable servo streaming
+via ``set_servo_angle_j`` / ``set_servo_cartesian``), joint effort-limit
+overload protection, and xArm-SDK-compatible ``set_allow_approx_motion``
+singularity avoidance.
 """
 
 from __future__ import annotations
@@ -19,6 +21,13 @@ from typing import Any
 import numpy as np
 
 from ufactory.config.assets import RepositoryAssetStore
+from ufactory.config.models import DYNAMICS_PROFILE_RAW
+from ufactory.control.dynamics_chain import (
+    DEFAULT_GRAVITY_DIRECTION,
+    ArmDynamicsChain,
+    TcpLoad,
+    load_dynamics_chain,
+)
 from ufactory.control.kinematics_chain import (
     CalibratedKinematicsChain,
     pose_to_se3,
@@ -31,12 +40,15 @@ from ufactory.control.solvers import (
     solve_cartesian_step,
     solve_exact_ik,
 )
+from ufactory.robots.assembly import resolve_robot_urdf
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.trajectory.profile import (
     _EPS,
     _lspb_alpha_for_duration,
     _lspb_displacement,
+    _lspb_velocity,
     _sample_grid,
-    joint_lspb_samples,
+    joint_lspb_trajectory,
     lspb_duration,
 )
 from ufactory.types import FloatArray
@@ -52,6 +64,7 @@ STATE_STOP = 4
 ERROR_NONE = 0
 ERROR_IK_FAILED = 21
 ERROR_OVERSPEED = 24
+ERROR_OVERLOAD = 31
 ERROR_INVALID_MODE = -1
 ERROR_INVALID_ARG = -2
 
@@ -85,20 +98,62 @@ class PlannedMotion:
     max_orientation_error_rad: float = 0.0
     max_joint_speed_rad_s: float = 0.0
     message: str = ""
+    qd_samples: FloatArray | None = None
+    qdd_samples: FloatArray | None = None
+    torque_samples_nm: FloatArray | None = None
+    peak_torque_nm: FloatArray | None = None
+    overload_joint: int | None = None
+    max_overload_duration_s: float = 0.0
 
 
-class ArmMotionController:
-    """Pure-NumPy motion controller mirroring UFACTORY firmware behavior across all 5 arms."""
+def _resolve_robot_urdf_path(
+    robot_key: str,
+    *,
+    urdf_path: str | Path | None = None,
+    asset_store: RepositoryAssetStore | None = None,
+) -> Path:
+    if urdf_path is not None:
+        return Path(urdf_path).expanduser().resolve()
+    profile = get_robot_profile(robot_key)
+    store = asset_store or RepositoryAssetStore.discover()
+    assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
+    return Path(
+        resolve_robot_urdf(
+            profile.key,
+            profile.default_urdf,
+            assets_dir=assets_rel,
+            store=store,
+        )
+    )
+
+
+def _smooth_velocities(qd: FloatArray) -> FloatArray:
+    """Light 5-point smoothing applied only to noisy non-analytical velocity sequences."""
+    if qd.shape[0] < 5:
+        return qd
+    kernel = np.array([1.0, 2.0, 4.0, 2.0, 1.0], dtype=np.float64) / 10.0
+    padded = np.pad(qd, ((2, 2), (0, 0)), mode="edge")
+    out = np.empty_like(qd, dtype=np.float64)
+    for j in range(qd.shape[1]):
+        out[:, j] = np.convolve(padded[:, j], kernel, mode="valid")
+    return out
+
+
+class ArmController:
+    """Pure-NumPy unified robot controller mirroring UFACTORY firmware kinematics & dynamics."""
 
     def __init__(
         self,
         chain: CalibratedKinematicsChain,
         *,
+        dynamics: ArmDynamicsChain | None = None,
         control_rate_hz: float = DEFAULT_CONTROL_RATE_HZ,
         servo_rate_hz: float = DEFAULT_SERVO_RATE_HZ,
         allow_approx_motion: bool = False,
         approx_config: ApproxMotionConfig | None = None,
         joint_speed_limit_rad_s: float = DEFAULT_HARDWARE_JOINT_SPEED_LIMIT_RAD_S,
+        check_torque_limits: bool = True,
+        overload_duration_s: float = 0.0,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
     ) -> None:
@@ -110,14 +165,24 @@ class ArmMotionController:
             raise TypeError("allow_approx_motion must be a bool")
         if not math.isfinite(joint_speed_limit_rad_s) or joint_speed_limit_rad_s <= 0.0:
             raise ValueError("joint_speed_limit_rad_s must be finite and positive")
+        if not math.isfinite(overload_duration_s) or overload_duration_s < 0.0:
+            raise ValueError("overload_duration_s must be finite and non-negative")
+        if dynamics is not None and dynamics.dof != chain.dof:
+            raise ValueError(f"dynamics dof ({dynamics.dof}) must match chain dof ({chain.dof})")
 
         self._chain = chain
+        self._dynamics = dynamics
         self._control_rate_hz = float(control_rate_hz)
         self._servo_rate_hz = float(servo_rate_hz)
         self._allow_approx_motion = bool(allow_approx_motion)
         self._approx_config = approx_config or ApproxMotionConfig()
         self._joint_speed_limit_rad_s = float(joint_speed_limit_rad_s)
+        self._check_torque_limits = bool(check_torque_limits)
+        self._overload_duration_s = float(overload_duration_s)
         self._hardware_arm = hardware_arm
+
+        self._fallback_tcp_load = TcpLoad()
+        self._fallback_gravity_direction: FloatArray = np.asarray(DEFAULT_GRAVITY_DIRECTION, dtype=np.float64)
 
         self._mode: int = MODE_POSITION
         self._state: int = STATE_READY
@@ -125,6 +190,8 @@ class ArmMotionController:
         self._q_rad: FloatArray = (
             np.zeros(chain.dof, dtype=np.float64) if initial_q_rad is None else chain.validate_q(initial_q_rad).copy()
         )
+        self._qd_rad: FloatArray = np.zeros(chain.dof, dtype=np.float64)
+        self._servo_overload_s: FloatArray = np.zeros(chain.dof, dtype=np.float64)
         self._last_motion: PlannedMotion | None = None
         self._last_step: IKStepResult | None = None
 
@@ -137,32 +204,56 @@ class ArmMotionController:
         calibration_path: str | Path | None = None,
         serial_number: str | None = None,
         tcp_offset_mm_rpy: Sequence[float] | FloatArray | None = None,
+        dynamics_profile: str = DYNAMICS_PROFILE_RAW,
+        dynamics_calibration: Any | None = None,
+        tcp_load_kg: float = 0.0,
+        tcp_load_com_mm: Sequence[float] | FloatArray = (0.0, 0.0, 0.0),
+        gravity_direction: Sequence[float] | FloatArray = DEFAULT_GRAVITY_DIRECTION,
         control_rate_hz: float = DEFAULT_CONTROL_RATE_HZ,
         servo_rate_hz: float = DEFAULT_SERVO_RATE_HZ,
         allow_approx_motion: bool = False,
         approx_config: ApproxMotionConfig | None = None,
         joint_speed_limit_rad_s: float = DEFAULT_HARDWARE_JOINT_SPEED_LIMIT_RAD_S,
+        check_torque_limits: bool = True,
+        overload_duration_s: float = 0.0,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
         asset_store: RepositoryAssetStore | None = None,
-    ) -> ArmMotionController:
-        """Instantiate a controller for any of the 5 UFACTORY arms with optional calibration."""
+    ) -> ArmController:
+        """Instantiate a unified controller for any of the 5 UFACTORY arms."""
 
+        resolved_urdf = _resolve_robot_urdf_path(robot_key, urdf_path=urdf_path, asset_store=asset_store)
         chain = CalibratedKinematicsChain.from_robot(
             robot_key,
-            urdf_path=urdf_path,
+            urdf_path=resolved_urdf,
             calibration_path=calibration_path,
             serial_number=serial_number,
             tcp_offset_mm_rpy=tcp_offset_mm_rpy,
             asset_store=asset_store,
         )
+        com_mm: FloatArray = np.asarray(tcp_load_com_mm, dtype=np.float64).reshape(-1)
+        if com_mm.shape != (3,) or not np.all(np.isfinite(com_mm)):
+            raise ValueError("tcp_load_com_mm must contain 3 finite values [x_mm, y_mm, z_mm]")
+        tcp_load = TcpLoad(mass_kg=float(tcp_load_kg), com_m=np.asarray(com_mm * 1e-3, dtype=np.float64))
+        dynamics = load_dynamics_chain(
+            resolved_urdf,
+            chain,
+            dynamics_profile=dynamics_profile,
+            dynamics_calibration=dynamics_calibration,
+            tcp_load=tcp_load,
+            gravity_direction=gravity_direction,
+            asset_store=asset_store,
+        )
         return cls(
             chain,
+            dynamics=dynamics,
             control_rate_hz=control_rate_hz,
             servo_rate_hz=servo_rate_hz,
             allow_approx_motion=allow_approx_motion,
             approx_config=approx_config,
             joint_speed_limit_rad_s=joint_speed_limit_rad_s,
+            check_torque_limits=check_torque_limits,
+            overload_duration_s=overload_duration_s,
             initial_q_rad=initial_q_rad,
             hardware_arm=hardware_arm,
         )
@@ -172,6 +263,10 @@ class ArmMotionController:
     @property
     def chain(self) -> CalibratedKinematicsChain:
         return self._chain
+
+    @property
+    def dynamics(self) -> ArmDynamicsChain | None:
+        return self._dynamics
 
     @property
     def robot_key(self) -> str:
@@ -212,6 +307,25 @@ class ArmMotionController:
         return self._chain.tcp_offset_mm_rpy.copy()
 
     @property
+    def tcp_load(self) -> tuple[float, FloatArray]:
+        load = self._fallback_tcp_load if self._dynamics is None else self._dynamics.tcp_load
+        return float(load.mass_kg), np.asarray(load.com_m * 1000.0, dtype=np.float64)
+
+    @property
+    def gravity_direction(self) -> FloatArray:
+        if self._dynamics is None:
+            return self._fallback_gravity_direction.copy()
+        return self._dynamics.gravity_direction.copy()
+
+    @property
+    def check_torque_limits_enabled(self) -> bool:
+        return self._check_torque_limits
+
+    @property
+    def overload_duration_s(self) -> float:
+        return self._overload_duration_s
+
+    @property
     def last_motion(self) -> PlannedMotion | None:
         return self._last_motion
 
@@ -229,6 +343,8 @@ class ArmMotionController:
         if isinstance(mode, bool) or int(mode) not in (MODE_POSITION, MODE_SERVO):
             return ERROR_INVALID_MODE
         self._mode = int(mode)
+        self._qd_rad.fill(0.0)
+        self._servo_overload_s.fill(0.0)
         if self._hardware_arm is not None:
             return int(self._hardware_arm.set_mode(self._mode))
         return ERROR_NONE
@@ -237,12 +353,16 @@ class ArmMotionController:
         if isinstance(state, bool) or int(state) not in (STATE_READY, STATE_PAUSE, STATE_STOP):
             return ERROR_INVALID_ARG
         self._state = int(state)
+        if self._state != STATE_READY:
+            self._qd_rad.fill(0.0)
+            self._servo_overload_s.fill(0.0)
         if self._hardware_arm is not None:
             return int(self._hardware_arm.set_state(self._state))
         return ERROR_NONE
 
     def clean_error(self) -> int:
         self._error_code = ERROR_NONE
+        self._servo_overload_s.fill(0.0)
         if self._state == STATE_STOP:
             self._state = STATE_READY
         if self._hardware_arm is not None:
@@ -274,9 +394,77 @@ class ArmMotionController:
         if not is_radian:
             offset_rad[3:] = np.deg2rad(offset_rad[3:])
         self._chain = self._chain.with_tcp_offset(offset_rad)
+        if self._dynamics is not None:
+            self._dynamics = ArmDynamicsChain(
+                chain=self._chain,
+                link_inertias=self._dynamics.link_inertias,
+                effort_limits=self._dynamics.effort_limits,
+                armature=self._dynamics.armature,
+                damping=self._dynamics.damping,
+                frictionloss=self._dynamics.frictionloss,
+                gravity_direction=self._dynamics.gravity_direction,
+                gravity_vector=self._dynamics.gravity_vector,
+                tcp_load=self._dynamics.tcp_load,
+                dynamics_profile=self._dynamics.dynamics_profile,
+                base_mass_kg=self._dynamics.base_mass_kg,
+            )
         if self._hardware_arm is not None:
             return int(self._hardware_arm.set_tcp_offset(offset_rad.tolist(), is_radian=True))
         return ERROR_NONE
+
+    def set_tcp_load(
+        self,
+        weight: float,
+        center_of_gravity: Sequence[float] | FloatArray,
+    ) -> int:
+        """Set flange payload ``weight`` (kg) and ``center_of_gravity`` ``[x_mm, y_mm, z_mm]``."""
+
+        if isinstance(weight, bool):
+            return ERROR_INVALID_ARG
+        w = float(weight)
+        com_mm: FloatArray = np.asarray(center_of_gravity, dtype=np.float64).reshape(-1)
+        if not math.isfinite(w) or w < 0.0 or com_mm.shape != (3,) or not np.all(np.isfinite(com_mm)):
+            return ERROR_INVALID_ARG
+        com_m = np.asarray(com_mm * 1e-3, dtype=np.float64)
+        self._fallback_tcp_load = TcpLoad(mass_kg=w, com_m=com_m)
+        if self._dynamics is not None:
+            self._dynamics = self._dynamics.with_tcp_load(w, com_m)
+        if self._hardware_arm is not None:
+            return int(self._hardware_arm.set_tcp_load(w, [float(v) for v in com_mm]))
+        return ERROR_NONE
+
+    def get_tcp_load(self) -> tuple[int, tuple[float, list[float]]]:
+        """Return ``(0, (weight_kg, [x_mm, y_mm, z_mm]))``."""
+
+        mass_kg, com_mm = self.tcp_load
+        return (ERROR_NONE, (mass_kg, [float(v) for v in com_mm]))
+
+    def set_gravity_direction(self, direction: Sequence[float] | FloatArray) -> int:
+        """Set base-frame gravity unit direction vector (default ``[0, 0, -1]``)."""
+
+        arr: FloatArray = np.asarray(direction, dtype=np.float64).reshape(-1)
+        if arr.shape != (3,) or not np.all(np.isfinite(arr)):
+            return ERROR_INVALID_ARG
+        norm = float(np.linalg.norm(arr))
+        if norm < 1e-9:
+            return ERROR_INVALID_ARG
+        unit_dir = np.asarray(arr / norm, dtype=np.float64)
+        self._fallback_gravity_direction = unit_dir
+        if self._dynamics is not None:
+            self._dynamics = self._dynamics.with_gravity_direction(unit_dir)
+        if self._hardware_arm is not None:
+            return int(self._hardware_arm.set_gravity_direction([float(v) for v in unit_dir]))
+        return ERROR_NONE
+
+    def get_gravity_direction(self) -> tuple[int, list[float]]:
+        """Return ``(0, [gx, gy, gz])`` unit gravity direction."""
+
+        return (ERROR_NONE, [float(v) for v in self.gravity_direction])
+
+    def set_overload_duration(self, duration_s: float) -> None:
+        if not math.isfinite(duration_s) or duration_s < 0.0:
+            raise ValueError("overload_duration_s must be finite and non-negative")
+        self._overload_duration_s = float(duration_s)
 
     def set_control_rate(self, rate_hz: float) -> None:
         if not math.isfinite(rate_hz) or rate_hz <= 0.0:
@@ -288,10 +476,18 @@ class ArmMotionController:
             raise ValueError(f"servo_rate_hz must lie in [{MIN_SERVO_RATE_HZ}, {MAX_SERVO_RATE_HZ}] Hz")
         self._servo_rate_hz = float(rate_hz)
 
-    def reset_state(self, q_rad: Sequence[float] | FloatArray) -> None:
+    def reset_state(
+        self,
+        q_rad: Sequence[float] | FloatArray,
+        qd_rad_s: Sequence[float] | FloatArray | None = None,
+    ) -> None:
         """Set virtual joint state without moving hardware."""
 
         self._q_rad = self._chain.validate_q(q_rad).copy()
+        self._qd_rad = (
+            np.zeros(self.dof, dtype=np.float64) if qd_rad_s is None else self._chain.validate_q(qd_rad_s).copy()
+        )
+        self._servo_overload_s.fill(0.0)
         self._error_code = ERROR_NONE
         self._state = STATE_READY
 
@@ -308,6 +504,128 @@ class ArmMotionController:
         if not is_radian:
             pose[3:] = np.rad2deg(pose[3:])
         return (ERROR_NONE, [float(v) for v in pose])
+
+    # ------------------------------------------------------------------ Dynamics queries
+
+    def get_joints_torque(
+        self,
+        q_rad: Sequence[float] | FloatArray | None = None,
+        qd_rad_s: Sequence[float] | FloatArray | None = None,
+        qdd_rad_s2: Sequence[float] | FloatArray | None = None,
+    ) -> tuple[int, list[float]]:
+        """Compute model-based joint torques (Nm) via pure-NumPy inverse dynamics.
+
+        Returns the controller's analytical model torque ``M(q) qdd + C(q, qd) qd + G(q)``
+        plus electromechanical joint terms (armature, viscous damping, Coulomb friction),
+        without simulator or hardware current feedback.
+
+        At rest (``qd = 0``, ``qdd = 0``) this reduces to the configured static gravity
+        model ``G(q)`` (including ``tcp_load`` and ``gravity_direction``), matching the
+        steady-state real-robot SDK ``get_joints_torque`` / ``estimated_tau`` reading.
+        During motion or external-contact disturbances, real firmware instead reports
+        ``Kt * I`` (fluctuating hold) or ``Kt * I - f_friction(target_qd_lead, T)``
+        (moving); simulating that sensor-side behavior belongs in ``ufactory.simulation``
+        rather than this simulator-free controller layer.
+        """
+
+        if self._dynamics is None:
+            return (ERROR_INVALID_MODE, [])
+        try:
+            q = self._q_rad if q_rad is None else self._chain.validate_q(q_rad)
+            qd = self._qd_rad if qd_rad_s is None else self._chain.validate_q(qd_rad_s)
+            qdd = np.zeros(self.dof, dtype=np.float64) if qdd_rad_s2 is None else self._chain.validate_q(qdd_rad_s2)
+            tau = self._dynamics.inverse_dynamics(q, qd, qdd)
+            return (ERROR_NONE, [float(v) for v in tau])
+        except ValueError:
+            return (ERROR_INVALID_ARG, [])
+
+    def compute_gravity(
+        self,
+        q_rad: Sequence[float] | FloatArray | None = None,
+    ) -> FloatArray:
+        """Compute static gravity compensation torques (Nm) including ``tcp_load``."""
+
+        if self._dynamics is None:
+            raise RuntimeError("ArmController dynamics chain is not configured")
+        q = self._q_rad if q_rad is None else q_rad
+        return self._dynamics.gravity(q)
+
+    def compute_feedforward(
+        self,
+        q_rad: Sequence[float] | FloatArray | None = None,
+        qd_rad_s: Sequence[float] | FloatArray | None = None,
+        *,
+        include_gravity: bool = True,
+        include_damping: bool = True,
+        include_friction: bool = False,
+    ) -> FloatArray:
+        """Compute controller-side feedforward torque (default ``G(q) + b * qd``)."""
+
+        if self._dynamics is None:
+            raise RuntimeError("ArmController dynamics chain is not configured")
+        q = self._q_rad if q_rad is None else q_rad
+        qd = self._qd_rad if qd_rad_s is None else qd_rad_s
+        return self._dynamics.feedforward(
+            q,
+            qd,
+            include_gravity=include_gravity,
+            include_damping=include_damping,
+            include_friction=include_friction,
+        )
+
+    def _evaluate_trajectory_torques(
+        self,
+        q_samples: FloatArray,
+        qd_samples: FloatArray,
+        qdd_samples: FloatArray,
+        *,
+        dt_s: float,
+    ) -> tuple[FloatArray | None, FloatArray | None, int | None, float, int, str]:
+        if self._dynamics is None:
+            return None, None, None, 0.0, ERROR_NONE, ""
+        n = q_samples.shape[0]
+        torques: FloatArray = np.empty((n, self.dof), dtype=np.float64)
+        for k in range(n):
+            torques[k] = self._dynamics.inverse_dynamics(q_samples[k], qd_samples[k], qdd_samples[k])
+        check = self._dynamics.check_torque_limits(
+            torques,
+            dt_s=dt_s,
+            overload_duration_s=self._overload_duration_s,
+        )
+        if self._check_torque_limits and not check.passed:
+            j_idx = 0 if check.overload_joint is None else int(check.overload_joint)
+            peak = float(check.peak_torque_nm[j_idx])
+            limit = float(check.effort_limits_nm[j_idx])
+            msg = (
+                f"{self.robot_key} joint{j_idx + 1} torque {peak:.2f} Nm exceeds limit {limit:.2f} Nm "
+                f"(sustained {check.max_overload_duration_s * 1000.0:.1f} ms > "
+                f"{self._overload_duration_s * 1000.0:.1f} ms, C31 overload)"
+            )
+            return (
+                torques,
+                check.peak_torque_nm,
+                check.overload_joint,
+                check.max_overload_duration_s,
+                ERROR_OVERLOAD,
+                msg,
+            )
+        return torques, check.peak_torque_nm, check.overload_joint, check.max_overload_duration_s, ERROR_NONE, ""
+
+    def _check_mode1_torque(self, q_target: FloatArray, qd_step: FloatArray, *, step_dt: float) -> int:
+        if self._dynamics is None or not self._check_torque_limits:
+            return ERROR_NONE
+        tau = self._dynamics.inverse_dynamics(q_target, qd_step, np.zeros(self.dof, dtype=np.float64))
+        exceeded = np.abs(tau) > self._dynamics.effort_limits
+        for j in range(self.dof):
+            if bool(exceeded[j]):
+                self._servo_overload_s[j] += step_dt
+            else:
+                self._servo_overload_s[j] = 0.0
+        if bool(np.any(self._servo_overload_s > self._overload_duration_s + 1e-12)):
+            self._error_code = ERROR_OVERLOAD
+            self._state = STATE_STOP
+            return ERROR_OVERLOAD
+        return ERROR_NONE
 
     # ------------------------------------------------------------------ FK / IK queries (SDK-compatible)
 
@@ -377,29 +695,44 @@ class ArmMotionController:
 
         q0 = self._q_rad.copy() if start_q_rad is None else self._chain.validate_q(start_q_rad)
         q1 = self._chain.validate_q(target_q_rad)
+        rate = self._control_rate_hz if rate_hz is None else float(rate_hz)
         if np.any(q1 < self._chain.lower - 1e-7) or np.any(q1 > self._chain.upper + 1e-7):
             return PlannedMotion(
                 kind="movej",
-                rate_hz=float(self._control_rate_hz if rate_hz is None else rate_hz),
+                rate_hz=rate,
                 duration_s=0.0,
                 q_samples=q0.reshape(1, -1),
                 timestamps_s=np.zeros(1, dtype=np.float64),
                 error_code=ERROR_INVALID_ARG,
                 message="MoveJ target exceeds joint limits",
             )
-        rate = self._control_rate_hz if rate_hz is None else float(rate_hz)
-        samples, n, dur = joint_lspb_samples(q0, q1, rate=rate, v_max=float(speed_rad_s), a_max=float(acc_rad_s2))
+        samples, qd_samples, qdd_samples, n, dur = joint_lspb_trajectory(
+            q0, q1, rate=rate, v_max=float(speed_rad_s), a_max=float(acc_rad_s2)
+        )
         ts = np.arange(1, n + 1, dtype=np.float64) / rate
         full = np.vstack((q0[None, :], samples))
         max_vj = float(np.max(np.abs(np.diff(full, axis=0)) * rate, initial=0.0))
+        torques, peak_tau, ov_joint, ov_dur, err_code, err_msg = self._evaluate_trajectory_torques(
+            samples,
+            qd_samples,
+            qdd_samples,
+            dt_s=1.0 / rate,
+        )
         return PlannedMotion(
             kind="movej",
             rate_hz=rate,
             duration_s=dur,
             q_samples=samples,
             timestamps_s=ts,
-            error_code=ERROR_NONE,
+            error_code=err_code,
             max_joint_speed_rad_s=max_vj,
+            message=err_msg,
+            qd_samples=qd_samples,
+            qdd_samples=qdd_samples,
+            torque_samples_nm=torques,
+            peak_torque_nm=peak_tau,
+            overload_joint=ov_joint,
+            max_overload_duration_s=ov_dur,
         )
 
     def set_servo_angle(
@@ -428,6 +761,7 @@ class ArmMotionController:
         if motion.error_code != ERROR_NONE:
             self._error_code = motion.error_code
             self._state = STATE_STOP
+            self._qd_rad.fill(0.0)
             return motion.error_code
         if self._hardware_arm is not None:
             code = int(
@@ -442,6 +776,7 @@ class ArmMotionController:
             if code != 0:
                 return code
         self._q_rad = motion.q_samples[-1].copy()
+        self._qd_rad.fill(0.0)
         return ERROR_NONE
 
     def plan_move_l(
@@ -487,15 +822,28 @@ class ArmMotionController:
         r1 = target[:3, :3]
 
         lin_dist = float(np.linalg.norm(p1 - p0))
-        rot_dist = float(np.linalg.norm(so3_log(r0.T @ r1)))
+        omega_total = so3_log(r0.T @ r1)
+        rot_dist = float(np.linalg.norm(omega_total))
         if lin_dist < _EPS and rot_dist < _EPS:
+            q_stat = q0.reshape(1, -1).copy()
+            zeros_stat: FloatArray = np.zeros((1, self.dof), dtype=np.float64)
+            stat_torques, stat_peak, stat_ov_joint, stat_ov_dur, err_code, err_msg = self._evaluate_trajectory_torques(
+                q_stat, zeros_stat, zeros_stat, dt_s=dt
+            )
             return PlannedMotion(
                 kind="movel",
                 rate_hz=rate,
                 duration_s=0.0,
-                q_samples=q0.reshape(1, -1),
+                q_samples=q_stat,
                 timestamps_s=np.zeros(1, dtype=np.float64),
-                error_code=ERROR_NONE,
+                error_code=err_code,
+                message=err_msg,
+                qd_samples=zeros_stat,
+                qdd_samples=zeros_stat.copy(),
+                torque_samples_nm=stat_torques,
+                peak_torque_nm=stat_peak,
+                overload_joint=stat_ov_joint,
+                max_overload_duration_s=stat_ov_dur,
             )
 
         dur_lin = lspb_duration(lin_dist, speed_m_s, acc_m_s2) if lin_dist >= _EPS else 0.0
@@ -510,18 +858,22 @@ class ArmMotionController:
         if lin_dist >= _EPS:
             alpha_lin = _lspb_alpha_for_duration(lin_dist, speed_m_s, acc_m_s2, duration)
             s_lin = _lspb_displacement(u, lin_dist, alpha_lin) / lin_dist
+            v_lin_mag = _lspb_velocity(u, lin_dist, alpha_lin, duration)
+            v_lin_dir = (p1 - p0) / lin_dist
         else:
             s_lin = u
+            v_lin_mag = np.zeros(n, dtype=np.float64)
+            v_lin_dir = np.zeros(3, dtype=np.float64)
         if rot_dist >= _EPS:
             alpha_rot = _lspb_alpha_for_duration(rot_dist, rot_speed_rad_s, rot_acc_rad_s2, duration)
             s_rot = _lspb_displacement(u, rot_dist, alpha_rot) / rot_dist
+            w_rot_mag = _lspb_velocity(u, rot_dist, alpha_rot, duration)
+            w_rot_dir = r0 @ (omega_total / rot_dist)
         else:
             s_rot = u
+            w_rot_mag = np.zeros(n, dtype=np.float64)
+            w_rot_dir = np.zeros(3, dtype=np.float64)
 
-        # Mode 0 approximate-motion trigger mirrors firmware: once joint speed
-        # would exceed joint_speed_limit_rad_s (C24), switch to 250 Hz native
-        # [mm, rad] DLS for the remainder of the segment (or Chiaverini smooth
-        # ramp if configured).
         mode0_approx_cfg = ApproxMotionConfig(
             damping=self._approx_config.damping,
             singular_value_threshold=self._approx_config.singular_value_threshold,
@@ -536,6 +888,8 @@ class ArmMotionController:
         )
 
         q_rows: list[FloatArray] = []
+        qd_rows: list[FloatArray] = []
+        used_non_analytical_vel = False
         cur_q = q0.copy()
         approx_steps = 0
         max_pos_err = 0.0
@@ -565,7 +919,8 @@ class ArmMotionController:
                 err_msg = str(exc)
                 break
 
-            step_speed = float(np.max(np.abs(step_res.q_rad - cur_q))) / dt
+            step_vel = (step_res.q_rad - cur_q) / dt
+            step_speed = float(np.max(np.abs(step_vel)))
             if not self._allow_approx_motion and step_speed > self._joint_speed_limit_rad_s:
                 err_code = ERROR_OVERSPEED
                 err_msg = (
@@ -581,8 +936,22 @@ class ArmMotionController:
             max_vj = max(max_vj, step_speed)
             max_pos_err = max(max_pos_err, step_res.position_error_m)
             max_rot_err = max(max_rot_err, step_res.orientation_error_rad)
+
+            if not step_res.used_approx and self.dof >= 6 and step_res.min_singular_value > 1e-3:
+                twist_k = np.concatenate((float(v_lin_mag[k]) * v_lin_dir, float(w_rot_mag[k]) * w_rot_dir))
+                jac = self._chain.jacobian(step_res.q_rad, include_tcp=include_tcp)
+                jjt = jac @ jac.T + 1e-8 * np.eye(6, dtype=np.float64)
+                qd_k = np.asarray(jac.T @ np.linalg.solve(jjt, twist_k), dtype=np.float64)
+            else:
+                qd_k = np.asarray(
+                    np.clip(step_vel, -self._joint_speed_limit_rad_s, self._joint_speed_limit_rad_s),
+                    dtype=np.float64,
+                )
+                used_non_analytical_vel = True
+
             cur_q = step_res.q_rad
             q_rows.append(cur_q.copy())
+            qd_rows.append(qd_k)
 
         if err_code != ERROR_NONE and motion_type == 1:
             return self.plan_move_l(
@@ -594,6 +963,30 @@ class ArmMotionController:
             )
 
         samples = np.stack(q_rows, axis=0) if q_rows else q0.reshape(1, -1)
+        qd_arr = np.stack(qd_rows, axis=0) if qd_rows else np.zeros((1, self.dof), dtype=np.float64)
+        if used_non_analytical_vel and qd_arr.shape[0] >= 5:
+            qd_arr = _smooth_velocities(qd_arr)
+        if qd_arr.shape[0] <= 1:
+            qdd_arr = np.zeros_like(qd_arr, dtype=np.float64)
+        else:
+            qd_padded = np.vstack((np.zeros((1, self.dof), dtype=np.float64), qd_arr))
+            qdd_arr = np.asarray(np.gradient(qd_padded, dt, axis=0)[1:], dtype=np.float64)
+
+        torques: FloatArray | None = None
+        peak_tau: FloatArray | None = None
+        ov_joint: int | None = None
+        ov_dur = 0.0
+        if err_code == ERROR_NONE:
+            torques, peak_tau, ov_joint, ov_dur, tau_code, tau_msg = self._evaluate_trajectory_torques(
+                samples,
+                qd_arr,
+                qdd_arr,
+                dt_s=dt,
+            )
+            if tau_code != ERROR_NONE:
+                err_code = tau_code
+                err_msg = tau_msg
+
         ts = np.arange(1, len(samples) + 1, dtype=np.float64) / rate
         return PlannedMotion(
             kind="movel",
@@ -607,6 +1000,12 @@ class ArmMotionController:
             max_orientation_error_rad=max_rot_err,
             max_joint_speed_rad_s=max_vj,
             message=err_msg,
+            qd_samples=qd_arr,
+            qdd_samples=qdd_arr,
+            torque_samples_nm=torques,
+            peak_torque_nm=peak_tau,
+            overload_joint=ov_joint,
+            max_overload_duration_s=ov_dur,
         )
 
     def set_position(
@@ -658,7 +1057,9 @@ class ArmMotionController:
         )
         self._last_motion = motion
         if motion.error_code != ERROR_NONE:
-            self._q_rad = motion.q_samples[-1].copy()
+            if motion.error_code != ERROR_OVERLOAD:
+                self._q_rad = motion.q_samples[-1].copy()
+            self._qd_rad.fill(0.0)
             self._error_code = motion.error_code
             self._state = STATE_STOP
             return motion.error_code
@@ -683,11 +1084,18 @@ class ArmMotionController:
                 return code
 
         self._q_rad = motion.q_samples[-1].copy()
+        self._qd_rad.fill(0.0)
         return ERROR_NONE
 
     # ------------------------------------------------------------------ Mode 1 servo streaming (30-250 Hz, default 50 Hz)
 
-    def set_servo_angle_j(self, angles: Sequence[float] | FloatArray, *, is_radian: bool = True) -> int:
+    def set_servo_angle_j(
+        self,
+        angles: Sequence[float] | FloatArray,
+        *,
+        is_radian: bool = True,
+        dt_s: float | None = None,
+    ) -> int:
         """Mode 1 single-tick joint servo command (mirrors ``XArmAPI.set_servo_angle_j``)."""
 
         if self._mode != MODE_SERVO or self._state != STATE_READY or self._error_code != ERROR_NONE:
@@ -700,11 +1108,19 @@ class ArmMotionController:
             self._error_code = ERROR_INVALID_ARG
             self._state = STATE_STOP
             return ERROR_INVALID_ARG
+        step_dt = (1.0 / self._servo_rate_hz) if dt_s is None else float(dt_s)
+        if not math.isfinite(step_dt) or step_dt <= 0.0:
+            return ERROR_INVALID_ARG
+        qd_step = np.asarray((q_target - self._q_rad) / step_dt, dtype=np.float64)
+        ov_code = self._check_mode1_torque(q_target, qd_step, step_dt=step_dt)
+        if ov_code != ERROR_NONE:
+            return ov_code
         if self._hardware_arm is not None:
             code = int(self._hardware_arm.set_servo_angle_j(angles=q_target.tolist(), is_radian=True))
             if code != 0:
                 return code
         self._q_rad = q_target.copy()
+        self._qd_rad = qd_step
         return ERROR_NONE
 
     def set_servo_cartesian(
@@ -726,6 +1142,8 @@ class ArmMotionController:
             pose_rad[3:] = np.deg2rad(pose_rad[3:])
         target_se3 = pose_to_se3(pose_rad, position_in_mm=True)
         step_dt = (1.0 / self._servo_rate_hz) if dt_s is None else float(dt_s)
+        if not math.isfinite(step_dt) or step_dt <= 0.0:
+            return ERROR_INVALID_ARG
         try:
             res = solve_cartesian_step(
                 self._chain,
@@ -741,11 +1159,16 @@ class ArmMotionController:
             self._state = STATE_STOP
             return ERROR_IK_FAILED
         self._last_step = res
+        qd_step = np.asarray((res.q_rad - self._q_rad) / step_dt, dtype=np.float64)
+        ov_code = self._check_mode1_torque(res.q_rad, qd_step, step_dt=step_dt)
+        if ov_code != ERROR_NONE:
+            return ov_code
         if self._hardware_arm is not None:
             code = int(self._hardware_arm.set_servo_cartesian(mvpose=pose_rad.tolist(), is_radian=True))
             if code != 0:
                 return code
         self._q_rad = res.q_rad.copy()
+        self._qd_rad = qd_step
         return ERROR_NONE
 
     # ------------------------------------------------------------------ Domain / SafetyGate protocol methods (metres, flange)

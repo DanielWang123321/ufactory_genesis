@@ -350,3 +350,29 @@ def test_invalid_dynamics_profile_and_values_are_rejected(tmp_path: Path) -> Non
     )
     with pytest.raises(ConfigError, match="0 < low <= high"):
         load_runtime_config("xarm6", config_path=bad_dr)
+
+
+@pytest.mark.parametrize("robot", ROBOTS)
+def test_reach_uses_8_substeps_without_g2_time_constant_leak(robot: str) -> None:
+    cfg = load_runtime_config(robot, task="reach")
+    assert cfg.gripper is None
+    assert cfg.simulation.substeps == 8
+    assert cfg.simulation.constraint_time_constant_s == pytest.approx(0.005)
+    assert cfg.simulation.noslip_iterations == 0
+    assert load_runtime_config(robot, task="pick_place").simulation.substeps == 32
+    if robot != "lite6":
+        assert load_runtime_config(robot, task="packaging_showcase").simulation.substeps == 32
+
+
+def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path: Path) -> None:
+    base = load_runtime_config("xarm6", task="reach")
+    overlay = tmp_path / "reach_32.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  substeps: 32\n", encoding="utf-8")
+
+    from_yaml = load_runtime_config("xarm6", task="reach", config_path=overlay)
+    from_override = load_runtime_config("xarm6", task="reach", overrides={"simulation.substeps": 32})
+
+    assert from_yaml.simulation.substeps == 32
+    assert from_override.simulation.substeps == 32
+    assert from_yaml.sha256 == from_override.sha256
+    assert from_yaml.sha256 != base.sha256

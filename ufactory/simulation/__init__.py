@@ -50,6 +50,13 @@ _LAZY_EXPORTS = {
     "G2_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.g2_adapter",
     "G2_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.g2_adapter",
     "G2_MIMIC_EQUALITY_NAMES": "ufactory.simulation.g2_adapter",
+    "JOINT_SERVO_LAG_PRESETS": "ufactory.simulation.joint_servo",
+    "JointServoConfig": "ufactory.simulation.joint_servo",
+    "JointServoDrive": "ufactory.simulation.joint_servo",
+    "JointServoLagSpec": "ufactory.simulation.joint_servo",
+    "JointServoOutput": "ufactory.simulation.joint_servo",
+    "reset_arm_servo": "ufactory.simulation.joint_servo",
+    "step_arm_servo": "ufactory.simulation.joint_servo",
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
     "object_finger_contact_forces_n": "ufactory.simulation.g2_adapter",
     "validate_g2_contact_substeps": "ufactory.simulation.g2_adapter",
@@ -75,6 +82,15 @@ if TYPE_CHECKING:
         validate_g2_contact_substeps,
     )
     from ufactory.simulation.g2_controller import ControlOutput, G2Controller
+    from ufactory.simulation.joint_servo import (
+        JOINT_SERVO_LAG_PRESETS,
+        JointServoConfig,
+        JointServoDrive,
+        JointServoLagSpec,
+        JointServoOutput,
+        reset_arm_servo,
+        step_arm_servo,
+    )
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
@@ -125,6 +141,13 @@ __all__ = [
     "G2Model",
     "G2Controller",
     "ControlOutput",
+    "JOINT_SERVO_LAG_PRESETS",
+    "JointServoConfig",
+    "JointServoDrive",
+    "JointServoLagSpec",
+    "JointServoOutput",
+    "reset_arm_servo",
+    "step_arm_servo",
     "GenesisRuntimeError",
     "GenesisRuntimeManager",
     "bio_g2_physics_summary",

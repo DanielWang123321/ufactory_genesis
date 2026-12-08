@@ -109,6 +109,8 @@ def test_reach_runtime_config_uses_the_bare_arm_and_target_box(
     assert config.robot.urdf == urdf
     assert config.gripper is None
     assert config.task.name == "reach"
+    assert config.simulation.substeps == 8
+    assert config.simulation.constraint_time_constant_s == pytest.approx(0.005)
     assert config.task.parameters["success_distance_m"] == pytest.approx(0.005)
     assert config.task.parameters["target_position_lower_m"] == lower
     assert config.task.parameters["target_position_upper_m"] == upper
@@ -143,9 +145,12 @@ def test_reach_task_config_supports_all_robots_and_round_trips(
         build_reach_task_configs("unknown_arm", recipe_path=RECIPE)
     env_cfg, reward_cfg, robot_cfg = build_reach_task_configs(robot, recipe_path=RECIPE)
     assert env_cfg["task_name"] == "reach"
-    assert env_cfg["env_version"] == 2
+    assert env_cfg["env_version"] == 3
+    assert robot_cfg["robot_key"]
     assert env_cfg["num_obs"] == num_obs
     assert env_cfg["num_actions"] == dof
+    assert env_cfg["substeps"] == 8
+    assert env_cfg["constraint_time_constant_s"] == pytest.approx(0.005)
     assert env_cfg["max_joint_delta_rad"] == pytest.approx(0.01)
     assert robot_cfg["urdf_path"].endswith(urdf_suffix)
     assert len(robot_cfg["joint_names"]) == dof
@@ -304,3 +309,53 @@ def test_reach_checkpoint_is_decoupled_from_gripper_and_global_runtime_hash(tmp_
     )
     assert validated_cfg["task"] == "reach"
     assert manifest.robot_key == "xarm6_1305"
+
+
+def test_legacy_32_substep_reach_checkpoint_requires_explicit_override(tmp_path: Path) -> None:
+    default_env, reward, robot = build_reach_task_configs("xarm6", recipe_path=RECIPE)
+    legacy_env = dict(default_env, substeps=32, constraint_time_constant_s=0.00125)
+    config = tmp_path / "config.yaml"
+    write_training_config(
+        config,
+        task="reach",
+        robot_key="xarm6_1305",
+        env=legacy_env,
+        reward=reward,
+        robot=robot,
+        train={"seed": 7},
+    )
+    checkpoint = tmp_path / "model_275.pt"
+    torch.save({"actor_state_dict": {}, "critic_state_dict": {}}, checkpoint)
+    write_checkpoint_manifest(
+        checkpoint,
+        training_config=load_training_config(config),
+        executor_action_contract="normalized_joint_position_delta",
+    )
+
+    with pytest.raises(ArtifactError, match=r"substeps.*constraint_time_constant_s"):
+        validate_checkpoint_artifacts(
+            checkpoint,
+            config,
+            expected_task="reach",
+            expected_robot_key="xarm6_1305",
+            expected_runtime_env=default_env,
+        )
+
+    overlay = tmp_path / "legacy_32.yaml"
+    overlay.write_text(
+        "schema_version: 1\nsimulation:\n  substeps: 32\n  constraint_time_constant_s: 0.00125\n",
+        encoding="utf-8",
+    )
+    legacy_expected_env, _, _ = build_reach_task_configs(
+        "xarm6",
+        recipe_path=RECIPE,
+        runtime_config_path=overlay,
+    )
+    validated_cfg, _ = validate_checkpoint_artifacts(
+        checkpoint,
+        config,
+        expected_task="reach",
+        expected_robot_key="xarm6_1305",
+        expected_runtime_env=legacy_expected_env,
+    )
+    assert validated_cfg["env"]["substeps"] == 32

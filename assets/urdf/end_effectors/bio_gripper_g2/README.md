@@ -42,7 +42,7 @@ bio_gripper_g2/
 
 Built from the visual GLBs, in the link frames (every `<collision><origin>` is zero).
 
-- Base: one hull of the GLB vertices above the adapter face, without the M6 screw tips. It fills the ~20 mm adapter overhang behind the housing, up to 13 mm outside the visual. It predates the adapter cleanup; the rounded rim lies up to 0.25 mm outside it.
+- Base: one conservative outer convex hull (260 faces, watertight, 0 mm leak vs original 2,374-face hull) of the GLB vertices above the adapter face, without the M6 screw tips. It fills the ~20 mm adapter overhang behind the housing, up to 13 mm outside the visual. It predates the adapter cleanup; the rounded rim lies up to 0.25 mm outside it.
 - Fingers: five hulls each, split in the finger frame (u = |y|, the distance from the gripper mid-plane):
 
 | File | Part | Range (mm) |
@@ -74,15 +74,15 @@ from ufactory.grippers.bio_g2 import BioGripperG2
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_movable_visual_urdf
 
-urdf = bio_gripper_g2_movable_visual_urdf()                # standalone
+urdf = bio_gripper_g2_movable_visual_urdf()  # standalone
 urdf = compose_robot_urdf("xarm6_1305", "bio_gripper_g2")  # on an arm
 
 # After scene.build(); robot is the Genesis entity loaded from a Bio G2 URDF.
 gripper = BioGripperG2(robot)
 if gripper.found:
-    gripper.setup_pd()                            # calibrated servo (BioG2GenesisController); starts open
+    gripper.setup_pd()  # calibrated servo (BioG2GenesisController); starts open
     for _ in range(100):
-        gripper.control_pose(gripper.CLOSE_POS)   # close to 71 mm; OPEN_POS opens to 150 mm
+        gripper.control_pose(gripper.CLOSE_POS)  # close to 71 mm; OPEN_POS opens to 150 mm
         scene.step()
 ```
 

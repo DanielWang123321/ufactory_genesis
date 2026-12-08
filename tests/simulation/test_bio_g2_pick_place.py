@@ -524,29 +524,51 @@ def test_ik_tolerances_and_error_validation(error, should_fail, ik_sim):
         assert sim.max_ik_position_error_m == pytest.approx(np.linalg.norm(error[:3]))
 
 
-def test_gravity_is_applied_as_position_bias_at_measured_configuration(ik_sim):
+def test_control_arm_uses_integral_servo_and_measured_velocity(ik_sim):
+    torch = pytest.importorskip("torch")
+    from ufactory.simulation.joint_servo import JointServoDrive, reset_arm_servo
+
     calls = []
     sim = ik_sim
     sim.arm_dof_idx = list(range(6))
-    measured = np.arange(8) * 0.01
-    sim.adapter = SimpleNamespace(indices=[7, 6], positions=lambda: measured)
+    measured_q = np.arange(8, dtype=np.float64) * 0.01
+    measured_qd = np.array([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.0, 0.0], dtype=np.float64)
+    sim.adapter = SimpleNamespace(
+        indices=[7, 6],
+        positions=lambda: measured_q,
+        velocities=lambda: measured_qd,
+    )
+    seeded_gravity = np.arange(6, dtype=np.float64) + 1.0
+    gravity_calls = 0
 
-    def gravity(positions):
-        assert positions[pick_place.RIGHT] == measured[7]
-        assert positions[pick_place.LEFT] == measured[6]
-        assert positions["joint2"] == measured[1]
-        return np.arange(6) + 1.0, 0.0
+    def compute_gravity(q_rad):
+        nonlocal gravity_calls
+        gravity_calls += 1
+        np.testing.assert_allclose(q_rad, measured_q[:6])
+        return seeded_gravity
 
-    sim.gravity = SimpleNamespace(compute=gravity)
+    sim.arm_controller = SimpleNamespace(dynamics=object(), compute_gravity=compute_gravity)
+    sim.arm_servo = JointServoDrive.from_runtime_profile(
+        sim.runtime,
+        enable_delay=False,
+        enable_integral=True,
+        num_envs=1,
+        device="cpu",
+        dtype=torch.float64,
+    )
+    reset_arm_servo(sim.arm_servo, measured_q[:6], arm_controller=sim.arm_controller)
+    assert gravity_calls == 1
     sim.robot = SimpleNamespace(
-        get_dofs_position=lambda: measured,
         control_dofs_position_velocity=lambda *args: calls.append(args),
     )
-    target = np.ones(6)
-    dq = np.full(6, 0.1)
+    # Matching target_q == measured_q and target_dq == measured_qd yields zero velocity error,
+    # keeping integral torque equal to the seeded G(q0) without windup or per-step feedforward.
+    target = measured_q[:6].copy()
+    dq = measured_qd[:6].copy()
     sim.control_arm(target, dq)
-    np.testing.assert_allclose(calls[0][0], target + (np.arange(6) + 1) / pick_place.XARM6_KP)
-    np.testing.assert_array_equal(calls[0][1], dq)
+    assert gravity_calls == 1
+    np.testing.assert_allclose(calls[0][0], target + seeded_gravity / pick_place.XARM6_KP)
+    np.testing.assert_allclose(calls[0][1], dq)
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
@@ -613,16 +635,25 @@ def test_joint_sample_is_reused_only_within_same_physics_step():
         reads.append(sim_clock.cur_step_global)
         return np.arange(8) * 0.01 + sim_clock.cur_step_global
 
+    vel_reads = []
+
+    def velocities():
+        vel_reads.append(sim_clock.cur_step_global)
+        return np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.1, 0.1])
+
     adapter.entity = SimpleNamespace(
         get_dofs_position=positions,
-        get_dofs_velocity=lambda _: np.array([0.1, -0.1]),
+        get_dofs_velocity=velocities,
     )
     np.testing.assert_allclose(adapter.positions(), np.arange(8) * 0.01)
+    np.testing.assert_allclose(adapter.velocities(), np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.1, 0.1]))
     assert adapter.state() == pytest.approx((0.07, 0.1, 0.06, -0.1))
     assert reads == [0]
+    assert vel_reads == [0]
     sim_clock.cur_step_global = 1
     assert adapter.state() == pytest.approx((1.07, 0.1, 1.06, -0.1))
     assert reads == [0, 1]
+    assert vel_reads == [0, 1]
 
 
 def test_playback_does_not_yield_or_sleep_when_computation_is_late(monkeypatch):
@@ -648,3 +679,28 @@ def test_playback_resets_debt_after_slow_step_to_prevent_return_fast_forward(mon
     assert len(list(pick_place.execute_trajectory(sim, ticks, 166, 50))) == 4
     assert len(sleeps) == 3
     assert sleeps[0] == pytest.approx(0.012)
+
+
+def test_contact_telemetry_handles_none_contacts_and_forces():
+    sim = object.__new__(pick_place.XArm6BioG2PickPlaceSimulation)
+    sim.left_link = SimpleNamespace(idx=10)
+    sim.right_link = SimpleNamespace(idx=11)
+    sim.kit_link_idx = 20
+    sim.nest_link_ids = {21}
+    sim.table_link_ids = {30}
+    sim.base_link_idx = 0
+    sim.robot = SimpleNamespace(get_contacts=lambda **_kwargs: None)
+
+    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (0.0, 0.0, 0)
+    assert sim.last_environment_contacts == {"robot_table_contacts": 0, "robot_nest_contacts": 0}
+
+    sim.robot = SimpleNamespace(
+        get_contacts=lambda **_kwargs: {
+            "link_a": np.array([10, 30]),
+            "link_b": np.array([21, 5]),
+            "force_a": None,
+            "force_b": None,
+        }
+    )
+    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (0.0, 0.0, 1)
+    assert sim.last_environment_contacts == {"robot_table_contacts": 1, "robot_nest_contacts": 1}

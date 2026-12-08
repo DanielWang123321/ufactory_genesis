@@ -9,7 +9,7 @@ import pytest
 
 from ufactory.cli import packaging, pick_place
 from ufactory.config import load_runtime_config
-from ufactory.control import ArmMotionController
+from ufactory.control import ArmController
 from ufactory.hardware.transport import XArmTransport
 from ufactory.manipulation.commands import sdk_sim_feedback
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
@@ -183,7 +183,7 @@ def test_mirror_and_ik_compile_use_injected_arm_controller() -> None:
     pytest.importorskip("genesis")
     from ufactory.trajectory.mirror_executor import resolve_segment_start_arm_q, resolve_tick_arm_q
 
-    ctrl = ArmMotionController.from_robot("uf850", allow_approx_motion=True)
+    ctrl = ArmController.from_robot("uf850", allow_approx_motion=True)
     _, q_a_list = ctrl.get_inverse_kinematics(
         [300.0, 0.0, 288.6, np.pi, 0.0, 0.0], input_is_radian=True, return_is_radian=True
     )

@@ -8,8 +8,6 @@ task:
     default_ee_position_m: [0.200, 0.000, 0.200]
     box_center_xy_m: [0.200, 0.280]
     grasp_gap_m: 0.020
-    simulation_grasp_center_compensation_xy_m: [0.0000, 0.0000]
-    simulation_arm_kp_scale: 1.0
     # Lite6 firmware exposes binary open/close commands. Simulation sends the
     # full-open target at the start of this interval, then preserves the same
     # 0.5 s command/settle contract used by dry-run, SDK simulation and real.

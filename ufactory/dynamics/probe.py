@@ -150,9 +150,16 @@ def capture_self_contacts(robot, *, min_force_n: float = 1e-6) -> list[dict[str,
         contacts = robot.get_contacts(with_entity=robot, exclude_self_contact=False)
     except Exception:
         return []
-    link_a = _to_np(contacts.get("link_a", np.zeros(0)))
-    link_b = _to_np(contacts.get("link_b", np.zeros(0)))
-    force_a = _to_np(contacts.get("force_a", np.zeros(0)))
+    if (
+        not contacts
+        or contacts.get("link_a") is None
+        or contacts.get("link_b") is None
+        or contacts.get("force_a") is None
+    ):
+        return []
+    link_a = _to_np(contacts["link_a"])
+    link_b = _to_np(contacts["link_b"])
+    force_a = _to_np(contacts["force_a"])
     n = int(link_a.shape[0]) if link_a.ndim else 0
     out: list[dict[str, Any]] = []
     for i in range(n):

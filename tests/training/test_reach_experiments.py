@@ -9,33 +9,161 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from examples.rl.reach import run_experiments as experiments
+from examples.rl.reach.runtime import (
+    REACH_BACKENDS,
+    reach_backend_constant,
+    require_backend,
+    resolve_reach_backend,
+)
 
 
 def test_defaults_and_three_seed_extension(tmp_path):
     args = experiments.parse_args([])
     assert args.robot == "xarm6"
+    assert args.backend == "gpu"
     assert args.seeds == [7]
     assert args.num_envs == 4096
     assert args.max_iterations == 300
-    args = experiments.parse_args(["--robot", "lite6", "--seeds", "1", "7", "17", "-B", "64", "--max-iterations", "2"])
+    args = experiments.parse_args(
+        ["--robot", "lite6", "--backend", "cpu", "--seeds", "1", "7", "17", "-B", "64", "--max-iterations", "2"]
+    )
     assert args.robot == "lite6"
+    assert args.backend == "cpu"
     assert args.seeds == [1, 7, 17]
     assert args.num_envs == 64 and args.max_iterations == 2
-    assert experiments.common_options(args)[:2] == ["--robot", "lite6"]
+    options = experiments.common_options(args)
+    assert options[:2] == ["--robot", "lite6"]
+    assert ["--backend", "cpu"] == options[-2:]
     experiments.record_source_hashes(tmp_path, args)
     recorded = json.loads((tmp_path / "source-sha256.json").read_text())
     assert recorded["robot"] == "lite6"
+    assert recorded["backend"] == "cpu"
 
 
-@pytest.mark.parametrize("argv", [["--seeds", "7", "7"], ["-B", "0"], ["--max-iterations", "0"], ["--stage", "select"]])
+@pytest.mark.parametrize("backend", REACH_BACKENDS)
+def test_parse_args_accepts_all_genesis_backends(backend):
+    args = experiments.parse_args(["--backend", backend])
+    assert args.backend == backend
+
+
+def test_parse_args_backend_reads_runtime_config_and_allows_cli_override(tmp_path):
+    overlay = tmp_path / "cpu.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
+    from_config = experiments.parse_args(["--runtime-config", str(overlay)])
+    assert from_config.backend == "cpu"
+    overridden = experiments.parse_args(["--runtime-config", str(overlay), "--backend", "cuda"])
+    assert overridden.backend == "cuda"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [["--seeds", "7", "7"], ["-B", "0"], ["--max-iterations", "0"], ["--stage", "select"], ["--backend", "tpu"]],
+)
 def test_invalid_experiments_fail_before_creating_artifacts(argv):
     with pytest.raises(SystemExit) as exc:
         experiments.parse_args(argv)
     assert exc.value.code == 2
+
+
+def test_backend_from_arguments_and_cpu_run_skips_nvidia_smi(tmp_path, monkeypatch):
+    assert experiments._backend_from_arguments(["-m", "examples.rl.reach.train"]) == "gpu"
+    assert experiments._backend_from_arguments(["--backend", "cpu"]) == "cpu"
+    assert experiments._backend_from_arguments(["--backend=metal"]) == "metal"
+
+    def forbidden_subprocess_run(*args, **kwargs):
+        raise AssertionError(f"unexpected subprocess.run call for CPU backend: {args}")
+
+    monkeypatch.setattr(experiments.subprocess, "run", forbidden_subprocess_run)
+    code = experiments.run(
+        tmp_path,
+        "cpu-step",
+        ["-c", "import time; time.sleep(0.2)", "--backend", "cpu"],
+    )
+    assert code == 0
+    rows = [json.loads(line) for line in (tmp_path / "cpu-step-performance.jsonl").read_text().splitlines() if line]
+    assert rows
+    assert rows[0]["backend"] == "cpu"
+    assert rows[0]["gpu"] is None
+    assert rows[0]["process_memory_mib"] is None
+
+
+def test_resolve_and_map_reach_backend_helpers():
+    assert resolve_reach_backend(None, None) == "gpu"
+    assert resolve_reach_backend(None, SimpleNamespace(simulation=SimpleNamespace(backend="cpu"))) == "cpu"
+    assert resolve_reach_backend("metal", SimpleNamespace(simulation=SimpleNamespace(backend="cpu"))) == "metal"
+    with pytest.raises(ValueError, match="unsupported reach backend"):
+        resolve_reach_backend("vulkan", None)
+
+    enum_tokens = {name: object() for name in REACH_BACKENDS}
+    gs_enum = SimpleNamespace(constants=SimpleNamespace(backend=enum_tokens))
+    for name in REACH_BACKENDS:
+        assert reach_backend_constant(gs_enum, name) is enum_tokens[name]
+
+    gs_attrs = SimpleNamespace(**{name: object() for name in REACH_BACKENDS})
+    for name in REACH_BACKENDS:
+        assert reach_backend_constant(gs_attrs, name) is getattr(gs_attrs, name)
+
+    with pytest.raises(ValueError, match="unsupported reach backend"):
+        reach_backend_constant(gs_attrs, "vulkan")
+    with pytest.raises(RuntimeError, match="does not expose backend"):
+        reach_backend_constant(SimpleNamespace(cpu=0), "metal")
+
+
+def test_require_backend_validation_and_cleanup():
+    class _FakeGs:
+        def __init__(self, *, device: str, backend_name: str):
+            self.cpu = "CPU"
+            self.gpu = "GPU"
+            self.cuda = "CUDA"
+            self.amdgpu = "AMDGPU"
+            self.metal = "METAL"
+            self.constants = SimpleNamespace(
+                backend={
+                    "cpu": self.cpu,
+                    "gpu": self.gpu,
+                    "cuda": self.cuda,
+                    "amdgpu": self.amdgpu,
+                    "metal": self.metal,
+                }
+            )
+            self.device = device
+            self.backend = getattr(self, backend_name)
+            self.destroyed = 0
+
+        def destroy(self):
+            self.destroyed += 1
+
+    require_backend(_FakeGs(device="cpu", backend_name="cpu"), "cpu")
+    require_backend(_FakeGs(device="cuda:0", backend_name="cuda"), "gpu")
+    require_backend(_FakeGs(device="cuda:0", backend_name="cuda"), "cuda")
+    require_backend(_FakeGs(device="cuda:0", backend_name="amdgpu"), "amdgpu")
+    require_backend(_FakeGs(device="mps:0", backend_name="metal"), "metal")
+
+    fallback_gpu = _FakeGs(device="cpu", backend_name="cpu")
+    with pytest.raises(RuntimeError, match="use --backend cpu explicitly"):
+        require_backend(fallback_gpu, "gpu")
+    assert fallback_gpu.destroyed == 1
+
+    cpu_on_cuda = _FakeGs(device="cuda:0", backend_name="cuda")
+    with pytest.raises(RuntimeError, match="CPU was requested"):
+        require_backend(cpu_on_cuda, "cpu")
+    assert cpu_on_cuda.destroyed == 1
+
+    for requested in ("cuda", "amdgpu", "metal"):
+        fallback = _FakeGs(device="cpu", backend_name="cpu")
+        with pytest.raises(RuntimeError, match="use --backend cpu explicitly"):
+            require_backend(fallback, requested)
+        assert fallback.destroyed == 1
+
+    mismatch = _FakeGs(device="cuda:0", backend_name="cuda")
+    with pytest.raises(RuntimeError, match="use --backend cpu explicitly"):
+        require_backend(mismatch, "amdgpu")
+    assert mismatch.destroyed == 1
 
 
 def test_existing_output_is_preserved(tmp_path):
@@ -55,16 +183,22 @@ def test_failed_acceptance_returns_nonzero_and_records_both_holdouts(tmp_path, m
     calls = []
 
     def evaluate(output, name, arguments, *, allowed):
-        calls.append(name)
-        seed = int(arguments[arguments.index("--seed") + 1])
-        report = Path(arguments[arguments.index("--summary-json") + 1])
-        report.write_text(json.dumps({"passed": seed == 17001, "summary": {"success_rate": 0.9, "mean_m": 0.011}}))
-        return 1 if seed == 17000 else 0
+        calls.append((name, list(arguments)))
+        seed_idx = arguments.index("--seed") + 1
+        seeds = []
+        while seed_idx < len(arguments) and not arguments[seed_idx].startswith("-"):
+            seeds.append(int(arguments[seed_idx]))
+            seed_idx += 1
+        report_idx = arguments.index("--summary-json") + 1
+        reports = [Path(path) for path in arguments[report_idx:]]
+        for seed, report in zip(seeds, reports, strict=True):
+            report.write_text(json.dumps({"passed": seed == 17001, "summary": {"success_rate": 0.9, "mean_m": 0.011}}))
+        return 1
 
     monkeypatch.setattr(experiments, "run", evaluate)
     monkeypatch.setattr(experiments, "configure_runtime", lambda: None)
     assert experiments.main(["--output", str(tmp_path), "--stage", "accept"]) == 1
-    assert calls == ["seed-7-acceptance-17000", "seed-7-acceptance-17001"]
+    assert [name for name, _args in calls] == ["seed-7-acceptance"]
     status = json.loads((tmp_path / "accept-status.json").read_text())
     assert status["stop_reason"] == "acceptance_failed"
     assert status["seeds"][0]["passed"] is False
@@ -73,6 +207,75 @@ def test_failed_acceptance_returns_nonzero_and_records_both_holdouts(tmp_path, m
     with pytest.raises(FileExistsError):
         experiments.main(["--output", str(tmp_path), "--stage", "accept"])
     assert (directory / "acceptance-result.json").read_bytes() == before
+
+
+def test_select_checkpoint_batches_all_checkpoints_in_one_process(tmp_path, monkeypatch):
+    directory = tmp_path / "seed-7"
+    directory.mkdir()
+    for step in (0, 25, 299):
+        (directory / f"model_{step}.pt").touch()
+    calls = []
+
+    def fake_run(output, name, arguments):
+        calls.append((name, list(arguments)))
+        checkpoint_idx = arguments.index("--checkpoint") + 1
+        checkpoints = []
+        while checkpoint_idx < len(arguments) and not arguments[checkpoint_idx].startswith("-"):
+            checkpoints.append(Path(arguments[checkpoint_idx]))
+            checkpoint_idx += 1
+        report_idx = arguments.index("--summary-json") + 1
+        reports = [Path(path) for path in arguments[report_idx:]]
+        for checkpoint, report in zip(checkpoints, reports, strict=True):
+            step = int(checkpoint.stem.split("_")[1])
+            report.write_text(
+                json.dumps(
+                    {
+                        "summary": {
+                            "success_rate": 1.0 if step == 299 else 0.9,
+                            "mean_m": 0.004 if step == 299 else 0.012,
+                            "mean_success_elapsed_s": 0.8,
+                        }
+                    }
+                )
+            )
+        return 0
+
+    monkeypatch.setattr(experiments, "run", fake_run)
+    args = experiments.parse_args(["--output", str(tmp_path)])
+    selected = experiments.select_checkpoint(tmp_path, directory, 7, args)
+    assert selected == directory / "model_299.pt"
+    assert calls == [
+        (
+            "seed-7-select",
+            [
+                "-m",
+                "examples.rl.reach.evaluate",
+                *experiments.common_options(args),
+                "--checkpoint",
+                str(directory / "model_0.pt"),
+                str(directory / "model_25.pt"),
+                str(directory / "model_299.pt"),
+                "-B",
+                "128",
+                "--episodes",
+                "128",
+                "--seed",
+                "17002",
+                "--quiet-episodes",
+                "--summary-json",
+                str(directory / "model_0-development.json"),
+                str(directory / "model_25-development.json"),
+                str(directory / "model_299-development.json"),
+            ],
+        )
+    ]
+    selection = json.loads((directory / "checkpoint-selection.json").read_text())
+    assert selection["selected_checkpoint"] == "model_299.pt"
+    assert [entry["checkpoint"] for entry in selection["candidates"]] == [
+        "model_299.pt",
+        "model_0.pt",
+        "model_25.pt",
+    ]
 
 
 def test_subprocess_error_has_nonzero_exit_and_preserves_log(tmp_path):

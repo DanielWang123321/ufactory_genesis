@@ -19,6 +19,7 @@ import torch
 import genesis as gs
 
 from ufactory.grippers.lite6 import LITE6_GRIPPER_HOLD_BIAS_GAP_M
+from ufactory.simulation import reset_arm_servo, step_arm_servo
 from ufactory.trajectory.mirror_executor import resolve_tick_arm_q, resolve_tick_grip_drive
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
@@ -188,7 +189,9 @@ def replay_sim(
     gripper_buffer_width = max(len(grip_control_idx), len(all_opening_grip_control_idx))
     opening_only_grip_idx = [idx for idx in all_opening_grip_control_idx if idx not in grip_control_idx]
     rate = float(program.rate)
+    ctrl_dt = 1.0 / rate
     sim_rate_hz = _resolve_sim_rate_hz(ctx, rate)
+    sim_dt = 1.0 / sim_rate_hz
     sim_time_acc = 0.0
     if not np.isfinite(final_metric_settle_s) or final_metric_settle_s < 0.0:
         raise ValueError("final_metric_settle_s must be finite and non-negative")
@@ -203,6 +206,13 @@ def replay_sim(
         )
     current_grip_drive = drive_for_gap_m(gripper.open_gap_m, gripper)
     last_q_arm = ctx.home_qpos[arm_idx].astype(np.float64).copy() if len(ctx.home_qpos) else None
+    prev_q_arm = None if last_q_arm is None else last_q_arm.copy()
+    arm_servo = getattr(ctx, "arm_servo", None)
+    arm_controller = getattr(ctx, "arm_controller", None)
+    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    if arm_servo is not None and last_q_arm is not None:
+        reset_arm_servo(arm_servo, last_q_arm, arm_controller=arm_controller)
+    zero_arm_qd = np.zeros(len(arm_idx), dtype=np.float64)
     grasp_welded = False
     buffers = _TensorBuffers(
         arm=torch.empty((1, len(arm_idx)), device=gs.device, dtype=gs.tc_float),
@@ -305,6 +315,11 @@ def replay_sim(
                     grip_targets=grip_targets,
                     buffers=buffers,
                     physics_steps=n_phys,
+                    arm_servo=arm_servo,
+                    arm_controller=arm_controller,
+                    arm_feedforward=arm_feedforward,
+                    sim_dt=sim_dt,
+                    target_qd=zero_arm_qd,
                 )
                 _assert_finite_replay_state(ctx, phase=status.label, tick=t)
                 if on_tick is not None:
@@ -349,6 +364,10 @@ def replay_sim(
                     if seg.kind == "movel":
                         status.ik_duration_ms += (time.perf_counter_ns() - ik_started) / 1e6
                 last_q_arm = q_arm
+                target_qd = (
+                    zero_arm_qd if prev_q_arm is None else np.clip((q_arm - prev_q_arm) / ctrl_dt, -math.pi, math.pi)
+                )
+                prev_q_arm = q_arm.copy()
                 n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
                 _step(
                     robot,
@@ -359,6 +378,11 @@ def replay_sim(
                     grip_drive=current_grip_drive,
                     buffers=buffers,
                     physics_steps=n_phys,
+                    arm_servo=arm_servo,
+                    arm_controller=arm_controller,
+                    arm_feedforward=arm_feedforward,
+                    sim_dt=sim_dt,
+                    target_qd=target_qd,
                 )
                 _assert_finite_replay_state(ctx, phase=status.label, tick=t)
                 if on_tick is not None:
@@ -387,6 +411,17 @@ def replay_sim(
     for settle_tick in range(report.metric_settle_ticks):
         n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
         for _ in range(n_phys):
+            if arm_servo is not None and last_q_arm is not None:
+                step_arm_servo(
+                    robot,
+                    arm_idx,
+                    last_q_arm,
+                    dt_s=sim_dt,
+                    arm_servo=arm_servo,
+                    target_qd=zero_arm_qd,
+                    arm_controller=arm_controller,
+                    enable_feedforward=arm_feedforward,
+                )
             scene.step()
         _assert_finite_replay_state(ctx, phase="final-settle", tick=settle_tick)
 
@@ -458,9 +493,14 @@ def _step(
     buffers: _TensorBuffers,
     grip_targets: np.ndarray | None = None,
     physics_steps: int = 1,
+    arm_servo: object | None = None,
+    arm_controller: object | None = None,
+    arm_feedforward: bool = False,
+    sim_dt: float | None = None,
+    target_qd: np.ndarray | None = None,
 ):
-    """Send one PD control tick and step the scene."""
-    if q_arm_target is not None:
+    """Send one control tick and step the scene."""
+    if arm_servo is None and q_arm_target is not None:
         assert buffers.arm_numpy is not None
         np.copyto(buffers.arm_numpy[0], np.asarray(q_arm_target, dtype=buffers.arm_numpy.dtype))
         buffers.arm.copy_(buffers.arm_cpu, non_blocking=True)
@@ -473,7 +513,19 @@ def _step(
         np.copyto(buffers.gripper_numpy[0, :width], np.asarray(grip_targets, dtype=buffers.gripper_numpy.dtype))
         buffers.gripper.copy_(buffers.gripper_cpu, non_blocking=True)
     robot.control_dofs_position(buffers.gripper[:, : len(grip_control_idx)], grip_control_idx)
+    step_dt = float(sim_dt) if sim_dt is not None else 0.02
     for _ in range(int(physics_steps)):
+        if arm_servo is not None and q_arm_target is not None:
+            step_arm_servo(
+                robot,
+                arm_idx,
+                q_arm_target,
+                dt_s=step_dt,
+                arm_servo=arm_servo,
+                target_qd=target_qd,
+                arm_controller=arm_controller,
+                enable_feedforward=arm_feedforward,
+            )
         scene.step()
 
 
@@ -549,11 +601,18 @@ def _object_finger_contact_links(
         contacts = ctx.obj.get_contacts(with_entity=ctx.robot, exclude_self_contact=True)
     except Exception:
         return set()
-    link_a = _contact_to_numpy(contacts.get("link_a", np.zeros(0)))
-    link_b = _contact_to_numpy(contacts.get("link_b", np.zeros(0)))
+    if not contacts or contacts.get("link_a") is None or contacts.get("link_b") is None:
+        return set()
+    link_a = _contact_to_numpy(contacts["link_a"])
+    link_b = _contact_to_numpy(contacts["link_b"])
     if link_a.size == 0 or link_b.size == 0:
         return set()
-    valid = _contact_to_numpy(contacts.get("valid_mask", np.ones(link_a.shape, dtype=bool))).astype(bool).reshape(-1)
+    raw_valid = contacts.get("valid_mask")
+    valid = (
+        np.ones(link_a.shape, dtype=bool)
+        if raw_valid is None
+        else _contact_to_numpy(raw_valid).astype(bool).reshape(-1)
+    )
     link_a = link_a.reshape(-1)
     link_b = link_b.reshape(-1)
     if valid.size != link_a.size:
@@ -581,7 +640,10 @@ def _object_finger_contact_links(
 
 
 def _contact_force_array(contacts: dict, name: str, rows: int) -> np.ndarray:
-    force = _contact_to_numpy(contacts.get(name, np.zeros((rows, 3), dtype=np.float64)))
+    raw = contacts.get(name)
+    if raw is None:
+        return np.zeros((rows, 3), dtype=np.float64)
+    force = _contact_to_numpy(raw)
     if force.size == 0:
         return np.zeros((rows, 3), dtype=np.float64)
     force = force.reshape((-1, force.shape[-1]))

@@ -64,14 +64,11 @@ def _build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = Fal
         robot_urdf_path=str(urdf),
         runtime_config=config,
     )
-    standard_offset = (0.0, 0.0)
     showcase_ctx = init_showcase_robot(
         robot,
         display_layout,
         scene,
         runtime_config=config,
-        cartesian_xy_offset_m=standard_offset,
-        arm_kp_scale=1.0,
         calibrated_g2=False,
     )
     traj_ctx = _trajectory_context(
@@ -81,7 +78,6 @@ def _build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = Fal
         display_layout,
         showcase_ctx,
         config,
-        cartesian_xy_offset_m=standard_offset,
     )
     return traj_ctx
 
@@ -98,6 +94,8 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
         csv=args.csv,
         sim_report=args.sim_report,
         report=args.report,
+        arm_servo_delay=bool(args.arm_servo_delay),
+        arm_feedforward=bool(args.arm_feedforward),
     )
     return run_packaging_simulation(options, config)
 
@@ -158,6 +156,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--speed", type=float, default=1.0, help="Simulation-only playback multiplier")
     parser.add_argument("--cycles", type=_positive_cycles, default=None, help="Simulation cycle count (default: 1)")
     parser.add_argument("--table-height", type=float, default=None)
+    parser.add_argument(
+        "--arm-servo-delay",
+        action="store_true",
+        help="Sim: enable per-joint servo lag presets (delay_ms + lpf_tau_ms) on JointServoDrive",
+    )
+    parser.add_argument(
+        "--arm-feedforward",
+        action="store_true",
+        help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
+    )
     args = parser.parse_args(argv)
     robotiq_error = robotiq_controller_mode_error("packaging", args.robot, args.gripper, args.mode)
     if robotiq_error is not None:
@@ -250,7 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
 
             print(
-                "[ik-compile] compiling servo_j trajectory with ArmMotionController...",
+                "[ik-compile] compiling servo_j trajectory with ArmController...",
                 flush=True,
             )
             ik_started = time.perf_counter()

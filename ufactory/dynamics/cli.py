@@ -37,6 +37,7 @@ from ufactory.dynamics.analysis import (
     evaluate_pd_hold_gate,
     format_torque_row,
     genesis_sample_for_torque_compare,
+    motor_current_to_torque,
     parse_strict_static_layers,
     summarize_static_layers,
     validate_urdf_dynamics,
@@ -105,6 +106,7 @@ def print_compare_table(
 ) -> None:
     print("\n--- Torque validation summary ---")
     print("torque_l2_err_nm = sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))")
+    print("note: at steady static hold, sdk_tau_mean_nm (SDK effort) reports the controller gravity model G(q).")
     print(
         f"{'Pose':<20} {'EE z mm':>8} {'Status':<18} {'torque_l2':>10} "
         f"{'Worst':>6} {'abs Nm':>9} {'rel':>7} {'N':>4} {'Warn':>4}"
@@ -121,6 +123,34 @@ def print_compare_table(
             f"{_display_float(summary['worst_rel_err'], width=7, precision=4)} "
             f"{summary['n_real_samples']:4d} {summary['warning_count']:4d}"
         )
+
+    current_samples = [r for r in results if r.tau_current_real is not None]
+    if current_samples:
+        print("\n--- Physical motor current check (Kt * I vs G +/- raw frictionloss band) ---")
+        print(f"{'Pose':<20} {'Band':<8} {'excess_l2':>10} {'max|KtI-G|':>11} {'max_excess':>11}")
+        print("-" * 66)
+        for r in current_samples:
+            ref_g = r.reference_gravity_tau if r.reference_gravity_tau is not None else r.pd_hold_tau
+            delta_max = (
+                float(
+                    np.max(
+                        np.abs(np.asarray(r.tau_current_real, dtype=np.float64) - np.asarray(ref_g, dtype=np.float64))
+                    )
+                )
+                if ref_g is not None
+                else float("nan")
+            )
+            excess_max = (
+                float(np.max(np.asarray(r.tau_current_excess, dtype=np.float64)))
+                if r.tau_current_excess is not None
+                else float("nan")
+            )
+            print(
+                f"{r.pose:<20} {(r.tau_current_band_status or '-').upper():<8} "
+                f"{_display_float(r.tau_current_excess_l2, width=10)} "
+                f"{_display_float(delta_max, width=11)} "
+                f"{_display_float(excess_max, width=11)}"
+            )
 
     failures = [
         r
@@ -201,7 +231,10 @@ def print_static_layer_summary(
     counts, strict_fail = summarize_static_layers(analyses, strict_layers=strict_layers or frozenset())
     print("\n--- Static layer summary (L2/L3) ---")
     print("  L2a/L2b/L3a/L3b are diagnostics; they affect Overall only with --strict-static.")
-    print("  L2a/L2b/L3b are Nm L2 residuals; L3a is mass-matrix relative Frobenius error.")
+    print(
+        "  L2a: actual_dof_force balance (Nm); L2b: pd_hold_tau vs pin_G (Nm); "
+        "L3a: mass-matrix rel Fro; L3b: pin_G vs sdk_effort model gravity (Nm)."
+    )
     for layer in STATIC_LAYERS:
         bucket = counts.get(layer, {"pass": 0, "warn": 0, "fail": 0})
         print(f"  {layer}: pass={bucket.get('pass', 0)} warn={bucket.get('warn', 0)} fail={bucket.get('fail', 0)}")
@@ -566,11 +599,19 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
             session.print_config()
             q, qvel, tau = session.get_joint_states()
             tau_direct = session.get_joints_torque()
+            current = session.get_joint_currents_optional()
             print(f"\nCurrent q          : {format_torque_row(q)}")
             print(f"Current dq         : {format_torque_row(qvel)}")
-            print(f"joint_states effort: {format_torque_row(tau)}")
+            print(f"joint_states effort: {format_torque_row(tau)}  (controller model G at steady hold)")
             if tau_direct is not None:
                 print(f"get_joints_torque  : {format_torque_row(tau_direct)}")
+            if current is not None:
+                print(f"actual_current [A] : {format_torque_row(current)}")
+                tau_cur = motor_current_to_torque(current, runtime)
+                if tau_cur is not None:
+                    print(
+                        f"Kt * current  [Nm] : {format_torque_row(tau_cur)}  (physical motor torque in G +/- friction)"
+                    )
             return 0
 
         if args.dry_run:
@@ -754,6 +795,11 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
                         tau_real_min=real.tau_min,
                         tau_real_max=real.tau_max,
                         tau_direct=real.tau_direct,
+                        current_real=real.current,
+                        current_real_median=real.current_median,
+                        current_real_std=real.current_std,
+                        current_real_min=real.current_min,
+                        current_real_max=real.current_max,
                         n_real_samples=real.n_samples,
                         reference_gravity_tau=ref_g,
                         reference=reference,
@@ -762,6 +808,11 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
                     if not real.settled and sample.status == ValidationStatus.INSUFFICIENT_DATA:
                         sample.status = ValidationStatus.NOT_SETTLED
                     print(f"  [{pose.name}] tau_real_mean={format_torque_row(real.tau)}  [{sample.status.value}]")
+                    if sample.tau_current_real is not None:
+                        print(
+                            f"    Kt*I={format_torque_row(sample.tau_current_real)}  "
+                            f"[band={sample.tau_current_band_status.upper()} excess_l2={sample.tau_current_excess_l2:.3f} Nm]"
+                        )
                     results.append(sample)
 
     finally:

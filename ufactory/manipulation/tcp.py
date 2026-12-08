@@ -4,7 +4,7 @@ Runtime YAML configs store ``gripper.tcp_offset`` as a 6-element vector
 ``[x_mm, y_mm, z_mm, roll_deg, pitch_deg, yaw_deg]`` matching the default
 ``xarm-python-sdk`` (``is_radian=False``) and UFACTORY Studio conventions.
 Internal kinematics (:mod:`ufactory.kinematics.tcp_offset`,
-:class:`~ufactory.control.ArmMotionController`) use ``[mm, mm, mm, rad, rad, rad]``.
+:class:`~ufactory.control.ArmController`) use ``[mm, mm, mm, rad, rad, rad]``.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ class ToolTcpSpec:
 
     @property
     def tcp_offset_mm_rad(self) -> FloatArray:
-        """Return ``[x_mm, y_mm, z_mm, r_rad, p_rad, y_rad]`` for SDK / ArmMotionController."""
+        """Return ``[x_mm, y_mm, z_mm, r_rad, p_rad, y_rad]`` for SDK / ArmController."""
         return tcp_offset_mm_deg_to_mm_rad(self.tcp_offset_mm_deg)
 
     @property

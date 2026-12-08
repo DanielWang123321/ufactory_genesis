@@ -16,9 +16,9 @@ Frame: `xarm_mounting_plate`, origin at the centre of the Ø90 mm central bore o
 
 ```text
 xarm_mounting_plate/
-├── xarm_mounting_plate.urdf                          # part URDF: GLB visual + 17 collision prisms + hole frames
+├── xarm_mounting_plate.urdf                          # part URDF: GLB visual + 2 collision prisms + hole frames
 └── meshes/
-    ├── collision/xarm_mounting_plate_col_00…16.stl   # 17 convex 2D prisms (hole-filled, 0.5 mm top taper)
+    ├── collision/xarm_mounting_plate_col_00…01.stl   # 2 convex 2D prisms (main plate + rear chamfered tongue, 120 faces total)
     └── visual/xarm_mounting_plate.glb                # Draco-compressed GLB, 98,494 triangles, 117 KB
 ```
 

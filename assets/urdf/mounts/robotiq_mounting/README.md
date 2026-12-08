@@ -21,8 +21,8 @@ robotiq_mounting/
 ├── robotiq_mounting.urdf                       # part URDF: GLB visual + 2 convex collision hulls + hole/mount frames
 └── meshes/
     ├── collision/
-    │   ├── robotiq_mounting_col_00.stl         # convex hull of Ø75 mm main disc (z ∈ [0, 13.9] mm)
-    │   └── robotiq_mounting_col_01.stl         # convex hull of Ø31.5 mm centring boss (z ∈ [-5.6, 0] mm)
+    │   ├── robotiq_mounting_col_00.stl         # convex prism of Ø75 mm main disc (z ∈ [0, 13.9] mm, 48-gon, 188 faces)
+    │   └── robotiq_mounting_col_01.stl         # convex prism of Ø31.5 mm centring boss (z ∈ [-5.6, 0] mm, 64-gon, 252 faces)
     └── visual/
         ├── robotiq_mounting.glb                # Draco-compressed GLB, arm end-flange metal PBR (FLANGE_METAL)
         └── robotiq_mounting.stl                # watertight visual STL in metres (for visual="stl")
@@ -33,8 +33,8 @@ robotiq_mounting/
 ```python
 from ufactory.robots.assembly import compose_robot_urdf
 
-urdf = compose_robot_urdf("xarm6_1305", "robotiq_2f_85")                  # arm + adapter + 2F-85
-urdf = compose_robot_urdf("uf850", "robotiq_2f_140", accessory="d435")    # arm + stand + D435 + adapter + 2F-140
+urdf = compose_robot_urdf("xarm6_1305", "robotiq_2f_85")  # arm + adapter + 2F-85
+urdf = compose_robot_urdf("uf850", "robotiq_2f_140", accessory="d435")  # arm + stand + D435 + adapter + 2F-140
 ```
 
 ```bash

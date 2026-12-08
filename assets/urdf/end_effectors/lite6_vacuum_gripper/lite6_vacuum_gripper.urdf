@@ -34,9 +34,15 @@
       <origin rpy="0 0 0" xyz="0 0 0"/>
       <material name="White"/>
     </visual>
-    <collision>
+    <collision name="lite6_vacuum_col_00">
       <geometry>
-        <mesh filename="meshes/visual/vacuum_gripper_lite.stl"/>
+        <mesh filename="meshes/collision/lite6_vacuum_col_00.stl"/>
+      </geometry>
+      <origin rpy="0 0 0" xyz="0 0 0"/>
+    </collision>
+    <collision name="lite6_vacuum_col_01">
+      <geometry>
+        <mesh filename="meshes/collision/lite6_vacuum_col_01.stl"/>
       </geometry>
       <origin rpy="0 0 0" xyz="0 0 0"/>
     </collision>

@@ -12,7 +12,7 @@ from typing import Any, Callable, Sequence
 import numpy as np
 
 from ufactory.config import RepositoryAssetStore
-from ufactory.control import ArmMotionController
+from ufactory.control import ArmController
 from ufactory.grippers import create_gripper_adapter
 from ufactory.hardware import XArmTransport
 from ufactory.hardware.xarm import verify_controller_robot, wait_for_servo_motion_ready
@@ -30,10 +30,10 @@ def build_arm_controller(
     urdf: Path,
     *,
     tcp_offset: Sequence[float] | np.ndarray | None = None,
-) -> ArmMotionController:
-    """Construct the unified pure-NumPy ArmMotionController for runtime config + URDF."""
+) -> ArmController:
+    """Construct the unified pure-NumPy ArmController for runtime config + URDF."""
 
-    return ArmMotionController.from_robot(
+    return ArmController.from_robot(
         config.robot.key,
         urdf_path=urdf,
         tcp_offset_mm_rpy=tcp_offset,

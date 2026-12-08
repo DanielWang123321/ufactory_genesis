@@ -6,7 +6,7 @@ An xArm6 with Gripper G2 grasps a randomly spawned cube in simulation, transfers
 
 ## Setup
 
-Run the following commands from the repository root. Requires Linux and an NVIDIA GPU; interactive inference also requires a desktop display.
+Run the following commands from the repository root. Requires Linux and an NVIDIA GPU; interactive inference also requires a desktop display. Pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) before `.[sim,rl]` (see the [examples overview](../../README.md)).
 
 ```bash
 pip install -e ".[sim,rl]"
@@ -50,13 +50,13 @@ python -m examples.rl.pick_place.train \
 
 ## Benchmark
 
-Across a 10-seed `C10` benchmark (`seeds 1..10`, `-B 2048`, up to `1200` iterations, `v0.3.12`), **9/10** seeds passed strict blind evaluation (`seed = 18000 + s`, 64 episodes, ≥98% success rate, ≤1.0 mm max pressing) and single-environment `GLB` replay, achieving **`574/576 (99.65%)`** combined blind success across passing seeds with **`0.00`** IK rejects (seven seeds at `64/64 = 100.0%`, two at `63/64 = 98.44%`).
+Across a 10-seed `C10` benchmark (`seeds 1..10`, `-B 2048`, up to `1200` iterations, `v0.3.13` with `JointServoDrive` on Genesis `1.5.0`), **8/10 (80.0%)** seeds passed strict blind evaluation (`seed = 18000 + s`, 64 episodes, ≥98% success rate, ≤1.0 mm max pressing) and single-environment `GLB` replay, achieving **`511/512 (99.80%)`** combined blind success across passing seeds with **`0.00`** IK rejects (seven seeds at `64/64 = 100.0%`, one at `63/64 = 98.44%`; all 8 passing seeds also passed zero-shot re-evaluation at `511/512` on the simplified 14-hull `gripper_g2` URDF).
 
-The pretrained checkpoint hosted on Hugging Face (`pick_place/xarm6-pick-place/seed-2/model_best.pt`, early-stopped at `700` iterations) was verified on both Colab L4 and a local **NVIDIA GeForce RTX 4060 Ti (8 GB)**:
+The pretrained checkpoint hosted on Hugging Face (`pick_place/xarm6-pick-place/seed-1/model_best.pt`, early-stopped at `600` iterations) achieved **`257/257 (100%)`** across dual holdout, blind evaluation, and `GLB B=1` replay on both Colab L4 and a local **NVIDIA GeForce RTX 4060 Ti (8 GB)**:
 
-| Robot + Gripper | Obs / Act Dim | Checkpoint | Dual Holdout (`17000` / `17500`) | Blind Eval (`18002`, 64 eps) | Max Press (`18002`) | Mean / Median Target Err (`18002`) | GLB `B=1` Replay |
+| Robot + Gripper | Obs / Act Dim | Checkpoint | Dual Holdout (`17000` / `17500`) | Blind Eval (`18001`, 64 eps) | Max Press (`18001`) | Mean / Median Target Err (`18001`) | GLB `B=1` Replay |
 |---|---:|---|---|---|---|---|---|
-| `xarm6` + `gripper_g2` | 70 / 4 | `seed-2/model_best.pt` | **100%** (64/64) / **100%** (128/128) | **100%** (64/64) | `0.339 mm` (≤1.0 mm) | `7.36` / `7.38 mm` (≤20 mm) | **PASS** |
+| `xarm6` + `gripper_g2` | 70 / 4 | `seed-1/model_best.pt` | **100%** (64/64) / **100%** (128/128) | **100%** (64/64) | `0.647 mm` (≤1.0 mm) | `4.94` / `4.85 mm` (≤20 mm) | **PASS** |
 
 ## Evaluation and inference
 
@@ -67,18 +67,18 @@ If you do not need to train from scratch locally, download the pretrained checkp
 hf download UFACTORY-Developer/ufactory_genesis_rl --include "pick_place/**" --local-dir outputs/rl
 ```
 
-The examples below use the downloaded checkpoint `outputs/rl/pick_place/xarm6-pick-place/seed-2/model_best.pt` (for a locally trained run, replace `--checkpoint` with `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt` or pass `-e pick_place_e2e_s1`). Evaluate the checkpoint before running inference.
+The examples below use the downloaded checkpoint `outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt` (for a locally trained run, replace `--checkpoint` with `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt` or pass `-e pick_place_e2e_s1`). Evaluate the checkpoint before running inference.
 
 ### Evaluation
 
-The example below evaluates the hosted seed-2 checkpoint, requiring ≥98% success rate and ≤1 mm maximum pressing over 64 episodes:
+The example below evaluates the hosted seed-1 checkpoint, requiring ≥98% success rate and ≤1 mm maximum pressing over 64 episodes:
 
 ```bash
 python -m examples.rl.pick_place.evaluate \
-  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-2/model_best.pt \
-  -B 32 --episodes 64 --seed 18002 \
+  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt \
+  -B 32 --episodes 64 --seed 18001 \
   --min-success-rate 0.98 --max-press-mm 1.0 \
-  --quiet-episodes --out outputs/rl/pick_place/xarm6-pick-place/seed-2/test.json
+  --quiet-episodes --out outputs/rl/pick_place/xarm6-pick-place/seed-1/test.json
 ```
 
 `--out` writes both a JSON summary and a per-episode CSV table; exits with code `1` if the thresholds are not met.
@@ -88,13 +88,13 @@ python -m examples.rl.pick_place.evaluate \
 ```bash
 # Open interactive viewer
 python -m examples.rl.pick_place.visualize \
-  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-2/model_best.pt -B 1
+  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt -B 1
 
 # Record a single-episode headless video
 python -m examples.rl.pick_place.visualize \
-  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-2/model_best.pt \
+  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt \
   -B 1 --episodes 1 --headless \
-  --record outputs/rl/pick_place/xarm6-pick-place/seed-2/replay.mp4
+  --record outputs/rl/pick_place/xarm6-pick-place/seed-1/replay.mp4
 ```
 
 `-e` specifies an experiment name under `outputs/rl/pick_place/` and loads `model_best.pt` from that directory by default; use `--checkpoint` to specify any checkpoint path explicitly. `--headless` runs without a desktop window, and `--record` specifies the MP4 output path. Keep `model_best.pt`, `config.yaml`, and `model_best.checkpoint_manifest.json` in the same directory.

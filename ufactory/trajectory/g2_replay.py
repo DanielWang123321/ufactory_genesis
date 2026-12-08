@@ -196,6 +196,7 @@ def _replay_calibrated(
     csv_path=None,
     sim_report_path=None,
 ):
+    from ufactory.simulation import reset_arm_servo, step_arm_servo
     from ufactory.trajectory.g2_confirmation import summarize
     from ufactory.trajectory.mirror_executor import resolve_tick_arm_q
     from ufactory.trajectory.sim_executor import (
@@ -220,16 +221,36 @@ def _replay_calibrated(
     report.physics_parameters["sim_rate_hz"] = sim_rate_hz
     sim_time_acc = 0.0
     q_arm = ctx.home_qpos[ctx.arm_dof_idx].astype(np.float64).copy()
+    prev_q_arm = q_arm.copy()
+    arm_servo = getattr(ctx, "arm_servo", None)
+    arm_controller = getattr(ctx, "arm_controller", None)
+    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    if arm_servo is not None:
+        reset_arm_servo(arm_servo, q_arm, arm_controller=arm_controller)
     previous_gap = adapter.gap_mm()
     pending_confirmation = None
 
     def tick(segment, tick_index):
-        nonlocal previous_gap, pending_confirmation, sim_time_acc
-        actual_q = ctx.robot.get_dofs_position(ctx.arm_dof_idx)
-        ctx.robot.control_dofs_position(actual_q.new_tensor(q_arm).reshape(actual_q.shape), ctx.arm_dof_idx)
+        nonlocal previous_gap, pending_confirmation, prev_q_arm, sim_time_acc
+        target_qd = np.clip((q_arm - prev_q_arm) / dt, -math.pi, math.pi)
+        prev_q_arm = q_arm.copy()
+        if arm_servo is None:
+            actual_q = ctx.robot.get_dofs_position(ctx.arm_dof_idx)
+            ctx.robot.control_dofs_position(actual_q.new_tensor(q_arm).reshape(actual_q.shape), ctx.arm_dof_idx)
         n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
         output = None
         for _ in range(max(1, n_phys)):
+            if arm_servo is not None:
+                step_arm_servo(
+                    ctx.robot,
+                    ctx.arm_dof_idx,
+                    q_arm,
+                    dt_s=sim_dt,
+                    arm_servo=arm_servo,
+                    target_qd=target_qd,
+                    arm_controller=arm_controller,
+                    enable_feedforward=arm_feedforward,
+                )
             output = adapter.apply(sim_dt)
             ctx.scene.step()
         _assert_finite_replay_state(ctx, phase=segment.label, tick=tick_index)

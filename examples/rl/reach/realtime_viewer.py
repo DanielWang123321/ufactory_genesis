@@ -13,7 +13,11 @@ import torch
 import genesis as gs
 from ufactory.simulation.compat import load_deferred_viewer_api
 from ufactory.visualization.render_patch import install_present_hold, should_present_frame
-from ufactory.visualization.viewer import prime_visual_states
+from ufactory.visualization.viewer import (
+    patch_pyglet_screen,
+    prime_visual_states,
+    resolve_default_viewer_res,
+)
 
 from .runtime import OUTPUT_ROOT
 
@@ -89,7 +93,19 @@ def warmup(env, policy, *, steps: int = 3) -> None:
     scene_state = env.scene.get_state()
     episode_state = env.training_state_dict()
     holds = env.hold_steps_left.clone()
-    rng = (random.getstate(), np.random.get_state(), torch.get_rng_state(), torch.cuda.get_rng_state_all())
+    device_str = str(getattr(env, "device", ""))
+    cuda_rng = torch.cuda.get_rng_state_all() if device_str.startswith("cuda") and torch.cuda.is_available() else None
+    mps_rng = (
+        torch.mps.get_rng_state()
+        if device_str.startswith("mps")
+        and hasattr(torch, "mps")
+        and hasattr(torch.mps, "get_rng_state")
+        and hasattr(torch.mps, "set_rng_state")
+        and hasattr(torch.backends, "mps")
+        and torch.backends.mps.is_available()
+        else None
+    )
+    rng = (random.getstate(), np.random.get_state(), torch.get_rng_state(), cuda_rng, mps_rng)
     try:
         observation = env.get_observations()
         with torch.inference_mode():
@@ -103,7 +119,10 @@ def warmup(env, policy, *, steps: int = 3) -> None:
         random.setstate(rng[0])
         np.random.set_state(rng[1])
         torch.set_rng_state(rng[2])
-        torch.cuda.set_rng_state_all(rng[3])
+        if rng[3] is not None:
+            torch.cuda.set_rng_state_all(rng[3])
+        if rng[4] is not None:
+            torch.mps.set_rng_state(rng[4])
 
 
 def start_viewer(env):
@@ -115,13 +134,9 @@ def start_viewer(env):
     options = scene.options.viewer.model_copy(deep=True)
     if options.res is None:
         viewer_api = load_deferred_viewer_api(gs)
-        try:
-            screen_height, _screen_width, screen_scale = gs.utils.try_get_display_size()
-        except Exception as exc:
-            gs.raise_exception_from("No display detected. Use `show_viewer=False` for headless mode.", exc)
-        viewer_height = (screen_height * screen_scale) * viewer_api.default_height_ratio
-        viewer_width = viewer_height / viewer_api.default_aspect_ratio
-        options.res = (int(viewer_width), int(viewer_height))
+        options.res = resolve_default_viewer_res(gs, viewer_api)
+    else:
+        patch_pyglet_screen()
     # Fit all displayed environments, including the workspace around each base.
     span = np.ptp(scene.envs_offset, axis=0)
     radius = float(np.linalg.norm((span[:2] + 1.5) / 2.0))

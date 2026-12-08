@@ -209,10 +209,10 @@ def test_retime_ik_joint_stream_and_compile_handle_unconstrained_limits_without_
 
 
 def test_arm_ik_context_and_solve_arm_home_q_pure_numpy():
-    from ufactory.control import ArmMotionController
+    from ufactory.control import ArmController
     from ufactory.trajectory.ik import ArmIKContext, solve_arm_home_q
 
-    controller = ArmMotionController.from_robot(
+    controller = ArmController.from_robot(
         "xarm6",
         tcp_offset_mm_rpy=(157.64, 0.0, 59.5, 0.0, 0.0, 0.0),
     )
