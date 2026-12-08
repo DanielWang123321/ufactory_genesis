@@ -64,14 +64,11 @@ def _build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = Fal
         robot_urdf_path=str(urdf),
         runtime_config=config,
     )
-    standard_offset = (0.0, 0.0)
     showcase_ctx = init_showcase_robot(
         robot,
         display_layout,
         scene,
         runtime_config=config,
-        cartesian_xy_offset_m=standard_offset,
-        arm_kp_scale=1.0,
         calibrated_g2=False,
     )
     traj_ctx = _trajectory_context(
@@ -81,7 +78,6 @@ def _build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = Fal
         display_layout,
         showcase_ctx,
         config,
-        cartesian_xy_offset_m=standard_offset,
     )
     return traj_ctx
 

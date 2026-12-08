@@ -94,8 +94,6 @@ class PackagingSceneLayout:
     box_inner_floor_z: float
     place_xy: tuple[float, float]
     home_position_base: tuple[float, float, float]
-    simulation_grasp_center_compensation_xy: tuple[float, float]
-    simulation_arm_kp_scale: float
     robot_key: str
     gripper_adapter: str
 
@@ -137,8 +135,6 @@ def make_layout(table_top_z: float = DEFAULT_TABLE_TOP_Z, runtime_config=None) -
         box_inner_floor_z=inner_floor_z,
         place_xy=place_xy,
         home_position_base=core.home_position_m,
-        simulation_grasp_center_compensation_xy=core.simulation_grasp_center_compensation_xy_m,
-        simulation_arm_kp_scale=core.simulation_arm_kp_scale,
         robot_key=config.robot.key,
         gripper_adapter=config.gripper.adapter,
     )

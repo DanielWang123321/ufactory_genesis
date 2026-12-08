@@ -91,18 +91,9 @@ def _scale_steps(steps: int, speed: float) -> int:
     return max(1, int(round(steps / max(0.25, speed))))
 
 
-def _world_home(
-    layout,
-    *,
-    cartesian_xy_offset_m: tuple[float, float] | None = None,
-) -> list[float]:
+def _world_home(layout) -> list[float]:
     rx, ry = layout.robot_xy
     bx, by, bz = layout.home_position_base
-    offset_x, offset_y = (
-        layout.simulation_grasp_center_compensation_xy if cartesian_xy_offset_m is None else cartesian_xy_offset_m
-    )
-    bx += offset_x
-    by += offset_y
     yaw = math.radians(ROBOT_BASE_YAW_DEG)
     c, s = math.cos(yaw), math.sin(yaw)
     wx = bx * c - by * s
@@ -130,7 +121,6 @@ def _setup_robot(
     layout,
     config,
     *,
-    arm_kp_scale: float | None = None,
     calibrated_g2: bool = True,
     dynamics_profile: str | None = None,
 ):
@@ -151,13 +141,11 @@ def _setup_robot(
         if calibrated_g2 or gripper.adapter not in {"g2", "robotiq_2f_85", "robotiq_2f_140"}
         else [gripper_dof_idx[0], all_gripper_dof_idx[3]]
     )
-    applied_arm_kp_scale = layout.simulation_arm_kp_scale if arm_kp_scale is None else float(arm_kp_scale)
     JointServoDrive.configure_entity(
         robot,
         arm_dof_idx,
         runtime_profile=config,
         dynamics_profile=dynamics_profile,
-        kp_scale=applied_arm_kp_scale,
     )
     robot.set_dofs_kp(
         torch.full((len(opening_gripper_dof_idx),), gripper.kp, device=gs.device, dtype=gs.tc_float),
@@ -260,8 +248,6 @@ def init_showcase_robot(
     scene,
     *,
     runtime_config=None,
-    cartesian_xy_offset_m: tuple[float, float] | None = None,
-    arm_kp_scale: float | None = None,
     calibrated_g2: bool = True,
     arm_servo_delay: bool = False,
     arm_servo_integral: bool = True,
@@ -278,7 +264,6 @@ def init_showcase_robot(
         robot,
         layout,
         config,
-        arm_kp_scale=arm_kp_scale,
         calibrated_g2=calibrated_g2,
         dynamics_profile=dynamics_profile,
     )
@@ -293,13 +278,10 @@ def init_showcase_robot(
         open_drive = RobotiqModel.load(gripper.adapter).linkage.drive_for_gap_m(gripper.open_gap_m)
     else:
         open_drive = float(gripper.open_drive)
-    home_pos = _world_home(layout, cartesian_xy_offset_m=cartesian_xy_offset_m)
-    offset_x, offset_y = (
-        layout.simulation_grasp_center_compensation_xy if cartesian_xy_offset_m is None else cartesian_xy_offset_m
-    )
+    home_pos = _world_home(layout)
     home_pos_base = (
-        float(layout.home_position_base[0]) + float(offset_x),
-        float(layout.home_position_base[1]) + float(offset_y),
+        float(layout.home_position_base[0]),
+        float(layout.home_position_base[1]),
         float(layout.home_position_base[2]),
     )
     urdf_model_path = getattr(robot, "_ufactory_model_path", "")
@@ -337,12 +319,10 @@ def init_showcase_robot(
         if is_robotiq
         else None
     )
-    applied_arm_kp_scale = task_layout.simulation_arm_kp_scale if arm_kp_scale is None else float(arm_kp_scale)
     arm_servo = JointServoDrive.from_runtime_profile(
         config,
         enable_delay=bool(arm_servo_delay),
         enable_integral=bool(arm_servo_integral),
-        kp_scale=applied_arm_kp_scale,
         num_envs=1,
         device=gs.device,
         dtype=gs.tc_float,
@@ -517,8 +497,6 @@ def _trajectory_context(
     layout,
     ctx: ShowcaseRobotCtx,
     config,
-    *,
-    cartesian_xy_offset_m: tuple[float, float] | None = None,
 ) -> TrajSceneContext:
     task_layout = packaging_layout(config)
     gripper_name = config.gripper.adapter if config.gripper is not None else None
@@ -529,14 +507,7 @@ def _trajectory_context(
     left = ctx.left_finger.get_pos()[0]
     right = ctx.right_finger.get_pos()[0]
     finger_span = max(abs(float(left[0] - right[0])), abs(float(left[1] - right[1])))
-    offset_x, offset_y = (
-        task_layout.simulation_grasp_center_compensation_xy_m
-        if cartesian_xy_offset_m is None
-        else cartesian_xy_offset_m
-    )
     home_pos_base = list(task_layout.home_position_m)
-    home_pos_base[0] += offset_x
-    home_pos_base[1] += offset_y
     return TrajSceneContext(
         scene=scene,
         robot=robot,
@@ -631,22 +602,14 @@ def run_pick_place_cycle(
     config = _speed_config(selected_robot, speed, config_path, base_config=runtime_config)
     task_layout = packaging_layout(config)
     traj_ctx = _trajectory_context(scene, robot, block, layout, ctx, config)
-    sim_offset = task_layout.simulation_grasp_center_compensation_xy_m
     if executor == "servo_j":
         q_home = traj_ctx.home_qpos[traj_ctx.arm_dof_idx]
-        source = build_packaging_program(
-            config,
-            q_home=q_home,
-            cartesian_xy_offset_m=sim_offset,
-            place_xy_offset_m=(0.0, 0.0),
-        )
+        source = build_packaging_program(config, q_home=q_home)
         program = compile_cartesian_program_to_joint_stream(source, traj_ctx)
     elif executor == "servo_cartesian":
         program = build_packaging_program(
             config,
             q_home=traj_ctx.home_qpos[traj_ctx.arm_dof_idx],
-            cartesian_xy_offset_m=sim_offset,
-            place_xy_offset_m=(0.0, 0.0),
         )
     else:
         raise ValueError(f"unknown packaging executor: {executor}")

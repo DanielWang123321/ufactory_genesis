@@ -32,8 +32,6 @@ def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
     assert layout.object_position_m == pytest.approx(grasp_config.task.parameters["fixed_object_position_m"])
     assert layout.home_position_m == pytest.approx(grasp_config.task.parameters["default_ee_position_m"])
     assert layout.home_position_m[:2] == pytest.approx(layout.object_position_m[:2])
-    assert layout.simulation_grasp_center_compensation_xy_m == pytest.approx((0.0, 0.0))
-    assert layout.simulation_arm_kp_scale == pytest.approx(1.0)
     assert layout.target_position_m == pytest.approx((0.300, 0.300, 0.018))
     assert layout.target_position_m[:2] == pytest.approx(grasp_config.task.parameters["fixed_target_position_m"][:2])
     assert layout.box_center_xy_m == pytest.approx(layout.target_position_m[:2])
@@ -557,8 +555,6 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         source = build_packaging_program(
             config,
             q_home=traj_ctx.home_qpos[traj_ctx.arm_dof_idx],
-            cartesian_xy_offset_m=packaging_layout(config).simulation_grasp_center_compensation_xy_m,
-            place_xy_offset_m=(0.0, 0.0),
         )
         program = compile_cartesian_program_to_joint_stream(source, traj_ctx)
         program = prepare_g2_program(program, config.simulation.g2)

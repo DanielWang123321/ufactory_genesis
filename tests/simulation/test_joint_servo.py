@@ -257,15 +257,11 @@ def test_degenerate_bias_and_apply_batch_shapes() -> None:
     assert seen[-1] == ((4, 2), (4, 2))
 
 
-def test_resolved_runtime_config_kp_scale_and_shared_helpers() -> None:
+def test_resolved_runtime_config_and_shared_helpers() -> None:
     cfg = load_runtime_config("xarm6", task="packaging_showcase")
-    with pytest.raises(ValueError, match="kp_scale"):
-        JointServoDrive.from_runtime_profile(cfg, kp_scale=0.0)
-    with pytest.raises(ValueError, match="kp_scale"):
-        JointServoDrive.configure_entity(SimpleNamespace(), [0, 1, 2, 3, 4, 5], runtime_profile=cfg, kp_scale=-1.0)
 
-    drv = JointServoDrive.from_runtime_profile(cfg, enable_delay=False, kp_scale=1.5, dtype=torch.float64)
-    expected_kp = torch.tensor(cfg.arm.kp, dtype=torch.float64) * 1.5
+    drv = JointServoDrive.from_runtime_profile(cfg, enable_delay=False, dtype=torch.float64)
+    expected_kp = torch.tensor(cfg.arm.kp, dtype=torch.float64)
     assert torch.allclose(drv.kp, expected_kp)
 
     recorded: dict[str, object] = {}
@@ -305,8 +301,8 @@ def test_resolved_runtime_config_kp_scale_and_shared_helpers() -> None:
             recorded["servo_cmd"] = (pos.clone(), vel.clone())
 
     entity = _FakeEntity()
-    JointServoDrive.configure_entity(entity, list(range(6)), runtime_profile=cfg, kp_scale=1.5)
-    np.testing.assert_allclose(recorded["kp"], np.asarray(cfg.arm.kp) * 1.5, rtol=1e-5)
+    JointServoDrive.configure_entity(entity, list(range(6)), runtime_profile=cfg)
+    np.testing.assert_allclose(recorded["kp"], np.asarray(cfg.arm.kp), rtol=1e-5)
 
     ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
     q0 = np.array([0.0, -0.4, -0.5, 0.0, 0.3, 0.0], dtype=np.float64)

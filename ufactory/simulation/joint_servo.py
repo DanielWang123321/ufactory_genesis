@@ -219,7 +219,6 @@ class JointServoDrive:
         enable_integral: bool = True,
         integral_time_s: float | None = 0.08,
         integral_limit_ratio: float = 1.0,
-        kp_scale: float = 1.0,
         delay_ms: Sequence[float] | None = None,
         lpf_tau_ms: Sequence[float] | None = None,
         velocity_limit_rad_s: Sequence[float] | None = None,
@@ -231,7 +230,7 @@ class JointServoDrive:
 
         if not math.isfinite(integral_limit_ratio) or integral_limit_ratio < 0.0:
             raise ValueError("integral_limit_ratio must be finite and non-negative")
-        key, kp, kv, _fl, _fu, efforts = _extract_arm_profile(runtime_profile, kp_scale=kp_scale)
+        key, kp, kv, _fl, _fu, efforts = _extract_arm_profile(runtime_profile)
         eff_ti = integral_time_s if enable_integral else None
         eff_delay: Sequence[float] | None = delay_ms
         eff_lpf: Sequence[float] | None = lpf_tau_ms
@@ -265,11 +264,10 @@ class JointServoDrive:
         dynamics_profile: str | None = None,
         dynamics_calibration: DynamicsCalibration | None = None,
         zero_joint_frictionloss: bool = False,
-        kp_scale: float = 1.0,
     ) -> Any:
         """Apply arm PD gains, force range, and electromechanical joint dynamics to a Genesis entity."""
 
-        _key, kp, kv, force_lower, force_upper, _eff = _extract_arm_profile(runtime_profile, kp_scale=kp_scale)
+        _key, kp, kv, force_lower, force_upper, _eff = _extract_arm_profile(runtime_profile)
         robot.set_dofs_kp(np.asarray(kp, dtype=np.float32), dof_idx)
         robot.set_dofs_kv(np.asarray(kv, dtype=np.float32), dof_idx)
         robot.set_dofs_force_range(
@@ -539,12 +537,7 @@ def _as_numpy_f64(value: Any) -> np.ndarray:
 
 def _extract_arm_profile(
     arm_source: Any,
-    *,
-    kp_scale: float = 1.0,
 ) -> tuple[str, FloatTuple, FloatTuple, FloatTuple, FloatTuple, FloatTuple]:
-    scale = float(kp_scale)
-    if not math.isfinite(scale) or scale <= 0.0:
-        raise ValueError(f"kp_scale must be finite and positive, got {kp_scale!r}")
     arm = getattr(arm_source, "arm", None)
     if arm is None:
         raise ValueError(f"Unsupported arm profile object: {type(arm_source)!r}")
@@ -556,7 +549,7 @@ def _extract_arm_profile(
         robot_key = str(robot.key)
     else:
         raise ValueError(f"Unsupported arm profile object without model/robot key: {type(arm_source)!r}")
-    kp = tuple(float(v) * scale for v in arm.kp)
+    kp = tuple(float(v) for v in arm.kp)
     kv = tuple(float(v) for v in arm.kv)
     force_lower = tuple(float(v) for v in (arm.force_lower_nm if hasattr(arm, "force_lower_nm") else arm.force_lower))
     force_upper = tuple(float(v) for v in (arm.force_upper_nm if hasattr(arm, "force_upper_nm") else arm.force_upper))
