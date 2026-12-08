@@ -197,6 +197,8 @@ class JointServoDrive:
         self._pending_init_q = torch.zeros((self.num_envs, self.dof), device=self.device, dtype=self.dtype)
         self._has_pending_init_q = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
         self._needs_buf_seed = torch.ones(self.num_envs, device=self.device, dtype=torch.bool)
+        self._all_lpf_seeded: bool = False
+        self._any_buf_needs_seed: bool = True
 
         self._buf_dt_s: float | None = None
         self._buf_len: int = 0
@@ -326,6 +328,7 @@ class JointServoDrive:
         self._buf_dt_s = float(dt_s)
         self._ring_head = 0
         self._needs_buf_seed.fill_(False)
+        self._any_buf_needs_seed = False
 
     def reset(
         self,
@@ -364,6 +367,9 @@ class JointServoDrive:
             self._needs_buf_seed[idx] = False
             if self._delay_q_buf is not None:
                 self._delay_q_buf[idx] = q_init.unsqueeze(1)
+            if envs_idx is None:
+                self._all_lpf_seeded = True
+                self._any_buf_needs_seed = False
         else:
             self._pending_init_q[idx] = 0.0
             self._has_pending_init_q[idx] = False
@@ -372,6 +378,8 @@ class JointServoDrive:
             self._prev_eff_q[idx] = 0.0
             self._has_prev_eff[idx] = False
             self._needs_buf_seed[idx] = True
+            self._all_lpf_seeded = False
+            self._any_buf_needs_seed = True
 
         self._lpf_qd[idx] = 0.0
         if self._delay_qd_buf is not None:
@@ -409,19 +417,21 @@ class JointServoDrive:
         )
 
         # Initialize uninitialized LPF/delay histories smoothly from the first command.
-        if not bool(self._has_lpf_state.all()):
+        if not self._all_lpf_seeded:
             seed_q = torch.where(self._has_pending_init_q[:, None], self._pending_init_q, cmd_q)
             self._lpf_q = torch.where(self._has_lpf_state[:, None], self._lpf_q, seed_q)
             self._has_lpf_state.fill_(True)
+            self._all_lpf_seeded = True
 
         self._ensure_delay_buffers(float(dt_s), cmd_q)
-        if self._has_pure_delay and bool(self._needs_buf_seed.any()):
+        if self._has_pure_delay and self._any_buf_needs_seed:
             assert self._delay_q_buf is not None
             assert self._delay_qd_buf is not None
             mask = self._needs_buf_seed
             self._delay_q_buf[mask] = cmd_q[mask].unsqueeze(1)
             self._delay_qd_buf[mask] = 0.0
             self._needs_buf_seed.fill_(False)
+            self._any_buf_needs_seed = False
 
         # 1. Per-joint pure delay
         if self._has_pure_delay:

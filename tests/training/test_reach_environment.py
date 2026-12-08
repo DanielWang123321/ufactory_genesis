@@ -190,7 +190,7 @@ def test_init_config_accepts_5_6_7_dof_and_rejects_mismatch(monkeypatch, dof: in
         "num_envs": 2,
         "num_obs": obs,
         "num_actions": dof,
-        "env_version": 2,
+        "env_version": 3,
         "ctrl_dt": 0.02,
         "episode_length_s": 5.0,
         "action_scale": 0.05,
@@ -207,3 +207,36 @@ def test_init_config_accepts_5_6_7_dof_and_rejects_mismatch(monkeypatch, dof: in
     bad_cfg = dict(env_cfg, num_obs=24 if obs != 24 else 18)
     with pytest.raises(ValueError, match=f"retrain the policy with {obs} observations"):
         env._init_config(bad_cfg, reward_cfg, robot_cfg)
+
+
+def test_reach_env_steps_joint_servo_and_roundtrips_integral_state() -> None:
+    from ufactory.robots.runtime import get_robot_runtime_profile
+    from ufactory.simulation import JointServoDrive
+
+    env = make_env(count=2)
+    servo_calls: list[tuple[torch.Tensor, torch.Tensor]] = []
+    env.robot.control_dofs_position_velocity = lambda pos, vel, _idx: servo_calls.append((pos.clone(), vel.clone()))
+    rt = get_robot_runtime_profile("xarm6_1305")
+    env.arm_servo = JointServoDrive.from_runtime_profile(
+        rt,
+        enable_delay=True,
+        enable_integral=True,
+        num_envs=2,
+        device="cpu",
+        dtype=torch.float32,
+    )
+    env._home_tau_g0 = torch.tensor([0.0, -5.0, -12.0, 0.0, -1.5, 0.0], dtype=torch.float32)
+
+    env.reset()
+    torch.testing.assert_close(env.arm_servo.integral_torque_nm, env._home_tau_g0.unsqueeze(0).expand(2, -1))
+    env.step(torch.full((2, 6), 0.5))
+    assert len(servo_calls) == 1
+    assert servo_calls[0][0].shape == (2, 6)
+
+    state = env.training_state_dict()
+    assert "servo_integral_torque_nm" in state
+    saved_tau = state["servo_integral_torque_nm"].clone()
+    env.reset()
+    env.arm_servo.integral_torque_nm.zero_()
+    env.load_training_state_dict(state)
+    torch.testing.assert_close(env.arm_servo.integral_torque_nm, saved_tau)

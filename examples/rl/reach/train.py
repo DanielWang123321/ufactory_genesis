@@ -154,7 +154,9 @@ def main() -> None:
         Path(robot_cfg["urdf_path"]),
         repo_root / "ufactory/simulation/__init__.py",
         repo_root / "ufactory/simulation/compat.py",
+        repo_root / "ufactory/simulation/joint_servo.py",
         repo_root / "ufactory/simulation/physics.py",
+        repo_root / "ufactory/control/dynamics_chain.py",
     ]
     provenance_sources.extend(repo_root / source for source in runtime_config.sources)
     for source in set(path.resolve() for path in provenance_sources):

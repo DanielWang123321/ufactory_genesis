@@ -145,7 +145,8 @@ def test_reach_task_config_supports_all_robots_and_round_trips(
         build_reach_task_configs("unknown_arm", recipe_path=RECIPE)
     env_cfg, reward_cfg, robot_cfg = build_reach_task_configs(robot, recipe_path=RECIPE)
     assert env_cfg["task_name"] == "reach"
-    assert env_cfg["env_version"] == 2
+    assert env_cfg["env_version"] == 3
+    assert robot_cfg["robot_key"]
     assert env_cfg["num_obs"] == num_obs
     assert env_cfg["num_actions"] == dof
     assert env_cfg["substeps"] == 8

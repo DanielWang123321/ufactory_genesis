@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-REACH_ENV_VERSION = 2
+REACH_ENV_VERSION = 3
 REACH_SUCCESS_DISTANCE_M = 0.005
 
 

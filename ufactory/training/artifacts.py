@@ -401,7 +401,7 @@ def validate_checkpoint_artifacts(
         and expected_runtime_env.get("env_version") == PICK_PLACE_ENV_VERSION
         and config["env"].get("env_version") != PICK_PLACE_ENV_VERSION
     ):
-        raise ArtifactError("pick-place environment v3 changed observations and continuous control; retrain the policy")
+        raise ArtifactError("pick-place environment v4 changed arm servo control (JointServoDrive); retrain the policy")
     path = Path(manifest_path) if manifest_path else checkpoint.with_suffix(".checkpoint_manifest.json")
     manifest = load_checkpoint_manifest(path)
     failures: list[str] = []
@@ -418,7 +418,7 @@ def validate_checkpoint_artifacts(
     env = config["env"]
     if env.get("task_name") == "pick_place" and env.get("env_version") == PICK_PLACE_ENV_VERSION:
         if manifest.executor_action_contract != PICK_PLACE_ACTION_CONTRACT:
-            failures.append("pick-place v3 action contract (retrain the policy)")
+            failures.append("pick-place v4 action contract (retrain the policy)")
     if config["task"] == "pick_place" and env.get("physics_profile") != G2_PHYSICS_PROFILE:
         failures.append("G2 physics version (retrain the policy)")
     if config["task"] == "reach" and env.get("success_distance_m") != REACH_SUCCESS_DISTANCE_M:

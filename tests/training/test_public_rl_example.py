@@ -21,7 +21,7 @@ EXAMPLE = PROJECT_ROOT / "examples" / "rl" / "pick_place"
 @pytest.mark.parametrize(
     ("key_path", "expected"),
     (
-        (("environment", "env_version"), 3),
+        (("environment", "env_version"), 4),
         (("environment", "control"), "cartesian_and_g2_gap_increment"),
         (("environment", "num_envs"), 2048),
         (("environment", "num_obs"), 70),
@@ -94,7 +94,9 @@ def test_training_provenance_hashes_shared_simulation_and_training_policy() -> N
         "ufactory/simulation/g2_adapter.py",
         "ufactory/simulation/g2_controller.py",
         "ufactory/simulation/g2_model.py",
+        "ufactory/simulation/joint_servo.py",
         "ufactory/simulation/physics.py",
+        "ufactory/control/dynamics_chain.py",
         "ufactory/training/logic/__init__.py",
         "ufactory/training/artifacts.py",
         "ufactory/training/runner.py",

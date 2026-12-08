@@ -336,6 +336,50 @@ def test_resolved_runtime_config_kp_scale_and_shared_helpers() -> None:
     np.testing.assert_allclose(recorded["pd_target"], q0)
 
 
+def test_joint_servo_partial_reset_reseed_flags_without_sync() -> None:
+    cfg = get_robot_runtime_profile("xarm6_1305")
+    drv = JointServoDrive.from_runtime_profile(
+        cfg,
+        enable_delay=True,
+        enable_integral=True,
+        num_envs=3,
+        device="cpu",
+        dtype=torch.float32,
+    )
+    assert drv._all_lpf_seeded is False
+    assert drv._any_buf_needs_seed is True
+
+    q0 = torch.tensor([[0.1, -0.4, -0.5, 0.0, 0.3, 0.0]], dtype=torch.float32).expand(3, -1).clone()
+    drv.reset(initial_q=q0)
+    assert drv._all_lpf_seeded is True
+    assert drv._any_buf_needs_seed is False
+
+    # Step once to build delay buffers and step state.
+    drv.step(q0 + 0.05, q0, torch.zeros_like(q0), dt_s=0.02)
+    assert drv._delay_q_buf is not None
+    assert drv._all_lpf_seeded is True
+    assert drv._any_buf_needs_seed is False
+
+    # Partial unseeded reset must re-arm both LPF and delay buffer seeding flags.
+    drv.reset(torch.tensor([1]), initial_q=None)
+    assert drv._all_lpf_seeded is False
+    assert drv._any_buf_needs_seed is True
+
+    q_cmd = torch.tensor(
+        [
+            [0.2, -0.4, -0.5, 0.0, 0.3, 0.0],
+            [0.9, -0.1, -0.2, 0.3, 0.4, 0.5],
+            [0.2, -0.4, -0.5, 0.0, 0.3, 0.0],
+        ],
+        dtype=torch.float32,
+    )
+    drv.step(q_cmd, q_cmd, torch.zeros_like(q_cmd), dt_s=0.02)
+    assert drv._all_lpf_seeded is True
+    assert drv._any_buf_needs_seed is False
+    # Env 1 delay history must be freshly seeded to q_cmd[1], not stale q0[1].
+    torch.testing.assert_close(drv._delay_q_buf[1], q_cmd[1].unsqueeze(0).expand_as(drv._delay_q_buf[1]))
+
+
 def _build_xarm6_with_3kg_payload_urdf(tmp_path: Path) -> Path:
     src = Path(robot_urdf("xarm6")).resolve()
     root = ET.parse(src).getroot()

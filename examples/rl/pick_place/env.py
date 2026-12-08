@@ -6,16 +6,20 @@ import math
 from typing import Any
 
 import genesis as gs
+import numpy as np
 from tensordict import TensorDict
 import torch
 
+from ufactory.control.dynamics_chain import ArmDynamicsChain
 from ufactory.dynamics.poses import parse_joint_limits
 from ufactory.grippers.g2 import GRIPPER_G2_OPEN_GAP_M
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
 from ufactory.robots.registry import get_robot_profile, joint_names
+from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
+    JointServoDrive,
     configure_g2_mimic_constraints,
     make_rigid_options,
     object_finger_contact_forces_n,
@@ -105,7 +109,7 @@ class XArm6PickPlaceEnv:
             or env_cfg.get("control") != PICK_PLACE_CONTROL
         ):
             raise ValueError(
-                "pick-place environment v3 requires 70 observations and 4 continuous increments; retrain the policy"
+                "pick-place environment v4 requires 70 observations and 4 continuous increments; retrain the policy"
             )
         self.num_privileged_obs = None
         self.device = gs.device
@@ -322,6 +326,18 @@ class XArm6PickPlaceEnv:
         self.fixed_spawns: torch.Tensor | None = None
         self.fixed_cursor = 0
         self.extras: dict[str, Any] = {"observations": {}}
+        self.arm_servo = JointServoDrive.from_runtime_profile(
+            get_robot_runtime_profile(PICK_PLACE_ROBOT),
+            enable_delay=True,
+            enable_integral=True,
+            integral_time_s=0.08,
+            num_envs=self.num_envs,
+            device=self.device,
+            dtype=gs.tc_float,
+        )
+        chain = ArmDynamicsChain.from_urdf(robot_urdf(PICK_PLACE_ROBOT, PICK_PLACE_URDF), joint_names(profile))
+        g0 = chain.gravity(self.home_q.detach().cpu().numpy().astype(np.float64))
+        self._home_tau_g0 = torch.tensor(g0, device=self.device, dtype=gs.tc_float)
         self.reset()
         self._derive_flange_height_limits()
         if show_viewer:
@@ -336,7 +352,7 @@ class XArm6PickPlaceEnv:
 
     def training_state_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": 3,
+            "schema_version": 4,
             "action_contract": PICK_PLACE_ACTION_CONTRACT,
             "total_env_steps": int(self.total_env_steps),
         }
@@ -344,10 +360,10 @@ class XArm6PickPlaceEnv:
     def load_training_state_dict(self, state: dict[str, Any]) -> None:
         if (
             not isinstance(state, dict)
-            or state.get("schema_version") != 3
+            or state.get("schema_version") != 4
             or state.get("action_contract") != PICK_PLACE_ACTION_CONTRACT
         ):
-            raise ValueError("checkpoint environment state is incompatible with v3; retrain the policy")
+            raise ValueError("checkpoint environment state is incompatible with v4; retrain the policy")
         self.total_env_steps = int(state.get("total_env_steps", 0))
 
     def measured_gap(self) -> torch.Tensor:
@@ -372,6 +388,10 @@ class XArm6PickPlaceEnv:
         home = self.home_q.repeat(n, 1)
         self.robot.set_dofs_position(home, self.arm_dof_idx, envs_idx=idx, zero_velocity=True)
         self.robot.control_dofs_position(home, self.arm_dof_idx, envs_idx=idx)
+        arm_servo = getattr(self, "arm_servo", None)
+        if arm_servo is not None:
+            tau_i = getattr(self, "_home_tau_g0", None)
+            arm_servo.reset(idx, initial_q=self.home_q, initial_tau_i=tau_i)
 
         drive = float(self.g2_model.linkage.drive_for_gap_m(self.pre_grasp_gap_m))
         self.robot.set_dofs_position(
@@ -483,7 +503,7 @@ class XArm6PickPlaceEnv:
                 pre_lift_floor = getattr(self, "pre_lift_flange_floor_z", 0.1833)
                 pre_lift_min_sp_z = torch.where(
                     gripping_pre_lift,
-                    torch.maximum(base_setpoint[:, 2], ee[:, 2] + 0.0036).clamp(min=pre_lift_floor),
+                    torch.maximum(base_setpoint[:, 2], ee[:, 2]).clamp(min=pre_lift_floor),
                     torch.full_like(ee[:, 2], pre_lift_floor),
                 )
                 base_setpoint = base_setpoint.clone()
@@ -499,8 +519,8 @@ class XArm6PickPlaceEnv:
             near_place = self.metrics.ever_lifted_clear & (height <= self.near_table_m)
             if near_place.any():
                 table_ee_z = torch.maximum(self.metrics.touchdown_ee_z, ee[:, 2] - height)
-                table_sp_z = table_ee_z + 0.0036
-                curr_eq_sp_z = ee[:, 2] + 0.0036
+                table_sp_z = table_ee_z
+                curr_eq_sp_z = ee[:, 2]
                 sp_z = base_setpoint[:, 2]
                 sp_z = torch.where(
                     near_place,
@@ -562,7 +582,14 @@ class XArm6PickPlaceEnv:
         accepted = moving & (~reject)
         self.ee_setpoint = torch.where(accepted[:, None], target, base_setpoint)
         self.q_target = torch.where(accepted[:, None], q, self.q_target)
-        self.robot.control_dofs_position(self.q_target, self.arm_dof_idx)
+        arm_servo = getattr(self, "arm_servo", None)
+        if arm_servo is not None:
+            q_meas = self.robot.get_dofs_position(self.arm_dof_idx)
+            qd_meas = self.robot.get_dofs_velocity(self.arm_dof_idx)
+            out = arm_servo.step(self.q_target, q_meas, qd_meas, dt_s=self.ctrl_dt)
+            arm_servo.apply(self.robot, self.arm_dof_idx, out)
+        else:
+            self.robot.control_dofs_position(self.q_target, self.arm_dof_idx)
         base_gap = self.gap_cmd
         gap_act = actions[:, 3]
         if at_release_table is not None:
