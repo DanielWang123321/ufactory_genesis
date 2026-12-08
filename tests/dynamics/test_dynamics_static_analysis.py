@@ -14,12 +14,15 @@ from ufactory.dynamics.analysis import (
     LAYER_L3A,
     LAYER_L3B,
     StaticPoseAnalysis,
+    analyze_current_vs_gravity,
     analyze_genesis_internal,
     analyze_mass_matrices,
     analyze_pin_vs_real,
     build_static_pose_analysis,
     estimate_pd_residual,
+    motor_current_to_torque,
     parse_strict_static_layers,
+    static_friction_band_nm,
     summarize_static_layers,
 )
 from ufactory.dynamics.report import (
@@ -43,7 +46,7 @@ def _genesis_sample(
 ) -> GenesisDynamicsSample:
     n = 6
     pd = np.asarray(pd_hold if pd_hold is not None else np.ones(n), dtype=np.float64)
-    dof = np.asarray(dof_force if dof_force is not None else pd, dtype=np.float64)
+    dof = np.asarray(dof_force if dof_force is not None else np.zeros(n), dtype=np.float64)
     return GenesisDynamicsSample(
         q_actual=np.zeros(n),
         qvel=np.zeros(n),
@@ -65,17 +68,27 @@ def test_estimate_pd_residual_matches_formula():
     np.testing.assert_allclose(residual, expected)
 
 
-def test_l2a_passes_when_pd_matches_dof_force():
-    sample = _genesis_sample()
+def test_l2a_passes_when_dof_force_balanced():
+    # At settled static hold Genesis get_dofs_control_force() == G(q) while
+    # get_dofs_force() (net smooth DOF force balance) settles to ~0 Nm.
+    sample = _genesis_sample(
+        pd_hold=np.array([0.0, -8.38, -16.26, -0.13, -1.64, 0.0]),
+        dof_force=np.zeros(6),
+    )
     layer = analyze_genesis_internal(sample, runtime_profile=_runtime())
     assert layer.layer == LAYER_L2A
     assert layer.severity == "pass"
+    assert layer.l2_err == pytest.approx(0.0)
 
 
-def test_l2a_warns_on_internal_mismatch():
-    sample = _genesis_sample(pd_hold=np.ones(6), dof_force=np.zeros(6))
-    layer = analyze_genesis_internal(sample, runtime_profile=_runtime())
-    assert layer.severity in {"warn", "fail"}
+def test_l2a_warns_or_fails_on_nonzero_dof_force_imbalance():
+    warn_sample = _genesis_sample(dof_force=np.array([0.6, 0.0, 0.0, 0.0, 0.0, 0.0]))
+    warn_layer = analyze_genesis_internal(warn_sample, runtime_profile=_runtime())
+    assert warn_layer.severity == "warn"
+
+    fail_sample = _genesis_sample(dof_force=np.ones(6))
+    fail_layer = analyze_genesis_internal(fail_sample, runtime_profile=_runtime())
+    assert fail_layer.severity == "fail"
 
 
 def test_mass_matrix_relative_frobenius():
@@ -225,3 +238,79 @@ def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
     assert compare_sample.settled is True
     assert compare_sample.saturated is False
     assert compare_sample.pd_hold_tau[3] == pytest.approx(-0.897, abs=0.05)
+
+
+def test_analyze_current_vs_gravity_accepts_static_friction_band():
+    """Real 2026-12-08 xArm6 P0 hold: Kt*I differs from G by up to ~6 Nm inside/near raw friction band."""
+    runtime = _runtime()
+    pin_g = np.array([0.0, -8.378, -16.259, -0.130, -1.642, 0.0], dtype=np.float64)
+    kt = np.asarray(runtime.arm.dynamics.kt_output_nm_per_a, dtype=np.float64)
+    kt_i_target = np.array([-6.03, -5.61, -13.67, 1.30, -3.08, 0.34], dtype=np.float64)
+    current = kt_i_target / kt
+
+    tau_cur = motor_current_to_torque(current, runtime)
+    assert tau_cur is not None
+    np.testing.assert_allclose(tau_cur, kt_i_target, atol=1e-9)
+
+    band = static_friction_band_nm(runtime, 6)
+    assert np.all(band > 0.0)
+    res = analyze_current_vs_gravity(tau_cur, pin_g, runtime_profile=runtime)
+    assert res.passed is True
+    assert res.severity == "pass"
+    # J2, J3, J4, J6 lie strictly inside raw frictionloss band -> zero excess
+    assert res.excess_nm[1] == pytest.approx(0.0)
+    assert res.excess_nm[2] == pytest.approx(0.0)
+    assert res.excess_nm[3] == pytest.approx(0.0)
+    assert res.excess_nm[5] == pytest.approx(0.0)
+    assert res.excess_l2_nm < 2.0
+
+
+def test_analyze_current_vs_gravity_flags_out_of_band_torque():
+    runtime = _runtime()
+    pin_g = np.zeros(6, dtype=np.float64)
+    band = static_friction_band_nm(runtime, 6)
+    # Push J2 well past friction_band + 1.5 * abs_err_limit
+    bad_tau = np.zeros(6, dtype=np.float64)
+    bad_tau[1] = float(band[1] + runtime.dynamics.abs_err_limits[1] * 1.8)
+    res = analyze_current_vs_gravity(bad_tau, pin_g, runtime_profile=runtime)
+    assert res.passed is False
+    assert res.severity == "fail"
+    assert res.excess_nm[1] > runtime.dynamics.abs_err_limits[1] * 1.5
+
+
+def test_build_dynamics_sample_evaluates_current_friction_band():
+    runtime = _runtime()
+    pose = SafePose("0", np.zeros(6), 120.0)
+    g_ref = np.array([0.0, -7.33, -9.85, -0.22, -0.91, 0.0], dtype=np.float64)
+    genesis = _genesis_sample(pd_hold=g_ref, dof_force=np.zeros(6))
+    kt = np.asarray(runtime.arm.dynamics.kt_output_nm_per_a, dtype=np.float64)
+    band = static_friction_band_nm(runtime, 6)
+
+    # Inside friction band: should pass with zero excess
+    cur_ok = (g_ref + 0.5 * band) / kt
+    sample_ok = build_dynamics_sample(
+        pose,
+        genesis,
+        runtime_profile=runtime,
+        tau_real=g_ref,
+        current_real=cur_ok,
+        reference_gravity_tau=g_ref,
+        n_real_samples=5,
+    )
+    assert sample_ok.tau_current_band_status == "pass"
+    assert sample_ok.tau_current_excess_l2 == pytest.approx(0.0)
+
+    # Far outside friction band: should fail and append diagnostic warning
+    bad_offset = np.zeros(6, dtype=np.float64)
+    bad_offset[1] = float(band[1] + runtime.dynamics.abs_err_limits[1] * 2.0)
+    sample_bad = build_dynamics_sample(
+        pose,
+        genesis,
+        runtime_profile=runtime,
+        tau_real=g_ref,
+        current_real=(g_ref + bad_offset) / kt,
+        reference_gravity_tau=g_ref,
+        n_real_samples=5,
+    )
+    assert sample_bad.tau_current_band_status == "fail"
+    assert any("Kt*I friction band" in w for w in sample_bad.static_warnings)

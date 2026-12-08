@@ -52,6 +52,15 @@ class HoldTimeSeriesSample:
 
 @dataclass
 class RealRobotSample:
+    """Steady-state hold sample from a real UFACTORY arm.
+
+    ``tau`` (from ``get_joint_states(..., effort)``) and ``tau_direct`` (from
+    ``get_joints_torque()``) reflect the controller's internal gravity model
+    ``G(q)`` during steady static hold. ``current`` records the physical servo
+    motor currents (A) sampled alongside ``tau`` so downstream analysis can
+    evaluate physical motor torque ``Kt * I`` against the static friction band.
+    """
+
     q: np.ndarray
     qvel: np.ndarray
     tau: np.ndarray
@@ -62,6 +71,11 @@ class RealRobotSample:
     tau_max: np.ndarray | None = None
     tau_direct: np.ndarray | None = None
     tau_direct_std: np.ndarray | None = None
+    current: np.ndarray | None = None
+    current_median: np.ndarray | None = None
+    current_std: np.ndarray | None = None
+    current_min: np.ndarray | None = None
+    current_max: np.ndarray | None = None
     n_samples: int = 1
     duration_s: float = 0.0
 
@@ -271,8 +285,22 @@ class RealRobotSession:
         return np.asarray(tau[: self.dof], dtype=np.float64)
 
     def get_joint_currents(self) -> np.ndarray:
-        """Read per-joint servo current from the SDK report stream."""
+        """Read per-joint servo current (A) from the SDK report stream."""
         return np.asarray(self.arm.currents[: self.dof], dtype=np.float64)
+
+    def get_joint_currents_optional(self) -> np.ndarray | None:
+        """Read per-joint servo current (A) when the SDK report stream exposes valid floats."""
+        raw = getattr(self.arm, "currents", None)
+        if raw is None or isinstance(raw, (str, bytes)):
+            return None
+        try:
+            sliced = raw[: self.dof]
+            arr = np.asarray(sliced, dtype=np.float64).reshape(-1)
+        except Exception:
+            return None
+        if arr.shape != (self.dof,) or not np.isfinite(arr).all():
+            return None
+        return arr
 
     def wait_until_settled(
         self,
@@ -307,6 +335,7 @@ class RealRobotSession:
         qvels: list[np.ndarray] = []
         efforts: list[np.ndarray] = []
         direct_torques: list[np.ndarray] = []
+        currents: list[np.ndarray] = []
 
         while True:
             q, qvel, tau = self.get_joint_states()
@@ -316,6 +345,9 @@ class RealRobotSession:
             tau_direct = self.get_joints_torque()
             if tau_direct is not None:
                 direct_torques.append(tau_direct)
+            cur = self.get_joint_currents_optional()
+            if cur is not None:
+                currents.append(cur)
 
             if time.monotonic() >= deadline:
                 break
@@ -330,6 +362,14 @@ class RealRobotSession:
             direct_arr = np.vstack(direct_torques)
             tau_direct_mean = direct_arr.mean(axis=0)
             tau_direct_std = direct_arr.std(axis=0)
+        current_mean = current_median = current_std = current_min = current_max = None
+        if currents:
+            cur_arr = np.vstack(currents)
+            current_mean = cur_arr.mean(axis=0)
+            current_median = np.median(cur_arr, axis=0)
+            current_std = cur_arr.std(axis=0)
+            current_min = cur_arr.min(axis=0)
+            current_max = cur_arr.max(axis=0)
 
         return RealRobotSample(
             q=q_arr.mean(axis=0),
@@ -342,6 +382,11 @@ class RealRobotSession:
             tau_max=tau_arr.max(axis=0),
             tau_direct=tau_direct_mean,
             tau_direct_std=tau_direct_std,
+            current=current_mean,
+            current_median=current_median,
+            current_std=current_std,
+            current_min=current_min,
+            current_max=current_max,
             n_samples=len(efforts),
             duration_s=duration_s,
         )

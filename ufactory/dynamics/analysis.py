@@ -144,6 +144,21 @@ class StaticLayerResult:
     notes: str = ""
 
 
+@dataclass(frozen=True)
+class CurrentFrictionBandResult:
+    """Static hold physical motor torque ``Kt * I`` check against ``G ± friction_band``."""
+
+    passed: bool
+    severity: str  # pass | warn | fail
+    tau_current_nm: np.ndarray
+    reference_gravity_nm: np.ndarray
+    friction_band_nm: np.ndarray
+    signed_delta_nm: np.ndarray
+    excess_nm: np.ndarray
+    excess_l2_nm: float
+    notes: str = ""
+
+
 @dataclass
 class StaticPoseAnalysis:
     pose: str
@@ -240,9 +255,18 @@ def analyze_genesis_internal(
     *,
     runtime_profile: Any,
 ) -> StaticLayerResult:
+    """L2a: Genesis static net smooth DOF force equilibrium residual.
+
+    ``RigidEntity.get_dofs_force()`` returns the net generalized force balance
+    over the last step (control + passive - gravity/Coriolis; in Genesis it
+    settles to ~0 Nm at static equilibrium for both ``compensated`` and ``raw``
+    profiles). Comparing ``pd_hold_tau - actual_dof_force`` instead produced a
+    spurious ``~G(q)`` residual. Non-zero ``actual_dof_force`` flags unsettled
+    acceleration, joint-limit clamping, or unintended contacts.
+    """
     dyn = runtime_profile.dynamics
     limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
-    signed = sample.pd_hold_tau - sample.actual_dof_force
+    signed = np.asarray(sample.actual_dof_force, dtype=np.float64)
     return _layer_result(
         LAYER_L2A,
         signed,
@@ -252,7 +276,7 @@ def analyze_genesis_internal(
         effort_limits=limits,
         warn_scale=1.0,
         fail_scale=1.5,
-        notes="pd_hold_tau vs actual_dof_force",
+        notes="actual_dof_force static balance residual",
     )
 
 
@@ -341,6 +365,15 @@ def analyze_pin_vs_real(
     *,
     runtime_profile: Any,
 ) -> StaticLayerResult:
+    """L3b: Pinocchio URDF gravity vs controller-reported static hold torque.
+
+    When ``tau_real`` comes from SDK ``get_joint_states(..., effort)`` or
+    ``get_joints_torque()`` at steady static hold, the controller reports its
+    internal gravity model ``G(q)`` rather than raw motor current. Thus L3b
+    checks URDF-vs-controller gravity model consistency; physical motor torque
+    (``Kt * I``) is validated separately against the static Coulomb friction
+    band via :func:`analyze_current_vs_gravity`.
+    """
     dyn = runtime_profile.dynamics
     limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
     base_abs = np.asarray(dyn.abs_err_limits, dtype=np.float64)
@@ -355,7 +388,89 @@ def analyze_pin_vs_real(
         effort_limits=limits,
         warn_scale=1.0,
         fail_scale=1.0,
-        notes="pin_G vs tau_real",
+        notes="pin_G vs sdk_effort (model gravity consistency)",
+    )
+
+
+def motor_current_to_torque(
+    current_a: Sequence[float] | np.ndarray,
+    runtime_profile: Any,
+) -> np.ndarray | None:
+    """Convert per-joint servo currents (A) to output-shaft torque ``Kt * I`` (Nm)."""
+    arm_dyn = getattr(getattr(runtime_profile, "arm", None), "dynamics", None)
+    if arm_dyn is None:
+        return None
+    kt = np.asarray(arm_dyn.kt_output_nm_per_a, dtype=np.float64).reshape(-1)
+    cur = np.asarray(current_a, dtype=np.float64).reshape(-1)
+    if cur.shape != kt.shape or not np.isfinite(cur).all():
+        return None
+    return cur * kt
+
+
+def static_friction_band_nm(runtime_profile: Any, dof: int) -> np.ndarray:
+    """Return physical static dry-friction half-band (Nm) from the robot's ``raw`` profile."""
+    arm_dyn = getattr(getattr(runtime_profile, "arm", None), "dynamics", None)
+    if arm_dyn is not None and getattr(arm_dyn, "raw", None) is not None:
+        fl = np.asarray(arm_dyn.raw.frictionloss, dtype=np.float64).reshape(-1)
+        if fl.shape == (dof,) and np.isfinite(fl).all():
+            return np.maximum(fl, 0.0)
+    return np.zeros(dof, dtype=np.float64)
+
+
+def analyze_current_vs_gravity(
+    tau_current_nm: Sequence[float] | np.ndarray,
+    reference_gravity_nm: Sequence[float] | np.ndarray,
+    *,
+    runtime_profile: Any,
+    friction_band_nm: Sequence[float] | np.ndarray | None = None,
+) -> CurrentFrictionBandResult:
+    """Evaluate physical static-hold motor torque ``Kt * I`` against ``G ± friction_band``.
+
+    At steady static hold on a real UFACTORY arm, drive torque ``Kt * I`` can
+    settle anywhere inside the history-dependent dry friction band
+    ``[G - frictionloss_raw, G + frictionloss_raw]`` (plus small servo integral
+    creep). Demanding ``Kt * I == G`` is physically invalid; instead we check
+    the excess outside the physical Coulomb band:
+    ``excess = max(0, |Kt * I - G| - friction_band)`` against the model-error
+    tolerances (``abs_err_limits``, ``l2_err_limit``, ``rel_err_limit``).
+    """
+    tau_cur = np.asarray(tau_current_nm, dtype=np.float64).reshape(-1)
+    ref_g = np.asarray(reference_gravity_nm, dtype=np.float64).reshape(-1)
+    n = min(len(tau_cur), len(ref_g))
+    tau_cur = tau_cur[:n]
+    ref_g = ref_g[:n]
+    band = (
+        np.maximum(np.asarray(friction_band_nm, dtype=np.float64).reshape(-1)[:n], 0.0)
+        if friction_band_nm is not None
+        else static_friction_band_nm(runtime_profile, n)
+    )
+    signed_delta = tau_cur - ref_g
+    excess = np.maximum(0.0, np.abs(signed_delta) - band)
+    signed_excess = np.sign(signed_delta) * excess
+
+    dyn = runtime_profile.dynamics
+    limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
+    res = _layer_result(
+        "current_band",
+        signed_excess,
+        abs_limits=np.asarray(dyn.abs_err_limits, dtype=np.float64)[:n],
+        l2_limit=dyn.l2_err_limit,
+        rel_limit=dyn.rel_err_limit,
+        effort_limits=limits[:n],
+        warn_scale=1.0,
+        fail_scale=1.5,
+        notes="Kt*I vs G +/- raw frictionloss band",
+    )
+    return CurrentFrictionBandResult(
+        passed=res.passed,
+        severity=res.severity,
+        tau_current_nm=tau_cur,
+        reference_gravity_nm=ref_g,
+        friction_band_nm=band,
+        signed_delta_nm=signed_delta,
+        excess_nm=excess,
+        excess_l2_nm=res.l2_err,
+        notes=res.notes,
     )
 
 
@@ -446,7 +561,7 @@ def summarize_static_layers(
     analyses: Sequence[StaticPoseAnalysis],
     *,
     strict_layers: frozenset[str] | None = None,
-) -> tuple[dict[str, int], bool]:
+) -> tuple[dict[str, dict[str, int]], bool]:
     counts = {layer: {"pass": 0, "warn": 0, "fail": 0} for layer in STATIC_LAYERS}
     strict = strict_layers or frozenset()
     strict_fail = False
@@ -558,6 +673,11 @@ def build_dynamics_sample(
     tau_real_min: np.ndarray | None = None,
     tau_real_max: np.ndarray | None = None,
     tau_direct: np.ndarray | None = None,
+    current_real: np.ndarray | None = None,
+    current_real_median: np.ndarray | None = None,
+    current_real_std: np.ndarray | None = None,
+    current_real_min: np.ndarray | None = None,
+    current_real_max: np.ndarray | None = None,
     n_real_samples: int = 0,
     reference_gravity_tau: np.ndarray | None = None,
     reference: Any | None = None,
@@ -612,6 +732,11 @@ def build_dynamics_sample(
         tau_real_min=tau_real_min,
         tau_real_max=tau_real_max,
         tau_direct=tau_direct,
+        current_real=current_real,
+        current_real_median=current_real_median,
+        current_real_std=current_real_std,
+        current_real_min=current_real_min,
+        current_real_max=current_real_max,
         abs_err=abs_err,
         rel_err=rel_err,
         signed_err=signed_err,
@@ -635,6 +760,22 @@ def build_dynamics_sample(
             sample.pin_G_l2 = float(np.linalg.norm(sample.reference_gravity_tau))
         except Exception:
             pass
+    if current_real is not None:
+        tau_cur = motor_current_to_torque(current_real, runtime)
+        if tau_cur is not None:
+            gravity_ref = (
+                sample.reference_gravity_tau if sample.reference_gravity_tau is not None else genesis_sample.pd_hold_tau
+            )
+            band_res = analyze_current_vs_gravity(tau_cur, gravity_ref, runtime_profile=runtime)
+            sample.tau_current_real = band_res.tau_current_nm
+            sample.tau_current_friction_band = band_res.friction_band_nm
+            sample.tau_current_excess = band_res.excess_nm
+            sample.tau_current_excess_l2 = band_res.excess_l2_nm
+            sample.tau_current_band_status = band_res.severity
+            if band_res.severity != "pass":
+                sample.static_warnings.append(
+                    f"Kt*I friction band: {band_res.severity.upper()} excess_l2={band_res.excess_l2_nm:.3f}"
+                )
     return sample
 
 

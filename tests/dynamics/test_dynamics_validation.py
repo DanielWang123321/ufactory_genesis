@@ -508,3 +508,56 @@ def test_capture_self_contacts_handles_none_contacts_and_forces():
         )
     )
     assert capture_self_contacts(stale_robot) == []
+
+
+def test_report_roundtrip_and_compare_table_include_physical_current_fields(tmp_path: Path, capsys):
+    runtime = get_robot_runtime_profile("xarm6")
+    pose = SafePose("0", np.zeros(6), 150.0)
+    g_ref = np.array([0.0, -7.33, -9.85, -0.22, -0.91, 0.0], dtype=np.float64)
+    genesis = GenesisDynamicsSample(
+        q_actual=np.zeros(6),
+        qvel=np.zeros(6),
+        pd_hold_tau=g_ref,
+        actual_dof_force=np.zeros(6),
+        mass_matrix=np.eye(6),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+    )
+    kt = np.asarray(runtime.arm.dynamics.kt_output_nm_per_a, dtype=np.float64)
+    current = (g_ref + np.array([1.0, 2.0, -1.5, 0.5, -0.4, 0.2])) / kt
+    sample = build_dynamics_sample(
+        pose,
+        genesis,
+        runtime_profile=runtime,
+        tau_real=g_ref,
+        current_real=current,
+        current_real_std=np.full(6, 0.02),
+        reference_gravity_tau=g_ref,
+        n_real_samples=10,
+    )
+
+    csv_path = tmp_path / "with_current.csv"
+    jsonl_path = tmp_path / "with_current.jsonl"
+    run_config = DynamicsRunConfig(robot_key="xarm6_1305", urdf_path=xarm6_1305_urdf(), mode="unit")
+    write_csv_report([sample], csv_path, runtime_profile=runtime)
+    write_jsonl_report([sample], jsonl_path, run_config=run_config, runtime_profile=runtime)
+
+    csv_text = csv_path.read_text(encoding="utf-8")
+    assert "tau_current_excess_l2_nm" in csv_text
+    assert "tau_current_band_status" in csv_text
+    assert "real_current_mean_J1_a" in csv_text
+    assert "real_tau_current_J2_nm" in csv_text
+    assert "tau_current_excess_J2_nm" in csv_text
+
+    jsonl_rec = read_report_records(jsonl_path)[0]
+    assert jsonl_rec["has_current_torque"] is True
+    assert jsonl_rec["tau_current_band_status"] == "pass"
+    assert jsonl_rec["torque_compare"]["source_sdk_semantics"] == "controller_gravity_model_at_static_hold"
+    assert jsonl_rec["torque_compare"]["source_physical_current"] == "kt_output_times_actual_current_mean"
+
+    print_compare_table([sample], runtime_profile=runtime)
+    out = capsys.readouterr().out
+    assert "Physical motor current check" in out
+    assert "PASS" in out
