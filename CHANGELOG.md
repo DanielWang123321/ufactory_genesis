@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - FK/IK verification (`ufactory.kinematics.validation`, `examples/kinematics/verify_{fk,ik}.py`) is read-only: no `motion_enable` / `set_mode` / `set_state`, and the controller is disconnected on every path.
 - `--report` in `ufactory-pick-place` / `ufactory-packaging-showcase` keeps the preflight report; `sdk-sim` / `real` SDK evidence is written beside it as `<name>_sdk_sim.json` (`sdk_evidence_path`) instead of overwriting it.
 - Documented that pick-place and packaging need `.[sim,real]` in every mode (Bio G2 `sim` excepted) and that `pin==4.0.0` / `coal==3.0.3` publish no Windows wheels on PyPI; the missing-dependency errors name the install command.
+- **Breaking:** `ufactory.visualization.robot_viewer.run_glb_diagnose(profile, glb_path, *, backend)` takes the URDF to inspect, as `run_glb_viewer` does, instead of `with_gripper_g2` / `with_robotiq_2f_85` / `with_robotiq_2f_140`.
+- Calibrated gripper demo ranges (`position_mm`, `speed_percent`, `force_percent`, `speed_mm_s`) are defined once in `ufactory.visualization.demo_settings` and shared by `view_robot.py`, `view_tool.py` and `run_glb_viewer`; `run_glb_viewer` now rejects `speed_mm_s` for Gripper G2 / Robotiq instead of ignoring it.
 
 ### Removed
 
@@ -28,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The packaging real-mode `--visual` mirror subprocess re-resolves the parent's configuration (`MirrorConfigRequest`: `--config`, CLI overrides, backend) and refuses on a `sha256` mismatch; it previously loaded defaults only.
 - `verify_ik` counts SDK-skipped samples and fails when none was evaluated; `--samples` must be at least 1.
 - `examples/kinematics/verify_robot.py` prints PASS/FAIL only after each check, exits non-zero on failure, and checks PD tracking with `JointServoDrive.configure_entity` gains.
+- `examples/visualization/view_robot.py --diagnose` inspects the full combo (every end-effector flag, `--camera`, `--ft-sensor`, `--mounting-plate`; previously only Gripper G2 / Robotiq, the rest silently ignored) and rejects `--pd`, `--show-tcp`, `--show-base-axes`, `--gripper-demo` and the tuning flags.
+- `examples/visualization/view_robot.py` rejects at parse time what it used to ignore or crash on: `--pd` / `--show-tcp` / `--show-base-axes` with `--headless`, and `--position-mm` / `--speed-percent` / `--speed-mm-s` / `--force-percent` without `--gripper-demo` on a gripper that supports them, or out of range (previously a traceback). `--movable` is a true no-op (it failed without a gripper flag).
 - On `xarm-python-sdk < 1.18.15`, `read_tcp_offset` and the controller tool-clearance precheck refuse while the controller reports error 1–17 (checked via synchronous RPC on entry and on every poll tick, closing the post-connect first-report race), when older SDK versions stop updating `tcp_offset`; `xarm-python-sdk >= 1.18.15` is allowed directly, and `scripts/gen_kinematics_params.py` reports a clean failure without writing an exported calibration.
 
 ## [0.3.13] — 2026-12-08

@@ -420,3 +420,40 @@ def test_bio_g2_and_lite6_demo_cycles_wait_half_second_after_arrival():
         if lite6_cycle.phase == "closed":
             step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01)
     assert step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01) == (LITE6_GRIPPER_OPEN, "open")
+
+
+def test_diagnose_compares_the_given_glb_urdf_with_the_stl_urdf(monkeypatch, capsys):
+    import numpy as np
+
+    from ufactory.robots.paths import robot_urdf
+
+    robot_viewer = _load_robot_viewer(monkeypatch)
+    robot = _FakeRobot()
+    robot.get_dofs_position = lambda: np.zeros(8)
+    scene = _FakeScene(robot)
+    fake_gs = _FakeGenesis(scene)
+    loaded: list[str] = []
+
+    def load_urdf(**kwargs):
+        loaded.append(kwargs["file"])
+        return _FakeURDF(**kwargs)
+
+    fake_gs.morphs = types.SimpleNamespace(URDF=load_urdf)
+    monkeypatch.setattr(robot_viewer, "gs", fake_gs)
+    monkeypatch.setattr(robot_viewer, "require_genesis_runtime", lambda _gs: None)
+    monkeypatch.setattr(robot_viewer, "glb_pbr_surfaces", nullcontext)
+    monkeypatch.setattr(robot_viewer, "glb_view_surface", lambda: object())
+    monkeypatch.setattr(robot_viewer, "configure_lite6_collision_filters", lambda _robot: None)
+    monkeypatch.setattr(
+        robot_viewer, "resolve_robot_link", lambda *_args: types.SimpleNamespace(get_pos=lambda: np.zeros(3))
+    )
+    monkeypatch.setattr(robot_viewer, "_fk_link_pos", lambda *_args: np.zeros(3))
+    profile = get_robot_profile("xarm5_1305")
+
+    robot_viewer.run_glb_diagnose(profile, "combo.glb.urdf", backend="cpu")
+
+    assert loaded == [robot_urdf(profile.key), "combo.glb.urdf"]
+    assert fake_gs.backend == fake_gs.cpu
+    out = capsys.readouterr().out
+    assert "max link pose delta STL vs GLB: 0.000 mm" in out
+    assert "get_pos vs forward_kinematics: 0.0000 mm" in out

@@ -10,8 +10,9 @@ import torch
 import genesis as gs
 from ufactory.grippers.bio_g2 import BioGripperG2
 from ufactory.grippers.robotiq import get_robotiq_spec
+from ufactory.visualization.demo_settings import check_demo_settings, default_demo_position_mm
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
-from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
+from ufactory.robots.paths import robot_urdf
 from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.robots.registry import RobotModelSpec, joint_names
 from ufactory.simulation import forward_kinematics, make_rigid_options
@@ -191,26 +192,17 @@ def _fk_link_pos(robot, ee_link, qpos_np: np.ndarray) -> np.ndarray:
     return links_pos[0, idx].cpu().numpy()
 
 
-def run_glb_diagnose(
-    profile: RobotModelSpec,
-    *,
-    with_gripper_g2: bool = False,
-    with_robotiq_2f_85: bool = False,
-    with_robotiq_2f_140: bool = False,
-    backend: str = "gpu",
-) -> None:
-    """Headless GLB/STL link pose diagnostic for any supported arm."""
+def run_glb_diagnose(profile: RobotModelSpec, glb_path: str, *, backend: str = "gpu") -> None:
+    """Headless diagnostic: arm link poses of the GLB visual URDF ``glb_path`` against the STL URDF.
+
+    ``glb_path`` is the bare arm or a combo from ``robot_visual_glb_urdf`` (end effector, camera,
+    F/T sensor, mounting plate); only the arm links are compared.
+    """
     from ufactory.simulation import genesis_backend_constant
 
     require_genesis_runtime(gs)
     gs.init(backend=genesis_backend_constant(gs, backend))
     stl_path = robot_urdf(profile.key)
-    glb_path = robot_visual_glb_urdf(
-        profile.key,
-        with_gripper_g2=with_gripper_g2,
-        with_robotiq_2f_85=with_robotiq_2f_85,
-        with_robotiq_2f_140=with_robotiq_2f_140,
-    )
     link_names = tuple(["link_base"] + [f"link{i}" for i in range(1, profile.dof + 1)])
 
     def load_robot(urdf_path: str, use_glb: bool = False):
@@ -433,39 +425,20 @@ def run_glb_viewer(
         gripper_demo and urdf_root.find("./joint[@name='bio_gripper_g2_right_finger_joint']") is not None
     )
     calibrated_dynamic = calibrated_g2 or calibrated_bio_g2 or calibrated_robotiq is not None
-    resolved_position_mm = float(
-        71.0 if (position_mm is None and calibrated_bio_g2) else (0.0 if position_mm is None else position_mm)
+    demo_gripper = (
+        "gripper_g2" if calibrated_g2 else calibrated_robotiq or ("bio_gripper_g2" if calibrated_bio_g2 else None)
     )
-    if calibrated_g2:
-        from ufactory.simulation.g2_model import checked
-
-        for name, value, low, high in (
-            ("position_mm", resolved_position_mm, 0, 84),
-            ("speed_percent", speed_percent, 0, 100),
-            ("force_percent", force_percent, 1, 100),
-        ):
-            checked(value, low, high, name)
-    elif calibrated_robotiq is not None:
-        from ufactory.simulation.g2_model import checked
-
-        open_mm = get_robotiq_spec(calibrated_robotiq).open_gap_mm
-        for name, value, low, high in (
-            ("position_mm", resolved_position_mm, 0, open_mm),
-            ("speed_percent", speed_percent, 0, 100),
-            ("force_percent", force_percent, 1, 100),
-        ):
-            checked(value, low, high, name)
-    elif calibrated_bio_g2:
-        from ufactory.simulation.bio_g2_model import MAX_SPEED_MM_S, MIN_SPEED_MM_S, checked as bio_checked
-
-        for name, value, low, high in (
-            ("position_mm", resolved_position_mm, 71, 150),
-            ("speed_percent", speed_percent, 0, 100),
-            ("force_percent", force_percent, 1, 100),
-        ):
-            bio_checked(value, low, high, name)
-        if speed_mm_s is not None:
-            bio_checked(speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
+    if demo_gripper is None:
+        resolved_position_mm = 0.0 if position_mm is None else float(position_mm)
+    else:
+        resolved_position_mm = float(default_demo_position_mm(demo_gripper) if position_mm is None else position_mm)
+        check_demo_settings(
+            demo_gripper,
+            position_mm=resolved_position_mm,
+            speed_percent=speed_percent,
+            force_percent=force_percent,
+            speed_mm_s=speed_mm_s,
+        )
     require_genesis_runtime(gs)
     gs.init(backend=genesis_backend_constant(gs, backend))
     scene = gs.Scene(

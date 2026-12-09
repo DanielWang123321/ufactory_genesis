@@ -26,6 +26,12 @@ from ufactory.robots.paths import (
 from ufactory.simulation import make_rigid_options
 from ufactory.simulation.collision import configure_lite6_collision_filters
 from ufactory.simulation.compat import require_genesis_runtime
+from ufactory.visualization.demo_settings import (
+    DEFAULT_DEMO_FORCE_PERCENT,
+    DEFAULT_DEMO_SPEED_PERCENT,
+    check_demo_settings,
+    default_demo_position_mm,
+)
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.visualization.viewer import start_deferred_viewer
 
@@ -238,34 +244,6 @@ def _open_viewer(scene) -> None:
     start_deferred_viewer(scene)
 
 
-def _validate_calibrated_args(
-    args: argparse.Namespace,
-    *,
-    calibrated_g2: bool,
-    calibrated_bio_g2: bool,
-    calibrated_robotiq: str | None = None,
-) -> None:
-    if calibrated_g2:
-        from ufactory.simulation.g2_model import checked
-
-        for name, low, high in (("position_mm", 0, 84), ("speed_percent", 0, 100), ("force_percent", 1, 100)):
-            checked(getattr(args, name), low, high, name)
-    elif calibrated_bio_g2:
-        from ufactory.simulation.bio_g2_model import MAX_SPEED_MM_S, MIN_SPEED_MM_S, checked
-
-        for name, low, high in (("position_mm", 71, 150), ("speed_percent", 0, 100), ("force_percent", 1, 100)):
-            checked(getattr(args, name), low, high, name)
-        if args.speed_mm_s is not None:
-            checked(args.speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
-    elif calibrated_robotiq is not None:
-        from ufactory.grippers.robotiq import get_robotiq_spec
-        from ufactory.simulation.g2_model import checked
-
-        open_mm = get_robotiq_spec(calibrated_robotiq).open_gap_mm
-        for name, low, high in (("position_mm", 0, open_mm), ("speed_percent", 0, 100), ("force_percent", 1, 100)):
-            checked(getattr(args, name), low, high, name)
-
-
 def parse_standalone_tool_args(argv: Sequence[str] | None = None) -> tuple[StandaloneToolSpec, argparse.Namespace]:
     """Parse CLI arguments for the unified standalone tool viewer and resolve the matching tool spec."""
     parser = argparse.ArgumentParser(description="View any standalone flange tool or mounting plate in Genesis")
@@ -303,17 +281,18 @@ def parse_standalone_tool_args(argv: Sequence[str] | None = None) -> tuple[Stand
         if (spec.calibrated_g2 or spec.calibrated_robotiq) and args.speed_mm_s is not None:
             parser.error("--speed-mm-s is only supported for --tool bio_gripper_g2")
         if args.position_mm is None:
-            args.position_mm = 71.0 if spec.calibrated_bio_g2 else 0.0
+            args.position_mm = default_demo_position_mm(spec.name)
         if args.speed_percent is None:
-            args.speed_percent = 50.0
+            args.speed_percent = DEFAULT_DEMO_SPEED_PERCENT
         if args.force_percent is None:
-            args.force_percent = 50.0
+            args.force_percent = DEFAULT_DEMO_FORCE_PERCENT
         try:
-            _validate_calibrated_args(
-                args,
-                calibrated_g2=spec.calibrated_g2,
-                calibrated_bio_g2=spec.calibrated_bio_g2,
-                calibrated_robotiq=spec.calibrated_robotiq,
+            check_demo_settings(
+                spec.name,
+                position_mm=args.position_mm,
+                speed_percent=args.speed_percent,
+                force_percent=args.force_percent,
+                speed_mm_s=args.speed_mm_s,
             )
         except ValueError as exc:
             parser.error(str(exc))
