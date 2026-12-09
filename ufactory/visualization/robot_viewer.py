@@ -671,8 +671,6 @@ def run_glb_viewer(
                 demo_done_announced = True
             robot.set_dofs_position(joint_demo.current, arm_dof_idx, zero_velocity=True)
             arm_target = joint_demo.current
-        elif pd_demo and arm_dof_idx:
-            _hold_viewer_arm(robot, arm_dof_idx, home[: len(arm_dof_idx)], arm_servo=arm_servo, dt_s=step_dt)
         active_cycle = None
         if gripper_demo and gripper_dof_idx:
             active_cycle = get_g2_demo_cycle(robot, dt=step_dt)

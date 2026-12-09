@@ -337,27 +337,6 @@ def _compile_servo_j_offline(
     return compiled, q_home
 
 
-def _compile_servo_j_program(
-    config: Any,
-    *,
-    calibration: Path | None,
-    show_viewer: bool = False,
-    arm_controller: Any | None = None,
-) -> tuple[Any, Any, np.ndarray]:
-    """Build Cartesian program, compile with down_quat, return (program, ctx, q_home)."""
-
-    ctx = _build_ik_scene(
-        config,
-        calibration=calibration,
-        show_viewer=show_viewer,
-        arm_controller=arm_controller,
-    )
-    q_home = _arm_q_from_scene(ctx)
-    seeded = _build_program(config, q_home=q_home)
-    compiled = compile_cartesian_program_to_joint_stream(seeded, ctx)
-    return compiled, ctx, q_home
-
-
 def _close_gap_m(config: Any) -> float:
     adapter = str(getattr(config.gripper, "adapter", ""))
     if adapter == "lite6":

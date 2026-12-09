@@ -30,7 +30,8 @@ from ufactory.hardware.session import (
     RobotMotionError,
     controller_tool_z_issues,
 )
-from ufactory.robots.runtime import get_robot_runtime_profile, robot_runtime_cli_choices
+from ufactory.robots.registry import robot_cli_choices
+from ufactory.robots.runtime import get_robot_runtime_profile
 
 
 @dataclass
@@ -340,7 +341,7 @@ def cli_observe_hold_current(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Static hold observation: joint torque and motor current time series",
     )
-    parser.add_argument("--robot", default="lite6", choices=robot_runtime_cli_choices())
+    parser.add_argument("--robot", default="lite6", choices=robot_cli_choices())
     parser.add_argument("--ip", required=True, help="xArm IP")
     parser.add_argument("--pose", default="0", help="Target pose index (comma-separated for multiple)")
     parser.add_argument("--duration", type=float, default=60.0, help="Observation duration after settle (seconds)")

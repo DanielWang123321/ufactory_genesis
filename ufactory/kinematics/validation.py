@@ -21,8 +21,8 @@ from ufactory.kinematics.calibration import (
 from ufactory.kinematics.genesis import _normalize_init_qpos
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, read_tcp_offset
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.registry import joint_names
-from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile, robot_runtime_cli_choices
+from ufactory.robots.registry import joint_names, robot_cli_choices
+from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation import forward_kinematics, make_rigid_options
 from ufactory.simulation.compat import require_genesis_runtime
 
@@ -334,7 +334,7 @@ def _positive_int(value: str) -> int:
 
 
 def _add_common_args(parser: argparse.ArgumentParser, *, default_robot: str, require_robot: bool) -> None:
-    parser.add_argument("--robot", default=default_robot, required=require_robot, choices=robot_runtime_cli_choices())
+    parser.add_argument("--robot", default=default_robot, required=require_robot, choices=robot_cli_choices())
     parser.add_argument("--ip", required=True)
     parser.add_argument("--robot-model", default=None)
     parser.add_argument("--urdf", default=None, help="Alias for --robot-model")

@@ -184,10 +184,7 @@ def load_arm_dynamics_spec(
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
     store = asset_store or RepositoryAssetStore.discover()
-    try:
-        canonical = get_profile_key_for_robot_name(robot_key)
-    except ValueError:
-        return None
+    canonical = get_profile_key_for_robot_name(robot_key)
     rel = f"assets/configs/runtime/robots/{canonical}.yaml"
     yaml_path = store.root / rel
     if not yaml_path.is_file():

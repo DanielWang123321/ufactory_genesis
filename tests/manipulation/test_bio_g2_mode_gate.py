@@ -116,11 +116,14 @@ def test_bio_g2_servo_j_compile_and_dry_run_pass(tmp_path: Path) -> None:
     import numpy as np
 
     from ufactory.simulation import GenesisRuntimeManager
+    from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 
     module = _pick_place_module()
     cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
     with GenesisRuntimeManager(cfg.simulation):
-        program, ctx, q_home = module._compile_servo_j_program(cfg, calibration=None)
+        ctx = module._build_ik_scene(cfg, calibration=None)
+        q_home = module._arm_q_from_scene(ctx)
+        program = compile_cartesian_program_to_joint_stream(module._build_program(cfg, q_home=q_home), ctx)
         home_pregrasp = next(seg for seg in program.segments if seg.label == "home->pregrasp")
         assert home_pregrasp.q_start is not None
         assert float(np.max(np.abs(np.asarray(home_pregrasp.q_start, dtype=np.float64) - q_home))) < 2e-3

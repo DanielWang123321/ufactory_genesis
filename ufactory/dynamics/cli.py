@@ -64,7 +64,8 @@ from ufactory.dynamics.poses import (
     SafePose,
 )
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile, robot_runtime_cli_choices
+from ufactory.robots.registry import robot_cli_choices
+from ufactory.robots.runtime import get_robot_runtime_profile
 
 
 def _select_poses(
@@ -381,7 +382,7 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"UFACTORY Genesis vs real static torque validation. PD hold torque: {_PD_HOLD_TORQUE_DEF}"
     )
-    parser.add_argument("--robot", default="xarm6", choices=robot_runtime_cli_choices())
+    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
     parser.add_argument("--ip", type=str, default=None, help="xArm IP (required unless --dry-run)")
     parser.add_argument("--dry-run", action="store_true", help="Genesis torques + safe poses only")
     parser.add_argument("--confirm-real", action="store_true", help="Required before any controller operation")
@@ -867,7 +868,7 @@ def cli_sim_check(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=f"UFACTORY Genesis dynamics simulation regression. PD hold torque: {_PD_HOLD_TORQUE_DEF}"
     )
-    parser.add_argument("--robot", default="xarm6", choices=robot_runtime_cli_choices())
+    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
     parser.add_argument(
         "--ip", type=str, default=None, help="Optional robot IP to auto-resolve kinematics suffix from SN"
     )
@@ -1125,7 +1126,7 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         description="xArm simulation-mode chained self-collision check for dynamics poses",
     )
     parser.add_argument("--ip", type=str, required=True, help="xArm IP (simulation mode)")
-    parser.add_argument("--robot", default="xarm6", choices=robot_runtime_cli_choices())
+    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
     parser.add_argument("--poses", type=str, default=None, help="Comma-separated pose names to run")
     parser.add_argument(
         "--speed",

@@ -11,7 +11,7 @@ from ufactory.config.models import (
     DYNAMICS_PROFILE_COMPENSATED,
     JointDynamicsValues,
 )
-from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names, robot_cli_choices
+from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names
 from ufactory.grippers.bio_g2 import (
     BIO_G2_JOINT_NAMES,
     BIO_GRIPPER_G2_CLOSED_GAP_M,
@@ -465,7 +465,3 @@ def _build_runtime_profile(profile: RobotModelSpec, *, gripper: str | None = Non
 def get_robot_runtime_profile(robot_key: str, *, gripper: str | None = None) -> RobotRuntimeProfile:
     """Resolve a robot key or alias to typed runtime parameters."""
     return _build_runtime_profile(get_robot_profile(robot_key), gripper=gripper)
-
-
-def robot_runtime_cli_choices() -> list[str]:
-    return robot_cli_choices()

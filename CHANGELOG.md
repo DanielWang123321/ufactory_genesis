@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--report` in `ufactory-pick-place` / `ufactory-packaging-showcase` keeps the preflight report; `sdk-sim` / `real` SDK evidence is written beside it as `<name>_sdk_sim.json` (`sdk_evidence_path`) instead of overwriting it.
 - Documented that pick-place and packaging need `.[sim,real]` in every mode (Bio G2 `sim` excepted) and that `pin==4.0.0` / `coal==3.0.3` publish no Windows wheels on PyPI; the missing-dependency errors name the install command.
 
+### Removed
+
+- **Breaking:** `ufactory.robots.robot_runtime_cli_choices` (an alias of `robot_cli_choices`, which the CLIs now call directly) and `ufactory.visualization.standalone_gripper.run_standalone_gripper_viewer` (no callers; use `run_standalone_tool_viewer`).
+- Dead code, with no behavior change: the unreachable `except ValueError` in `load_arm_dynamics_spec` (an unknown robot still raises `KeyError`), the unreachable `pd_demo` hold branch in the robot viewer loop, the test-only `_compile_servo_j_program` in `ufactory.cli.pick_place`, and the redundant `__all__` in `examples/visualization/view_tool.py`.
+
 ### Fixed
 
 - `ufactory-pick-place --mode real` without `--confirm-real` is rejected at parse time, before config loading and connection (previously after connection, preflight and SDK simulation).

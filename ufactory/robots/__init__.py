@@ -57,7 +57,6 @@ from ufactory.robots.runtime import (
     TaskProfile,
     abs_err_limits_from_efforts,
     get_robot_runtime_profile,
-    robot_runtime_cli_choices,
 )
 
 __all__ = [
@@ -85,7 +84,6 @@ __all__ = [
     "get_robot_profile",
     "get_robot_runtime_profile",
     "robot_cli_choices",
-    "robot_runtime_cli_choices",
     "robot_assets",
     "robot_urdf",
     "robot_visual_glb_urdf",

@@ -2,13 +2,7 @@
 
 from __future__ import annotations
 
-from ufactory.visualization.standalone_gripper import (
-    MOUNTED_QUAT_WXYZ,
-    STANDALONE_TOOL_SPECS,
-    run_standalone_tool_viewer,
-)
-
-__all__ = ["MOUNTED_QUAT_WXYZ", "STANDALONE_TOOL_SPECS", "main"]
+from ufactory.visualization.standalone_gripper import run_standalone_tool_viewer
 
 
 def main() -> dict | None:

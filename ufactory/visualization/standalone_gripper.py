@@ -238,14 +238,6 @@ def _open_viewer(scene) -> None:
     start_deferred_viewer(scene)
 
 
-def _add_calibrated_args(parser: argparse.ArgumentParser, *, bio_g2: bool) -> None:
-    parser.add_argument("--position-mm", type=float, default=71 if bio_g2 else 0)
-    parser.add_argument("--speed-percent", type=float, default=50)
-    if bio_g2:
-        parser.add_argument("--speed-mm-s", type=float, default=None)
-    parser.add_argument("--force-percent", type=float, default=50)
-
-
 def _validate_calibrated_args(
     args: argparse.Namespace,
     *,
@@ -448,45 +440,4 @@ def run_standalone_tool_viewer(argv: Sequence[str] | None = None, *, headless_st
         force_percent=50.0 if args.force_percent is None else args.force_percent,
         camera_pos=spec.camera_pos,
         camera_lookat=spec.camera_lookat,
-    )
-
-
-def run_standalone_gripper_viewer(
-    description: str,
-    urdf_path: str,
-    controller: Callable[[object], Callable[[int], None]] | None = None,
-    *,
-    headless_steps: int = 600,
-    calibrated_g2: bool = False,
-    calibrated_bio_g2: bool = False,
-    base_pos: tuple[float, float, float] | None = None,
-    base_quat: tuple[float, float, float, float] | None = None,
-) -> dict | None:
-    """Run a tool demo, with the URDF root placed at ``base_pos`` / ``base_quat`` (w, x, y, z) when given."""
-    parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--headless", action="store_true", help="Run without viewer window")
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
-        default="gpu",
-        help="Genesis backend (use cpu without a supported GPU)",
-    )
-    if calibrated_g2 or calibrated_bio_g2:
-        _add_calibrated_args(parser, bio_g2=calibrated_bio_g2)
-    args = parser.parse_args()
-    _validate_calibrated_args(args, calibrated_g2=calibrated_g2, calibrated_bio_g2=calibrated_bio_g2)
-    return _run_standalone_viewer(
-        urdf_path,
-        controller,
-        backend=args.backend,
-        headless=args.headless,
-        headless_steps=headless_steps,
-        calibrated_g2=calibrated_g2,
-        calibrated_bio_g2=calibrated_bio_g2,
-        base_pos=base_pos,
-        base_quat=base_quat,
-        position_mm=getattr(args, "position_mm", None),
-        speed_percent=getattr(args, "speed_percent", 50.0),
-        speed_mm_s=getattr(args, "speed_mm_s", None),
-        force_percent=getattr(args, "force_percent", 50.0),
     )
