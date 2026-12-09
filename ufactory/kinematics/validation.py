@@ -145,7 +145,18 @@ def _connect_sdk(ip: str, robot_key: str):
 
 
 def _prepare_sdk_and_urdf(args, runtime: RobotRuntimeProfile) -> tuple[object, str, str | None, np.ndarray]:
+    """Connect and read identity/TCP offset only: FK/IK validation never enables, re-modes or restarts the arm."""
     arm = _connect_sdk(args.ip, runtime.model.key)
+    try:
+        return _prepare_connected_sdk_and_urdf(arm, args, runtime)
+    except BaseException:
+        arm.disconnect()
+        raise
+
+
+def _prepare_connected_sdk_and_urdf(
+    arm, args, runtime: RobotRuntimeProfile
+) -> tuple[object, str, str | None, np.ndarray]:
     sn = get_robot_sn(arm)
     cli_suffix = args.kinematics_suffix
     resolved_suffix = resolve_kinematics_suffix(
@@ -179,9 +190,6 @@ def _prepare_sdk_and_urdf(args, runtime: RobotRuntimeProfile) -> tuple[object, s
     )
     tcp_offset = read_tcp_offset(arm)
     print(f"tcp_offset     : {tcp_offset.tolist()}  (xyz mm, rpy rad; applied in FK/IK checks)")
-    arm.motion_enable(enable=True)
-    arm.set_mode(0)
-    arm.set_state(0)
 
     robot_model_arg = args.robot_model or args.urdf
     urdf_path, kinematics_yaml_path = prepare_robot_model_for_verification(
@@ -199,6 +207,13 @@ def _prepare_sdk_and_urdf(args, runtime: RobotRuntimeProfile) -> tuple[object, s
 def run_fk_validation(args) -> int:
     runtime = get_robot_runtime_profile(args.robot)
     arm, urdf_path, kinematics_yaml_path, tcp_offset = _prepare_sdk_and_urdf(args, runtime)
+    try:
+        return _run_fk_checks(arm, args, runtime, urdf_path, kinematics_yaml_path, tcp_offset)
+    finally:
+        arm.disconnect()
+
+
+def _run_fk_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematics_yaml_path, tcp_offset) -> int:
     print(f"Robot: {runtime.model.key}")
     print(f"URDF : {Path(urdf_path).resolve()}")
     if kinematics_yaml_path:
@@ -225,7 +240,6 @@ def run_fk_validation(args) -> int:
         print(f"{'PASS' if ok else 'FAIL'} {name}: pos={pos_mm:.2f}mm rpy={rpy_deg:.2f}deg")
         failed += 0 if ok else 1
 
-    arm.disconnect()
     if failed:
         return 1
     print("All FK checks passed")
@@ -233,10 +247,17 @@ def run_fk_validation(args) -> int:
 
 
 def run_ik_validation(args) -> int:
-    import genesis as gs
-
     runtime = get_robot_runtime_profile(args.robot)
     arm, urdf_path, kinematics_yaml_path, tcp_offset = _prepare_sdk_and_urdf(args, runtime)
+    try:
+        return _run_ik_checks(arm, args, runtime, urdf_path, kinematics_yaml_path, tcp_offset)
+    finally:
+        arm.disconnect()
+
+
+def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematics_yaml_path, tcp_offset) -> int:
+    import genesis as gs
+
     print(f"Robot: {runtime.model.key}")
     print(f"URDF : {Path(urdf_path).resolve()}")
     if kinematics_yaml_path:
@@ -251,12 +272,14 @@ def run_ik_validation(args) -> int:
     )
     rng = np.random.default_rng(args.seed)
     failed = 0
+    skipped = 0
 
     for i in range(args.samples):
         q_target, q_seed = sample_ik_case(rng, lower, upper)
         code, pose = arm.get_forward_kinematics(q_target.tolist(), input_is_radian=True, return_is_radian=True)
         if code != 0:
             print(f"SKIP ik_{i}: SDK FK code={code}")
+            skipped += 1
             continue
         target_tcp = np.asarray(pose[:6], dtype=np.float64)
         flange_pose = pose_tcp_to_flange(target_tcp, tcp_offset)
@@ -292,11 +315,22 @@ def run_ik_validation(args) -> int:
         print(f"{'PASS' if ok else 'FAIL'} ik_{i}: pos={pos_mm:.2f}mm rpy={rpy_deg:.2f}deg")
         failed += 0 if ok else 1
 
-    arm.disconnect()
+    evaluated = args.samples - skipped
+    print(f"IK samples: evaluated={evaluated} skipped={skipped} failed={failed}")
+    if evaluated == 0:
+        print("FAIL: no IK sample was evaluated")
+        return 1
     if failed:
         return 1
     print("IK checks passed")
     return 0
+
+
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return number
 
 
 def _add_common_args(parser: argparse.ArgumentParser, *, default_robot: str, require_robot: bool) -> None:
@@ -327,7 +361,7 @@ def cli_ik(argv: Sequence[str] | None = None, *, default_robot: str = "xarm6", r
     parser = argparse.ArgumentParser(description="IK verification: Genesis URDF vs xArm Python SDK")
     _add_common_args(parser, default_robot=default_robot, require_robot=require_robot)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--samples", type=int, default=10)
+    parser.add_argument("--samples", type=_positive_int, default=10)
     parser.add_argument("--max-iters", type=int, default=20)
     args = parser.parse_args(argv)
     return run_ik_validation(args)

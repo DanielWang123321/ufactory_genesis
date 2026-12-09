@@ -317,30 +317,10 @@ def _check_controller_tcp_offset_z(
     safe_poses: Sequence[SafePose],
     home_qpos: Sequence[float],
 ) -> list[str]:
-    tcp_offset = list(getattr(session.arm, "tcp_offset", None) or [])
-    if not any(abs(float(v)) > 1e-6 for v in tcp_offset):
-        return []
-    reasons: list[str] = []
-    seen: set[str] = set()
-    check_targets = [("home", np.asarray(home_qpos, dtype=np.float64)), *((p.name, p.q) for p in safe_poses)]
-    for name, q in check_targets:
-        q_arr = np.asarray(q, dtype=np.float64)
-        key = ",".join(f"{float(v):.6f}" for v in q_arr)
-        if key in seen:
-            continue
-        seen.add(key)
-        code, sdk_pose = session.arm.get_forward_kinematics(
-            angles=q_arr.tolist(),
-            input_is_radian=True,
-            return_is_radian=True,
-        )
-        if code != 0:
-            reasons.append(f"{name}: SDK FK failed (code={code})")
-            continue
-        z_mm = float(sdk_pose[2])
-        if z_mm <= 0.0:
-            reasons.append(f"{name}: EE z {z_mm:.2f} mm <= 0.00 mm")
-    return reasons
+    from ufactory.hardware.session import controller_tool_z_issues
+
+    targets = [("home", np.asarray(home_qpos, dtype=np.float64)), *((p.name, p.q) for p in safe_poses)]
+    return controller_tool_z_issues(session.arm, targets)
 
 
 def _hardware_path_reasons_by_waypoint(
@@ -1134,7 +1114,12 @@ def write_sim_collision_report(results: Sequence[SimCollisionResult], path: Path
 
 
 def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.hardware.session import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT, RealRobotSession
+    from ufactory.hardware.session import (
+        MOVE_STRATEGIES,
+        MOVE_STRATEGY_DIRECT,
+        RealRobotSession,
+        read_controller_settings,
+    )
 
     parser = argparse.ArgumentParser(
         description="xArm simulation-mode chained self-collision check for dynamics poses",
@@ -1180,7 +1165,10 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     print(f"move_strategy  : {args.move_strategy}")
 
     session = RealRobotSession(args.ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+    settings_before = None
+    cleanup_problems: list[str] = []
     try:
+        settings_before = read_controller_settings(session.arm)
         session.configure_for_simulation_collision_check()
         session.print_config()
 
@@ -1200,10 +1188,21 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         )
     finally:
         try:
-            session.arm.set_simulation_robot(on_off=False)
+            if settings_before is None:
+                session.arm.set_simulation_robot(on_off=False)
+            else:
+                cleanup_problems = session.finish_simulation_collision_check(settings_before)
         except Exception as exc:
-            print(f"[WARN] set_simulation_robot(False) failed: {exc}")
-        session.disconnect()
+            cleanup_problems.append(f"cleanup failed: {exc}")
+        finally:
+            session.disconnect()
+        for problem in cleanup_problems:
+            print(f"[WARN] controller not restored: {problem}")
+        if settings_before is not None and not cleanup_problems:
+            print(
+                "[restore] simulation mode off; tcp_load, gravity_direction, report_tau_or_i and "
+                "self-collision detection read back unchanged"
+            )
 
     n_pass = sum(1 for r in results if r.passed)
     n_fail = len(results) - n_pass
@@ -1221,6 +1220,9 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     write_sim_collision_report(results, report_path)
     print(f"CSV report: {report_path}")
 
+    if cleanup_problems:
+        print("[FAIL] controller settings differ from before the check; inspect them before running motion")
+        return 1
     return 0 if n_fail == 0 else 1
 
 

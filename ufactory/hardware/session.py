@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ufactory.kinematics.tcp_offset import tcp_offset_unreported_error
 from ufactory.robots.registry import get_robot_profile
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 from ufactory.hardware.xarm import (
@@ -38,6 +39,97 @@ def _check_config_code(label: str, code) -> None:
     """Raise when a controller configuration command is rejected."""
     if code is not None and int(code) != 0:
         raise RuntimeError(f"{label} failed with code {code}")
+
+
+@dataclass(frozen=True)
+class ControllerSettings:
+    """Tool and dynamics settings a controller-simulation check must leave unchanged."""
+
+    tcp_load: tuple[float, ...] | None  # (mass kg, CoM x, y, z mm)
+    gravity_direction: tuple[float, ...] | None
+    report_tau_or_i: int | None
+    self_collision_detection: bool | None
+
+
+def _float_tuple(value) -> tuple[float, ...] | None:
+    try:
+        return tuple(float(v) for v in np.asarray(value, dtype=np.float64).reshape(-1))
+    except (TypeError, ValueError):
+        return None
+
+
+def read_controller_settings(arm) -> ControllerSettings:
+    """Read tool/dynamics settings from the SDK report stream and one query, without writing anything."""
+    tcp_load = getattr(arm, "tcp_load", None)
+    try:
+        flat_load = None if tcp_load is None else _float_tuple([tcp_load[0], *tcp_load[1]])
+    except (TypeError, IndexError):
+        flat_load = None
+    report = arm.get_report_tau_or_i() if callable(getattr(arm, "get_report_tau_or_i", None)) else None
+    report_value = int(report[1]) if isinstance(report, tuple) and len(report) == 2 and int(report[0]) == 0 else None
+    params = getattr(arm, "self_collision_params", None)
+    try:
+        self_collision = None if params is None else bool(int(params[0]))
+    except (TypeError, IndexError, ValueError):
+        self_collision = None
+    return ControllerSettings(
+        tcp_load=flat_load,
+        gravity_direction=_float_tuple(getattr(arm, "gravity_direction", None)),
+        report_tau_or_i=report_value,
+        self_collision_detection=self_collision,
+    )
+
+
+def controller_settings_changes(before: ControllerSettings, after: ControllerSettings) -> list[str]:
+    """Describe every setting that differs (or became unreadable) between two snapshots."""
+    changes: list[str] = []
+    for name in ("tcp_load", "gravity_direction"):
+        old, new = getattr(before, name), getattr(after, name)
+        if old is None:
+            continue
+        if new is None or len(new) != len(old) or not np.allclose(new, old, atol=1e-3):
+            changes.append(f"{name}: {list(old)} -> {None if new is None else list(new)}")
+    for name in ("report_tau_or_i", "self_collision_detection"):
+        old, new = getattr(before, name), getattr(after, name)
+        if old is not None and new != old:
+            changes.append(f"{name}: {old} -> {new}")
+    return changes
+
+
+def controller_tool_z_issues(arm, targets: Sequence[tuple[str, Sequence[float]]]) -> list[str]:
+    """Return targets whose controller-FK TCP is at or below the mounting surface (z <= 0).
+
+    Only meaningful when the controller ``tcp_offset`` is set: a bare flange returns no issues.
+    A controller error 1-17 hides ``tcp_offset`` from the SDK, so it is reported as an issue.
+    """
+    code = tcp_offset_unreported_error(arm)
+    if code is not None:
+        return [
+            f"controller error code {code}: the SDK does not report tcp_offset, so tool clearance cannot be checked"
+        ]
+    tcp_offset = list(getattr(arm, "tcp_offset", None) or [])
+    if not any(abs(float(v)) > 1e-6 for v in tcp_offset):
+        return []
+    reasons: list[str] = []
+    seen: set[str] = set()
+    for name, q in targets:
+        q_arr = np.asarray(q, dtype=np.float64)
+        key = ",".join(f"{float(v):.6f}" for v in q_arr)
+        if key in seen:
+            continue
+        seen.add(key)
+        code, sdk_pose = arm.get_forward_kinematics(
+            angles=q_arr.tolist(),
+            input_is_radian=True,
+            return_is_radian=True,
+        )
+        if code != 0:
+            reasons.append(f"{name}: SDK FK failed (code={code})")
+            continue
+        z_mm = float(sdk_pose[2])
+        if z_mm <= 0.0:
+            reasons.append(f"{name}: EE z {z_mm:.2f} mm <= 0.00 mm")
+    return reasons
 
 
 @dataclass
@@ -214,12 +306,49 @@ class RealRobotSession:
         *,
         simulation_timeout_s: float = SIMULATION_SWITCH_TIMEOUT_S,
     ) -> None:
-        """Dynamics setup plus xArm simulation mode and self-collision detection."""
-        self.configure_for_dynamics()
+        """Enable the controller, then xArm simulation mode and self-collision detection.
+
+        Self-collision checking is geometric, so the tool and dynamics settings (TCP load,
+        gravity direction, torque reporting) are left exactly as the operator configured them.
+        """
+        self._motion_mode = MODE_POSITION
+        # The SDK suppresses motion_enable once simulation mode is reported, so enable first.
+        self.ensure_ready(MODE_POSITION)
         arm = self.arm
         _check_config_code("set_simulation_robot(True)", arm.set_simulation_robot(on_off=True))
         self.wait_for_simulation_robot(True, timeout_s=simulation_timeout_s)
         _check_config_code("set_self_collision_detection(True)", arm.set_self_collision_detection(True))
+
+    def finish_simulation_collision_check(
+        self,
+        before: ControllerSettings,
+        *,
+        simulation_timeout_s: float = SIMULATION_SWITCH_TIMEOUT_S,
+        settle_timeout_s: float = 2.0,
+    ) -> list[str]:
+        """Leave simulation mode, restore self-collision detection, and list settings that differ from ``before``."""
+        arm = self.arm
+        problems: list[str] = []
+        try:
+            _check_config_code("set_simulation_robot(False)", arm.set_simulation_robot(on_off=False))
+            self.wait_for_simulation_robot(False, timeout_s=simulation_timeout_s)
+        except Exception as exc:
+            problems.append(f"leaving simulation mode failed: {exc}")
+        if before.self_collision_detection is False:
+            try:
+                _check_config_code(
+                    "set_self_collision_detection(False)",
+                    arm.set_self_collision_detection(False),
+                )
+            except Exception as exc:
+                problems.append(f"restoring self-collision detection failed: {exc}")
+        # Settings arrive on the report stream; allow it to catch up before comparing.
+        deadline = time.monotonic() + max(0.0, settle_timeout_s)
+        changes = controller_settings_changes(before, read_controller_settings(arm))
+        while changes and time.monotonic() < deadline:
+            time.sleep(SETTLE_POLL_S)
+            changes = controller_settings_changes(before, read_controller_settings(arm))
+        return problems + changes
 
     def wait_for_simulation_robot(
         self,

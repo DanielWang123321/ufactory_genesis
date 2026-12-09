@@ -100,6 +100,7 @@ def test_bio_g2_real_visual_passes_gate_and_reaches_ip_check(
                 "--executor",
                 executor,
                 "--visual",
+                "--confirm-real",
             ]
         )
     assert exc.value.code == 2

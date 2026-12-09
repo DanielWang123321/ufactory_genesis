@@ -28,6 +28,7 @@ from ufactory.manipulation.commands import (
     print_sdk_sim_failures,
     print_summary as _print_summary,
     read_q as _read_q,
+    sdk_evidence_path,
     sdk_sim_feedback as _sdk_sim_feedback,
     validate_robot_identity as _validate_robot_identity,
     write_json as _write_json,
@@ -108,9 +109,9 @@ def _positive_cycles(value: str) -> int:
 
 
 def _sdk_evidence_path(report: Path | None, robot_key: str) -> Path:
-    """Resolve the SDK-simulation evidence path without an xArm6 default."""
+    """Resolve the SDK-simulation evidence path beside ``--report`` (never over it), without an xArm6 default."""
 
-    return report or Path("reports") / f"sdk_sim_{robot_key}_packaging.json"
+    return sdk_evidence_path(report, default=Path("reports") / f"sdk_sim_{robot_key}_packaging.json")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -383,12 +384,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             sdk_evidence=evidence,
         )
         if args.visual:
-            from ufactory.trajectory.mirror_process import PackagingMirrorProcess
+            from ufactory.trajectory.mirror_process import MirrorConfigRequest, PackagingMirrorProcess
 
             bridge = PackagingMirrorProcess(
                 approved.program,
-                robot_key=config.robot.key,
-                config_path=args.config,
+                config_request=MirrorConfigRequest.for_config(
+                    config,
+                    task="packaging_showcase",
+                    gripper=selected_gripper,
+                    config_path=args.config,
+                    overrides=cli_overrides,
+                    backend=args.backend,
+                ),
                 urdf_path=urdf,
                 start_hold_s=0.5,
             )

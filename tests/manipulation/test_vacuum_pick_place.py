@@ -72,6 +72,7 @@ def test_vacuum_real_visual_passes_gate_to_ip_check(
                 "--executor",
                 executor,
                 "--visual",
+                "--confirm-real",
             ]
         )
     assert exc.value.code == 2

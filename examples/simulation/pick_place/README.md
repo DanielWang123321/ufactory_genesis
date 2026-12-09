@@ -19,7 +19,7 @@ Multi-robot pick-place in Genesis physics simulation or offline trajectory and c
 | `--visual` | Optional: open the Genesis viewer in `sim` mode, or an async kinematic mirror viewer in `real` mode (Bio G2 runs as empty grasp without carrying the cube) |
 | `--config` | Optional strict partial overlay YAML |
 | `--print-config` | Print resolved runtime YAML and exit |
-| `--report` | Optional report output path |
+| `--report` | Optional preflight report path (JSON). In `sdk-sim` / `real`, SDK simulation evidence is written beside it as `<name>_sdk_sim.json` (default `reports/sdk_sim_<robot>.json`); Bio G2 `sim` uses it as the summary path when `--sim-report` is omitted |
 
 ## Commands
 

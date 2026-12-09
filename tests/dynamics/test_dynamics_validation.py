@@ -429,6 +429,7 @@ def test_check_controller_tcp_offset_z_blocks_nonzero_offset_below_table():
 
     session = object.__new__(RealRobotSession)
     arm = MagicMock()
+    arm.error_code = 0
     arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
 
     def fk(angles, input_is_radian=True, return_is_radian=True):
@@ -478,6 +479,7 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
     )
 
     fake_session = MagicMock()
+    fake_session.arm.error_code = 0
     fake_session.arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
     fake_session.arm.get_forward_kinematics.return_value = (0, [207.0, 0.0, -58.5, 3.14, 0.0, 0.0])
     monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *args, **kwargs: fake_session)
@@ -492,6 +494,43 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
     fake_session.sample_at_hold.assert_not_called()
     fake_session.return_home.assert_not_called()
     fake_session.disconnect.assert_called_once()
+
+
+@pytest.mark.parametrize("problems", [[], ["tcp_load: [0.82, 0.0, 0.0, 48.0] -> [0.0, 0.0, 0.0, 0.0]"]])
+def test_sim_collision_check_keeps_tool_settings_and_verifies_restore(monkeypatch, capsys, tmp_path, problems):
+    from ufactory.dynamics import cli as dyn_cli
+    from ufactory.hardware.session import ControllerSettings
+
+    fake_session = MagicMock()
+    fake_session.finish_simulation_collision_check.return_value = list(problems)
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *args, **kwargs: fake_session)
+    monkeypatch.setattr(
+        "ufactory.hardware.session.read_controller_settings",
+        lambda _arm: ControllerSettings((0.82, 0.0, 0.0, 48.0), (0.0, 0.0, -1.0), 0, True),
+    )
+    monkeypatch.setattr(
+        dyn_cli,
+        "run_sim_collision_chain",
+        lambda *args, **kwargs: [dyn_cli.SimCollisionResult(pose_name="0", passed=True)],
+    )
+    report = tmp_path / "sim.csv"
+
+    rc = dyn_cli.cli_sim_collision_check(
+        ["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0", "--report", str(report)]
+    )
+    out = capsys.readouterr().out
+
+    fake_session.configure_for_simulation_collision_check.assert_called_once()
+    fake_session.configure_for_dynamics.assert_not_called()
+    fake_session.finish_simulation_collision_check.assert_called_once()
+    fake_session.disconnect.assert_called_once()
+    assert report.is_file()
+    if problems:
+        assert rc == 1
+        assert "[WARN] controller not restored: tcp_load" in out
+    else:
+        assert rc == 0
+        assert "read back unchanged" in out
 
 
 def test_capture_self_contacts_handles_none_contacts_and_forces():

@@ -21,11 +21,13 @@ pip install -e ".[sim]"
 
 # Optional:
 #   pip install -e ".[sim,rl]"        # Linux/NVIDIA reach and pick-place (rsl-rl-lib>=5.4.2,<6)
-#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3 for dry-run/sdk-sim/real safety
+#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3; pick-place and packaging need it in every mode
 #   pip install -e ".[sim,dynamics]"  # dynamics reference checks (Pinocchio 4.0.0 / Coal 3.0.3)
 ```
 
 `[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`.
+
+Pick-place and packaging run the Pinocchio/Coal collision preflight in every mode, `sim` included (Bio G2 `sim` excepted), so install `.[sim,real]` for them. `pin==4.0.0` and `coal==3.0.3` publish PyPI wheels for Linux (x86_64/aarch64) and macOS only; on Windows use WSL2 (conda-forge win-64 builds exist but are untested here).
 
 3. Set a writable Numba cache directory before Genesis-backed runs:
 
@@ -39,7 +41,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"`. Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 
@@ -225,12 +227,12 @@ See the [RL index](rl/README.md) for training and inference. The packaging showc
 > [!CAUTION]
 > **Safety Requirements**:
 > 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes xArm SDK and Pinocchio/Coal collision checks).
-> 2. Physical motion carries collision and equipment damage risks. Motion commands require exact per-unit kinematics calibration (`--calibration`) and an explicit confirmation gate (`--confirm-real`). Omitting either rejects before connection.
+> 2. Physical motion carries collision and equipment damage risks. Every motion command requires `--confirm-real`; pick-place and packaging motion also require exact per-unit kinematics calibration (`--calibration`). Omitting either rejects before connection.
 > 3. Real-robot commands are strictly capped at **1 cycle**.
 
-### 1. Hardware Read-only & Inspection Commands (No Motion)
+### 1. Inspection Commands (Joints Do Not Move)
 
-Connects to a physical controller over the network for validation without commanding joint motion:
+FK/IK verification is read-only: it only queries the controller and leaves its state, mode, and settings unchanged. It refuses while the controller reports error 1–17, because the SDK then stops reporting `tcp_offset`.
 
 ```bash
 # xArm6: compare Genesis URDF FK against physical controller SDK
@@ -238,8 +240,12 @@ python examples/kinematics/verify_fk.py --robot xarm6 --ip <ip>
 
 # Lite6: compare Genesis URDF IK against physical controller SDK
 python examples/kinematics/verify_ik.py --robot lite6 --ip <ip>
+```
 
-# xArm6: self-collision check across preset test poses in controller simulation mode (joints do not move)
+The commands below run in controller simulation mode. They need a controller with no error that is not stopped (state 4); they enable the motors, switch simulation mode on, and switch it off on exit. TCP offset and load are never written. `dynamics-sim-collision-check` reads the controller settings back on exit and returns non-zero if any changed.
+
+```bash
+# xArm6: self-collision check across preset test poses
 dynamics-sim-collision-check --robot xarm6 --ip <ip>
 
 # Lite6 + Lite6 Gripper: packaging controller-internal simulation (sdk-sim, joints do not move)

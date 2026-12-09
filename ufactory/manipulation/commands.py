@@ -242,6 +242,17 @@ def write_json(path: Path | None, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def sdk_evidence_path(report: Path | None, *, default: Path) -> Path:
+    """Return where SDK-simulation evidence goes without overwriting the ``--report`` preflight file.
+
+    With ``--report out/run.json`` the evidence is ``out/run_sdk_sim.json``; without it, ``default``.
+    """
+
+    if report is None:
+        return default
+    return report.with_name(f"{report.stem}_sdk_sim{report.suffix}")
+
+
 def connect(ip: str) -> Any:
     from xarm.wrapper import XArmAPI
 

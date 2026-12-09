@@ -1,0 +1,156 @@
+"""P0 safety contract of the pick-place / packaging CLIs (no Genesis, Torch or controller needed)."""
+
+from __future__ import annotations
+
+import pickle
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+import yaml
+
+import ufactory.trajectory as trajectory_pkg
+from ufactory.cli import pick_place
+from ufactory.config import load_runtime_config
+from ufactory.manipulation.commands import sdk_evidence_path
+from ufactory.simulation import override_simulation_backend
+from ufactory.trajectory.mirror_process import MirrorConfigRequest, effective_config_sha256
+
+
+def _forbid(name: str):
+    def _fail(*_args, **_kwargs):
+        pytest.fail(f"{name} must not run")
+
+    return _fail
+
+
+@pytest.mark.parametrize("gripper", ["default", "bio_gripper_g2"])
+def test_pick_place_real_requires_confirm_before_config_or_connection(monkeypatch, capsys, gripper):
+    monkeypatch.setattr(pick_place, "load_runtime_config", _forbid("load_runtime_config"))
+    monkeypatch.setattr(pick_place, "_connect", _forbid("_connect"))
+    with pytest.raises(SystemExit) as exc:
+        pick_place.main(
+            [
+                "--robot",
+                "xarm6",
+                "--gripper",
+                gripper,
+                "--mode",
+                "real",
+                "--executor",
+                "servo_j",
+                "--ip",
+                "192.0.2.1",
+                "--calibration",
+                "/tmp/never-read.yaml",
+            ]
+        )
+    assert exc.value.code == 2
+    assert "real pick-place motion requires --confirm-real" in capsys.readouterr().err
+
+
+def test_sdk_evidence_goes_beside_report_without_overwriting_it():
+    default = Path("reports/sdk_sim_xarm6.json")
+    assert sdk_evidence_path(None, default=default) == default
+    assert sdk_evidence_path(Path("out/run.json"), default=default) == Path("out/run_sdk_sim.json")
+    assert sdk_evidence_path(Path("out/run"), default=default) == Path("out/run_sdk_sim")
+
+
+BIO_SIM = ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]
+
+
+@pytest.mark.parametrize("backend", ["cpu", "gpu"])
+def test_bio_sim_print_config_prints_resolved_config_without_running(monkeypatch, capsys, backend):
+    monkeypatch.setattr(pick_place, "_run_bio_sim", _forbid("Bio G2 simulation"))
+    assert pick_place.main([*BIO_SIM, "--backend", backend, "--print-config"]) == 0
+    out = capsys.readouterr().out
+    printed = yaml.safe_load(out)
+    assert printed["gripper"]["adapter"] == "bio_g2"
+    assert printed["simulation"]["backend"] == backend
+
+
+def _fake_replay(monkeypatch) -> list[dict]:
+    calls: list[dict] = []
+    fake = ModuleType("ufactory.trajectory.bio_g2_replay")
+    fake.DEFAULT_PICK_PLACE_SPEED_MM_S = 200.0  # type: ignore[attr-defined]
+    fake.DEFAULT_TRANSPORT_SPEED_MM_S = 250.0  # type: ignore[attr-defined]
+    fake.DEFAULT_SUBSTEPS = 8  # type: ignore[attr-defined]
+    fake.run_bio_g2_pick_place = lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "ufactory.trajectory.bio_g2_replay", fake)
+    monkeypatch.setattr(trajectory_pkg, "bio_g2_replay", fake, raising=False)
+    return calls
+
+
+def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path):
+    calls = _fake_replay(monkeypatch)
+    overlay = tmp_path / "cpu.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
+
+    assert pick_place.main(BIO_SIM) == 0
+    assert pick_place.main([*BIO_SIM, "--config", str(overlay)]) == 0
+    assert pick_place.main([*BIO_SIM, "--config", str(overlay), "--backend", "gpu"]) == 0
+
+    assert [call["backend"] for call in calls] == ["gpu", "cpu", "gpu"]
+    assert calls[0]["executor"] == "servo_cartesian"
+    assert (calls[0]["speed_mm_s"], calls[0]["transport_speed_mm_s"], calls[0]["substeps"]) == (200.0, 250.0, 8)
+
+
+@pytest.mark.parametrize(
+    "flag",
+    [
+        ["--calibration", "x.yaml"],
+        ["--position-mm", "40"],
+        ["--allow-approx-motion"],
+        ["--sim-rate-hz", "250"],
+        ["--arm-servo-delay"],
+        ["--arm-feedforward"],
+    ],
+)
+def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag):
+    monkeypatch.setattr(pick_place, "_run_bio_sim", _forbid("Bio G2 simulation"))
+    with pytest.raises(SystemExit) as exc:
+        pick_place.main([*BIO_SIM, *flag])
+    assert exc.value.code == 2
+    assert f"Bio Gripper G2 simulation does not support {flag[0]}" in capsys.readouterr().err
+
+
+def _packaging_request(config, **overrides):
+    kwargs = dict(
+        task="packaging_showcase",
+        gripper="g2",
+        config_path=None,
+        overrides={"motion.allow_approx_motion": True},
+        backend="cpu",
+    )
+    kwargs.update(overrides)
+    return MirrorConfigRequest.for_config(config, **kwargs)
+
+
+def test_mirror_config_request_reproduces_parent_config_across_pickle():
+    parent = load_runtime_config(
+        "xarm6",
+        task="packaging_showcase",
+        gripper="g2",
+        overrides={"motion.allow_approx_motion": True},
+    )
+    assert effective_config_sha256(parent) == parent.sha256
+    parent = override_simulation_backend(parent, "cpu")
+
+    request = pickle.loads(pickle.dumps(_packaging_request(parent)))
+    child = request.resolve()
+
+    assert effective_config_sha256(child) == effective_config_sha256(parent)
+    assert child.simulation.backend == "cpu"
+    assert child.motion.allow_approx_motion is True
+
+
+def test_mirror_refuses_a_config_that_differs_from_the_executing_process():
+    parent = override_simulation_backend(
+        load_runtime_config("xarm6", task="packaging_showcase", gripper="g2"),
+        "cpu",
+    )
+    # The pre-fix mirror dropped --backend and CLI overrides; that must now be detected.
+    dropped = _packaging_request(parent, overrides={}, backend=None)
+    with pytest.raises(RuntimeError, match="refusing to mirror a different configuration"):
+        dropped.resolve()

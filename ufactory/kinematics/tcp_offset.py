@@ -18,6 +18,17 @@ import numpy as np
 
 _TCP_OFFSET_LEN = 6
 
+# xArm SDK report handlers (``xarm/x3/base.py``) stop updating ``tcp_offset``, the TCP pose and the
+# joint angles while the controller error code is 1-17: ``arm.tcp_offset`` keeps its last value,
+# all zeros when the error predates the connection.
+_SDK_UNREPORTED_ERROR_CODES = range(1, 18)
+
+
+def tcp_offset_unreported_error(arm: object) -> int | None:
+    """Return the controller error code when the SDK is not reporting ``tcp_offset``, else ``None``."""
+    code = int(getattr(arm, "error_code", 0) or 0)
+    return code if code in _SDK_UNREPORTED_ERROR_CODES else None
+
 
 def _as_pose6(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarray:
     arr = np.asarray(values, dtype=np.float64).reshape(-1)
@@ -98,12 +109,20 @@ def read_tcp_offset(
     Immediately after connect the SDK may report an all-zero offset before the
     real firmware value arrives. Non-zero values are returned as soon as they
     appear (with one confirmation poll). A persistent all-zero result after
-    ``timeout_s`` is treated as a legitimate zero offset.
+    ``timeout_s`` is treated as a legitimate zero offset. Raises ``RuntimeError``
+    while a controller error 1-17 freezes the SDK report (see
+    :func:`tcp_offset_unreported_error`).
     """
     if timeout_s < 0.0:
         raise ValueError("timeout_s must be >= 0")
     if poll_s <= 0.0:
         raise ValueError("poll_s must be > 0")
+    code = tcp_offset_unreported_error(arm)
+    if code is not None:
+        raise RuntimeError(
+            f"controller error code {code}: the xArm SDK does not report tcp_offset while error 1-17 is active; "
+            "clear the error in UFACTORY Studio, then retry"
+        )
 
     deadline = time.monotonic() + timeout_s
     last = np.zeros(_TCP_OFFSET_LEN, dtype=np.float64)

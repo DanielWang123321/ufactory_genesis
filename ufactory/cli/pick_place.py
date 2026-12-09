@@ -32,6 +32,7 @@ from ufactory.manipulation.commands import (
     write_json as _write_json,
     connect as _connect,
     read_q as _read_q,
+    sdk_evidence_path,
     ensure_program_start as _ensure_program_start,
     ensure_cartesian_program_start as _ensure_cartesian_program_start,
     sdk_sim_feedback as _sdk_sim_feedback,
@@ -427,6 +428,88 @@ def _hold_viewer(ctx: Any, on_step: Any = None) -> None:
         pass
 
 
+# Flags the dedicated Bio G2 replay cannot honor (it has its own arm, gripper and step model).
+_BIO_SIM_UNSUPPORTED_FLAGS = (
+    ("calibration", "--calibration"),
+    ("position_mm", "--position-mm"),
+    ("allow_approx_motion", "--allow-approx-motion"),
+    ("sim_rate_hz", "--sim-rate-hz"),
+    ("arm_servo_delay", "--arm-servo-delay"),
+    ("arm_feedforward", "--arm-feedforward"),
+)
+
+
+def _bio_sim_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> dict[str, Any]:
+    """Validate Bio G2 replay flags at parse time; ``None`` values take the replay defaults."""
+
+    unsupported = [flag for name, flag in _BIO_SIM_UNSUPPORTED_FLAGS if getattr(args, name) not in (None, False)]
+    if unsupported:
+        parser.error(f"Bio Gripper G2 simulation does not support {', '.join(unsupported)}")
+    if args.speed_mm_s is not None and args.speed_percent is not None:
+        parser.error("Provide at most one of --speed-mm-s or --speed-percent")
+    from ufactory.simulation.bio_g2_model import (
+        MAX_SPEED_MM_S,
+        MIN_SPEED_MM_S,
+        bio_g2_speed_mm_s_from_percent,
+        bounded,
+        finger_force_n,
+    )
+
+    speed_mm_s: float | None = None
+    transport_speed_mm_s: float | None = None
+    force_percent = 50.0 if args.force_percent is None else float(args.force_percent)
+    try:
+        if args.speed_mm_s is not None:
+            speed_mm_s = bounded(args.speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
+        elif args.speed_percent is not None:
+            if args.speed_percent <= 0:
+                raise ValueError("automatic Bio Gripper G2 manipulation requires --speed-percent > 0")
+            speed_mm_s = bio_g2_speed_mm_s_from_percent(args.speed_percent)
+        finger_force_n(force_percent)
+        if args.transport_speed_mm_s is not None:
+            transport_speed_mm_s = float(args.transport_speed_mm_s)
+            if not np.isfinite(transport_speed_mm_s) or transport_speed_mm_s <= 0:
+                raise ValueError("transport_speed_mm_s must be finite and positive")
+    except ValueError as exc:
+        parser.error(str(exc))
+    return {
+        "speed_mm_s": speed_mm_s,
+        "transport_speed_mm_s": transport_speed_mm_s,
+        "substeps": None if args.substeps is None else int(args.substeps),
+        "force_percent": force_percent,
+    }
+
+
+def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any]) -> int:
+    """Run the Bio G2 replay on the backend of the resolved runtime config (``--config``/``--backend``)."""
+
+    from ufactory.trajectory import bio_g2_replay as replay
+
+    def _or_default(value: Any, default: Any) -> Any:
+        return default if value is None else value
+
+    summary = replay.run_bio_g2_pick_place(
+        robot=args.robot,
+        backend=config.simulation.backend,
+        headless=not bool(args.visual),
+        executor=args.executor or "servo_cartesian",
+        speed_mm_s=_or_default(options["speed_mm_s"], replay.DEFAULT_PICK_PLACE_SPEED_MM_S),
+        transport_speed_mm_s=_or_default(options["transport_speed_mm_s"], replay.DEFAULT_TRANSPORT_SPEED_MM_S),
+        substeps=_or_default(options["substeps"], replay.DEFAULT_SUBSTEPS),
+        force_percent=options["force_percent"],
+        csv_path=args.csv,
+        summary_path=args.sim_report or args.report,
+    )
+    metrics = summary["metrics"]
+    if "place_xy_error_mm" in metrics and "home_return_error_mm" in metrics:
+        print(
+            f"place_error_mm={metrics['place_xy_error_mm']:.3f} "
+            f"home_drift_mm={metrics['home_return_error_mm']:.3f} "
+            f"completed={summary['passed']}"
+        )
+    return 0 if summary["passed"] else 1
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ufactory-pick-place")
     parser.add_argument("--robot", required=True, choices=("xarm5", "xarm6", "xarm7", "uf850", "lite6"))
@@ -515,68 +598,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if vacuum_error is not None:
         parser.error(vacuum_error)
 
+    # Refuse before any configuration, controller connection or SDK simulation.
+    if args.mode == "real" and not args.confirm_real:
+        parser.error("real pick-place motion requires --confirm-real")
+
+    bio_sim_options: dict[str, Any] | None = None
     if args.gripper == "bio_gripper_g2":
         if args.robot not in {"xarm5", "xarm6", "xarm7", "uf850"}:
             parser.error("--gripper bio_gripper_g2 requires --robot xarm5, xarm6, xarm7 or uf850")
         if args.mode == "sim":
-            if args.speed_mm_s is not None and args.speed_percent is not None:
-                parser.error("Provide at most one of --speed-mm-s or --speed-percent")
-            from ufactory.simulation.bio_g2_model import (
-                MAX_SPEED_MM_S,
-                MIN_SPEED_MM_S,
-                bio_g2_speed_mm_s_from_percent,
-                bounded,
-                finger_force_n,
-            )
-            from ufactory.trajectory.bio_g2_replay import (
-                DEFAULT_PICK_PLACE_SPEED_MM_S,
-                DEFAULT_SUBSTEPS,
-                DEFAULT_TRANSPORT_SPEED_MM_S,
-                run_bio_g2_pick_place,
-            )
-
-            try:
-                if args.speed_mm_s is not None:
-                    speed_mm_s = bounded(args.speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
-                elif args.speed_percent is not None:
-                    if args.speed_percent <= 0:
-                        raise ValueError("automatic Bio Gripper G2 manipulation requires --speed-percent > 0")
-                    speed_mm_s = bio_g2_speed_mm_s_from_percent(args.speed_percent)
-                else:
-                    speed_mm_s = DEFAULT_PICK_PLACE_SPEED_MM_S
-                force_percent = 50.0 if args.force_percent is None else float(args.force_percent)
-                finger_force_n(force_percent)
-                transport_speed_mm_s = (
-                    DEFAULT_TRANSPORT_SPEED_MM_S
-                    if args.transport_speed_mm_s is None
-                    else float(args.transport_speed_mm_s)
-                )
-                if not np.isfinite(transport_speed_mm_s) or transport_speed_mm_s <= 0:
-                    raise ValueError("transport_speed_mm_s must be finite and positive")
-            except ValueError as exc:
-                parser.error(str(exc))
-
-            summary = run_bio_g2_pick_place(
-                robot=args.robot,
-                backend=args.backend or "gpu",
-                headless=not bool(args.visual),
-                executor=args.executor or "servo_cartesian",
-                speed_mm_s=speed_mm_s,
-                transport_speed_mm_s=transport_speed_mm_s,
-                substeps=DEFAULT_SUBSTEPS if args.substeps is None else int(args.substeps),
-                force_percent=force_percent,
-                csv_path=args.csv,
-                summary_path=args.sim_report or args.report,
-            )
-            metrics = summary["metrics"]
-            if "place_xy_error_mm" in metrics and "home_return_error_mm" in metrics:
-                print(
-                    f"place_error_mm={metrics['place_xy_error_mm']:.3f} "
-                    f"home_drift_mm={metrics['home_return_error_mm']:.3f} "
-                    f"completed={summary['passed']}"
-                )
-            return 0 if summary["passed"] else 1
-        if (
+            bio_sim_options = _bio_sim_options(parser, args)
+        elif (
             any(
                 getattr(args, name) is not None
                 for name in (
@@ -593,14 +625,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         ):
             parser.error("Bio Gripper G2 simulation speed/force/record flags require --mode sim")
 
-    if args.executor is None:
+    if args.executor is None and bio_sim_options is None:
         parser.error("--executor is required for this gripper")
     sim_section = "robotiq" if args.gripper in {"robotiq_2f_85", "robotiq_2f_140"} else "g2"
-    gripper_overrides = {
-        f"simulation.{sim_section}.{name}": getattr(args, name)
-        for name in ("position_mm", "speed_percent", "force_percent")
-        if getattr(args, name) is not None
-    }
+    # Bio G2 replay speed/force flags are replay parameters, not runtime-config overrides.
+    gripper_overrides = (
+        {}
+        if bio_sim_options is not None
+        else {
+            f"simulation.{sim_section}.{name}": getattr(args, name)
+            for name in ("position_mm", "speed_percent", "force_percent")
+            if getattr(args, name) is not None
+        }
+    )
     if args.mode != "sim" and (gripper_overrides or args.csv or args.sim_report):
         parser.error("percentage commands and execution records require --mode sim")
     cli_overrides: dict[str, Any] = dict(gripper_overrides)
@@ -631,6 +668,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.print_config:
         print(dump_runtime_config(config), end="")
         return 0
+    if bio_sim_options is not None:
+        return _run_bio_sim(args, config, bio_sim_options)
     if args.mode == "sim" or args.visual:
         require_genesis_capabilities(
             pbr=True,
@@ -824,7 +863,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     joint_lower_rad=gate.joint_lower_rad,
                     joint_upper_rad=gate.joint_upper_rad,
                 )
-                evidence_path = args.report or Path("reports") / f"sdk_sim_{config.robot.key}.json"
+                evidence_path = sdk_evidence_path(
+                    args.report,
+                    default=Path("reports") / f"sdk_sim_{config.robot.key}.json",
+                )
                 _write_json(evidence_path, asdict(evidence))
                 print(f"sdk_sim={'PASS' if evidence.passed else 'FAIL'}")
                 if not evidence.passed:
@@ -837,7 +879,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if float(np.max(np.abs(physical_q - start_q))) > 0.01:
                     raise RuntimeError("cannot prove SDK simulation and real run share the same physical start")
 
-            if not args.confirm_real:
+            if not args.confirm_real:  # second guard; main() already refused this at parse time
                 raise RuntimeError("real motion requires --confirm-real")
             approved = gate.approve(
                 program,

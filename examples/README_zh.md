@@ -21,11 +21,13 @@ pip install -e ".[sim]"
 
 # 可选：
 #   pip install -e ".[sim,rl]"        # Linux/NVIDIA 到达与抓放（rsl-rl-lib>=5.4.2,<6）
-#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3（dry-run / sdk-sim / real 安全预检）
+#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3；抓放、装箱所有模式都需要
 #   pip install -e ".[sim,dynamics]"  # 动力学参考检查（Pinocchio 4.0.0 / Coal 3.0.3）
 ```
 
 `[sim]` 与 `genesis-world` 官方一致，不再声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e ".[sim]"`。
+
+抓放与装箱在所有模式（含 `sim`，Bio G2 `sim` 除外）都会运行 Pinocchio/Coal 碰撞预检，需安装 `.[sim,real]`。`pin==4.0.0`、`coal==3.0.3` 的 PyPI 轮子只覆盖 Linux（x86_64/aarch64）与 macOS；Windows 请用 WSL2（conda-forge 有 win-64 构建，本项目未验证）。
 
 3. 运行依赖 Genesis 的流程前，设置可写的 Numba 缓存目录：
 
@@ -38,7 +40,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 ```
 
 4. 支持的 `--robot`：`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`。
-5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`。可视化、抓放、装箱命令加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
+5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱命令加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
 6. **Windows 下查看器无报错退出：** 若 `view_robot.py` 在 `Building visualizer...` 之后无窗口直接回到提示符：
 
 ```powershell
@@ -230,14 +232,14 @@ Linux/NVIDIA 上的仿真示例按以下顺序运行：
 > **真机安全规范**：
 >
 > 1. 执行前需安装真机扩展依赖：`pip install -e ".[real]"`（包含 xArm SDK 与 Pinocchio/Coal 碰撞检测）。
-> 2. 真实机械臂物理运动具有碰撞与损坏风险。驱动真机运动必须提供实机逐台标定文件（`--calibration`）并显式传入安全确认门（`--confirm-real`）。缺少任一项均会在连接前直接拒绝执行。
+> 2. 真实机械臂物理运动具有碰撞与损坏风险。所有真机运动命令都必须显式传入安全确认门（`--confirm-real`）；抓放与装箱运动还须提供实机逐台标定文件（`--calibration`）。缺少任一项均会在连接前直接拒绝执行。
 > 3. 真机模式单次运行强制限制为 **1 轮（cycle）**。
 
 
 
-### 1. 硬件只读与状态对比指令（不驱动运动）
+### 1. 检查类指令（真实关节不动作）
 
-通过网络读取控制器数据或进行计算对比，真实关节不会产生位移：
+FK/IK 校验为只读：只查询控制器，不改变其状态、模式与设置。控制器报错误码 1–17 时拒绝执行，因为此时 SDK 不再上报 `tcp_offset`。
 
 ```bash
 # xArm6：Genesis URDF 与真实控制器 SDK 正运动学（FK）对比
@@ -245,8 +247,12 @@ python examples/kinematics/verify_fk.py --robot xarm6 --ip <ip>
 
 # Lite6：Genesis URDF 与真实控制器 SDK 逆运动学（IK）对比
 python examples/kinematics/verify_ik.py --robot lite6 --ip <ip>
+```
 
-# xArm6：在控制器虚拟仿真模式下，对预设测试点位进行自碰撞检查（真实关节不动作）
+以下指令在控制器仿真模式下运行：要求控制器无错误且未停止（state 4），会使能电机、开启仿真模式，退出时关闭。不写入 TCP 偏移与负载。`dynamics-sim-collision-check` 退出时回读控制器设置，有变化即返回非零。
+
+```bash
+# xArm6：对预设测试点位进行自碰撞检查
 dynamics-sim-collision-check --robot xarm6 --ip <ip>
 
 # Lite6 + Lite6 Gripper：装箱控制器内部虚拟仿真（sdk-sim，真实关节不动作）

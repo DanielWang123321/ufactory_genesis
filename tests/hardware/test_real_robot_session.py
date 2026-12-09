@@ -13,10 +13,13 @@ import pytest
 from ufactory.hardware.session import (
     MOVE_STRATEGY_AXIS_SEQUENTIAL,
     MOVE_STRATEGY_DIRECT,
+    ControllerSettings,
     HoldTimeSeriesSample,
     RealRobotSession,
     RobotMotionError,
     build_axis_sequential_waypoints,
+    controller_tool_z_issues,
+    read_controller_settings,
 )
 from ufactory.hardware.xarm import MODE_POSITION
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
@@ -221,6 +224,65 @@ def test_simulation_switch_timeout_stops_without_motion(monkeypatch, make_config
     arm.set_servo_angle.assert_not_called()
 
 
+def test_simulation_collision_check_leaves_tool_and_dynamics_settings(monkeypatch, make_config_arm, make_session):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
+    arm = make_config_arm()
+
+    make_session(arm).configure_for_simulation_collision_check()
+
+    arm.set_tcp_load.assert_not_called()
+    arm.set_gravity_direction.assert_not_called()
+    arm.set_report_tau_or_i.assert_not_called()
+    names = [c[0] for c in arm.method_calls]
+    assert names.index("motion_enable") < names.index("set_simulation_robot")
+
+
+def _arm_with_settings(make_config_arm, *, self_collision: int = 1):
+    arm = make_config_arm()
+    arm.tcp_load = [0.82, [0.0, 0.0, 48.0]]
+    arm.gravity_direction = [0.0, 0.0, -1.0]
+    arm.get_report_tau_or_i.return_value = (0, 0)
+    arm.self_collision_params = [self_collision, 9, [0.0] * 6]
+    return arm
+
+
+def test_read_controller_settings_flattens_report_values(make_config_arm):
+    settings = read_controller_settings(_arm_with_settings(make_config_arm))
+    assert settings == ControllerSettings((0.82, 0.0, 0.0, 48.0), (0.0, 0.0, -1.0), 0, True)
+
+
+def test_finish_simulation_collision_check_restores_self_collision_off(monkeypatch, make_config_arm, make_session):
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _: None)
+    arm = _arm_with_settings(make_config_arm, self_collision=0)
+    before = read_controller_settings(arm)
+    arm.is_simulation_robot = True
+    arm.self_collision_params = [1, 9, [0.0] * 6]  # switched on by the check
+
+    def set_self_collision_detection(on_off):
+        arm.self_collision_params = [int(on_off), 9, [0.0] * 6]
+        return 0
+
+    arm.set_self_collision_detection.side_effect = set_self_collision_detection
+
+    assert make_session(arm).finish_simulation_collision_check(before) == []
+    arm.set_simulation_robot.assert_called_once_with(on_off=False)
+    arm.set_self_collision_detection.assert_called_once_with(False)
+
+
+def test_finish_simulation_collision_check_reports_changed_tcp_load(monkeypatch, make_config_arm, make_session):
+    clock = {"t": 0.0}
+    monkeypatch.setattr("ufactory.hardware.session.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda dt: clock.__setitem__("t", clock["t"] + dt))
+    arm = _arm_with_settings(make_config_arm)
+    before = read_controller_settings(arm)
+    arm.tcp_load = [0.0, [0.0, 0.0, 0.0]]
+
+    problems = make_session(arm).finish_simulation_collision_check(before)
+
+    assert problems == ["tcp_load: [0.82, 0.0, 0.0, 48.0] -> [0.0, 0.0, 0.0, 0.0]"]
+    arm.set_self_collision_detection.assert_not_called()
+
+
 def test_direct_move_default_speed_is_40_deg_s_equivalent(monkeypatch, make_joint_arm, make_session):
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
     arm = make_joint_arm(np.zeros(6))
@@ -297,3 +359,14 @@ def test_collect_hold_samples_ignores_unavailable_currents(monkeypatch, make_joi
 
     assert sample.current is None
     assert sample.tau.tolist() == pytest.approx([1.0] * 6)
+
+
+def test_controller_tool_z_issues_fails_closed_while_controller_error_hides_tcp_offset():
+    arm = MagicMock()
+    arm.error_code = 2
+    arm.tcp_offset = [0, 0, 0, 0, 0, 0]
+
+    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)])
+
+    assert len(issues) == 1 and "error code 2" in issues[0]
+    arm.get_forward_kinematics.assert_not_called()

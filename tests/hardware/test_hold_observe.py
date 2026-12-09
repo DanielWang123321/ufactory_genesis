@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
+from unittest.mock import MagicMock
 
+import numpy as np
+import pytest
+
+from ufactory.hardware import observe
 from ufactory.hardware.observe import analyze_hold_timeseries
 from ufactory.hardware.session import HoldTimeSeriesSample
 
@@ -53,3 +57,31 @@ def test_analyze_hold_timeseries_detects_decay():
     assert summary.l1_fail_segment_a is True
     assert summary.tau_current_corr_all is not None
     assert summary.interpretation
+
+
+def test_observe_hold_current_requires_confirm_real_before_connecting(monkeypatch, capsys):
+    def _forbid(*_args, **_kwargs):
+        pytest.fail("the controller must not be contacted")
+
+    monkeypatch.setattr(observe, "RealRobotSession", _forbid)
+    with pytest.raises(SystemExit) as exc:
+        observe.cli_observe_hold_current(["--robot", "xarm6", "--ip", "192.0.2.1"])
+    assert exc.value.code == 2
+    assert "pass --confirm-real" in capsys.readouterr().err
+
+
+def test_observe_hold_current_tool_precheck_blocks_before_configuring(monkeypatch, capsys):
+    monkeypatch.setattr(observe, "prepare_robot_model_for_verification", lambda *_a, **_kw: ("robot.urdf", None))
+    monkeypatch.setattr(observe, "load_reference_backend", lambda *_a, **_kw: None)
+    fake_session = MagicMock()
+    fake_session.arm.tcp_offset = [0.0, 0.0, 172.0, 0.0, 0.0, 0.0]
+    fake_session.arm.get_forward_kinematics.return_value = (0, [206.4, 3.9, -60.9, 3.14, 0.0, 0.0])
+    monkeypatch.setattr(observe, "RealRobotSession", lambda *_a, **_kw: fake_session)
+
+    rc = observe.cli_observe_hold_current(["--robot", "xarm6", "--ip", "192.0.2.1", "--pose", "0", "--confirm-real"])
+
+    assert rc == 1
+    assert "failed EE z > 0 precheck" in capsys.readouterr().out
+    fake_session.configure_for_dynamics.assert_not_called()
+    fake_session.return_home.assert_not_called()
+    fake_session.disconnect.assert_called_once()

@@ -214,7 +214,8 @@ def test_packaging_sdk_report_name_is_robot_specific() -> None:
     assert _sdk_evidence_path(None, "xarm6") == Path("reports/sdk_sim_xarm6_packaging.json")
     assert _sdk_evidence_path(None, "lite6") == Path("reports/sdk_sim_lite6_packaging.json")
     explicit = Path("reports/custom.json")
-    assert _sdk_evidence_path(explicit, "lite6") is explicit
+    # The --report file keeps the preflight result; SDK evidence goes beside it.
+    assert _sdk_evidence_path(explicit, "lite6") == Path("reports/custom_sdk_sim.json")
 
 
 @pytest.mark.parametrize(

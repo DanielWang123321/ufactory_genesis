@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking (CLI):** `observe-hold-current` requires `--confirm-real` and, before any motion, refuses when the controller-FK TCP of a target pose is at or below the mounting surface (`controller_tool_z_issues`, shared with `dynamics-hardware-check`).
+- `dynamics-sim-collision-check` no longer writes TCP load, gravity direction or torque reporting (self-collision is geometric); on exit it restores self-collision detection, reads the controller settings back (`read_controller_settings`, `finish_simulation_collision_check`) and exits non-zero if any differ.
+- FK/IK verification (`ufactory.kinematics.validation`, `examples/kinematics/verify_{fk,ik}.py`) is read-only: no `motion_enable` / `set_mode` / `set_state`, and the controller is disconnected on every path.
+- `--report` in `ufactory-pick-place` / `ufactory-packaging-showcase` keeps the preflight report; `sdk-sim` / `real` SDK evidence is written beside it as `<name>_sdk_sim.json` (`sdk_evidence_path`) instead of overwriting it.
+- Documented that pick-place and packaging need `.[sim,real]` in every mode (Bio G2 `sim` excepted) and that `pin==4.0.0` / `coal==3.0.3` publish no Windows wheels on PyPI; the missing-dependency errors name the install command.
+
+### Fixed
+
+- `ufactory-pick-place --mode real` without `--confirm-real` is rejected at parse time, before config loading and connection (previously after connection, preflight and SDK simulation).
+- Bio G2 `--mode sim` honors `--print-config` (prints without running), takes the backend from `simulation.backend` (`--config` / `--backend`) instead of a hard-coded `gpu`, and rejects unsupported flags.
+- The packaging real-mode `--visual` mirror subprocess re-resolves the parent's configuration (`MirrorConfigRequest`: `--config`, CLI overrides, backend) and refuses on a `sha256` mismatch; it previously loaded defaults only.
+- `verify_ik` counts SDK-skipped samples and fails when none was evaluated; `--samples` must be at least 1.
+- `examples/kinematics/verify_robot.py` prints PASS/FAIL only after each check, exits non-zero on failure, and checks PD tracking with `JointServoDrive.configure_entity` gains.
+- `read_tcp_offset` and the controller tool-clearance precheck refuse while the controller reports error 1–17, when the xArm SDK stops updating `tcp_offset` and it read as zero; this also stops `scripts/gen_kinematics_params.py` from folding the TCP into an exported calibration.
+
 ## [0.3.13] — 2026-12-08
 
 ### Added

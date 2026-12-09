@@ -19,7 +19,7 @@
 | `--visual`       | 可选：`sim` 模式下强制打开 Genesis 查看器视窗；`real` 模式下打开异步运动学镜像视窗（Bio G2 为空夹，不搬运方块） |
 | `--config`       | 可选：严格的局部覆盖 YAML 路径                                               |
 | `--print-config` | 可选：打印解析后的运行时 YAML 后退出                                            |
-| `--report`       | 可选：报告输出路径                                                        |
+| `--report`       | 可选：预检报告路径（JSON）。`sdk-sim` / `real` 的 SDK 仿真证据写到同目录 `<name>_sdk_sim.json`（默认 `reports/sdk_sim_<robot>.json`）；Bio G2 `sim` 未给 `--sim-report` 时用作汇总路径 |
 
 ## 运行指令
 

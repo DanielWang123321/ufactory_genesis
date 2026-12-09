@@ -24,7 +24,7 @@ Grasp, transport, release and return-home checks remain in place.
 | `--speed` | Simulation playback multiplier (`>1` is faster) |
 | `--table-height` | Simulation display height only; base-frame geometry unchanged |
 | `--visual` | Optional: hold the final viewer frame |
-| `--config` / `--print-config` / `--report` | Same roles as [pick-place](../pick_place/README.md#flags) |
+| `--config` / `--print-config` / `--report` | Same roles as [pick-place](../pick_place/README.md#flags); SDK evidence defaults to `reports/sdk_sim_<robot>_packaging.json` |
 
 ## Commands
 

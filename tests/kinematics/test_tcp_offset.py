@@ -15,6 +15,7 @@ from ufactory.kinematics.tcp_offset import (
     pose_tcp_to_flange,
     read_tcp_offset,
     rpy_matrix,
+    tcp_offset_unreported_error,
 )
 from ufactory.kinematics.validation import angle_diff_deg
 
@@ -65,6 +66,18 @@ def test_read_tcp_offset_accepts_persistent_zero(monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda _s: None)
     offset = read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01)
     assert offset == pytest.approx(np.zeros(6))
+
+
+@pytest.mark.parametrize(("error_code", "unreported"), [(0, None), (1, 1), (2, 2), (17, 17), (18, None)])
+def test_tcp_offset_unreported_error_matches_sdk_frozen_range(error_code: int, unreported: int | None):
+    assert tcp_offset_unreported_error(SimpleNamespace(error_code=error_code)) == unreported
+
+
+def test_read_tcp_offset_refuses_while_controller_error_freezes_report():
+    # SDK 1.18.4 keeps the initial integer zeros while error 1-17 is active (seen on .54/.55, error 2).
+    arm = SimpleNamespace(error_code=2, tcp_offset=[0, 0, 0, 0, 0, 0])
+    with pytest.raises(RuntimeError, match="error code 2"):
+        read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01)
 
 
 @pytest.mark.parametrize("pitch", [math.pi / 2.0, -math.pi / 2.0])

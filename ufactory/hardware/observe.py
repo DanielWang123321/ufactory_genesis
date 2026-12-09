@@ -28,6 +28,7 @@ from ufactory.hardware.session import (
     HoldTimeSeriesSample,
     RealRobotSession,
     RobotMotionError,
+    controller_tool_z_issues,
 )
 from ufactory.robots.runtime import get_robot_runtime_profile, robot_runtime_cli_choices
 
@@ -367,7 +368,14 @@ def cli_observe_hold_current(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio unavailable")
     parser.add_argument("--output", type=str, default=None, help="CSV output path (auto if omitted)")
     parser.add_argument("--summary-json", type=str, default=None, help="JSON summary path (auto if omitted)")
+    parser.add_argument(
+        "--confirm-real",
+        action="store_true",
+        help="Required: moves the physical robot through dynamics poses (bare flange)",
+    )
     args = parser.parse_args(argv)
+    if not args.confirm_real:
+        parser.error("observe-hold-current moves the physical robot; pass --confirm-real")
 
     runtime = get_robot_runtime_profile(args.robot)
     if args.speed is None:
@@ -403,11 +411,27 @@ def cli_observe_hold_current(argv: Sequence[str] | None = None) -> int:
     csv_path = Path(args.output) if args.output else Path("reports") / f"hold_observe_{stamp}.csv"
     json_path = Path(args.summary_json) if args.summary_json else csv_path.with_suffix(".summary.json")
 
+    # Every joint target this run can command, checked before anything is configured or moved.
+    targets: list[tuple[str, np.ndarray]] = [("home", np.asarray(runtime.arm.home_qpos, dtype=np.float64))]
+    for pose_name in pose_names:
+        targets.append((pose_name, _select_pose_q(configs, pose_name)))
+        if "chain" in contexts:
+            targets.extend(_chain_poses_up_to(configs, args.chain_stop_at or pose_name))
+
     session = RealRobotSession(
         args.ip,
         robot_key=runtime.model.key,
         home_qpos=runtime.arm.home_qpos,
     )
+    tool_issues = controller_tool_z_issues(session.arm, targets)
+    if tool_issues:
+        session.print_config()
+        print("\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; real robot will not move:")
+        for issue in tool_issues[:5]:
+            print(f"  - {issue}")
+        print("[HINT] Remove the end-effector and clear controller tcp_offset before running observe-hold-current.")
+        session.disconnect()
+        return 1
     summaries: list[HoldObserveSummary] = []
     all_rows: list[tuple[str, str, list[HoldTimeSeriesSample]]] = []
     try:
