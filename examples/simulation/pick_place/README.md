@@ -64,7 +64,7 @@ python examples/simulation/pick_place/run.py \
 
 ## Configuration overlay
 
-`runtime.example.yaml` is a strict partial overlay. Omitted robot, geometry, motion, safety, and simulation values continue to resolve from `assets/configs/runtime`.
+`runtime.example.yaml` is a strict partial overlay. Omitted robot, geometry, motion, safety, and simulation values continue to resolve from `assets/configs/runtime`. The example lowers Cartesian speed and acceleration to 0.10 m/s and 0.5 m/s². `--config` is merged last for every robot, so its values also replace per-robot tuning (Lite6 pick-place defaults to 0.12 m/s).
 
 ## Real robot
 

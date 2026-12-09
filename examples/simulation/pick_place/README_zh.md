@@ -64,7 +64,7 @@ python examples/simulation/pick_place/run.py \
 
 ## 覆盖配置
 
-`runtime.example.yaml` 是严格的局部覆盖文件；未写出的机器人、几何、运动、安全和仿真值仍由 `assets/configs/runtime` 解析。
+`runtime.example.yaml` 是严格的局部覆盖文件；未写出的机器人、几何、运动、安全和仿真值仍由 `assets/configs/runtime` 解析。示例将笛卡尔速度和加速度降为 0.10 m/s、0.5 m/s²。`--config` 对所有机型最后合并，其中的值也会覆盖机型自身调参（Lite6 抓放默认 0.12 m/s）。
 
 ## 真机
 

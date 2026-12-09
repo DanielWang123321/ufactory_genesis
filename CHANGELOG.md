@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documented that pick-place and packaging need `.[sim,real]` in every mode (Bio G2 `sim` excepted) and that `pin==4.0.0` / `coal==3.0.3` publish no Windows wheels on PyPI; the missing-dependency errors name the install command.
 - **Breaking:** `ufactory.visualization.robot_viewer.run_glb_diagnose(profile, glb_path, *, backend)` takes the URDF to inspect, as `run_glb_viewer` does, instead of `with_gripper_g2` / `with_robotiq_2f_85` / `with_robotiq_2f_140`.
 - Calibrated gripper demo ranges (`position_mm`, `speed_percent`, `force_percent`, `speed_mm_s`) are defined once in `ufactory.visualization.demo_settings` and shared by `view_robot.py`, `view_tool.py` and `run_glb_viewer`; `run_glb_viewer` now rejects `speed_mm_s` for Gripper G2 / Robotiq instead of ignoring it.
+- The example overlays `examples/simulation/{pick_place,packaging}/runtime.example.yaml` change visible values instead of repeating the defaults: pick-place lowers Cartesian speed and acceleration to `0.10 m/s` / `0.5 m/s²` (previously `0.15` / `0.8`, which raised Lite6's tuned `0.12 m/s`, since `--config` is merged last), packaging doubles `post_release_settle_s` to `1.0 s`.
 
 ### Removed
 
