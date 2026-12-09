@@ -37,8 +37,14 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from scripts import ft_sensor_check  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_xarm_sleep(monkeypatch):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.ft_sensor.time.sleep", lambda _s: None)
+
+
 def _make_ft_arm(
-    *, state: int = 0, mode: int = 0, error_code: int = 0, warn_code: int = 0, axis: int = 6, device_type: int = 6
+    *, state: int = 2, mode: int = 0, error_code: int = 0, warn_code: int = 0, axis: int = 6, device_type: int = 6
 ) -> MagicMock:
     arm = MagicMock()
     arm.connected = True

@@ -11,7 +11,13 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from ufactory.hardware.xarm import MODE_POSITION, STATE_MOTION, assert_motion_ready, prepare_arm_for_motion
+from ufactory.hardware.xarm import (
+    MODE_POSITION,
+    STATE_MOTION,
+    assert_no_controller_error,
+    prepare_arm_for_motion,
+    verify_stationary_ready,
+)
 from ufactory.robots.assembly import supports_ft_sensor
 from ufactory.robots.registry import get_profile_key_for_robot_name
 
@@ -522,7 +528,7 @@ class XArmFTSensor:
         self.sensor_name = sensor_name
 
     def _assert_healthy_for_active_ft(self) -> None:
-        assert_motion_ready(self.arm)
+        assert_no_controller_error(self.arm)
         if int(getattr(self.arm, "warn_code", 0)) != 0:
             raise RuntimeError(
                 f"Controller has active warning warn_code={getattr(self.arm, 'warn_code', None)}; "
@@ -765,6 +771,7 @@ class XArmFTSensor:
         if target_mode != FT_MODE_OFF:
             # Switching into admittance/force mode leaves controller in state=5 until set_state(0).
             _check_sdk_code("set_state(0)", self.arm.set_state(STATE_MOTION))
+            verify_stationary_ready(self.arm)
 
     def stop_force_mode(self, *, disable_sensor: bool = False) -> None:
         disable_flag = _check_bool(disable_sensor, "disable_sensor")

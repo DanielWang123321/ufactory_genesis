@@ -69,15 +69,48 @@ def test_read_tcp_offset_accepts_persistent_zero(monkeypatch):
 
 
 @pytest.mark.parametrize(("error_code", "unreported"), [(0, None), (1, 1), (2, 2), (17, 17), (18, None)])
-def test_tcp_offset_unreported_error_matches_sdk_frozen_range(error_code: int, unreported: int | None):
-    assert tcp_offset_unreported_error(SimpleNamespace(error_code=error_code)) == unreported
+def test_tcp_offset_unreported_error_matches_sdk_frozen_range_before_1_18_15(error_code: int, unreported: int | None):
+    arm = SimpleNamespace(error_code=error_code)
+    assert tcp_offset_unreported_error(arm, sdk_version="1.18.4") == unreported
+    assert tcp_offset_unreported_error(arm, sdk_version="1.18.14") == unreported
+    assert tcp_offset_unreported_error(arm, sdk_version="1.18.15") is None
+    assert tcp_offset_unreported_error(arm, sdk_version="1.19.0") is None
 
 
-def test_read_tcp_offset_refuses_while_controller_error_freezes_report():
-    # SDK 1.18.4 keeps the initial integer zeros while error 1-17 is active (seen on .54/.55, error 2).
+def test_read_tcp_offset_refuses_while_controller_error_freezes_report_on_old_sdk():
+    # SDK < 1.18.15 keeps the initial integer zeros while error 1-17 is active (seen on .54/.55, error 2).
     arm = SimpleNamespace(error_code=2, tcp_offset=[0, 0, 0, 0, 0, 0])
     with pytest.raises(RuntimeError, match="error code 2"):
-        read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01)
+        read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01, sdk_version="1.18.4")
+
+
+def test_read_tcp_offset_catches_first_report_error_race_during_polling(monkeypatch):
+    # Right after connect(), _error_code starts at 0 before _report_thread parses the first packet.
+    arm = SimpleNamespace(error_code=0, tcp_offset=[0, 0, 0, 0, 0, 0])
+
+    def _deliver_first_report(_dt: float) -> None:
+        arm.error_code = 2
+
+    monkeypatch.setattr(time, "sleep", _deliver_first_report)
+    with pytest.raises(RuntimeError, match="error code 2"):
+        read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01, sdk_version="1.18.4")
+
+
+def test_read_tcp_offset_catches_error_before_first_report_via_sync_rpc():
+    arm = SimpleNamespace(
+        error_code=0,
+        tcp_offset=[0, 0, 0, 0, 0, 0],
+        get_err_warn_code=lambda: (0, [2, 0]),
+    )
+    with pytest.raises(RuntimeError, match="error code 2"):
+        read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01, sdk_version="1.18.4")
+
+
+def test_read_tcp_offset_allows_error_1_17_on_sdk_1_18_15_and_newer(monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    arm = SimpleNamespace(error_code=2, tcp_offset=[0.0, 0.0, 139.0, 0.0, 0.0, 0.0])
+    offset = read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01, sdk_version="1.18.15")
+    assert offset == pytest.approx([0.0, 0.0, 139.0, 0.0, 0.0, 0.0])
 
 
 @pytest.mark.parametrize("pitch", [math.pi / 2.0, -math.pi / 2.0])

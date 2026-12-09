@@ -15,7 +15,13 @@ from ufactory.config import RepositoryAssetStore
 from ufactory.control import ArmController
 from ufactory.grippers import create_gripper_adapter
 from ufactory.hardware import XArmTransport
-from ufactory.hardware.xarm import verify_controller_robot, wait_for_servo_motion_ready
+from ufactory.hardware.xarm import (
+    MODE_POSITION,
+    MODE_SERVO,
+    prepare_arm_for_motion,
+    verify_controller_robot,
+    verify_stationary_ready,
+)
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
@@ -399,11 +405,9 @@ def sdk_sim_feedback(
             approx_prev = bool(prev_val)
         if not simulation_requested:
             # The SDK deliberately suppresses motion_enable once its report
-            # stream says simulation mode is active. Prepare readiness first,
-            # then switch modes and wait for that report bit to arrive.
-            require_ok("motion_enable", arm.motion_enable(enable=True))
-            require_ok("set_mode(position)", arm.set_mode(0))
-            require_ok("set_state", arm.set_state(0))
+            # stream says simulation mode is active. Prepare readiness first
+            # (skipping motion_enable if already enabled), then switch modes.
+            prepare_arm_for_motion(arm, mode=MODE_POSITION, dof=config.robot.dof)
             require_ok("enable mode", arm.set_simulation_robot(True))
             simulation_requested = True
         deadline = time.monotonic() + 2.0
@@ -417,6 +421,7 @@ def sdk_sim_feedback(
 
         require_ok("set_mode(position)", arm.set_mode(0))
         require_ok("set_state", arm.set_state(0))
+        verify_stationary_ready(arm)
         require_ok(
             "virtual preposition",
             arm.set_servo_angle(
@@ -433,7 +438,9 @@ def sdk_sim_feedback(
             raise RuntimeError(f"SDK simulation virtual start error {start_error:.4f} rad exceeds 0.0200 rad")
         require_ok("set_mode(servo)", arm.set_mode(1))
         require_ok("set_state", arm.set_state(0))
-        wait_for_servo_motion_ready(arm)
+        verify_stationary_ready(arm)
+        if int(getattr(arm, "mode", MODE_SERVO)) != MODE_SERVO:
+            raise RuntimeError(f"SDK simulation did not enter MODE_SERVO ({MODE_SERVO}) after 0.5 s settle")
         print(f"  [sdk-sim] virtual start reached max_err={start_error:.4f}rad; physical arm was not prepositioned")
         print(f"  [sdk-sim] tcp_offset={offset.tolist()} allow_approx_motion={approx_flag} (flange targets -> TCP)")
         rows = [virtual_start]

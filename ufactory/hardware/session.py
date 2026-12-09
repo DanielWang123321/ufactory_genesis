@@ -21,6 +21,7 @@ from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     format_arm_status,
+    prepare_arm_for_motion,
     verify_controller_robot,
 )
 
@@ -271,23 +272,9 @@ class RealRobotSession:
             raise
 
     def ensure_ready(self, mode: int | None = None) -> None:
-        """Enable an already healthy controller without clearing or resetting faults."""
-        arm = self.arm
-        if int(getattr(arm, "error_code", 0)) != 0 or int(getattr(arm, "state", 4)) == 4:
-            raise RuntimeError(
-                f"controller is not healthy ({format_arm_status(arm)}); inspect and recover manually in UFACTORY Studio"
-            )
+        """Prepare a fault-free controller (skipping redundant enable, 0.5 s settle, single get_state check)."""
         selected_mode = mode if mode is not None else self._motion_mode
-        operations = (
-            ("motion_enable", lambda: arm.motion_enable(enable=True)),
-            ("set_mode", lambda: arm.set_mode(selected_mode)),
-            ("set_state", lambda: arm.set_state(0)),
-        )
-        for label, operation in operations:
-            code = operation()
-            if int(code) != 0:
-                arm.set_state(4)
-                raise RuntimeError(f"{label} failed with code {code}; controller stopped without automatic recovery")
+        prepare_arm_for_motion(self.arm, mode=selected_mode, dof=self.dof)
 
     def configure_for_dynamics(self) -> None:
         """Position mode, bare flange, torque reporting in Nm."""
@@ -377,7 +364,7 @@ class RealRobotSession:
         print(f"SDK firmware   : {arm.version}")
         code, reported_state = arm.get_state()
         gs = f"{reported_state}" if code == 0 else f"err({code})"
-        print(f"robot state    : {arm.state} (report; 4=stop)  get_state()={gs}")
+        print(f"robot state    : {arm.state} (report; 2=ready, 3=pause, 4=estop, 5=decel_stop)  get_state()={gs}")
         print(f"robot mode     : {arm.mode} (report; 0=position)")
         print(f"error/warn     : {arm.error_code} / {arm.warn_code}")
         print(f"tcp_offset     : {list(arm.tcp_offset)}")

@@ -119,7 +119,11 @@ def _export(arm, args: argparse.Namespace) -> int:
         kinematics_yaml_dir=args.output_dir,
     )
 
-    tcp_offset = read_tcp_offset(arm)
+    try:
+        tcp_offset = read_tcp_offset(arm)
+    except RuntimeError as exc:
+        print(f"[Failed] {exc}; no file written")
+        return 1
     world_offset = _read_world_offset(arm)
     if np.any(np.abs(world_offset) > 1e-6):
         print(

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Breaking (CLI):** `observe-hold-current` requires `--confirm-real` and, before any motion, refuses when the controller-FK TCP of a target pose is at or below the mounting surface (`controller_tool_z_issues`, shared with `dynamics-hardware-check`).
+- Unified controller readiness preparation (`prepare_arm_for_motion`, `RealRobotSession.ensure_ready`, `XArmTransport`, `sdk_sim_feedback`): never rejects initial stop states (`state` 4 or 5) when `error_code == 0`, skips `motion_enable(True)` when all joint motors and brakes are already enabled, waits a fixed `0.5 s` after `set_mode` + `set_state(0)`, and verifies stationary readiness via a single `get_state() == (0, 2)` query; tightened `XArmTransport.read_state().ready` to `state in (1, 2)` so `state == 5` (deceleration/reset stop) is treated as not ready.
 - `dynamics-sim-collision-check` no longer writes TCP load, gravity direction or torque reporting (self-collision is geometric); on exit it restores self-collision detection, reads the controller settings back (`read_controller_settings`, `finish_simulation_collision_check`) and exits non-zero if any differ.
 - FK/IK verification (`ufactory.kinematics.validation`, `examples/kinematics/verify_{fk,ik}.py`) is read-only: no `motion_enable` / `set_mode` / `set_state`, and the controller is disconnected on every path.
 - `--report` in `ufactory-pick-place` / `ufactory-packaging-showcase` keeps the preflight report; `sdk-sim` / `real` SDK evidence is written beside it as `<name>_sdk_sim.json` (`sdk_evidence_path`) instead of overwriting it.
@@ -27,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The packaging real-mode `--visual` mirror subprocess re-resolves the parent's configuration (`MirrorConfigRequest`: `--config`, CLI overrides, backend) and refuses on a `sha256` mismatch; it previously loaded defaults only.
 - `verify_ik` counts SDK-skipped samples and fails when none was evaluated; `--samples` must be at least 1.
 - `examples/kinematics/verify_robot.py` prints PASS/FAIL only after each check, exits non-zero on failure, and checks PD tracking with `JointServoDrive.configure_entity` gains.
-- `read_tcp_offset` and the controller tool-clearance precheck refuse while the controller reports error 1–17, when the xArm SDK stops updating `tcp_offset` and it read as zero; this also stops `scripts/gen_kinematics_params.py` from folding the TCP into an exported calibration.
+- On `xarm-python-sdk < 1.18.15`, `read_tcp_offset` and the controller tool-clearance precheck refuse while the controller reports error 1–17 (checked via synchronous RPC on entry and on every poll tick, closing the post-connect first-report race), when older SDK versions stop updating `tcp_offset`; `xarm-python-sdk >= 1.18.15` is allowed directly, and `scripts/gen_kinematics_params.py` reports a clean failure without writing an exported calibration.
 
 ## [0.3.13] — 2026-12-08
 

@@ -18,14 +18,17 @@ MODE_SERVO = 1  # set_servo_angle_j, set_servo_cartesian
 # set_state parameter values
 STATE_MOTION = 0
 
-# get_state() / arm.state reported values (xArm API docs, not set_state params)
+# get_state() / arm.state reported values (xArm protocol, distinct from set_state params:
+# set_state(0)->motion, set_state(3)->3, set_state(4)->4, set_state(6)->5)
 REPORT_STATE_IN_MOTION = 1
-REPORT_STATE_SLEEPING = 2  # idle; normal after set_state(0) in MODE_SERVO
-REPORT_STATE_STOPPING = 4
+REPORT_STATE_SLEEPING = 2  # stationary ready state after set_state(0)
+REPORT_STATE_PAUSED = 3
+REPORT_STATE_STOPPING = 4  # high-deceleration emergency/fast stop
+REPORT_STATE_DECEL_STOP = 5  # smooth deceleration / mode-or-parameter-reset stop
+REPORT_READY_STATES = (REPORT_STATE_IN_MOTION, REPORT_STATE_SLEEPING)
 
-POLL_INTERVAL_S = 0.15
-POLL_TIMEOUT_S = 2.0
-SERVO_READY_TIMEOUT_S = 2.0
+# Fixed post-set_state(0) settle time: covers firmware transition (<18 ms) and port-30002 report refresh (~150 ms).
+READY_SETTLE_S = 0.5
 SERVO_PRIME_RETRIES = 10
 SERVO_PRIME_RETRY_S = 0.02
 SERVO_CMD_RETRY_S = 0.01
@@ -94,74 +97,85 @@ def verify_controller_robot(arm: Any, robot_key: str) -> str | None:
     return detected
 
 
-def assert_motion_ready(arm: Any) -> None:
-    """Fast pre-motion check: not in stop state and no active error."""
-    if arm.state == REPORT_STATE_STOPPING:
-        raise RuntimeError(
-            f"Arm not ready for motion ({format_arm_status(arm)}). "
-            "Inspect the physical E-stop and recover manually in UFACTORY Studio."
-        )
-    if arm.error_code != 0:
+def assert_no_controller_error(arm: Any) -> None:
+    """Refuse an arm with an active controller error without clearing faults."""
+    if int(getattr(arm, "error_code", 0) or 0) != 0:
         raise RuntimeError(
             f"Arm has active error ({format_arm_status(arm)}). Inspect and recover manually in UFACTORY Studio."
         )
 
 
-def _wait_until_not_stopping(arm: Any, *, timeout_s: float = POLL_TIMEOUT_S) -> bool:
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        if arm.state != REPORT_STATE_STOPPING:
-            return True
-        time.sleep(POLL_INTERVAL_S)
-    return arm.state != REPORT_STATE_STOPPING
+def assert_motion_ready(arm: Any) -> None:
+    """Runtime / post-enable check: no active error and reported state in (1, 2)."""
+    assert_no_controller_error(arm)
+    if int(getattr(arm, "state", -1)) not in REPORT_READY_STATES:
+        raise RuntimeError(
+            f"Arm not ready for motion ({format_arm_status(arm)}). "
+            "Inspect the controller state and recover manually in UFACTORY Studio."
+        )
+
+
+def are_motors_enabled(arm: Any, *, dof: int | None = None) -> bool:
+    """True when all ``dof`` joint motors are enabled and their brakes are released."""
+    count = dof if dof is not None else _reported_int(arm, "axis")
+    if count is None or count <= 0:
+        return False
+    enable = getattr(arm, "motor_enable_states", None)
+    brake = getattr(arm, "motor_brake_states", None)
+    if not isinstance(enable, (list, tuple)) or not isinstance(brake, (list, tuple)):
+        return False
+    if len(enable) < count or len(brake) < count:
+        return False
+    return all(
+        isinstance(e, numbers.Integral) and isinstance(b, numbers.Integral) and int(e) == 1 and int(b) == 1
+        for e, b in zip(enable[:count], brake[:count], strict=True)
+    )
+
+
+def verify_stationary_ready(arm: Any, *, settle_s: float = READY_SETTLE_S) -> None:
+    """Wait a fixed ``settle_s`` (0.5 s) after ``set_state(0)`` and verify ``get_state() == (0, 2)`` once."""
+    if settle_s > 0.0:
+        time.sleep(settle_s)
+    assert_no_controller_error(arm)
+    code, reported = arm.get_state()
+    if int(code) != 0 or int(reported) != REPORT_STATE_SLEEPING:
+        raise RuntimeError(
+            f"controller did not enter ready state {REPORT_STATE_SLEEPING} after set_state(0) "
+            f"(get_state()=({code}, {reported}), {format_arm_status(arm)}); "
+            "inspect it manually in UFACTORY Studio"
+        )
 
 
 def prepare_arm_for_motion(
     arm: Any,
     *,
     mode: int = MODE_POSITION,
-    poll_timeout_s: float = POLL_TIMEOUT_S,
+    dof: int | None = None,
+    settle_s: float = READY_SETTLE_S,
 ) -> None:
-    """Enable an already healthy arm; never clear/reset/recover controller faults."""
-    assert_motion_ready(arm)
-    operations = (
-        ("motion_enable", lambda: arm.motion_enable(enable=True)),
-        (f"set_mode({mode})", lambda: arm.set_mode(mode)),
-        ("set_state(0)", lambda: arm.set_state(STATE_MOTION)),
+    """Prepare a fault-free arm for motion without clearing faults or rejecting initial stop states.
+
+    1. Confirm ``error_code == 0`` (never calls ``clean_error`` / ``clean_warn``).
+    2. Call ``motion_enable(enable=True)`` only when joint motors/brakes are not already all enabled.
+    3. Execute ``set_mode(mode)`` and ``set_state(0)``.
+    4. Wait a fixed ``0.5 s`` and verify ``get_state() == (0, 2)`` in a single query.
+    """
+    assert_no_controller_error(arm)
+    operations: list[tuple[str, Any]] = []
+    if not are_motors_enabled(arm, dof=dof):
+        operations.append(("motion_enable", lambda: arm.motion_enable(enable=True)))
+    operations.extend(
+        (
+            (f"set_mode({mode})", lambda: arm.set_mode(mode)),
+            ("set_state(0)", lambda: arm.set_state(STATE_MOTION)),
+        )
     )
     for label, operation in operations:
-        code = operation()
+        code = int(operation())
         if code != 0:
             arm.set_state(REPORT_STATE_STOPPING)
             raise RuntimeError(f"{label} returned {code}; controller stopped without automatic recovery")
-    if not _wait_until_not_stopping(arm, timeout_s=poll_timeout_s):
-        raise RuntimeError(
-            f"controller did not confirm motion state ({format_arm_status(arm)}); "
-            "inspect it manually in UFACTORY Studio"
-        )
-    assert_motion_ready(arm)
-
-
-def _report_state_allows_servo(state: int) -> bool:
-    """Whether reported get_state() value allows set_servo_angle_j streaming."""
-    return state in (REPORT_STATE_IN_MOTION, REPORT_STATE_SLEEPING)
-
-
-def wait_for_servo_motion_ready(
-    arm: Any,
-    *,
-    timeout_s: float = SERVO_READY_TIMEOUT_S,
-    poll_s: float = POLL_INTERVAL_S,
-) -> None:
-    """Wait until arm is in MODE_SERVO with a servoj-ready reported state."""
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
-        assert_motion_ready(arm)
-        code, state = arm.get_state()
-        if code == 0 and arm.mode == MODE_SERVO and _report_state_allows_servo(state):
-            return
-        time.sleep(poll_s)
-    raise RuntimeError(f"Servo mode not ready after {timeout_s}s ({format_arm_status(arm)})")
+    verify_stationary_ready(arm, settle_s=settle_s)
 
 
 def prime_servo_angle_j(

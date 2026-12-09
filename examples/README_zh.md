@@ -239,7 +239,7 @@ Linux/NVIDIA 上的仿真示例按以下顺序运行：
 
 ### 1. 检查类指令（真实关节不动作）
 
-FK/IK 校验为只读：只查询控制器，不改变其状态、模式与设置。控制器报错误码 1–17 时拒绝执行，因为此时 SDK 不再上报 `tcp_offset`。
+FK/IK 校验为只读：只查询控制器，不改变其状态、模式与设置。在 `xarm-python-sdk < 1.18.15` 下，控制器报错误码 1–17 时拒绝执行，因为旧版 SDK 此时不再更新 `tcp_offset`。
 
 ```bash
 # xArm6：Genesis URDF 与真实控制器 SDK 正运动学（FK）对比
@@ -249,7 +249,7 @@ python examples/kinematics/verify_fk.py --robot xarm6 --ip <ip>
 python examples/kinematics/verify_ik.py --robot lite6 --ip <ip>
 ```
 
-以下指令在控制器仿真模式下运行：要求控制器无错误且未停止（state 4），会使能电机、开启仿真模式，退出时关闭。不写入 TCP 偏移与负载。`dynamics-sim-collision-check` 退出时回读控制器设置，有变化即返回非零。
+以下指令在控制器仿真模式下运行：要求控制器无活动错误（`error_code == 0`），按需使能电机、开启仿真模式，退出时关闭。不写入 TCP 偏移与负载。`dynamics-sim-collision-check` 退出时回读控制器设置，有变化即返回非零。
 
 ```bash
 # xArm6：对预设测试点位进行自碰撞检查

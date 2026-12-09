@@ -232,7 +232,7 @@ See the [RL index](rl/README.md) for training and inference. The packaging showc
 
 ### 1. Inspection Commands (Joints Do Not Move)
 
-FK/IK verification is read-only: it only queries the controller and leaves its state, mode, and settings unchanged. It refuses while the controller reports error 1–17, because the SDK then stops reporting `tcp_offset`.
+FK/IK verification is read-only: it only queries the controller and leaves its state, mode, and settings unchanged. On `xarm-python-sdk < 1.18.15`, it refuses while the controller reports error 1–17 because older SDK versions stop updating `tcp_offset`.
 
 ```bash
 # xArm6: compare Genesis URDF FK against physical controller SDK
@@ -242,7 +242,7 @@ python examples/kinematics/verify_fk.py --robot xarm6 --ip <ip>
 python examples/kinematics/verify_ik.py --robot lite6 --ip <ip>
 ```
 
-The commands below run in controller simulation mode. They need a controller with no error that is not stopped (state 4); they enable the motors, switch simulation mode on, and switch it off on exit. TCP offset and load are never written. `dynamics-sim-collision-check` reads the controller settings back on exit and returns non-zero if any changed.
+The commands below run in controller simulation mode. They need a controller with no active error (`error_code == 0`); they enable the motors if not already enabled, switch simulation mode on, and switch it off on exit. TCP offset and load are never written. `dynamics-sim-collision-check` reads the controller settings back on exit and returns non-zero if any changed.
 
 ```bash
 # xArm6: self-collision check across preset test poses

@@ -18,6 +18,11 @@ from ufactory.hardware.transport import XArmTransport
 from ufactory.trajectory.segments import Program, Segment
 
 
+@pytest.fixture(autouse=True)
+def _no_xarm_settle_sleep(monkeypatch):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
+
+
 class _FakeArm:
     def __init__(self, q: np.ndarray, *, xyz_mm: np.ndarray | None = None):
         self.q = np.asarray(q, dtype=np.float64).copy()
@@ -66,8 +71,9 @@ class _FakeArm:
         return 0
 
     def set_state(self, state):
-        self.state = int(state)
-        self.calls.append(("set_state", int(state)))
+        requested = int(state)
+        self.state = 2 if requested == 0 else requested
+        self.calls.append(("set_state", requested))
         return 0
 
     def disconnect(self):
@@ -160,14 +166,25 @@ def test_preposition_cartesian_wraps_plus_minus_pi_roll_branch_cut():
     assert rpy_err == pytest.approx(0.0, abs=1e-9)
 
 
-def test_leave_software_stop_clears_state_4_without_clean_error():
+@pytest.mark.parametrize("initial_state", [4, 5])
+def test_leave_software_stop_clears_state_4_and_5_without_clean_error(initial_state: int):
     arm = _FakeArm(np.zeros(6))
-    arm.state = 4
+    arm.state = initial_state
     transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    assert transport.read_state().ready is False
     transport.leave_software_stop()
-    assert arm.state == 0
+    assert arm.state == 2
+    assert transport.read_state().ready is True
     assert ("set_state", 0) in arm.calls
     assert not any(call[0] == "clean_error" for call in arm.calls)
+
+
+@pytest.mark.parametrize(("state_code", "expected_ready"), [(1, True), (2, True), (3, False), (4, False), (5, False)])
+def test_read_state_ready_whitelist_excludes_state_5_decel_stop(state_code: int, expected_ready: bool):
+    arm = _FakeArm(np.zeros(6))
+    arm.state = state_code
+    transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    assert transport.read_state().ready is expected_ready
 
 
 def test_read_state_truncates_padded_seven_vector_to_axis():

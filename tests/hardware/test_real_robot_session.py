@@ -153,7 +153,7 @@ def test_move_error_reports_waypoint_target_and_status(monkeypatch, make_joint_a
 
     message = str(exc_info.value)
     assert "target_q=[0.1, 0.0, 0.0, 0.0, 0.0, 0.0]" in message
-    assert "state=0" in message
+    assert "state=2" in message
     assert exc_info.value.code == 9
 
 
@@ -168,7 +168,8 @@ def test_configure_for_simulation_collision_check(monkeypatch, make_config_arm, 
     arm.set_self_collision_detection.assert_called_once_with(True)
 
 
-def test_configure_for_dynamics_reenables_before_set_tcp_load(make_config_arm, make_session):
+def test_configure_for_dynamics_reenables_before_set_tcp_load(monkeypatch, make_config_arm, make_session):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
     arm = make_config_arm()
     session = make_session(arm)
 
@@ -181,7 +182,8 @@ def test_configure_for_dynamics_reenables_before_set_tcp_load(make_config_arm, m
     arm.set_tcp_load.assert_called_once_with(0, [0, 0, 0])
 
 
-def test_configure_for_dynamics_raises_when_set_tcp_load_rejected(make_config_arm, make_session):
+def test_configure_for_dynamics_raises_when_set_tcp_load_rejected(monkeypatch, make_config_arm, make_session):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
     arm = make_config_arm()
     arm.set_tcp_load.return_value = 9
     session = make_session(arm)

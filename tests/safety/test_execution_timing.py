@@ -60,7 +60,7 @@ class FakeTransport:
         return ArmState(
             q_rad=np.zeros(6),
             monotonic_ns=stamp,
-            ready=self.state_code not in (3, 4),
+            ready=self.state_code in (1, 2),
             state_code=self.state_code,
             serial_number="XI130506XXXXXX",
             robot_key="xarm6_1305",
@@ -261,3 +261,27 @@ def test_on_tick_exception_becomes_stop_fault():
     assert "on_tick failed" in result.fault.message
     assert transport.stop_calls == 1
     assert result.sent_samples == 1
+
+
+def test_state_5_deceleration_stop_triggers_not_ready_stop_fault():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+    transport = FakeTransport(clock)
+
+    def drop_to_state_5(_segment, tick_idx: int) -> None:
+        if tick_idx == 0:
+            transport.state_code = 5
+
+    result = execute_real(
+        approved,
+        transport=transport,
+        bindings=bindings,
+        confirm_real=True,
+        clock=clock,
+        on_tick=drop_to_state_5,
+    )
+    assert not result.completed
+    assert result.fault is not None
+    assert result.fault.fault_class is FaultClass.STOP
+    assert "ready=False" in result.fault.message
+    assert transport.stop_calls == 1
