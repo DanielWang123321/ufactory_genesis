@@ -1167,6 +1167,8 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
 
     session = RealRobotSession(args.ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
     settings_before = None
+    sim_requested = False
+    sc_requested = False
     cleanup_problems: list[str] = []
     try:
         settings_before = read_controller_settings(session.arm)
@@ -1189,10 +1191,15 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         )
     finally:
         try:
-            if settings_before is None:
-                session.arm.set_simulation_robot(on_off=False)
-            else:
-                cleanup_problems = session.finish_simulation_collision_check(settings_before)
+            if settings_before is not None:
+                sim_requested = bool(getattr(session, "_sim_collision_sim_requested", True))
+                sc_requested = bool(getattr(session, "_sim_collision_sc_requested", True))
+                cleanup_problems = session.finish_simulation_collision_check(
+                    settings_before,
+                    leave_simulation=sim_requested,
+                    restore_self_collision=sc_requested,
+                    settle_timeout_s=2.0 if (sim_requested or sc_requested) else 0.0,
+                )
         except Exception as exc:
             cleanup_problems.append(f"cleanup failed: {exc}")
         finally:
@@ -1200,10 +1207,16 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         for problem in cleanup_problems:
             print(f"[WARN] controller not restored: {problem}")
         if settings_before is not None and not cleanup_problems:
-            print(
-                "[restore] simulation mode off; tcp_load, gravity_direction, report_tau_or_i and "
-                "self-collision detection read back unchanged"
-            )
+            if sim_requested:
+                print(
+                    "[restore] simulation mode off; tcp_load, gravity_direction, report_tau_or_i and "
+                    "self-collision detection read back unchanged"
+                )
+            else:
+                print(
+                    "[restore] simulation mode was not entered; tcp_load, gravity_direction, report_tau_or_i and "
+                    "self-collision detection read back unchanged"
+                )
 
     n_pass = sum(1 for r in results if r.passed)
     n_fail = len(results) - n_pass

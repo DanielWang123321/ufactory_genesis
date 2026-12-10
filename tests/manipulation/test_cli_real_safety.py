@@ -6,12 +6,13 @@ import pickle
 import sys
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import MagicMock
 
 import pytest
 import yaml
 
 import ufactory.trajectory as trajectory_pkg
-from ufactory.cli import pick_place
+from ufactory.cli import packaging, pick_place
 from ufactory.config import load_runtime_config
 from ufactory.manipulation.commands import sdk_evidence_path
 from ufactory.simulation import override_simulation_backend
@@ -94,6 +95,16 @@ def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path
     assert [call["backend"] for call in calls] == ["gpu", "cpu", "gpu"]
     assert calls[0]["executor"] == "servo_cartesian"
     assert (calls[0]["speed_mm_s"], calls[0]["transport_speed_mm_s"], calls[0]["substeps"]) == (200.0, 250.0, 8)
+    assert all(call["headless"] is True for call in calls)
+
+
+def test_bio_sim_honors_config_show_viewer(monkeypatch, tmp_path):
+    calls = _fake_replay(monkeypatch)
+    overlay = tmp_path / "viewer.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  show_viewer: true\n", encoding="utf-8")
+
+    assert pick_place.main([*BIO_SIM, "--config", str(overlay)]) == 0
+    assert calls[0]["headless"] is False
 
 
 @pytest.mark.parametrize(
@@ -165,3 +176,54 @@ def test_mirror_refuses_a_config_that_differs_from_the_executing_process():
     dropped = _packaging_request(parent, overrides={}, backend=None)
     with pytest.raises(RuntimeError, match="refusing to mirror a different configuration"):
         dropped.resolve()
+
+
+@pytest.mark.parametrize(
+    ("module", "argv"),
+    [
+        (
+            pick_place,
+            [
+                "--robot",
+                "xarm6",
+                "--mode",
+                "sdk-sim",
+                "--executor",
+                "servo_j",
+                "--ip",
+                "192.0.2.1",
+                "--calibration",
+                "calib.yaml",
+            ],
+        ),
+        (
+            packaging,
+            [
+                "--robot",
+                "xarm6",
+                "--mode",
+                "sdk-sim",
+                "--executor",
+                "servo_j",
+                "--ip",
+                "192.0.2.1",
+                "--calibration",
+                "calib.yaml",
+            ],
+        ),
+    ],
+)
+def test_cli_disconnects_when_identity_validation_fails_after_connect(monkeypatch, module, argv):
+    fake_arm = MagicMock(connected=True)
+    monkeypatch.setattr(module, "_connect", lambda _ip: fake_arm)
+    monkeypatch.setattr(module, "get_robot_sn", lambda _arm: "WRONG_SN")
+    monkeypatch.setattr(
+        module,
+        "_validate_robot_identity",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("wrong robot")),
+    )
+
+    with pytest.raises(RuntimeError, match="wrong robot"):
+        module.main(argv)
+
+    fake_arm.disconnect.assert_called_once()

@@ -368,7 +368,59 @@ def test_controller_tool_z_issues_fails_closed_while_controller_error_hides_tcp_
     arm.error_code = 2
     arm.tcp_offset = [0, 0, 0, 0, 0, 0]
 
-    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)])
+    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)], sdk_version="1.18.4")
 
     assert len(issues) == 1 and "error code 2" in issues[0]
     arm.get_forward_kinematics.assert_not_called()
+
+
+def test_controller_tool_z_issues_catches_error_via_sync_rpc_before_first_report():
+    arm = MagicMock()
+    arm.error_code = 0
+    arm.tcp_offset = [0, 0, 0, 0, 0, 0]
+    arm.get_err_warn_code.return_value = (0, [2, 0])
+
+    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)], sdk_version="1.18.4")
+
+    assert len(issues) == 1 and "error code 2" in issues[0]
+    arm.get_forward_kinematics.assert_not_called()
+
+
+def test_controller_tool_z_issues_waits_for_delayed_tcp_offset_report(monkeypatch):
+    monkeypatch.setattr("ufactory.kinematics.tcp_offset.time.sleep", lambda _s: None)
+    values = [[0.0] * 6, [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]]
+    calls = {"i": 0}
+
+    class _DelayedArm:
+        error_code = 0
+
+        @property
+        def tcp_offset(self):
+            idx = min(calls["i"], len(values) - 1)
+            calls["i"] += 1
+            return list(values[idx])
+
+        @staticmethod
+        def get_forward_kinematics(*_args, **_kwargs):
+            return 0, [207.0, 0.0, -58.5, 3.14, 0.0, 0.0]
+
+    issues = controller_tool_z_issues(_DelayedArm(), [("home", [0.0] * 6)], timeout_s=0.5, poll_s=0.01)
+
+    assert issues == ["home: EE z -58.50 mm <= 0.00 mm"]
+
+
+def test_finish_simulation_collision_check_skips_writes_when_disabled(make_config_arm, make_session):
+    arm = _arm_with_settings(make_config_arm, self_collision=0)
+    before = read_controller_settings(arm)
+    arm.tcp_load = [0.0, [0.0, 0.0, 0.0]]
+
+    problems = make_session(arm).finish_simulation_collision_check(
+        before,
+        leave_simulation=False,
+        restore_self_collision=False,
+        settle_timeout_s=0.0,
+    )
+
+    assert problems == ["tcp_load: [0.82, 0.0, 0.0, 48.0] -> [0.0, 0.0, 0.0, 0.0]"]
+    arm.set_simulation_robot.assert_not_called()
+    arm.set_self_collision_detection.assert_not_called()

@@ -424,18 +424,18 @@ def cli_observe_hold_current(argv: Sequence[str] | None = None) -> int:
         robot_key=runtime.model.key,
         home_qpos=runtime.arm.home_qpos,
     )
-    tool_issues = controller_tool_z_issues(session.arm, targets)
-    if tool_issues:
-        session.print_config()
-        print("\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; real robot will not move:")
-        for issue in tool_issues[:5]:
-            print(f"  - {issue}")
-        print("[HINT] Remove the end-effector and clear controller tcp_offset before running observe-hold-current.")
-        session.disconnect()
-        return 1
+    motion_started = False
     summaries: list[HoldObserveSummary] = []
     all_rows: list[tuple[str, str, list[HoldTimeSeriesSample]]] = []
     try:
+        tool_issues = controller_tool_z_issues(session.arm, targets)
+        if tool_issues:
+            session.print_config()
+            print("\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; real robot will not move:")
+            for issue in tool_issues[:5]:
+                print(f"  - {issue}")
+            print("[HINT] Remove the end-effector and clear controller tcp_offset before running observe-hold-current.")
+            return 1
         session.configure_for_dynamics()
         session.print_config()
         sn = get_robot_sn(session.arm)
@@ -464,6 +464,7 @@ def cli_observe_hold_current(argv: Sequence[str] | None = None) -> int:
                 pin_g_j = float(reference.gravity(target_q)[joint_idx])
 
             for context in contexts:
+                motion_started = True
                 samples = _run_context(
                     session,
                     context=context,
@@ -490,7 +491,8 @@ def cli_observe_hold_current(argv: Sequence[str] | None = None) -> int:
                 print_summary(summary)
     finally:
         try:
-            session.return_home(speed_rad_s=args.speed)
+            if motion_started:
+                session.return_home(speed_rad_s=args.speed)
         finally:
             session.disconnect()
 

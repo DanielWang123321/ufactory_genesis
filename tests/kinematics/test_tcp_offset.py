@@ -77,6 +77,12 @@ def test_tcp_offset_unreported_error_matches_sdk_frozen_range_before_1_18_15(err
     assert tcp_offset_unreported_error(arm, sdk_version="1.19.0") is None
 
 
+def test_tcp_offset_unreported_error_parses_prerelease_sdk_versions():
+    arm = SimpleNamespace(error_code=2)
+    assert tcp_offset_unreported_error(arm, sdk_version="1.18.14rc1") == 2
+    assert tcp_offset_unreported_error(arm, sdk_version="1.18.15rc1") is None
+
+
 def test_read_tcp_offset_refuses_while_controller_error_freezes_report_on_old_sdk():
     # SDK < 1.18.15 keeps the initial integer zeros while error 1-17 is active (seen on .54/.55, error 2).
     arm = SimpleNamespace(error_code=2, tcp_offset=[0, 0, 0, 0, 0, 0])

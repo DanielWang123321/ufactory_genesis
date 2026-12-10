@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from importlib import metadata
 import math
+import re
 import sys
 import time
 
@@ -32,10 +33,10 @@ def _parse_sdk_version(version_str: str | None) -> tuple[int, int, int] | None:
         return None
     parts: list[int] = []
     for token in str(version_str).strip().lstrip("vV").split(".")[:3]:
-        digits = "".join(ch for ch in token if ch.isdigit())
-        if not digits:
+        match = re.match(r"(\d+)", token)
+        if not match:
             return None
-        parts.append(int(digits))
+        parts.append(int(match.group(1)))
     while len(parts) < 3:
         parts.append(0)
     return (parts[0], parts[1], parts[2])

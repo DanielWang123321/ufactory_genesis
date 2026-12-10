@@ -238,16 +238,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error("--ip or XARM_IP is required for sdk-sim/real")
         if args.calibration is None:
             parser.error("--calibration is required for sdk-sim/real")
-        arm = _connect(ip)
-        serial = get_robot_sn(arm)
-        _validate_robot_identity(arm, config, serial)
-        print(
-            "[hardware] identity verified; motion remains disabled until preflight PASS",
-            flush=True,
-        )
 
     bridge = None
     try:
+        if args.mode in {"sdk-sim", "real"}:
+            assert ip is not None
+            arm = _connect(ip)
+            serial = get_robot_sn(arm)
+            _validate_robot_identity(arm, config, serial)
+            print(
+                "[hardware] identity verified; motion remains disabled until preflight PASS",
+                flush=True,
+            )
         urdf, urdf_hash, calibration_hash = _model_and_hashes(config, args.calibration, serial)
         kinematics, collision = _backends(config, urdf)
         q_home: np.ndarray | None = None

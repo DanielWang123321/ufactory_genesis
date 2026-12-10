@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ufactory.kinematics.tcp_offset import tcp_offset_unreported_error
+from ufactory.kinematics.tcp_offset import read_tcp_offset
 from ufactory.robots.registry import get_robot_profile
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 from ufactory.hardware.xarm import (
@@ -97,18 +97,25 @@ def controller_settings_changes(before: ControllerSettings, after: ControllerSet
     return changes
 
 
-def controller_tool_z_issues(arm, targets: Sequence[tuple[str, Sequence[float]]]) -> list[str]:
+def controller_tool_z_issues(
+    arm,
+    targets: Sequence[tuple[str, Sequence[float]]],
+    *,
+    timeout_s: float = 2.0,
+    poll_s: float = 0.05,
+    sdk_version: str | None = None,
+) -> list[str]:
     """Return targets whose controller-FK TCP is at or below the mounting surface (z <= 0).
 
     Only meaningful when the controller ``tcp_offset`` is set: a bare flange returns no issues.
-    A controller error 1-17 hides ``tcp_offset`` from the SDK, so it is reported as an issue.
+    Reads ``tcp_offset`` via :func:`read_tcp_offset` (waits for report sync and checks controller
+    error 1-17 via synchronous RPC on ``xarm-python-sdk < 1.18.15``), returning a blocking issue if
+    the offset cannot be trusted.
     """
-    code = tcp_offset_unreported_error(arm)
-    if code is not None:
-        return [
-            f"controller error code {code}: the SDK does not report tcp_offset, so tool clearance cannot be checked"
-        ]
-    tcp_offset = list(getattr(arm, "tcp_offset", None) or [])
+    try:
+        tcp_offset = read_tcp_offset(arm, timeout_s=timeout_s, poll_s=poll_s, sdk_version=sdk_version)
+    except RuntimeError as exc:
+        return [str(exc)]
     if not any(abs(float(v)) > 1e-6 for v in tcp_offset):
         return []
     reasons: list[str] = []
@@ -241,6 +248,9 @@ class RealRobotSession:
     right after connecting, before any command is sent.
     """
 
+    _sim_collision_sim_requested: bool = False
+    _sim_collision_sc_requested: bool = False
+
     def __init__(
         self,
         ip: str,
@@ -261,6 +271,8 @@ class RealRobotSession:
             dtype=np.float64,
         )
         self._motion_mode = motion_mode
+        self._sim_collision_sim_requested = False
+        self._sim_collision_sc_requested = False
         self.arm = XArmAPI(ip, is_radian=is_radian)
         time.sleep(0.5)
         if not self.arm.connected:
@@ -299,11 +311,15 @@ class RealRobotSession:
         gravity direction, torque reporting) are left exactly as the operator configured them.
         """
         self._motion_mode = MODE_POSITION
+        self._sim_collision_sim_requested = False
+        self._sim_collision_sc_requested = False
         # The SDK suppresses motion_enable once simulation mode is reported, so enable first.
         self.ensure_ready(MODE_POSITION)
         arm = self.arm
+        self._sim_collision_sim_requested = True
         _check_config_code("set_simulation_robot(True)", arm.set_simulation_robot(on_off=True))
         self.wait_for_simulation_robot(True, timeout_s=simulation_timeout_s)
+        self._sim_collision_sc_requested = True
         _check_config_code("set_self_collision_detection(True)", arm.set_self_collision_detection(True))
 
     def finish_simulation_collision_check(
@@ -312,16 +328,19 @@ class RealRobotSession:
         *,
         simulation_timeout_s: float = SIMULATION_SWITCH_TIMEOUT_S,
         settle_timeout_s: float = 2.0,
+        leave_simulation: bool = True,
+        restore_self_collision: bool = True,
     ) -> list[str]:
         """Leave simulation mode, restore self-collision detection, and list settings that differ from ``before``."""
         arm = self.arm
         problems: list[str] = []
-        try:
-            _check_config_code("set_simulation_robot(False)", arm.set_simulation_robot(on_off=False))
-            self.wait_for_simulation_robot(False, timeout_s=simulation_timeout_s)
-        except Exception as exc:
-            problems.append(f"leaving simulation mode failed: {exc}")
-        if before.self_collision_detection is False:
+        if leave_simulation:
+            try:
+                _check_config_code("set_simulation_robot(False)", arm.set_simulation_robot(on_off=False))
+                self.wait_for_simulation_robot(False, timeout_s=simulation_timeout_s)
+            except Exception as exc:
+                problems.append(f"leaving simulation mode failed: {exc}")
+        if restore_self_collision and before.self_collision_detection is False:
             try:
                 _check_config_code(
                     "set_self_collision_detection(False)",
@@ -329,6 +348,8 @@ class RealRobotSession:
                 )
             except Exception as exc:
                 problems.append(f"restoring self-collision detection failed: {exc}")
+        self._sim_collision_sim_requested = False
+        self._sim_collision_sc_requested = False
         # Settings arrive on the report stream; allow it to catch up before comparing.
         deadline = time.monotonic() + max(0.0, settle_timeout_s)
         changes = controller_settings_changes(before, read_controller_settings(arm))

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import numpy as np
 import pytest
@@ -424,8 +424,15 @@ def test_run_sim_collision_chain_records_failure_and_recovers(monkeypatch):
     assert results[2].passed
 
 
-def test_check_controller_tcp_offset_z_blocks_nonzero_offset_below_table():
+def test_check_controller_tcp_offset_z_blocks_nonzero_offset_below_table(monkeypatch):
     from ufactory.dynamics.cli import _check_controller_tcp_offset_z
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr("ufactory.kinematics.tcp_offset.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr(
+        "ufactory.kinematics.tcp_offset.time.sleep",
+        lambda dt: clock.__setitem__("t", clock["t"] + dt),
+    )
 
     session = object.__new__(RealRobotSession)
     arm = MagicMock()
@@ -531,6 +538,77 @@ def test_sim_collision_check_keeps_tool_settings_and_verifies_restore(monkeypatc
     else:
         assert rc == 0
         assert "read back unchanged" in out
+
+
+def _make_collision_session_for_cli(
+    *,
+    error_code: int = 0,
+    state: int = 2,
+    self_collision: int = 0,
+    is_simulation_robot: bool = False,
+) -> tuple[RealRobotSession, MagicMock]:
+    arm = MagicMock()
+    arm.error_code = error_code
+    arm.warn_code = 0
+    arm.state = state
+    arm.mode = 0
+    arm.get_state.return_value = (0, state)
+    arm.motion_enable.return_value = 0
+    arm.set_mode.return_value = 0
+    arm.set_state.return_value = 0
+    arm.motor_enable_states = [1] * 6
+    arm.motor_brake_states = [1] * 6
+    arm.tcp_load = [0.82, [0.0, 0.0, 48.0]]
+    arm.gravity_direction = [0.0, 0.0, -1.0]
+    arm.get_report_tau_or_i.return_value = (0, 0)
+    arm.self_collision_params = [self_collision, 9, [0.0] * 6]
+    arm.is_simulation_robot = is_simulation_robot
+    arm.set_simulation_robot.return_value = 0
+    arm.set_self_collision_detection.return_value = 0
+    session = object.__new__(RealRobotSession)
+    session.ip = "192.0.2.1"
+    session.robot_key = "xarm6_1305"
+    session.dof = 6
+    session.home_qpos = np.zeros(6)
+    session._motion_mode = 0
+    session.arm = arm
+    return session, arm
+
+
+def test_sim_collision_check_does_not_write_when_ensure_ready_rejects_faulted_controller(monkeypatch, capsys):
+    from ufactory.dynamics import cli as dyn_cli
+
+    session, arm = _make_collision_session_for_cli(error_code=2, state=4, self_collision=0)
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *a, **kw: session)
+
+    with pytest.raises(RuntimeError, match="error_code=2"):
+        dyn_cli.cli_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
+
+    arm.set_simulation_robot.assert_not_called()
+    arm.set_self_collision_detection.assert_not_called()
+    arm.disconnect.assert_called_once()
+    assert "simulation mode was not entered" in capsys.readouterr().out
+
+
+def test_sim_collision_check_leaves_sim_without_touching_self_collision_on_switch_timeout(monkeypatch):
+    from ufactory.dynamics import cli as dyn_cli
+
+    clock = {"t": 0.0}
+    monkeypatch.setattr("ufactory.hardware.session.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr(
+        "ufactory.hardware.session.time.sleep",
+        lambda dt: clock.__setitem__("t", clock["t"] + dt),
+    )
+
+    session, arm = _make_collision_session_for_cli(error_code=0, state=2, self_collision=0, is_simulation_robot=False)
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *a, **kw: session)
+
+    with pytest.raises(RuntimeError, match="simulation robot did not switch"):
+        dyn_cli.cli_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
+
+    assert arm.set_simulation_robot.call_args_list == [call(on_off=True), call(on_off=False)]
+    arm.set_self_collision_detection.assert_not_called()
+    arm.disconnect.assert_called_once()
 
 
 def test_capture_self_contacts_handles_none_contacts_and_forces():
