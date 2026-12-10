@@ -13,7 +13,7 @@ UFACTORY robot simulation and reinforcement learning examples built on Genesis.
 Supports xArm5, xArm6, xArm7, UF850 and Lite6. See the [robot and gripper combinations](examples/README.md#supported-robots-and-end-effectors).
 
 - [Robot and gripper visualization](examples/README.md#visualization): GLB models, movable fingers and gripper opening/closing demos.
-- [Kinematics and contact simulation](examples/README.md#kinematics--dynamics-simulation): FK/IK verification and physics checks.
+- [Kinematics and contact simulation](examples/README.md#kinematics--dynamics-simulation): URDF, FK and physics checks; [FK/IK verification](examples/README.md#hardware--real-robot) against a controller.
 - [Trajectory-controlled pick & place](examples/simulation/pick_place/README.md): pick up, transfer and place objects.
 - [Box packing simulation](examples/simulation/packaging/README.md): YAML-configured trajectories and contact simulation.
 

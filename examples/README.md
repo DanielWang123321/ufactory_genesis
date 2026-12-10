@@ -25,7 +25,7 @@ pip install -e ".[sim]"
 #   pip install -e ".[sim,dynamics]"  # dynamics reference checks (Pinocchio 4.0.0 / Coal 3.0.3)
 ```
 
-`[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`.
+`[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
 Pick-place and packaging run the Pinocchio/Coal collision preflight in every mode, `sim` included (Bio G2 `sim` excepted), so install `.[sim,real]` for them. `pin==4.0.0` and `coal==3.0.3` publish PyPI wheels for Linux (x86_64/aarch64) and macOS only; on Windows use WSL2 (conda-forge win-64 builds exist but are untested here).
 
@@ -41,7 +41,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `verify_robot.py` also defaults to `gpu` (pass `--backend cpu`), FK/IK verification defaults to `cpu`, and `dynamics-sim-check` / `dynamics-hardware-check` run Genesis on GPU only. `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 
@@ -167,11 +167,14 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 | `--ft-sensor` | Mount `ft_sensor_ai1500` on the tool flange (`xarm5`, `xarm6`, `xarm7`, `uf850`; optional value defaults to `ft_sensor_ai1500`) |
 | `--mounting-plate` | Mount the robot's official aluminium mounting plate below `link_base` |
 | `--movable` | Compatibility no-op (grippers always use per-link movable GLBs) |
-| `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires a gripper flag) |
+| `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires `--gripper-g2`, `--robotiq-2f-85`, `--robotiq-2f-140`, `--lite6-gripper` or `--bio-gripper-g2`) |
+| `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` settings for Gripper G2, Robotiq and Bio Gripper G2: closed target in mm (Gripper G2 0–84, Robotiq 2F-85 / 2F-140 0–85 / 0–140, Bio Gripper G2 71–150; default the smallest gap), speed 0–100 % and force 1–100 % (default 50) |
+| `--speed-mm-s` | Bio Gripper G2 `--gripper-demo` speed (41.67–333.33 mm/s; overrides `--speed-percent`) |
 | `--pd` | Smooth joint-motion demo (~0.873 rad/s), visual only |
 | `--show-tcp` | Red flange TCP marker (hidden by default) |
-| `--diagnose` | Headless STL/GLB link-pose diagnostic |
-| `--headless` | No viewer window |
+| `--show-base-axes` | Temporary robot-base RGB axes at the origin (X red, Y green, Z blue) |
+| `--diagnose` | Headless STL/GLB link-pose diagnostic of the arm; accepts the end-effector, `--camera`, `--ft-sensor` and `--mounting-plate` flags |
+| `--headless` | No viewer window (`--pd`, `--show-tcp` and `--show-base-axes` need the window) |
 | `--backend` | `cpu` / `gpu` (default `gpu`; use `cpu` without a supported GPU) |
 
 `view_tool.py` accepts `--tool {gripper_g2,robotiq_2f_85,robotiq_2f_140,robotiq_mounting,ft_sensor_ai1500,bio_gripper_g2,lite6_gripper,vacuum_gripper,lite6_vacuum_gripper,xarm_mounting_plate,uf850_mounting_plate,lite6_mounting_plate}`, `--headless`, `--backend`, and calibrated gripper tuning flags (`--position-mm`, `--speed-percent`, `--force-percent`, plus `--speed-mm-s` for `bio_gripper_g2`).
@@ -229,6 +232,8 @@ See the [RL index](rl/README.md) for training and inference. The packaging showc
 > 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes xArm SDK and Pinocchio/Coal collision checks).
 > 2. Physical motion carries collision and equipment damage risks. Every motion command requires `--confirm-real`; pick-place and packaging motion also require exact per-unit kinematics calibration (`--calibration`). Omitting either rejects before connection.
 > 3. Real-robot commands are strictly capped at **1 cycle**.
+
+Per-unit calibration (`--calibration`): `python scripts/gen_kinematics_params.py <ip>` identifies the unit's kinematics from the controller FK (read-only queries) and writes `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<suffix>.yaml` (suffix: last 6 SN characters by default; git-ignored). It writes nothing when held-out validation exceeds 1 mm / 0.5°. See [scripts/README.md](../scripts/README.md).
 
 ### 1. Inspection Commands (Joints Do Not Move)
 

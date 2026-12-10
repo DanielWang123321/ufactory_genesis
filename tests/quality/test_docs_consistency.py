@@ -1,0 +1,149 @@
+"""Documentation consistency: relative links, NOTICE asset paths, EN/ZH command parity, ROADMAP exports.
+
+Pure file parsing: runs in CI without Genesis, Torch or a controller.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+import shutil
+import subprocess
+from collections import Counter
+from pathlib import Path
+from urllib.parse import unquote
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+HTML_ANCHOR = re.compile(r"<a\s+(?:id|name)=\"([^\"]+)\"")
+LINE_ANCHOR = re.compile(r"^L(\d+)(?:-L(\d+))?$")
+FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def _tracked(pattern: str) -> list[Path]:
+    if shutil.which("git") is None or not (ROOT / ".git").exists():
+        pytest.skip("needs a git checkout to list tracked files")
+    names = subprocess.run(
+        ["git", "ls-files", pattern], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.split()
+    return [ROOT / name for name in names]
+
+
+def _prose_lines(text: str) -> list[str]:
+    """Lines outside fenced code blocks (``#`` there is a shell comment, not a heading)."""
+    lines, fenced = [], False
+    for line in text.splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        if not fenced:
+            lines.append(line)
+    return lines
+
+
+def _slug(heading: str) -> str:
+    """GitHub heading anchor: rendered text, lower-cased, punctuation dropped, spaces to hyphens."""
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).strip().lower()
+    return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+def _anchors(path: Path) -> set[str]:
+    anchors: set[str] = set()
+    seen: Counter[str] = Counter()
+    for line in _prose_lines(path.read_text(encoding="utf-8")):
+        heading = re.match(r"^#{1,6}\s+(.*?)\s*#*\s*$", line)
+        if heading:
+            slug = _slug(heading.group(1))
+            anchors.add(slug if seen[slug] == 0 else f"{slug}-{seen[slug]}")
+            seen[slug] += 1
+        anchors.update(HTML_ANCHOR.findall(line))
+    return anchors
+
+
+def _link_problems(doc: Path) -> list[str]:
+    problems = []
+    for line in _prose_lines(doc.read_text(encoding="utf-8")):
+        for target in LINK.findall(line):
+            if re.match(r"^[a-z][a-z0-9+.-]*:", target):  # http:, https:, mailto:, ...
+                continue
+            path_part, _, anchor = unquote(target).partition("#")
+            dest = (doc.parent / path_part).resolve() if path_part else doc
+            where = f"{doc.relative_to(ROOT)} -> {target}"
+            if not dest.exists():
+                problems.append(f"{where}: missing file")
+                continue
+            if not anchor or dest.is_dir():
+                continue
+            lines = LINE_ANCHOR.match(anchor)
+            if lines:
+                last = int(lines.group(2) or lines.group(1))
+                count = len(dest.read_text(encoding="utf-8", errors="replace").splitlines())
+                if last > count:
+                    problems.append(f"{where}: line {last} > {count}")
+            elif dest.suffix == ".md" and anchor not in _anchors(dest):
+                problems.append(f"{where}: no heading anchor")
+    return problems
+
+
+def test_relative_links_and_anchors_resolve():
+    problems = [problem for doc in _tracked("*.md") for problem in _link_problems(doc)]
+    assert not problems, "\n".join(problems)
+
+
+def test_notice_asset_paths_exist():
+    text = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    paths = []
+    for token in re.findall(r"`(assets/[^`]+)`", text):
+        if "<" in token:  # placeholder such as assets/urdf/end_effectors/<name>/README.md
+            token = token.split("<", 1)[0]
+        brace = re.search(r"\{([^}]+)\}", token)
+        options = brace.group(1).split(",") if brace else [""]
+        paths += [token[: brace.start()] + opt + token[brace.end() :] if brace else token for opt in options]
+    assert paths
+    missing = [path for path in paths if not (ROOT / path).exists()]
+    assert not missing, missing
+
+
+def _commands(path: Path) -> list[str]:
+    """Shell lines of fenced blocks (comments and blanks dropped), in order."""
+    commands, fenced = [], False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            continue
+        stripped = line.strip()
+        if fenced and stripped and not stripped.startswith("#"):
+            commands.append(stripped)
+    return commands
+
+
+def _translation_pairs() -> list[tuple[Path, Path]]:
+    docs = set(_tracked("*.md"))
+    return [
+        (doc, doc.with_name(doc.stem + "_zh.md")) for doc in sorted(docs) if doc.with_name(doc.stem + "_zh.md") in docs
+    ]
+
+
+def test_english_and_chinese_guides_show_the_same_commands():
+    pairs = _translation_pairs()
+    assert len(pairs) >= 8
+    mismatched = [str(en.relative_to(ROOT)) for en, zh in pairs if _commands(en) != _commands(zh)]
+    assert not mismatched, mismatched
+
+
+def test_roadmap_lists_every_root_export():
+    tree = ast.parse((ROOT / "ufactory" / "__init__.py").read_text(encoding="utf-8"))
+    exported = next(
+        ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "__all__" for t in node.targets)
+    )
+    line = next(
+        line
+        for line in (ROOT / "ROADMAP.md").read_text(encoding="utf-8").splitlines()
+        if "exports from `ufactory`" in line
+    )
+    listed = re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", line.split(":", 1)[1])
+    assert sorted(listed) == sorted(exported)

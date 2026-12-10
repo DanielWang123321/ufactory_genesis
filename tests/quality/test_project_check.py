@@ -125,3 +125,35 @@ def test_compare_lock_to_installed_respects_false_markers() -> None:
     assert result["matched"] == 0
     assert result["mismatches"] == []
     assert result["missing"] == []
+
+
+def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from ufactory.quality.project_check import RELEASE_EVIDENCE, ProjectCheck
+
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "1.2.3"\n', encoding="utf-8")
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    for mode in ("sim", "sdk-sim", "hardware"):
+        report = {"passed": True, "git": {"commit": "abc123"}}
+        (evidence / f"20261209_000000_{mode}.json").write_text(json.dumps(report), encoding="utf-8")
+    check = ProjectCheck(tmp_path, "release")
+    check.commit, check.dirty = "abc123", False
+    monkeypatch.setattr(check, "snapshot_fast", lambda record=False: [])
+    monkeypatch.setattr(check, "_export_and_audit", lambda: [])
+
+    check.release("1.2.3")
+
+    status = {result.name: result.status for result in check.results}
+    assert "deep" in RELEASE_EVIDENCE
+    assert status["evidence-sim"] == status["evidence-sdk-sim"] == status["evidence-hardware"] == "PASS"
+    assert status["evidence-deep"] == "INCOMPLETE"
+    assert check.report()["passed"] is False
+
+    (evidence / "20261209_000000_deep.json").write_text(
+        json.dumps({"passed": True, "git": {"commit": "abc123"}}), encoding="utf-8"
+    )
+    check.results = []
+    check.release("1.2.3")
+    assert {result.name: result.status for result in check.results}["evidence-deep"] == "PASS"

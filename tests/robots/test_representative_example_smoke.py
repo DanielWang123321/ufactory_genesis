@@ -1,7 +1,7 @@
 """xArm6 representative subprocess smoke for public example entry points.
 
 Five-robot physical CLI evidence belongs in ``project-check sdk-sim`` (parallel by IP).
-Real-robot FK/IK/dynamics checks live in ``tests/hardware/test_xarm6_real.py``;
+Real-robot FK/IK/dynamics checks live in ``tests/hardware/test_real_robot.py``;
 release evidence still uses ``project-check hardware`` inventory.
 """
 
@@ -24,6 +24,7 @@ PYTHON = sys.executable
 NUMBA_CACHE_DIR = os.path.expanduser("~/.cache/numba")
 REPRESENTATIVE = "xarm6"
 PICK_PLACE = "examples/simulation/pick_place/run.py"
+PACKAGING = "examples/simulation/packaging/run.py"
 
 
 def _run(cmd: list[str], timeout: int = 300) -> subprocess.CompletedProcess:
@@ -98,11 +99,22 @@ def test_pick_place_servo_j_dry_run_compiles_host_ik_representative():
         f"stdout:\n{result.stdout[-4000:]}\n"
         f"stderr:\n{result.stderr[-4000:]}"
     )
-    assert "[ik-compile] building Genesis scene" in result.stdout
+    assert "[ik-compile] compiling servo_j trajectory with ArmController..." in result.stdout
     assert "[ik-compile] complete samples=" in result.stdout
     assert "[preflight] checking samples=" in result.stdout
     assert "preflight=PASS" in result.stdout
     assert "[preflight] complete status=PASS" in result.stdout
+
+
+def test_view_tool_headless_representative():
+    result = _run([PYTHON, "examples/visualization/view_tool.py", "--tool", "gripper_g2", "--headless"])
+    assert result.returncode == 0, result.stderr[-3000:]
+
+
+def test_packaging_dry_run_representative():
+    result = _run([PYTHON, PACKAGING, "--robot", REPRESENTATIVE, "--mode", "dry-run", "--executor", "servo_j"])
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert "preflight=PASS" in result.stdout
 
 
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850", "lite6"])

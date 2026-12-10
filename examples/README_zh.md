@@ -25,7 +25,7 @@ pip install -e ".[sim]"
 #   pip install -e ".[sim,dynamics]"  # 动力学参考检查（Pinocchio 4.0.0 / Coal 3.0.3）
 ```
 
-`[sim]` 与 `genesis-world` 官方一致，不再声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e ".[sim]"`。
+`[sim]` 与 `genesis-world` 官方一致，不再声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e ".[sim]"`。`torch==2.10.0`（cu128）是本项目验证过的 CUDA 12 构建，但有已知安全公告（PYSEC-2025-194、PYSEC-2026-139，2.13.0 修复），2.15.0 没有 CUDA 12 构建；`cu129` 索引的 `torch==2.13.0` 无已知公告，但本项目未验证。
 
 抓放与装箱在所有模式（含 `sim`，Bio G2 `sim` 除外）都会运行 Pinocchio/Coal 碰撞预检，需安装 `.[sim,real]`。`pin==4.0.0`、`coal==3.0.3` 的 PyPI 轮子只覆盖 Linux（x86_64/aarch64）与 macOS；Windows 请用 WSL2（conda-forge 有 win-64 构建，本项目未验证）。
 
@@ -40,7 +40,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 ```
 
 4. 支持的 `--robot`：`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`。
-5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱命令加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
+5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱命令加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。`verify_robot.py` 同样默认 `gpu`（需加 `--backend cpu`），FK/IK 校验默认 `cpu`，`dynamics-sim-check` / `dynamics-hardware-check` 只能在 GPU 上运行 Genesis。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
 6. **Windows 下查看器无报错退出：** 若 `view_robot.py` 在 `Building visualizer...` 之后无窗口直接回到提示符：
 
 ```powershell
@@ -166,11 +166,14 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 | `--ft-sensor`                                                                      | 在末端法兰加装六维力矩传感器（适配 `xarm5`/`xarm6`/`xarm7`/`uf850`；不填值时默认 `ft_sensor_ai1500`） |
 | `--mounting-plate`                                                                 | 在 `link_base` 下方加装对应铝合金安装底板             |
 | `--movable`                                                                        | 兼容保留（所有夹爪默认均使用逐连杆可动 GLB）              |
-| `--gripper-demo`                                                                   | 循环开合，到位后保持 0.5 s 切换（需配合夹爪标志）          |
+| `--gripper-demo` | 循环开合，到位后保持 0.5 s 切换（需配合 `--gripper-g2`、`--robotiq-2f-85`、`--robotiq-2f-140`、`--lite6-gripper` 或 `--bio-gripper-g2`） |
+| `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` 参数，适用 Gripper G2、Robotiq、Bio Gripper G2：闭合目标 mm（Gripper G2 0–84，Robotiq 2F-85 / 2F-140 为 0–85 / 0–140，Bio Gripper G2 71–150；默认最小开口），速度 0–100 %、力 1–100 %（默认 50） |
+| `--speed-mm-s` | Bio Gripper G2 的 `--gripper-demo` 速度（41.67–333.33 mm/s，覆盖 `--speed-percent`） |
 | `--pd`                                                                             | 平滑关节运动演示（约 0.873 rad/s），仅视觉           |
 | `--show-tcp`                                                                       | 法兰 TCP 红色标记（默认隐藏）                     |
-| `--diagnose`                                                                       | 无窗口 STL/GLB 连杆位姿诊断                    |
-| `--headless`                                                                       | 不打开查看器窗口                              |
+| `--show-base-axes` | 在原点显示临时基座 RGB 坐标轴（X 红、Y 绿、Z 蓝） |
+| `--diagnose` | 无窗口 STL/GLB 臂连杆位姿诊断；接受末端、`--camera`、`--ft-sensor`、`--mounting-plate` |
+| `--headless` | 不打开查看器窗口（`--pd`、`--show-tcp`、`--show-base-axes` 需要窗口） |
 | `--backend`                                                                        | `cpu` / `gpu`（默认 `gpu`；无支持显卡时用 `cpu`） |
 
 `view_tool.py` 支持 `--tool {gripper_g2,robotiq_2f_85,robotiq_2f_140,robotiq_mounting,ft_sensor_ai1500,bio_gripper_g2,lite6_gripper,vacuum_gripper,lite6_vacuum_gripper,xarm_mounting_plate,uf850_mounting_plate,lite6_mounting_plate}`、`--headless`、`--backend`，以及标定夹爪调参选项（`--position-mm`、`--speed-percent`、`--force-percent`，其中 `bio_gripper_g2` 另支持 `--speed-mm-s`）。
@@ -236,6 +239,8 @@ Linux/NVIDIA 上的仿真示例按以下顺序运行：
 > 3. 真机模式单次运行强制限制为 **1 轮（cycle）**。
 
 
+
+逐台标定文件（`--calibration`）：`python scripts/gen_kinematics_params.py <ip>` 通过控制器 FK 辨识该台运动学（只读查询），写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [scripts/README.md](../scripts/README.md)。
 
 ### 1. 检查类指令（真实关节不动作）
 

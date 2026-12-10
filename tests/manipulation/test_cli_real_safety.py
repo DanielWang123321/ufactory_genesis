@@ -115,6 +115,17 @@ def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag
     assert f"Bio Gripper G2 simulation does not support {flag[0]}" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("gripper", ["default", "g2", "robotiq_2f_85", "vacuum_gripper"])
+@pytest.mark.parametrize("flag", [["--speed-mm-s", "100"], ["--transport-speed-mm-s", "100"], ["--substeps", "32"]])
+def test_bio_only_flags_are_rejected_for_other_grippers(monkeypatch, capsys, gripper, flag):
+    monkeypatch.setattr(pick_place, "load_runtime_config", _forbid("load_runtime_config"))
+    argv = ["--robot", "xarm6", "--gripper", gripper, "--mode", "dry-run", "--executor", "servo_j", *flag]
+    with pytest.raises(SystemExit) as exc:
+        pick_place.main(argv)
+    assert exc.value.code == 2
+    assert f"{flag[0]}: only supported with --gripper bio_gripper_g2" in capsys.readouterr().err
+
+
 def _packaging_request(config, **overrides):
     kwargs = dict(
         task="packaging_showcase",

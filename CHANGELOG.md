@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `ufactory.visualization.robot_viewer.run_glb_diagnose(profile, glb_path, *, backend)` takes the URDF to inspect, as `run_glb_viewer` does, instead of `with_gripper_g2` / `with_robotiq_2f_85` / `with_robotiq_2f_140`.
 - Calibrated gripper demo ranges (`position_mm`, `speed_percent`, `force_percent`, `speed_mm_s`) are defined once in `ufactory.visualization.demo_settings` and shared by `view_robot.py`, `view_tool.py` and `run_glb_viewer`; `run_glb_viewer` now rejects `speed_mm_s` for Gripper G2 / Robotiq instead of ignoring it.
 - The example overlays `examples/simulation/{pick_place,packaging}/runtime.example.yaml` change visible values instead of repeating the defaults: pick-place lowers Cartesian speed and acceleration to `0.10 m/s` / `0.5 m/s²` (previously `0.15` / `0.8`, which raised Lite6's tuned `0.12 m/s`, since `--config` is merged last), packaging doubles `post_release_settle_s` to `1.0 s`.
+- `project-check release` also requires a PASS `deep` report for the release commit; `deep` now runs the example scripts (`view_tool.py`, packaging `run.py`) besides pick-place, and CI fast runs both `run.py` wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras.
 
 ### Removed
 
@@ -34,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `examples/visualization/view_robot.py --diagnose` inspects the full combo (every end-effector flag, `--camera`, `--ft-sensor`, `--mounting-plate`; previously only Gripper G2 / Robotiq, the rest silently ignored) and rejects `--pd`, `--show-tcp`, `--show-base-axes`, `--gripper-demo` and the tuning flags.
 - `examples/visualization/view_robot.py` rejects at parse time what it used to ignore or crash on: `--pd` / `--show-tcp` / `--show-base-axes` with `--headless`, and `--position-mm` / `--speed-percent` / `--speed-mm-s` / `--force-percent` without `--gripper-demo` on a gripper that supports them, or out of range (previously a traceback). `--movable` is a true no-op (it failed without a gripper flag).
 - On `xarm-python-sdk < 1.18.15`, `read_tcp_offset` and the controller tool-clearance precheck refuse while the controller reports error 1–17 (checked via synchronous RPC on entry and on every poll tick, closing the post-connect first-report race), when older SDK versions stop updating `tcp_offset`; `xarm-python-sdk >= 1.18.15` is allowed directly, and `scripts/gen_kinematics_params.py` reports a clean failure without writing an exported calibration.
+- `ufactory-pick-place` rejects `--speed-mm-s`, `--transport-speed-mm-s` and `--substeps` without `--gripper bio_gripper_g2` at parse time (previously ignored).
+- Documentation: `NOTICE` license paths follow the asset layout (`assets/urdf/{end_effectors,cameras,mounts,objects}/`); the pick-place / packaging flag tables list every flag and all `--mode` values; the packaging example uses `--robot xarm7`; the view_robot table covers `--show-base-axes`, the `--gripper-demo` settings and `--diagnose` accessories; the Hardware section explains how to generate `--calibration`; `ROADMAP.md` lists all 13 root exports; the representative smoke test expects the ArmController `servo_j` compile line printed since 0.3.11.
 
 ## [0.3.13] — 2026-12-08
 

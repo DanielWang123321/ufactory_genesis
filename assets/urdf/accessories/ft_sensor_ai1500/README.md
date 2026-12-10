@@ -48,4 +48,4 @@ ft_sensor_ai1500/
 
 ## Source
 
-Exported via [dev/accessories/ai1500/export_ft_sensor_ai1500.py](../../../dev/accessories/ai1500/export_ft_sensor_ai1500.py) from the frozen source snapshots (`model.glb`, `collision.json`, derived from `6 Axis Force Torque Sensor(AI1500)_20260413.STEP`, SHA-256 verified) copied from `ufactory_mujoco`.
+Exported via `dev/accessories/ai1500/export_ft_sensor_ai1500.py` (maintainer-local, not in the public repository) from the frozen source snapshots (`model.glb`, `collision.json`, derived from `6 Axis Force Torque Sensor(AI1500)_20260413.STEP`, SHA-256 verified) copied from `ufactory_mujoco`.

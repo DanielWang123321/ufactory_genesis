@@ -61,6 +61,9 @@ FAST_CHECK_NAMES = (
 PIP_AUDIT_IGNORED_VULNS: tuple[str, ...] = ()
 
 UV_EXPORT_EXTRAS = ("sim", "real", "rl", "dynamics", "dev")
+# PASS reports a release needs for its commit (or a docs-only descendant); deep runs the example
+# scripts and the integration / display / slow suites that no other tier executes.
+RELEASE_EVIDENCE = ("sim", "sdk-sim", "hardware", "deep")
 
 
 @dataclass
@@ -372,7 +375,7 @@ class ProjectCheck:
         )
 
     def deep(self) -> None:
-        """Optional maintainer heavy suite (run ``project-check fast`` first).
+        """Heavy maintainer suite; release requires its PASS report (run ``project-check fast`` first).
 
         Collects only GPU / integration / display / slow markers — not the full
         unmarked unit suite. Five-robot cabinet CLI evidence belongs in
@@ -682,7 +685,7 @@ class ProjectCheck:
         self.results.extend(snapshot_results)
         self.results.extend(audit_results)
 
-        for required in ("sim", "sdk-sim", "hardware"):
+        for required in RELEASE_EVIDENCE:
             matches = self._collect_evidence(required)
             if matches:
                 self.results.append(CheckResult(f"evidence-{required}", "PASS", 0.0, data={"reports": matches}))

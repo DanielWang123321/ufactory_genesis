@@ -416,6 +416,12 @@ _BIO_SIM_UNSUPPORTED_FLAGS = (
     ("arm_servo_delay", "--arm-servo-delay"),
     ("arm_feedforward", "--arm-feedforward"),
 )
+# Bio G2 replay parameters; other grippers have no equivalent and would silently ignore them.
+_BIO_ONLY_FLAGS = (
+    ("speed_mm_s", "--speed-mm-s"),
+    ("transport_speed_mm_s", "--transport-speed-mm-s"),
+    ("substeps", "--substeps"),
+)
 
 
 def _bio_sim_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> dict[str, Any]:
@@ -603,6 +609,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             or args.sim_report
         ):
             parser.error("Bio Gripper G2 simulation speed/force/record flags require --mode sim")
+    else:
+        bio_only = [flag for name, flag in _BIO_ONLY_FLAGS if getattr(args, name) is not None]
+        if bio_only:
+            parser.error(f"{', '.join(bio_only)}: only supported with --gripper bio_gripper_g2")
 
     if args.executor is None and bio_sim_options is None:
         parser.error("--executor is required for this gripper")

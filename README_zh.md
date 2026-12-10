@@ -13,7 +13,7 @@
 支持 xArm5、xArm6、xArm7、UF850 和 Lite6。[机械臂与夹爪组合](examples/README_zh.md#支持机型与末端)见示例指南。
 
 - [机械臂与夹爪可视化](examples/README_zh.md#可视化)：GLB 模型、可动手指与夹爪开合演示。
-- [运动学与接触仿真](examples/README_zh.md#运动学与动力学仿真)：FK/IK 校验与物理仿真检查。
+- [运动学与接触仿真](examples/README_zh.md#运动学与动力学仿真)：URDF、FK 与物理仿真检查；对照控制器的 [FK/IK 校验](examples/README_zh.md#真机操作与硬件校验)。
 - [轨迹控制抓放](examples/simulation/pick_place/README_zh.md)：抓取、搬运并放置物体。
 - [装箱仿真](examples/simulation/packaging/README_zh.md)：通过 YAML 配置轨迹，模拟装箱与接触过程。
 

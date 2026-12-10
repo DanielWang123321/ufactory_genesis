@@ -13,13 +13,21 @@ Multi-robot pick-place in Genesis physics simulation or offline trajectory and c
 | `--robot` | Required: `xarm5` / `xarm6` / `xarm7` / `uf850` / `lite6` |
 | `--gripper` | Optional: `default` / `g2` / `bio_gripper_g2` / `lite6` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` (`bio_gripper_g2`, `robotiq_2f_*`, and `vacuum_gripper` support `xarm5`, `xarm6`, `xarm7`, `uf850`; `bio_gripper_g2` runs the microplate task in `sim`, and `dry-run` / `sdk-sim` / `real` with `--executor servo_j` or `servo_cartesian` (`sdk-sim` / `real` validated on `xarm6` only); `vacuum_gripper` supports `dry-run` / `sdk-sim` / `real` with `--executor servo_j` or `servo_cartesian` (optional `--visual` empty-grasp mirror; no suction physics `sim`), hardware-validated on `xarm5` (plug-in hardware version 1); `robotiq_2f_*` runs on a real controller (`sdk-sim` / `real`) only as `robotiq_2f_85` on `xarm6`, validated on hardware with the 11 mm flange adapter; every other Robotiq combination is `sim` / `dry-run` only) |
 | `--vacuum-hardware-version` | Optional: `1` (plug-in `TGPIO 0/1`, default) or `2` (contact `TGPIO 3/4`) for `--gripper vacuum_gripper` |
-| `--mode` | Required for simulation: `sim` (Genesis physics), `dry-run` (offline trajectory and collision preflight) |
+| `--mode` | Required: `sim` (Genesis physics), `dry-run` (offline trajectory and collision preflight), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
 | `--executor` | `servo_j` or `servo_cartesian`; Bio G2 defaults to `servo_cartesian` in `sim`, required for non-`sim` modes and other grippers |
 | `--backend` | Optional: `cpu` / `gpu`; overrides `simulation.backend` (use `cpu` without a Genesis-supported GPU) |
 | `--visual` | Optional: open the Genesis viewer in `sim` mode, or an async kinematic mirror viewer in `real` mode (Bio G2 runs as empty grasp without carrying the cube) |
 | `--config` | Optional strict partial overlay YAML |
 | `--print-config` | Print resolved runtime YAML and exit |
 | `--report` | Optional preflight report path (JSON). In `sdk-sim` / `real`, SDK simulation evidence is written beside it as `<name>_sdk_sim.json` (default `reports/sdk_sim_<robot>.json`); Bio G2 `sim` uses it as the summary path when `--sim-report` is omitted |
+| `--csv` / `--sim-report` | `sim` only: per-step execution samples (CSV) / execution report (JSON) |
+| `--position-mm` / `--speed-percent` / `--force-percent` | `sim` only: Gripper G2 / Robotiq command (target gap in mm, default 0; speed and force in %, default 50), overriding `simulation.g2.*` / `simulation.robotiq.*`; Bio G2: see the next row |
+| `--speed-mm-s` / `--transport-speed-mm-s` / `--substeps` | Bio G2 `sim` only: gripper speed in mm/s (default 200; or `--speed-percent`, not both), force via `--force-percent` (default 50), arm transport speed in mm/s (default 250), physics substeps `8` (default) / `32`. Bio G2 `sim` rejects `--calibration`, `--position-mm`, `--allow-approx-motion`, `--sim-rate-hz`, `--arm-servo-delay` and `--arm-feedforward`; `--config` applies `simulation.backend` and `simulation.show_viewer` (other overlay fields appear in `--print-config` only) |
+| `--allow-approx-motion` | Firmware-aligned DLS singularity avoidance (mirrors `set_allow_approx_motion(True)`) |
+| `--sim-rate-hz` | Genesis physics step rate in Hz (default 50) |
+| `--arm-servo-delay` / `--arm-feedforward` | `sim`: per-joint servo lag presets / `ArmController` gravity feedforward on `JointServoDrive` |
+| `--ip` / `--calibration` / `--confirm-real` | Controller IP (or `XARM_IP`), per-unit kinematics YAML (required for `sdk-sim` / `real`) and real-motion confirmation; see [Real robot](#real-robot) |
+| `--visual-start-hold-s` | `real --visual`: hold the initial mirror pose before streaming (s, default 0.5) |
 
 ## Commands
 

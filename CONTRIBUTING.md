@@ -54,8 +54,8 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 | **sim** (pre-release GPU) | `project-check sim` | `fast` + `-m "gpu and not slow"`; minutes |
 | **sdk-sim** | `project-check sdk-sim --inventory <yaml>` | Five-robot cabinet evidence |
 | **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
-| **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + evidence + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
-| **deep** (optional maintainer) | `project-check deep` | Heavy markers only: `gpu or integration or display or slow` (run `fast` first). Target ≤15–20 min |
+| **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep`) + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
+| **deep** (release evidence) | `project-check deep` | Heavy markers only: `gpu or integration or display or slow`, including the example-script smokes (run `fast` first). Target ≤15–20 min |
 
 ```bash
 # Daily / before push
@@ -64,12 +64,12 @@ project-check fast
 # Pre-release GPU (excludes @pytest.mark.slow)
 project-check sim
 
-# Optional deep regression (not the default release check; run fast first)
+# Deep regression; release needs a PASS report for the release commit (run fast first)
 project-check deep
 # equivalent: pytest -m "gpu or integration or display or slow"
 
 # Hardware via inventory (preferred) or ad-hoc marker
-# project-check hardware --inventory dev/hardware/hardware_inventory.yaml --confirm-real
+# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real  (template: assets/configs/quality/hardware_inventory.example.yaml)
 # The ad-hoc marker reads the robot model from the controller; add XARM_ROBOT=<xarm5|xarm6|xarm7|lite6|uf850>
 # only when the controller model cannot be read.
 XARM_IP=192.168.1.xx pytest -m hardware
@@ -110,6 +110,9 @@ Tests are grouped under `tests/` by `ufactory` module:
 
 - Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
+- `tests/robots/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
+- `tests/robots/test_baseline_snapshot.py` — byte-level baseline of every runtime configuration and composed URDF (`tests/robots/fixtures/baseline_snapshot.json`). Refactors keep it unchanged; for an intended change, regenerate with `UFACTORY_UPDATE_BASELINE=1 pytest tests/robots/test_baseline_snapshot.py` and review the diff
+- `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, `ROADMAP.md` root exports
 - `tests/dynamics/test_dynamics_*.py` — dynamics validation helpers and regressions
 
 ## Code Style
