@@ -304,6 +304,7 @@ class ProjectCheck:
                 "ufactory/hardware/ft_sensor.py",
                 "ufactory/kinematics/controller_fk.py",
                 "ufactory/manipulation/tcp.py",
+                "ufactory/manipulation/workflow.py",
                 "ufactory/safety/models.py",
                 "ufactory/safety/interfaces.py",
                 "ufactory/safety/statistics.py",

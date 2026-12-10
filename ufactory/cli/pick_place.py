@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import nullcontext
-from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -26,35 +24,45 @@ from ufactory.cli.args import (
     canonical_robot_name,
     resolve_ip,
 )
-
 from ufactory.config import (
     dump_runtime_config,
     load_runtime_config,
     resolve_pick_place_object_spec,
 )
+from ufactory.hardware import XArmTransport
+from ufactory.kinematics import get_robot_sn, read_tcp_offset
+from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation.commands import (
     build_arm_controller,
     build_manipulation_backends,
+    connect as _connect,
+    ensure_cartesian_program_start as _ensure_cartesian_program_start,
+    ensure_program_start as _ensure_program_start,
     model_and_hashes as _model_and_hashes,
     paced_start_hold as _paced_start_hold,
     prepare_real_gripper_sender,
     prime_first_movej_sample,
+    print_ik_compile_complete as _print_ik_compile_complete,
+    print_preflight_complete as _print_preflight_complete,
+    print_preflight_start as _print_preflight_start,
+    print_preflight_violation_summary as _print_preflight_violation_summary,
     print_real_execution_summary,
     print_sdk_sim_failures,
-    shutdown_real_gripper,
-    write_json as _write_json,
-    connect as _connect,
+    print_summary as _print_summary,
     read_q as _read_q,
     sdk_evidence_path,
-    ensure_program_start as _ensure_program_start,
-    ensure_cartesian_program_start as _ensure_cartesian_program_start,
     sdk_sim_feedback as _sdk_sim_feedback,
+    shutdown_real_gripper,
     validate_robot_identity as _validate_robot_identity,
-    print_summary as _print_summary,
-    print_ik_compile_complete as _print_ik_compile_complete,
-    print_preflight_start as _print_preflight_start,
-    print_preflight_complete as _print_preflight_complete,
-    print_preflight_violation_summary as _print_preflight_violation_summary,
+    write_json as _write_json,
+)
+from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
+from ufactory.manipulation.workflow import (
+    CompiledManipulationProgram,
+    ManipulationWorkflowHooks,
+    ManipulationWorkflowRequest,
+    real_gripper_error,
+    run_manipulation_workflow,
 )
 from ufactory.robots.assembly import supports_end_effector
 from ufactory.robots.capabilities import (
@@ -64,16 +72,12 @@ from ufactory.robots.capabilities import (
     simulation_section_for_gripper,
     supported_robot_names_for_end_effector,
 )
-from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
-from ufactory.hardware import XArmTransport
-from ufactory.kinematics import get_robot_sn, read_tcp_offset
-from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.safety import validate_sdk_simulation
 from ufactory.safety.adapters import EnvironmentObstacle
 from ufactory.safety.gate import program_sha256, sha256_file
 from ufactory.simulation import GenesisRuntimeManager, override_simulation_backend
 from ufactory.simulation.compat import require_genesis_capabilities
-from ufactory.trajectory.execution import ExecutionBindings, execute_real, execute_sim
+from ufactory.trajectory.execution import execute_real, execute_sim
 from ufactory.trajectory.ik import (
     ArmIKContext,
     compile_cartesian_program_to_joint_stream,
@@ -515,6 +519,225 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     return 0 if summary["passed"] else 1
 
 
+class _PickPlaceMirrorSession:
+    """In-process async kinematic mirror lifecycle for real pick-place runs."""
+
+    def __init__(
+        self,
+        *,
+        genesis_ctx: Any,
+        mirror_ctx: Any,
+        tracker: Any,
+        mirror: Any,
+        bridge: Any,
+    ) -> None:
+        self._genesis_ctx = genesis_ctx
+        self._mirror_ctx = mirror_ctx
+        self._tracker = tracker
+        self._mirror = mirror
+        self._bridge = bridge
+
+    @property
+    def on_tick(self) -> Any:
+        return self._bridge.on_tick
+
+    def after_prime(self, program: Any) -> None:
+        self._mirror.prime_to_first_arm_segment_start(program)
+
+    def hold_after_execution(self) -> None:
+        _hold_viewer(self._mirror_ctx, on_step=self._tracker.hold_step)
+
+    def close(self) -> None:
+        try:
+            self._bridge.close()
+        finally:
+            if self._genesis_ctx is not None:
+                self._genesis_ctx.__exit__(None, None, None)
+
+
+def _start_real_mirror(
+    args: argparse.Namespace,
+    config: Any,
+    approved: Any,
+    kinematics: Any,
+) -> _PickPlaceMirrorSession:
+    from ufactory.trajectory.mirror_executor import (
+        AsyncMirrorBridge,
+        KinematicCarryTracker,
+        TrajKinematicMirror,
+    )
+    from ufactory.visualization import start_deferred_viewer
+
+    genesis_for_ik = GenesisRuntimeManager(config.simulation)
+    genesis_for_ik.__enter__()
+    try:
+        mirror_ctx = _build_ik_scene(
+            config,
+            calibration=args.calibration,
+            show_viewer=False,
+            arm_controller=kinematics,
+        )
+        attach_dist_m = _mirror_attach_dist_m(config)
+        carry_note = (
+            "empty grasp; cube not carried" if attach_dist_m == 0.0 else "cube kinematically carried while gripped"
+        )
+        base_mm = [v * 1000.0 for v in mirror_ctx.base_pos_world]
+        print(
+            f"\n[mirror] robot={mirror_ctx.robot_key} gripper={mirror_ctx.gripper.family} "
+            f"rate={config.motion.rate_hz}Hz visual_model={mirror_ctx.visual_model} "
+            f"base=[{base_mm[0]:.0f},{base_mm[1]:.0f},{base_mm[2]:.0f}]mm "
+            f"kinematic open-loop; {carry_note} "
+            f"(no contact physics; async mirror off servo critical path)"
+        )
+        mirror = TrajKinematicMirror(mirror_ctx, approved.program)
+        mirror.prime_to_home()
+        start_deferred_viewer(mirror_ctx.scene, kinematic_mirror=True)
+        _hold_mirror_at_program_start(mirror, hold_s=args.visual_start_hold_s)
+        tracker_kwargs: dict[str, Any] = {
+            "grasp_gap_m": _close_gap_m(config),
+            "grasp_segment_label": "grip",
+            "release_segment_label": "release",
+            "approach_freeze_labels": ("descend",),
+        }
+        if attach_dist_m is not None:
+            tracker_kwargs["attach_dist_m"] = attach_dist_m
+        tracker = KinematicCarryTracker(mirror, **tracker_kwargs)
+        _warm_real_visual_tracker(tracker)
+        bridge = AsyncMirrorBridge(tracker)
+    except Exception:
+        genesis_for_ik.__exit__(None, None, None)
+        raise
+    return _PickPlaceMirrorSession(
+        genesis_ctx=genesis_for_ik,
+        mirror_ctx=mirror_ctx,
+        tracker=tracker,
+        mirror=mirror,
+        bridge=bridge,
+    )
+
+
+def _run_sim(args: argparse.Namespace, config: Any) -> int:
+    """Run Genesis physics pick-place simulation with safety preflight."""
+
+    from ufactory.trajectory.g2_confirmation import prepare_g2_program, prepare_robotiq_program
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    _print_summary(config)
+    urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, args.calibration, None)
+    arm_controller = build_arm_controller(config, urdf) if urdf.is_file() else None
+    genesis_for_ik = GenesisRuntimeManager(config.simulation)
+    genesis_for_ik.__enter__()
+    try:
+        ik_ctx = _build_ik_scene(
+            config,
+            calibration=args.calibration,
+            calibrated_g2=True,
+            arm_controller=arm_controller,
+            arm_servo_delay=bool(args.arm_servo_delay),
+            arm_feedforward=bool(args.arm_feedforward),
+        )
+        urdf = Path(ik_ctx.robot_urdf_path)
+        sha256_file(urdf)
+        kinematics, collision = _backends(config, urdf, calibrated_g2=True)
+        ik_ctx.arm_controller = kinematics
+        q_home = _arm_q_from_scene(ik_ctx)
+        program = _build_program(config, q_home=q_home)
+        cfg_cap = find_end_effector_capability(config.gripper.adapter)
+        backend_kind = cfg_cap.contact_collision_backend if cfg_cap is not None else None
+        if backend_kind == "g2":
+            program = prepare_g2_program(program, config.simulation.g2)
+        elif backend_kind == "robotiq":
+            program = prepare_robotiq_program(program, config.simulation.robotiq, config.gripper.adapter)
+        if args.executor == "servo_j":
+            program = compile_cartesian_program_to_joint_stream(program, ik_ctx)
+
+        scene_hash = _json_sha256(
+            {"task": dict(config.task.parameters), "contacts": dict(config.task.allowed_contacts)}
+        )
+        gate = create_safety_gate(
+            config,
+            kinematics=kinematics,
+            collision=collision,
+            calibration_sha256=calibration_hash,
+            scene_sha256=scene_hash,
+            urdf_path=urdf,
+        )
+        _print_preflight_start(program, config)
+        preflight = gate.preflight(program, executor=args.executor)
+        _write_json(args.report, preflight.to_dict())
+        print(f"program_sha256={preflight.program_sha256}")
+        print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
+        _print_preflight_complete(preflight)
+        if not preflight.passed:
+            _print_preflight_violation_summary(preflight, args.report)
+            return 1
+
+        approved = gate.approve_simulation(program, preflight)
+        show_viewer = bool(args.visual) or bool(config.simulation.show_viewer)
+        if show_viewer:
+            _open_sim_viewer(ik_ctx)
+        sim_report = execute_sim(
+            approved,
+            lambda checked: replay_sim(checked, ik_ctx, csv_path=args.csv, sim_report_path=args.sim_report),
+        )
+        if show_viewer:
+            _hold_viewer(ik_ctx)
+        print(
+            f"place_error_mm={sim_report.place_error_mm:.3f} "
+            f"home_drift_mm={sim_report.home_drift_mm:.3f} "
+            f"metric_settle_ticks={sim_report.metric_settle_ticks}"
+        )
+        calibrated_adaptive = config.gripper is not None and is_calibrated_adaptive_gripper(config.gripper.adapter)
+        if calibrated_adaptive:
+            print(
+                f"completed={sim_report.completed} timing={'PASS' if sim_report.timing_passed else 'FAIL'} "
+                f"transport={'PASS' if sim_report.transport_passed else 'FAIL'}"
+            )
+        if sim_report.failure_reason:
+            print(sim_report.failure_reason)
+        return (
+            0
+            if sim_report.completed
+            and sim_report.timing_passed
+            and (not calibrated_adaptive or sim_report.transport_passed)
+            and sim_report.place_error_mm < 50.0
+            and sim_report.home_drift_mm < 10.0
+            else 1
+        )
+    finally:
+        genesis_for_ik.__exit__(None, None, None)
+
+
+def _compile_pick_place_program(
+    executor: str,
+    calibration: Path | None,
+    config: Any,
+    kinematics: Any,
+    urdf: Path,
+    serial: str | None,
+) -> CompiledManipulationProgram:
+    if executor == "servo_j":
+        print(
+            "[ik-compile] compiling servo_j trajectory with ArmController...",
+            flush=True,
+        )
+        ik_started = time.perf_counter()
+        program, q_home = _compile_servo_j_offline(
+            config,
+            kinematics=kinematics,
+            urdf=urdf,
+            calibration=calibration,
+            serial=serial,
+        )
+        _print_ik_compile_complete(program, elapsed_s=time.perf_counter() - ik_started)
+        return CompiledManipulationProgram(program=program, q_home=q_home)
+    return CompiledManipulationProgram(program=_build_program(config, kinematics))
+
+
+def _scene_hash(config: Any) -> str:
+    return _json_sha256({"task": dict(config.task.parameters), "contacts": dict(config.task.allowed_contacts)})
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ufactory-pick-place", allow_abbrev=False)
     add_robot_arg(parser, default="xarm6")
@@ -685,15 +908,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if bio_sim_options is not None:
         return _run_bio_sim(args, config, bio_sim_options)
+    if args.mode == "real":
+        gripper_error = real_gripper_error(config, task_label="pick-place")
+        if gripper_error is not None:
+            parser.error(gripper_error)
     if args.mode == "sim" or args.visual:
         require_genesis_capabilities(
             pbr=True,
             deferred_viewer=bool(args.visual) or bool(config.simulation.show_viewer),
         )
-    _print_summary(config)
+    if args.mode == "sim":
+        return _run_sim(args, config)
+
     ip = None
-    arm = None
-    serial = None
     if args.mode in {"sdk-sim", "real"}:
         ip = resolve_ip(
             args.ip,
@@ -703,331 +930,67 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         if args.calibration is None:
             parser.error("--calibration is required for sdk-sim/real")
-    try:
-        if args.mode in {"sdk-sim", "real"}:
-            assert ip is not None
-            arm = _connect(ip)
-            serial = get_robot_sn(arm)
-            _validate_robot_identity(arm, config, serial)
-            print(
-                "[hardware] identity verified; motion remains disabled until preflight PASS",
-                flush=True,
-            )
-        urdf, urdf_hash, calibration_hash = _model_and_hashes(config, args.calibration, serial)
-        arm_controller = build_arm_controller(config, urdf) if urdf.is_file() else None
-        ik_ctx = None
-        q_home: np.ndarray | None = None
-        genesis_for_ik = None
-        try:
-            if args.mode == "sim":
-                from ufactory.trajectory.g2_confirmation import prepare_g2_program, prepare_robotiq_program
 
-                genesis_for_ik = GenesisRuntimeManager(config.simulation)
-                genesis_for_ik.__enter__()
-                ik_ctx = _build_ik_scene(
-                    config,
-                    calibration=args.calibration,
-                    calibrated_g2=True,
-                    arm_controller=arm_controller,
-                    arm_servo_delay=bool(args.arm_servo_delay),
-                    arm_feedforward=bool(args.arm_feedforward),
-                )
-                urdf = Path(ik_ctx.robot_urdf_path)
-                urdf_hash = sha256_file(urdf)
-                kinematics, collision = _backends(config, urdf, calibrated_g2=True)
-                ik_ctx.arm_controller = kinematics
-                q_home = _arm_q_from_scene(ik_ctx)
-                program = _build_program(config, q_home=q_home)
-                cfg_cap = find_end_effector_capability(config.gripper.adapter)
-                backend_kind = cfg_cap.contact_collision_backend if cfg_cap is not None else None
-                if backend_kind == "g2":
-                    program = prepare_g2_program(program, config.simulation.g2)
-                elif backend_kind == "robotiq":
-                    program = prepare_robotiq_program(program, config.simulation.robotiq, config.gripper.adapter)
-                if args.executor == "servo_j":
-                    program = compile_cartesian_program_to_joint_stream(program, ik_ctx)
-            elif args.executor == "servo_j":
-                kinematics, collision = _backends(config, urdf)
-                print(
-                    "[ik-compile] compiling servo_j trajectory with ArmController...",
-                    flush=True,
-                )
-                ik_started = time.perf_counter()
-                program, q_home = _compile_servo_j_offline(
-                    config,
-                    kinematics=kinematics,
-                    urdf=urdf,
-                    calibration=args.calibration,
-                    serial=serial,
-                )
-                _print_ik_compile_complete(program, elapsed_s=time.perf_counter() - ik_started)
-            else:
-                kinematics, collision = _backends(config, urdf)
-                program = _build_program(config, kinematics)
-            scene_hash = _json_sha256(
-                {"task": dict(config.task.parameters), "contacts": dict(config.task.allowed_contacts)}
-            )
-            gate = create_safety_gate(
-                config,
-                kinematics=kinematics,
-                collision=collision,
-                calibration_sha256=calibration_hash,
-                scene_sha256=scene_hash,
-                urdf_path=urdf,
-            )
-            _print_preflight_start(program, config)
-            preflight = gate.preflight(program, executor=args.executor)
-            _write_json(args.report, preflight.to_dict())
-            print(f"program_sha256={preflight.program_sha256}")
-            print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
-            _print_preflight_complete(preflight)
-            if not preflight.passed:
-                _print_preflight_violation_summary(preflight, args.report)
-                return 1
-            if args.mode == "dry-run":
-                return 0
-            if args.mode == "sim":
-                assert ik_ctx is not None
-                approved = gate.approve_simulation(program, preflight)
-                from ufactory.trajectory.sim_executor import replay_sim
-
-                show_viewer = bool(args.visual) or bool(config.simulation.show_viewer)
-                if show_viewer:
-                    _open_sim_viewer(ik_ctx)
-                sim_report = execute_sim(
-                    approved,
-                    lambda checked: replay_sim(checked, ik_ctx, csv_path=args.csv, sim_report_path=args.sim_report),
-                )
-                if show_viewer:
-                    _hold_viewer(ik_ctx)
-                print(
-                    f"place_error_mm={sim_report.place_error_mm:.3f} "
-                    f"home_drift_mm={sim_report.home_drift_mm:.3f} "
-                    f"metric_settle_ticks={sim_report.metric_settle_ticks}"
-                )
-                calibrated_adaptive = config.gripper is not None and is_calibrated_adaptive_gripper(
-                    config.gripper.adapter
-                )
-                if calibrated_adaptive:
-                    print(
-                        f"completed={sim_report.completed} timing={'PASS' if sim_report.timing_passed else 'FAIL'} "
-                        f"transport={'PASS' if sim_report.transport_passed else 'FAIL'}"
-                    )
-                if sim_report.failure_reason:
-                    print(sim_report.failure_reason)
-                return (
-                    0
-                    if sim_report.completed
-                    and sim_report.timing_passed
-                    and (not calibrated_adaptive or sim_report.transport_passed)
-                    and sim_report.place_error_mm < 50.0
-                    and sim_report.home_drift_mm < 10.0
-                    else 1
-                )
-
-            assert arm is not None and serial is not None
-            home_xyz = _home_xyz_m(config)
-            # Read once so SDK simulation and real execution share the same TCP conversion.
-            tcp_offset = read_tcp_offset(arm)
-            print(f"[hardware] controller tcp_offset={tcp_offset.tolist()} (xyz mm, rpy rad)", flush=True)
-            check_controller_tcp_offset(
-                tcp_offset,
-                resolve_tool_tcp_spec(config).tcp_offset_mm_deg,
-                mode=args.mode,
-            )
-            transport = XArmTransport(arm, robot_key=config.robot.key, serial_number=serial, tcp_offset=tcp_offset)
-            shadow = None
-            stages = None
-            if args.mode == "sdk-sim":
-                shadow, stages = gate.shadow_joint_stream(program)
-                start_q = shadow[0].copy()
-            else:
-                print(
-                    "[hardware] preflight approved; --confirm-real now permits start prepositioning",
-                    flush=True,
-                )
-                if args.executor == "servo_j":
-                    assert q_home is not None
-                    start_q = _ensure_program_start(
-                        transport,
-                        q_home,
-                        allow_preposition=bool(args.confirm_real),
-                    )
-                else:
-                    _ensure_cartesian_program_start(
-                        transport,
-                        home_xyz,
-                        allow_preposition=bool(args.confirm_real),
-                    )
-                    start_q = transport.read_state().q_rad[: config.robot.dof].copy()
-
-            evidence = None
-            if args.executor == "servo_cartesian" or args.mode == "sdk-sim":
-                if shadow is None or stages is None:
-                    shadow, stages = gate.shadow_joint_stream(program)
-                firmware = _sdk_sim_feedback(
-                    arm,
-                    program,
-                    config,
-                    start_q,
-                    tcp_offset=tcp_offset,
-                    allow_approx_motion=config.motion.allow_approx_motion,
-                )
-                evidence = validate_sdk_simulation(
-                    robot_key=config.robot.key,
-                    serial_number=serial,
-                    program_sha256=program_sha256(program),
-                    config_sha256=config.sha256,
-                    shadow_joint_stream_rad=shadow,
-                    firmware_joint_stream_rad=firmware,
-                    stages=stages,
-                    policy=config.safety,
-                    kinematics=kinematics,
-                    collision=collision,
-                    allowed_collision=gate.collision_allowed,
-                    joint_lower_rad=gate.joint_lower_rad,
-                    joint_upper_rad=gate.joint_upper_rad,
-                )
-                evidence_path = sdk_evidence_path(
-                    args.report,
-                    default=Path("reports") / f"sdk_sim_{config.robot.key}.json",
-                )
-                _write_json(evidence_path, asdict(evidence))
-                print(f"sdk_sim={'PASS' if evidence.passed else 'FAIL'}")
-                if not evidence.passed:
-                    print_sdk_sim_failures(evidence, evidence_path)
-                    return 1
-                if args.mode == "sdk-sim":
-                    return 0
-                time.sleep(0.2)
-                physical_q = _read_q(arm, config.robot.dof)
-                if float(np.max(np.abs(physical_q - start_q))) > 0.01:
-                    raise RuntimeError("cannot prove SDK simulation and real run share the same physical start")
-
-            if not args.confirm_real:  # second guard; main() already refused this at parse time
-                raise RuntimeError("real motion requires --confirm-real")
-            approved = gate.approve(
-                program,
-                preflight,
-                expected_serial_number=serial,
-                sdk_evidence=evidence,
-            )
-
-            bridge = None
-            tracker = None
-            mirror = None
-            mirror_ctx = None
-            try:
-                if args.visual:
-                    from ufactory.trajectory.mirror_executor import (
-                        AsyncMirrorBridge,
-                        KinematicCarryTracker,
-                        TrajKinematicMirror,
-                    )
-                    from ufactory.visualization import start_deferred_viewer
-
-                    if ik_ctx is not None:
-                        mirror_ctx = ik_ctx
-                    else:
-                        if genesis_for_ik is None:
-                            genesis_for_ik = GenesisRuntimeManager(config.simulation)
-                            genesis_for_ik.__enter__()
-                        mirror_ctx = _build_ik_scene(
-                            config,
-                            calibration=args.calibration,
-                            show_viewer=False,
-                            arm_controller=kinematics,
-                        )
-                    attach_dist_m = _mirror_attach_dist_m(config)
-                    carry_note = (
-                        "empty grasp; cube not carried"
-                        if attach_dist_m == 0.0
-                        else "cube kinematically carried while gripped"
-                    )
-                    base_mm = [v * 1000.0 for v in mirror_ctx.base_pos_world]
-                    print(
-                        f"\n[mirror] robot={mirror_ctx.robot_key} gripper={mirror_ctx.gripper.family} "
-                        f"rate={config.motion.rate_hz}Hz visual_model={mirror_ctx.visual_model} "
-                        f"base=[{base_mm[0]:.0f},{base_mm[1]:.0f},{base_mm[2]:.0f}]mm "
-                        f"kinematic open-loop; {carry_note} "
-                        f"(no contact physics; async mirror off servo critical path)"
-                    )
-                    mirror = TrajKinematicMirror(mirror_ctx, approved.program)
-                    mirror.prime_to_home()
-                    start_deferred_viewer(mirror_ctx.scene, kinematic_mirror=True)
-                    _hold_mirror_at_program_start(mirror, hold_s=args.visual_start_hold_s)
-                    tracker_kwargs: dict[str, Any] = {
-                        "grasp_gap_m": _close_gap_m(config),
-                        "grasp_segment_label": "grip",
-                        "release_segment_label": "release",
-                        "approach_freeze_labels": ("descend",),
-                    }
-                    if attach_dist_m is not None:
-                        tracker_kwargs["attach_dist_m"] = attach_dist_m
-                    tracker = KinematicCarryTracker(mirror, **tracker_kwargs)
-                    _warm_real_visual_tracker(tracker)
-                    bridge = AsyncMirrorBridge(tracker)
-
-                transport.authorize_motion(mode=1)
-                prime_first_movej_sample(transport, approved.program, executor=args.executor)
-                if mirror is not None:
-                    mirror.prime_to_first_arm_segment_start(approved.program)
-                current_drive, gripper_sender = prepare_real_gripper_sender(
-                    arm,
-                    transport,
-                    config.gripper,
-                    hardware_version=int(args.vacuum_hardware_version),
-                )
-                switch_ctx = (
-                    kinematics.sync_hardware_switches(arm)
-                    if args.executor == "servo_cartesian"
-                    and callable(getattr(kinematics, "sync_hardware_switches", None))
-                    and callable(getattr(arm, "set_allow_approx_motion", None))
-                    else nullcontext()
-                )
-                try:
-                    with switch_ctx:
-                        execution = execute_real(
-                            approved,
-                            transport=transport,
-                            bindings=ExecutionBindings(
-                                robot_key=config.robot.key,
-                                serial_number=serial,
-                                config_sha256=config.sha256,
-                                urdf_sha256=urdf_hash,
-                                calibration_sha256=calibration_hash,
-                                scene_sha256=scene_hash,
-                            ),
-                            confirm_real=True,
-                            runtime_monitor=lambda q, stage: gate.runtime_monitor(
-                                q,
-                                stage,
-                                gripper_drive=current_drive[0],
-                                include_collision=False,
-                            ),
-                            gripper_sender=gripper_sender,
-                            on_tick=bridge.on_tick if bridge is not None else None,
-                            not_ready_codes=frozenset((9,)),
-                        )
-                finally:
-                    shutdown_real_gripper(
-                        arm,
-                        config.gripper,
-                        hardware_version=int(args.vacuum_hardware_version),
-                    )
-                print_real_execution_summary(execution)
-                if args.visual and mirror_ctx is not None and tracker is not None:
-                    _hold_viewer(mirror_ctx, on_step=tracker.hold_step)
-                return 0 if execution.completed else 1
-            finally:
-                if bridge is not None:
-                    bridge.close()
-        finally:
-            if genesis_for_ik is not None:
-                genesis_for_ik.__exit__(None, None, None)
-    finally:
-        if arm is not None and getattr(arm, "connected", False):
-            arm.disconnect()
+    request = ManipulationWorkflowRequest(
+        config=config,
+        task_label="pick-place",
+        mode=args.mode,
+        executor=args.executor,
+        ip=ip,
+        calibration=args.calibration,
+        report=args.report,
+        default_sdk_evidence_path=Path("reports") / f"sdk_sim_{config.robot.key}.json",
+        confirm_real=bool(args.confirm_real),
+        visual=bool(args.visual),
+        vacuum_hardware_version=int(args.vacuum_hardware_version),
+    )
+    hooks = ManipulationWorkflowHooks(
+        build_backends=lambda cfg, urdf: _backends(cfg, urdf),
+        compile_program=lambda cfg, kinematics, urdf, serial: _compile_pick_place_program(
+            args.executor,
+            args.calibration,
+            cfg,
+            kinematics,
+            urdf,
+            serial,
+        ),
+        scene_sha256=_scene_hash,
+        home_xyz_m=_home_xyz_m,
+        start_mirror=lambda approved, kinematics, _urdf: _start_real_mirror(
+            args,
+            config,
+            approved,
+            kinematics,
+        ),
+        print_summary=_print_summary,
+        connect=_connect,
+        get_robot_sn=get_robot_sn,
+        validate_robot_identity=_validate_robot_identity,
+        model_and_hashes=_model_and_hashes,
+        create_safety_gate=create_safety_gate,
+        print_preflight_start=_print_preflight_start,
+        print_preflight_complete=_print_preflight_complete,
+        print_preflight_violation_summary=_print_preflight_violation_summary,
+        write_json=_write_json,
+        read_tcp_offset=read_tcp_offset,
+        check_controller_tcp_offset=check_controller_tcp_offset,
+        resolve_tool_tcp_spec=resolve_tool_tcp_spec,
+        transport_factory=XArmTransport,
+        ensure_program_start=_ensure_program_start,
+        ensure_cartesian_program_start=_ensure_cartesian_program_start,
+        sdk_sim_feedback=_sdk_sim_feedback,
+        validate_sdk_simulation=validate_sdk_simulation,
+        program_sha256=program_sha256,
+        resolve_sdk_evidence_path=lambda report, default: sdk_evidence_path(report, default=default),
+        print_sdk_sim_failures=print_sdk_sim_failures,
+        read_q=_read_q,
+        prime_first_movej_sample=prime_first_movej_sample,
+        prepare_real_gripper_sender=prepare_real_gripper_sender,
+        execute_real=execute_real,
+        shutdown_real_gripper=shutdown_real_gripper,
+        print_real_execution_summary=print_real_execution_summary,
+    )
+    return run_manipulation_workflow(request, hooks)
 
 
 if __name__ == "__main__":
