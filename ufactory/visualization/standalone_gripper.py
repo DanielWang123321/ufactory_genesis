@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import count
-
-import genesis as gs
 
 from ufactory.robots.paths import (
     bio_gripper_g2_movable_visual_urdf,
@@ -26,12 +23,6 @@ from ufactory.robots.paths import (
 from ufactory.simulation import make_rigid_options
 from ufactory.simulation.collision import configure_lite6_collision_filters
 from ufactory.simulation.compat import require_genesis_runtime
-from ufactory.visualization.demo_settings import (
-    DEFAULT_DEMO_FORCE_PERCENT,
-    DEFAULT_DEMO_SPEED_PERCENT,
-    check_demo_settings,
-    default_demo_position_mm,
-)
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.visualization.viewer import start_deferred_viewer
 
@@ -244,61 +235,6 @@ def _open_viewer(scene) -> None:
     start_deferred_viewer(scene)
 
 
-def parse_standalone_tool_args(argv: Sequence[str] | None = None) -> tuple[StandaloneToolSpec, argparse.Namespace]:
-    """Parse CLI arguments for the unified standalone tool viewer and resolve the matching tool spec."""
-    parser = argparse.ArgumentParser(description="View any standalone flange tool or mounting plate in Genesis")
-    parser.add_argument(
-        "--tool",
-        required=True,
-        choices=tuple(STANDALONE_TOOL_SPECS),
-        help="Flange tool (mounted orientation) or mounting plate (upright on floor) to preview",
-    )
-    parser.add_argument("--headless", action="store_true", help="Run without viewer window")
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
-        default="gpu",
-        help="Genesis backend (use cpu without a supported GPU)",
-    )
-    parser.add_argument("--position-mm", type=float, default=None, help="Target jaw opening (mm)")
-    parser.add_argument("--speed-percent", type=float, default=None, help="Gripper speed (%%)")
-    parser.add_argument(
-        "--speed-mm-s",
-        type=float,
-        default=None,
-        help="Bio Gripper G2 speed (mm/s, overrides --speed-percent)",
-    )
-    parser.add_argument("--force-percent", type=float, default=None, help="Gripper force limit (%%)")
-    args = parser.parse_args(argv)
-
-    spec = STANDALONE_TOOL_SPECS[args.tool]
-    gripper_opts = ("--position-mm", "--speed-percent", "--speed-mm-s", "--force-percent")
-    if not (spec.calibrated_g2 or spec.calibrated_bio_g2 or spec.calibrated_robotiq):
-        bad = [flag for flag in gripper_opts if getattr(args, flag.lstrip("-").replace("-", "_")) is not None]
-        if bad:
-            parser.error(f"{', '.join(bad)} not supported for --tool {spec.name}")
-    else:
-        if (spec.calibrated_g2 or spec.calibrated_robotiq) and args.speed_mm_s is not None:
-            parser.error("--speed-mm-s is only supported for --tool bio_gripper_g2")
-        if args.position_mm is None:
-            args.position_mm = default_demo_position_mm(spec.name)
-        if args.speed_percent is None:
-            args.speed_percent = DEFAULT_DEMO_SPEED_PERCENT
-        if args.force_percent is None:
-            args.force_percent = DEFAULT_DEMO_FORCE_PERCENT
-        try:
-            check_demo_settings(
-                spec.name,
-                position_mm=args.position_mm,
-                speed_percent=args.speed_percent,
-                force_percent=args.force_percent,
-                speed_mm_s=args.speed_mm_s,
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
-    return spec, args
-
-
 def _run_standalone_viewer(
     urdf_path: str,
     controller: Callable[[object], Callable[[int], None]] | None,
@@ -321,7 +257,7 @@ def _run_standalone_viewer(
     from ufactory.simulation import genesis_backend_constant
 
     calibrated = calibrated_g2 or calibrated_bio_g2 or calibrated_robotiq is not None
-    require_genesis_runtime(gs)
+    gs = require_genesis_runtime()
     gs.init(backend=genesis_backend_constant(gs, backend), logging_level="error")
     scene = gs.Scene(
         show_viewer=False,
@@ -399,24 +335,34 @@ def _run_standalone_viewer(
     return None
 
 
-def run_standalone_tool_viewer(argv: Sequence[str] | None = None, *, headless_steps: int = 600) -> dict | None:
-    """Run the unified standalone tool viewer from CLI flags or ``argv``."""
-    spec, args = parse_standalone_tool_args(argv)
+def run_standalone_tool(
+    tool_name: str,
+    *,
+    backend: str = "gpu",
+    headless: bool = False,
+    headless_steps: int = 600,
+    position_mm: float | None = None,
+    speed_percent: float | None = None,
+    speed_mm_s: float | None = None,
+    force_percent: float | None = None,
+) -> dict | None:
+    """Run the standalone viewer for ``tool_name`` without CLI parsing."""
+    spec = STANDALONE_TOOL_SPECS[tool_name]
     return _run_standalone_viewer(
         spec.urdf_loader(),
         spec.controller,
-        backend=args.backend,
-        headless=args.headless,
+        backend=backend,
+        headless=headless,
         headless_steps=headless_steps,
         calibrated_g2=spec.calibrated_g2,
         calibrated_bio_g2=spec.calibrated_bio_g2,
         calibrated_robotiq=spec.calibrated_robotiq,
         base_pos=spec.base_pos,
         base_quat=spec.base_quat,
-        position_mm=args.position_mm,
-        speed_percent=50.0 if args.speed_percent is None else args.speed_percent,
-        speed_mm_s=args.speed_mm_s,
-        force_percent=50.0 if args.force_percent is None else args.force_percent,
+        position_mm=position_mm,
+        speed_percent=50.0 if speed_percent is None else speed_percent,
+        speed_mm_s=speed_mm_s,
+        force_percent=50.0 if force_percent is None else force_percent,
         camera_pos=spec.camera_pos,
         camera_lookat=spec.camera_lookat,
     )

@@ -39,8 +39,8 @@ urdf = compose_robot_urdf("uf850", "robotiq_2f_140", accessory="d435")  # arm + 
 
 ```bash
 python examples/visualization/view_tool.py --tool robotiq_mounting
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-85 --gripper-demo
-python examples/visualization/view_robot.py --robot uf850 --robotiq-2f-140 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_85 --gripper-demo
+python examples/visualization/view_robot.py --robot uf850 --gripper robotiq_2f_140 --camera d435 --gripper-demo
 ```
 
 ## Source

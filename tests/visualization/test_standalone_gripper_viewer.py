@@ -8,16 +8,14 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-pytest.importorskip("genesis")
-
-from ufactory.kinematics.tcp_offset import rpy_matrix  # noqa: E402
-from ufactory.trajectory.bio_g2_frames import HOME_GRASP_RPY_DEG  # noqa: E402
-from ufactory.visualization import standalone_gripper  # noqa: E402
-from ufactory.visualization.standalone_gripper import (  # noqa: E402
+from ufactory.cli.view_tool import parse_args as parse_standalone_tool_args
+from ufactory.kinematics.tcp_offset import rpy_matrix
+from ufactory.trajectory.bio_g2_frames import HOME_GRASP_RPY_DEG
+from ufactory.visualization import standalone_gripper
+from ufactory.visualization.standalone_gripper import (
     MOUNTED_QUAT_WXYZ,
     STANDALONE_TOOL_SPECS,
     UPRIGHT_QUAT_WXYZ,
-    parse_standalone_tool_args,
 )
 
 

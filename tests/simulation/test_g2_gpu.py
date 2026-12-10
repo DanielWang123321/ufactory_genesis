@@ -222,11 +222,11 @@ def test_dynamic_demo_opens_and_closes_without_teleport(robot, tmp_path):
     from ufactory.robots.paths import robot_visual_glb_urdf
     from ufactory.robots.registry import get_robot_profile
     from ufactory.visualization.robot_viewer import run_glb_viewer
-    from ufactory.visualization.standalone_gripper import run_standalone_tool_viewer
+    from ufactory.visualization.standalone_gripper import run_standalone_tool
 
     try:
         if robot == "standalone":
-            result = run_standalone_tool_viewer(["--tool", "gripper_g2", "--headless"])
+            result = run_standalone_tool("gripper_g2", headless=True)
         else:
             result = run_glb_viewer(
                 get_robot_profile(robot),

@@ -68,14 +68,14 @@ def test_documented_commands_parse(view_robot: types.ModuleType, command: str) -
     "argv",
     [
         "--robot xarm6 --movable",
-        "--robot lite6 --lite6-vacuum-gripper --movable",
+        "--robot lite6 --gripper lite6_vacuum_gripper --movable",
         "--robot xarm6 --diagnose --headless --movable",
-        "--robot xarm6 --diagnose --bio-gripper-g2 --ft-sensor --mounting-plate",
-        "--robot uf850 --diagnose --vacuum-gripper --camera d435",
-        "--robot xarm6 --gripper-g2 --gripper-demo --headless --position-mm 84 --speed-percent 0 --force-percent 1",
-        "--robot xarm6 --robotiq-2f-140 --gripper-demo --position-mm 140",
-        "--robot xarm6 --bio-gripper-g2 --gripper-demo --position-mm 150 --speed-mm-s 333",
-        "--robot xarm6 --gripper-g2 --gripper-demo --pd --show-tcp --show-base-axes",
+        "--robot xarm6 --diagnose --gripper bio_gripper_g2 --ft-sensor --mounting-plate",
+        "--robot uf850 --diagnose --gripper vacuum_gripper --camera d435",
+        "--robot xarm6 --gripper gripper_g2 --gripper-demo --headless --position-mm 84 --speed-percent 0 --force-percent 1",
+        "--robot xarm6 --gripper robotiq_2f_140 --gripper-demo --position-mm 140",
+        "--robot xarm6 --gripper bio_gripper_g2 --gripper-demo --position-mm 150 --speed-mm-s 333",
+        "--robot xarm6 --gripper gripper_g2 --gripper-demo --pd --show-tcp --show-base-axes",
     ],
 )
 def test_supported_combinations_parse(view_robot: types.ModuleType, argv: str) -> None:
@@ -85,45 +85,54 @@ def test_supported_combinations_parse(view_robot: types.ModuleType, argv: str) -
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
-        ("--robot xarm6 --gripper-g2 --vacuum-gripper", "Only one end-effector flag"),
+        ("--robot xarm6 --gripper-g2", "unrecognized arguments: --gripper-g2"),
         ("--robot xarm6 --gripper-demo", "--gripper-demo requires"),
-        ("--robot xarm6 --vacuum-gripper --gripper-demo", "--gripper-demo requires"),
+        ("--robot xarm6 --gripper vacuum_gripper --gripper-demo", "--gripper-demo requires"),
         ("--robot xarm6 --diagnose --pd", "--diagnose does not support --pd"),
         (
             "--robot xarm6 --diagnose --show-tcp --show-base-axes",
             "--diagnose does not support --show-tcp, --show-base-axes",
         ),
-        ("--robot xarm6 --diagnose --gripper-g2 --gripper-demo", "--diagnose does not support --gripper-demo"),
-        ("--robot xarm6 --diagnose --gripper-g2 --position-mm 10", "--diagnose does not support --position-mm"),
+        ("--robot xarm6 --diagnose --gripper gripper_g2 --gripper-demo", "--diagnose does not support --gripper-demo"),
+        ("--robot xarm6 --diagnose --gripper gripper_g2 --position-mm 10", "--diagnose does not support --position-mm"),
         ("--robot xarm6 --headless --pd", "--pd: requires the viewer window"),
         ("--robot xarm6 --headless --show-tcp", "--show-tcp: requires the viewer window"),
         (
-            "--robot xarm6 --gripper-g2 --gripper-demo --headless --show-base-axes",
+            "--robot xarm6 --gripper gripper_g2 --gripper-demo --headless --show-base-axes",
             "--show-base-axes: requires the viewer",
         ),
         ("--robot xarm6 --position-mm 10", "--position-mm: requires --gripper-demo"),
         (
-            "--robot xarm6 --gripper-g2 --speed-percent 10 --force-percent 10",
+            "--robot xarm6 --gripper gripper_g2 --speed-percent 10 --force-percent 10",
             "--speed-percent, --force-percent: requires",
         ),
-        ("--robot lite6 --lite6-gripper --gripper-demo --force-percent 10", "not supported with --lite6-gripper"),
         (
-            "--robot xarm6 --gripper-g2 --gripper-demo --speed-mm-s 100",
-            "--speed-mm-s is only supported with --bio-gripper",
+            "--robot lite6 --gripper lite6_gripper --gripper-demo --force-percent 10",
+            "not supported with --gripper lite6_gripper",
         ),
-        ("--robot xarm6 --gripper-g2 --gripper-demo --position-mm 85", "position_mm must be finite and within 0–84"),
-        ("--robot xarm6 --robotiq-2f-85 --gripper-demo --position-mm 86", "position_mm must be finite and within 0–85"),
         (
-            "--robot xarm6 --robotiq-2f-140 --gripper-demo --position-mm 141",
+            "--robot xarm6 --gripper gripper_g2 --gripper-demo --speed-mm-s 100",
+            "--speed-mm-s is only supported with --gripper bio_gripper_g2",
+        ),
+        (
+            "--robot xarm6 --gripper gripper_g2 --gripper-demo --position-mm 85",
+            "position_mm must be finite and within 0–84",
+        ),
+        (
+            "--robot xarm6 --gripper robotiq_2f_85 --gripper-demo --position-mm 86",
+            "position_mm must be finite and within 0–85",
+        ),
+        (
+            "--robot xarm6 --gripper robotiq_2f_140 --gripper-demo --position-mm 141",
             "position_mm must be finite and within 0–140",
         ),
         (
-            "--robot xarm6 --bio-gripper-g2 --gripper-demo --position-mm 70",
+            "--robot xarm6 --gripper bio_gripper_g2 --gripper-demo --position-mm 70",
             "position_mm must be finite and within 71–150",
         ),
-        ("--robot xarm6 --bio-gripper-g2 --gripper-demo --speed-mm-s 400", "speed_mm_s must be finite"),
-        ("--robot xarm6 --gripper-g2 --gripper-demo --speed-percent 101", "speed_percent must be finite"),
-        ("--robot xarm6 --gripper-g2 --gripper-demo --force-percent 0", "force_percent must be finite"),
+        ("--robot xarm6 --gripper bio_gripper_g2 --gripper-demo --speed-mm-s 400", "speed_mm_s must be finite"),
+        ("--robot xarm6 --gripper gripper_g2 --gripper-demo --speed-percent 101", "speed_percent must be finite"),
+        ("--robot xarm6 --gripper gripper_g2 --gripper-demo --force-percent 0", "force_percent must be finite"),
     ],
 )
 def test_unsupported_combinations_exit_with_usage_error(
@@ -136,7 +145,7 @@ def test_unsupported_combinations_exit_with_usage_error(
 
 
 def test_diagnose_inspects_the_composed_urdf(view_robot: types.ModuleType, viewer_calls: dict[str, tuple]) -> None:
-    argv = "--robot xarm6 --diagnose --bio-gripper-g2 --ft-sensor --mounting-plate --backend cpu"
+    argv = "--robot xarm6 --diagnose --gripper bio_gripper_g2 --ft-sensor --mounting-plate --backend cpu"
     assert view_robot.main(argv.split()) == 0
     expected = robot_visual_glb_urdf(
         "xarm6", with_bio_gripper_g2=True, ft_sensor="ft_sensor_ai1500", mounting_plate=True
@@ -147,7 +156,7 @@ def test_diagnose_inspects_the_composed_urdf(view_robot: types.ModuleType, viewe
 def test_movable_is_a_no_op_and_demo_defaults_reach_the_viewer(
     view_robot: types.ModuleType, viewer_calls: dict[str, tuple]
 ) -> None:
-    assert view_robot.main("--robot xarm6 --gripper-g2 --movable --gripper-demo --headless".split()) == 0
+    assert view_robot.main("--robot xarm6 --gripper gripper_g2 --movable --gripper-demo --headless".split()) == 0
     urdf_path, kwargs = viewer_calls["viewer"]
     assert urdf_path == robot_visual_glb_urdf("xarm6", with_gripper_g2=True)
     assert kwargs["gripper_demo"] and kwargs["headless"] and not kwargs["pd_demo"]

@@ -16,12 +16,12 @@ Grasp, transport, release and return-home checks remain in place.
 | Flag | Values / notes |
 |------|----------------|
 | `--robot` | Default `xarm6`; all five families supported in sim / dry-run |
-| `--gripper` | Optional: `default` / `g2` / `lite6` / `robotiq_2f_85` / `robotiq_2f_140` (`robotiq_2f_*`: `sim` / `dry-run` only; Robotiq on a real controller is validated only for pick-place with `robotiq_2f_85` on `xarm6`) |
+| `--gripper` | Optional: `default` / `gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140` (`robotiq_2f_*`: `sim` / `dry-run` only; Robotiq on a real controller is validated only for pick-place with `robotiq_2f_85` on `xarm6`) |
 | `--mode` | `sim` (default, Genesis physics), `dry-run` (offline preflight), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
 | `--executor` | Default `servo_j`; also `servo_cartesian` |
 | `--backend` | Optional: `cpu` / `gpu`; same meaning as [pick-place](../pick_place/README.md#flags) |
 | `--cycles N` | Exact simulation cycle count (default 1) |
-| `--speed` | Simulation playback multiplier (`>1` is faster) |
+| `--playback-speed` | Simulation playback multiplier (`>1` is faster) |
 | `--table-height` | Simulation display height only; base-frame geometry unchanged |
 | `--visual` | Optional: hold the final viewer frame |
 | `--config` / `--print-config` / `--report` | Same roles as [pick-place](../pick_place/README.md#flags); SDK evidence defaults to `reports/sdk_sim_<robot>_packaging.json` |

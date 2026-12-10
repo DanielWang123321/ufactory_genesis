@@ -7,8 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Shared CLI argument builders and canonical choices in `ufactory.cli.args` (`CANONICAL_END_EFFECTORS`, `canonical_robot_name`, `resolve_ip`, `add_robot_arg`, `add_gripper_arg`, `add_backend_arg`, `add_viewer_arg`, `add_ip_arg`, `add_confirm_real_arg`, `add_joint_speed_arg`, `add_kinematics_calibration_args`, `add_gripper_demo_tuning_args`).
+- `--backend {cpu,gpu}` support on `dynamics-sim-check` and `dynamics-hardware-check` (forwarding `args.backend` to `build_genesis_scene`), and `tests/cli/test_cli_conventions.py` validating all documented README CLI commands against the real parsers on CI `.[dev]`.
+
 ### Changed
 
+- **Breaking (CLI):** Consolidated all library CLI parsers under `ufactory/cli/` (`dynamics`, `observe`, `kinematics`, `view_tool`) with `build_parser()` / `main(argv) -> int` and lazy `torch`/`genesis` imports (`verify_robot.py` also defers `torch`/`genesis` imports).
+- **Breaking (CLI):** `--robot` accepts `robot_cli_choices()` and defaults to `xarm6` across all entry points (including `observe-hold-current`, previously `lite6`); `--gripper` standardizes on canonical `assembly.yaml` names (`g2` → `gripper_g2`, `lite6` → `lite6_gripper`, and `view_robot.py` merges its seven boolean end-effector flags into `--gripper <name>`); `--speed` is split into `--playback-speed` (`ufactory-packaging-showcase`) and `--joint-speed-rad-s` (`dynamics-*`, `observe-hold-current`); non-viewer entry points standardize viewer display on `--visual` (removing `-v`/`--vis`); `ufactory-pick-place` and `ufactory-packaging-showcase` both default to `--mode sim` and `--executor servo_j` (`bio_gripper_g2` `sim` defaults to `servo_cartesian`); hardware commands consistently fall back from `--ip` to `XARM_IP` (offline `sim`/`--dry-run` paths do not read `XARM_IP` implicitly).
 - **Breaking (CLI):** `observe-hold-current` requires `--confirm-real` and, before any motion, refuses when the controller-FK TCP of a target pose is at or below the mounting surface (`controller_tool_z_issues`, shared with `dynamics-hardware-check`).
 - Unified controller readiness preparation (`prepare_arm_for_motion`, `RealRobotSession.ensure_ready`, `XArmTransport`, `sdk_sim_feedback`): never rejects initial stop states (`state` 4 or 5) when `error_code == 0`, skips `motion_enable(True)` when all joint motors and brakes are already enabled, waits a fixed `0.5 s` after `set_mode` + `set_state(0)`, and verifies stationary readiness via a single `get_state() == (0, 2)` query; tightened `XArmTransport.read_state().ready` to `state in (1, 2)` so `state == 5` (deceleration/reset stop) is treated as not ready.
 - `dynamics-sim-collision-check` no longer writes TCP load, gravity direction or torque reporting (self-collision is geometric); on exit it restores self-collision detection, reads the controller settings back (`read_controller_settings`, `finish_simulation_collision_check`) and exits non-zero if any differ.
@@ -22,7 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
-- **Breaking:** `ufactory.robots.robot_runtime_cli_choices` (an alias of `robot_cli_choices`, which the CLIs now call directly) and `ufactory.visualization.standalone_gripper.run_standalone_gripper_viewer` (no callers; use `run_standalone_tool_viewer`).
+- **Breaking:** `ufactory.dynamics.cli` (moved to `ufactory.cli.dynamics`), `ufactory.trajectory.bio_g2_replay.parse_args`, and the superseded library parser entry functions (`ufactory.kinematics.validation.{cli_fk,cli_ik}`, `ufactory.hardware.observe.cli_observe_hold_current`, `ufactory.visualization.standalone_gripper.{parse_standalone_tool_args,run_standalone_tool_viewer}`; non-CLI Python callers should use `ufactory.visualization.standalone_gripper.run_standalone_tool`).
+- **Breaking:** `ufactory.robots.robot_runtime_cli_choices` (an alias of `robot_cli_choices`, which the CLIs now call directly) and `ufactory.visualization.standalone_gripper.run_standalone_gripper_viewer` (no callers).
 - Dead code, with no behavior change: the unreachable `except ValueError` in `load_arm_dynamics_spec` (an unknown robot still raises `KeyError`), the unreachable `pd_demo` hold branch in the robot viewer loop, the test-only `_compile_servo_j_program` in `ufactory.cli.pick_place`, and the redundant `__all__` in `examples/visualization/view_tool.py`.
 
 ### Fixed

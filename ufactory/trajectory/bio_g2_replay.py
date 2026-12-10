@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
 from dataclasses import asdict, dataclass, replace
 import hashlib
@@ -42,7 +41,6 @@ from ufactory.simulation.bio_g2_microplate import (
 from ufactory.simulation.bio_g2_model import (
     MAX_SPEED_MM_S,
     MIN_SPEED_MM_S,
-    bio_g2_speed_mm_s_from_percent,
     bounded,
     finger_force_n,
     sha256,
@@ -51,7 +49,6 @@ from ufactory.trajectory.bio_g2_frames import (
     BioG2TaskFrames,
     HOME_POSITION_TOL_MM,
     HOME_ROTATION_TOL_RAD,
-    SUPPORTED_ROBOTS,
     TRANSITION_DURATION_S,
     pose_components,
     pose_matrix,
@@ -1506,31 +1503,6 @@ def save_trajectory_artifacts(sim: BioG2PickPlaceSimulation, base_path: Path) ->
         + "\n"
     )
     return {"cartesian_targets": str(target_path), "joint_targets": str(joint_path), "public_tcp_sha256": public_hash}
-
-
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("gpu", "cpu"), default="gpu")
-    parser.add_argument("--robot", choices=SUPPORTED_ROBOTS, default="xarm6")
-    parser.add_argument("--executor", choices=EXECUTORS, default="servo_cartesian")
-    parser.add_argument("--headless", action="store_true", help="Run without opening the interactive viewer window")
-    parser.add_argument("--speed-mm-s", type=float, default=DEFAULT_PICK_PLACE_SPEED_MM_S)
-    parser.add_argument("--speed-percent", type=float, default=None)
-    parser.add_argument("--transport-speed-mm-s", type=float, default=DEFAULT_TRANSPORT_SPEED_MM_S)
-    parser.add_argument("--substeps", type=int, choices=(8, 32), default=DEFAULT_SUBSTEPS)
-    parser.add_argument("--force-percent", type=float, default=50.0)
-    parser.add_argument("--output-dir", type=Path, default=None)
-    args = parser.parse_args(argv)
-    try:
-        if args.speed_percent is not None:
-            args.speed_mm_s = bio_g2_speed_mm_s_from_percent(args.speed_percent)
-        bounded(args.speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
-        if not math.isfinite(args.transport_speed_mm_s) or args.transport_speed_mm_s <= 0:
-            raise ValueError("transport_speed_mm_s must be finite and positive")
-        finger_force_n(args.force_percent)
-    except ValueError as error:
-        parser.error(str(error))
-    return args
 
 
 def run_bio_g2_pick_place(

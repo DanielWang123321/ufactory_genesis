@@ -13,12 +13,12 @@
 | 参数                                         | 取值 / 说明                            |
 | ------------------------------------------ | ---------------------------------- |
 | `--robot`                                  | 默认 `xarm6`；五机型均支持 sim / dry-run    |
-| `--gripper`                                | 可选：`default` / `g2` / `lite6` / `robotiq_2f_85` / `robotiq_2f_140`（`robotiq_2f_*` 仅支持 `sim` / `dry-run`；Robotiq 连接真实控制器目前只验证了 `xarm6` + `robotiq_2f_85` 的抓放） |
+| `--gripper`                                | 可选：`default` / `gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140`（`robotiq_2f_*` 仅支持 `sim` / `dry-run`；Robotiq 连接真实控制器目前只验证了 `xarm6` + `robotiq_2f_85` 的抓放） |
 | `--mode`                                   | `sim`（默认，Genesis 物理仿真）、`dry-run`（离线预检）、`sdk-sim` / `real`（见[真机](#真机)） |
 | `--executor`                               | 默认 `servo_j`；也可选 `servo_cartesian` |
 | `--backend`                                | 可选：`cpu` / `gpu`；含义与[抓放](../pick_place/README_zh.md#参数)相同 |
 | `--cycles N`                               | 精确仿真轮数（默认 1）                       |
-| `--speed`                                  | 仿真播放倍率（`>1` 更快）                    |
+| `--playback-speed`                         | 仿真播放倍率（`>1` 更快）                    |
 | `--table-height`                           | 仅覆盖仿真展示高度，不改变基座系几何                 |
 | `--visual`                                 | 可选：保持最终查看器画面                       |
 | `--config` / `--print-config` / `--report` | 含义与[抓放](../pick_place/README_zh.md#参数)相同；SDK 证据默认 `reports/sdk_sim_<robot>_packaging.json` |

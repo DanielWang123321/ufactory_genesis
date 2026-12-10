@@ -229,7 +229,7 @@ def test_run_ik_validation_normalizes_full_dof_seed_and_passes_dofs_idx_local(mo
         kinematics_yaml_dir=None,
         force_kinematics=False,
         backend="cpu",
-        vis=False,
+        visual=False,
         seed=42,
         samples=2,
         max_iters=20,

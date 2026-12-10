@@ -11,7 +11,7 @@ v0.2.0 中，动力学验证公开入口统一为 `ufactory.dynamics` 子包；�
 | `analysis` | L2a/L2b/L3a/L3b 静态分层机（重构后 L2b oracle = `pd_hold_tau vs pin_G(q_actual)`）；URDF 动力学验证；力矩对比 / 分类 / `build_dynamics_sample`。 |
 | `report` | `DynamicsRunConfig` / `GenesisDynamicsSample` / `DynamicsSample` / `ValidationStatus`；JSONL/CSV 报告写入+读取+对比；仿真/运行时常量。 |
 | `poses` | 运行时验证姿态访问；默认姿态由 `assets/configs/dynamics_validation_pose.yaml` 加载并展开。 |
-| `cli` | 4 个 CLI 入口 + sim collision 串联 + 打印辅助。 |
+| `ufactory.cli.dynamics` | 4 个 CLI 入口 + sim collision 串联 + 打印辅助（已从 `ufactory/dynamics/cli.py` 归入 `ufactory/cli/`）。 |
 | `__init__` | 导出报告与验证状态数据模型（`__all__`）。 |
 
 ## 报告 schema v4
@@ -32,13 +32,13 @@ v0.2.0 中，动力学验证公开入口统一为 `ufactory.dynamics` 子包；�
 ## CLI 入口
 
 ```
-dynamics-sim-check             ufactory.dynamics.cli:cli_sim_check
-dynamics-sim-collision-check   ufactory.dynamics.cli:cli_sim_collision_check
-dynamics-hardware-check        ufactory.dynamics.cli:cli_hardware_check
-dynamics-report-compare        ufactory.dynamics.cli:cli_report_compare
+dynamics-sim-check             ufactory.cli.dynamics:main_sim_check
+dynamics-sim-collision-check   ufactory.cli.dynamics:main_sim_collision_check
+dynamics-hardware-check        ufactory.cli.dynamics:main_hardware_check
+dynamics-report-compare        ufactory.cli.dynamics:main_report_compare
 ```
 
-按重构计划，4 个入口名保持不变。
+CLI 入口实现已收拢到 `ufactory.cli.dynamics`，4 个命令名保持不变；`dynamics-sim-check` 与 `dynamics-hardware-check` 支持 `--backend {cpu,gpu}`，`dynamics-hardware-check` 与 `dynamics-sim-collision-check` 的关节速度开关为 `--joint-speed-rad-s`，查看器开关为 `--visual`。
 
 ## 用法
 
@@ -57,9 +57,9 @@ from ufactory.dynamics import (
 或直接驱动 dry-run：
 
 ```python
-from ufactory.dynamics.cli import cli_hardware_check
+from ufactory.cli.dynamics import main_hardware_check
 
-rc = cli_hardware_check(
+rc = main_hardware_check(
     [
         "--robot",
         "xarm6",

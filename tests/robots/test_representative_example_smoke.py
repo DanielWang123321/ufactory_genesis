@@ -47,7 +47,7 @@ def _run_pick_place(robot: str, args: list[str], timeout: int = 300) -> subproce
 
 def _run_dynamics_cli(fn_name: str, args: list[str], timeout: int = 600) -> subprocess.CompletedProcess:
     """Run a dynamics CLI entry in a fresh process (Genesis allows one init per process)."""
-    code = f"import sys; from ufactory.dynamics.cli import {fn_name}; raise SystemExit({fn_name}(sys.argv[1:]))"
+    code = f"import sys; from ufactory.cli.dynamics import {fn_name}; raise SystemExit({fn_name}(sys.argv[1:]))"
     return _run([PYTHON, "-c", code, *args], timeout=timeout)
 
 
@@ -68,7 +68,8 @@ def test_view_robot_gripper_demo_headless_representative():
             "examples/visualization/view_robot.py",
             "--robot",
             "xarm6_1305",
-            "--gripper-g2",
+            "--gripper",
+            "gripper_g2",
             "--movable",
             "--gripper-demo",
             "--headless",
@@ -125,18 +126,18 @@ def test_pick_place_print_config_resolves_each_robot(robot: str):
 
 
 def test_dynamics_sim_cli_representative():
-    result = _run_dynamics_cli("cli_sim_check", ["--robot", REPRESENTATIVE, "--random-count", "5"])
+    result = _run_dynamics_cli("main_sim_check", ["--robot", REPRESENTATIVE, "--random-count", "5"])
     assert result.returncode in {0, 1}, (
-        f"cli_sim_check unexpected exit {result.returncode}\n"
+        f"main_sim_check unexpected exit {result.returncode}\n"
         f"stdout:\n{result.stdout[-4000:]}\n"
         f"stderr:\n{result.stderr[-4000:]}"
     )
 
 
 def test_dynamics_hardware_dry_run_cli_representative():
-    result = _run_dynamics_cli("cli_hardware_check", ["--robot", REPRESENTATIVE, "--dry-run"])
+    result = _run_dynamics_cli("main_hardware_check", ["--robot", REPRESENTATIVE, "--dry-run"])
     assert result.returncode == 0, (
-        f"cli_hardware_check --dry-run exited {result.returncode}\n"
+        f"main_hardware_check --dry-run exited {result.returncode}\n"
         f"stdout:\n{result.stdout[-4000:]}\n"
         f"stderr:\n{result.stderr[-4000:]}"
     )

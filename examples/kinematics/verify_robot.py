@@ -6,15 +6,17 @@ import argparse
 from collections.abc import Sequence
 
 import numpy as np
-import torch
 
-import genesis as gs
+from ufactory.cli.args import (
+    add_backend_arg,
+    add_kinematics_calibration_args,
+    add_robot_arg,
+    add_viewer_arg,
+)
 from ufactory.kinematics.calibration import prepare_robot_model_for_verification
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.registry import get_robot_profile, joint_names, robot_cli_choices
+from ufactory.robots.registry import get_robot_profile, joint_names
 from ufactory.robots.runtime import get_robot_runtime_profile
-from ufactory.simulation import JointServoDrive, forward_kinematics, make_rigid_options
-from ufactory.simulation.compat import require_genesis_runtime
 
 FK_TOLERANCE_MM = 5.0
 PD_STEP_RAD = 0.05
@@ -38,9 +40,12 @@ def _to_numpy(value) -> np.ndarray:
     return np.asarray(value, dtype=np.float64)
 
 
-def run_tests(profile_key: str, urdf_path: str, vis: bool, *, backend: str = "gpu") -> list[str]:
+def run_tests(profile_key: str, urdf_path: str, visual: bool, *, backend: str = "gpu") -> list[str]:
     """Run the load, FK and PD-tracking checks; return the failure messages (empty when all pass)."""
-    from ufactory.simulation import genesis_backend_constant
+    import torch
+
+    from ufactory.simulation import JointServoDrive, forward_kinematics, genesis_backend_constant, make_rigid_options
+    from ufactory.simulation.compat import require_genesis_runtime
 
     profile = get_robot_profile(profile_key)
     jnames = joint_names(profile)
@@ -53,10 +58,10 @@ def run_tests(profile_key: str, urdf_path: str, vis: bool, *, backend: str = "gp
             failures.append(failed)
         return ok
 
-    require_genesis_runtime(gs)
+    gs = require_genesis_runtime()
     gs.init(backend=genesis_backend_constant(gs, backend))
     scene = gs.Scene(
-        show_viewer=vis,
+        show_viewer=visual,
         sim_options=gs.options.SimOptions(dt=0.01),
         rigid_options=make_rigid_options(gs),
     )
@@ -105,19 +110,24 @@ def run_tests(profile_key: str, urdf_path: str, vis: bool, *, backend: str = "gp
     return failures
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Verify robot URDF in Genesis")
-    parser.add_argument("--robot", required=True, choices=robot_cli_choices())
-    parser.add_argument("--urdf", default=None)
-    parser.add_argument("--kinematics-suffix", default=None)
-    parser.add_argument("--kinematics-yaml", default=None)
-    parser.add_argument("-v", "--vis", action="store_true")
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
-        default="gpu",
-        help="Genesis backend (use cpu without a supported GPU)",
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="verify-robot", description="Verify robot URDF in Genesis", allow_abbrev=False
     )
+    add_robot_arg(parser, default="xarm6")
+    add_kinematics_calibration_args(
+        parser,
+        include_dir=False,
+        include_robot_model=False,
+        include_urdf_alias=True,
+    )
+    add_viewer_arg(parser, default_open=False, help="Open Genesis viewer")
+    add_backend_arg(parser, default="gpu")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     profile = get_robot_profile(args.robot)
@@ -129,7 +139,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         robot_name=profile.robot_name,
         joint_count=profile.dof,
     )
-    failures = run_tests(profile.key, urdf_path, args.vis, backend=args.backend)
+    failures = run_tests(profile.key, urdf_path, args.visual, backend=args.backend)
     if failures:
         print(f"\n{len(failures)} check(s) failed for {profile.key}")
         return 1

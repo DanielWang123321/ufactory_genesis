@@ -11,6 +11,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
+from ufactory.cli import kinematics as kinematics_cli
 from ufactory.kinematics import validation  # noqa: E402
 
 FLANGE_POSE = [300.0, 0.0, 200.0, 0.0, 0.0, 0.0]  # matches the stubbed Genesis FK below
@@ -54,14 +55,14 @@ def _assert_read_only_and_disconnected(arm: MagicMock) -> None:
 
 
 def test_fk_validation_only_queries_the_controller(arm):
-    assert validation.cli_fk(ARGV) == 0
+    assert kinematics_cli.main_fk(ARGV) == 0
     _assert_read_only_and_disconnected(arm)
 
 
 def test_fk_validation_disconnects_when_controller_fk_fails(arm):
     arm.get_forward_kinematics.return_value = (1, [0.0] * 6)
     with pytest.raises(RuntimeError, match="SDK FK failed"):
-        validation.cli_fk(ARGV)
+        kinematics_cli.main_fk(ARGV)
     _assert_read_only_and_disconnected(arm)
 
 
@@ -71,13 +72,13 @@ def test_preparation_failure_disconnects(arm, monkeypatch):
 
     monkeypatch.setattr(validation, "validate_kinematics_calibration_request", reject)
     with pytest.raises(ValueError, match="another serial number"):
-        validation.cli_fk(ARGV)
+        kinematics_cli.main_fk(ARGV)
     _assert_read_only_and_disconnected(arm)
 
 
 def test_ik_validation_fails_when_no_sample_is_evaluated(arm, capsys):
     arm.get_forward_kinematics.return_value = (1, [0.0] * 6)
-    assert validation.cli_ik([*ARGV, "--samples", "3"]) == 1
+    assert kinematics_cli.main_ik([*ARGV, "--samples", "3"]) == 1
     out = capsys.readouterr().out
     assert "evaluated=0 skipped=3 failed=0" in out
     assert "IK checks passed" not in out
@@ -86,6 +87,14 @@ def test_ik_validation_fails_when_no_sample_is_evaluated(arm, capsys):
 
 def test_ik_validation_rejects_zero_samples(capsys):
     with pytest.raises(SystemExit) as exc:
-        validation.cli_ik([*ARGV, "--samples", "0"])
+        kinematics_cli.main_ik([*ARGV, "--samples", "0"])
     assert exc.value.code == 2
     assert "must be at least 1" in capsys.readouterr().err
+
+
+def test_fk_uses_xarm_ip_env_and_forwards_visual(monkeypatch):
+    captured = []
+    monkeypatch.setenv("XARM_IP", "192.0.2.77")
+    monkeypatch.setattr(validation, "run_fk_validation", lambda args: captured.append((args.ip, args.visual)) or 0)
+    assert kinematics_cli.main_fk(["--visual"]) == 0
+    assert captured == [("192.0.2.77", True)]

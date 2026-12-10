@@ -10,11 +10,11 @@ Multi-robot pick-place in Genesis physics simulation or offline trajectory and c
 
 | Flag | Values / notes |
 |------|----------------|
-| `--robot` | Required: `xarm5` / `xarm6` / `xarm7` / `uf850` / `lite6` |
-| `--gripper` | Optional: `default` / `g2` / `bio_gripper_g2` / `lite6` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` (`bio_gripper_g2`, `robotiq_2f_*`, and `vacuum_gripper` support `xarm5`, `xarm6`, `xarm7`, `uf850`; `bio_gripper_g2` runs the microplate task in `sim`, and `dry-run` / `sdk-sim` / `real` with `--executor servo_j` or `servo_cartesian` (`sdk-sim` / `real` validated on `xarm6` only); `vacuum_gripper` supports `dry-run` / `sdk-sim` / `real` with `--executor servo_j` or `servo_cartesian` (optional `--visual` empty-grasp mirror; no suction physics `sim`), hardware-validated on `xarm5` (plug-in hardware version 1); `robotiq_2f_*` runs on a real controller (`sdk-sim` / `real`) only as `robotiq_2f_85` on `xarm6`, validated on hardware with the 11 mm flange adapter; every other Robotiq combination is `sim` / `dry-run` only) |
+| `--robot` | Default `xarm6`; accepts `robot_cli_choices()` (five families: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`, plus variants) |
+| `--gripper` | Optional: `default` / `gripper_g2` / `bio_gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` (`bio_gripper_g2`, `robotiq_2f_*`, and `vacuum_gripper` support `xarm5`, `xarm6`, `xarm7`, `uf850`; `bio_gripper_g2` runs the microplate task in `sim`, and `dry-run` / `sdk-sim` / `real` with `--executor servo_j` or `servo_cartesian` (`sdk-sim` / `real` validated on `xarm6` only); `vacuum_gripper` supports `dry-run` / `sdk-sim` / `real` with `--executor servo_j` or `servo_cartesian` (optional `--visual` empty-grasp mirror; no suction physics `sim`), hardware-validated on `xarm5` (plug-in hardware version 1); `robotiq_2f_*` runs on a real controller (`sdk-sim` / `real`) only as `robotiq_2f_85` on `xarm6`, validated on hardware with the 11 mm flange adapter; every other Robotiq combination is `sim` / `dry-run` only) |
 | `--vacuum-hardware-version` | Optional: `1` (plug-in `TGPIO 0/1`, default) or `2` (contact `TGPIO 3/4`) for `--gripper vacuum_gripper` |
-| `--mode` | Required: `sim` (Genesis physics), `dry-run` (offline trajectory and collision preflight), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
-| `--executor` | `servo_j` or `servo_cartesian`; Bio G2 defaults to `servo_cartesian` in `sim`, required for non-`sim` modes and other grippers |
+| `--mode` | `sim` (default, Genesis physics), `dry-run` (offline trajectory and collision preflight), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
+| `--executor` | `servo_j` (default) or `servo_cartesian` (Bio G2 defaults to `servo_cartesian` in `sim`, `servo_j` in other modes) |
 | `--backend` | Optional: `cpu` / `gpu`; overrides `simulation.backend` (use `cpu` without a Genesis-supported GPU) |
 | `--visual` | Optional: open the Genesis viewer in `sim` mode, or an async kinematic mirror viewer in `real` mode (Bio G2 runs as empty grasp without carrying the cube) |
 | `--config` | Optional strict partial overlay YAML |

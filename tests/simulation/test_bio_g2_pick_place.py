@@ -573,17 +573,42 @@ def test_control_arm_uses_integral_servo_and_measured_velocity(ik_sim):
 
 @pytest.mark.parametrize("value", ["0", "-1", "nan", "inf"])
 def test_transport_cli_rejects_invalid_speed(value):
+    from ufactory.cli import pick_place as pick_place_cli
+
     with pytest.raises(SystemExit) as exc:
-        pick_place.parse_args(["--transport-speed-mm-s", value])
+        pick_place_cli.main(
+            [
+                "--robot",
+                "xarm6",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sim",
+                "--transport-speed-mm-s",
+                value,
+            ]
+        )
     assert exc.value.code == 2
 
 
-def test_substeps_cli_default_and_allowed_values():
-    assert pick_place.parse_args([]).substeps == 8
-    assert pick_place.parse_args([]).transport_speed_mm_s == 250
-    assert pick_place.parse_args(["--substeps", "32"]).substeps == 32
+def test_substeps_cli_default_and_allowed_values(monkeypatch):
+    from ufactory.cli import pick_place as pick_place_cli
+
+    seen = []
+    monkeypatch.setattr(
+        pick_place,
+        "run_bio_g2_pick_place",
+        lambda **kwargs: seen.append(kwargs) or {"passed": True, "metrics": {}},
+    )
+    assert pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
+    assert (seen[-1]["substeps"], seen[-1]["transport_speed_mm_s"]) == (8, 250)
+    assert (
+        pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "32"])
+        == 0
+    )
+    assert seen[-1]["substeps"] == 32
     with pytest.raises(SystemExit):
-        pick_place.parse_args(["--substeps", "16"])
+        pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "16"])
 
 
 @pytest.mark.parametrize(

@@ -1,34 +1,32 @@
 """Dynamics validation CLI entry points.
 
-Console scripts point here (``ufactory.dynamics.cli:cli_*``). The heavy
+Console scripts point here (``ufactory.cli.dynamics:main_*``). The heavy
 real-robot / kinematics stack is imported lazily inside each entry so that
-``import ufactory.dynamics.cli`` does not require the xArm SDK or a robot.
+``import ufactory.cli.dynamics`` does not require the xArm SDK or a robot.
 """
 
 from __future__ import annotations
 
 import argparse
-import csv
 from collections.abc import Sequence
+import csv
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from ufactory.config.models import DYNAMICS_PROFILE_COMPENSATED, VALID_DYNAMICS_PROFILES
-from ufactory.dynamics.calibration import DynamicsCalibration, load_dynamics_calibration
-from ufactory.dynamics.probe import (
-    build_genesis_scene,
-    read_joint_armature,
-    read_joint_damping,
-    read_joint_frictionloss,
-    compute_ee_z_table_from_sim,
-    genesis_pd_hold_torque_at_q,
-    check_genesis_path_z,
+from ufactory.cli.args import (
+    add_backend_arg,
+    add_confirm_real_arg,
+    add_ip_arg,
+    add_joint_speed_arg,
+    add_kinematics_calibration_args,
+    add_robot_arg,
+    add_viewer_arg,
+    resolve_ip,
 )
-from ufactory.dynamics.plot import write_torque_plot
-from ufactory.dynamics.reference import load_reference_backend
+from ufactory.config.models import DYNAMICS_PROFILE_COMPENSATED, VALID_DYNAMICS_PROFILES
 from ufactory.dynamics.analysis import (
     STATIC_LAYERS,
     StaticPoseAnalysis,
@@ -42,6 +40,26 @@ from ufactory.dynamics.analysis import (
     summarize_static_layers,
     validate_urdf_dynamics,
 )
+from ufactory.dynamics.calibration import DynamicsCalibration, load_dynamics_calibration
+from ufactory.dynamics.plot import write_torque_plot
+from ufactory.dynamics.poses import (
+    SafePose,
+    check_joint_limit_path,
+    dynamics_default_configs,
+    filter_safe_configs,
+    merge_test_configs,
+    parse_joint_limits,
+)
+from ufactory.dynamics.probe import (
+    build_genesis_scene,
+    check_genesis_path_z,
+    compute_ee_z_table_from_sim,
+    genesis_pd_hold_torque_at_q,
+    read_joint_armature,
+    read_joint_damping,
+    read_joint_frictionloss,
+)
+from ufactory.dynamics.reference import load_reference_backend
 from ufactory.dynamics.report import (
     DynamicsSample,
     ValidationStatus,
@@ -55,16 +73,7 @@ from ufactory.dynamics.report import (
     write_csv_report,
     write_jsonl_report,
 )
-from ufactory.dynamics.poses import (
-    check_joint_limit_path,
-    dynamics_default_configs,
-    filter_safe_configs,
-    merge_test_configs,
-    parse_joint_limits,
-    SafePose,
-)
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.registry import robot_cli_choices
 from ufactory.robots.runtime import get_robot_runtime_profile
 
 
@@ -365,50 +374,29 @@ def _hardware_path_reasons_by_waypoint(
     return reasons
 
 
-def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.kinematics.calibration import (
-        get_robot_sn,
-        log_kinematics_sn_status,
-        prepare_robot_model_for_verification,
-        validate_kinematics_calibration_request,
-    )
-    from ufactory.hardware.session import (
-        MOVE_STRATEGIES,
-        MOVE_STRATEGY_DIRECT,
-        RealRobotSession,
-        RobotMotionError,
-    )
+def build_hardware_check_parser() -> argparse.ArgumentParser:
+    from ufactory.hardware.session import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT
 
     parser = argparse.ArgumentParser(
-        description=f"UFACTORY Genesis vs real static torque validation. PD hold torque: {_PD_HOLD_TORQUE_DEF}"
+        prog="dynamics-hardware-check",
+        description=f"UFACTORY Genesis vs real static torque validation. PD hold torque: {_PD_HOLD_TORQUE_DEF}",
+        allow_abbrev=False,
     )
-    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
-    parser.add_argument("--ip", type=str, default=None, help="xArm IP (required unless --dry-run)")
+    add_robot_arg(parser, default="xarm6")
+    add_ip_arg(parser, help="xArm IP or XARM_IP (required unless --dry-run)")
     parser.add_argument("--dry-run", action="store_true", help="Genesis torques + safe poses only")
-    parser.add_argument("--confirm-real", action="store_true", help="Required before any controller operation")
+    add_confirm_real_arg(parser, help="Required before any controller operation")
     parser.add_argument("--hold-current-only", action="store_true", help="Read real torque at current pose")
-    parser.add_argument("--kinematics-suffix", type=str, default=None)
-    parser.add_argument("--kinematics-yaml", type=str, default=None)
-    parser.add_argument("--kinematics-yaml-dir", type=str, default=None)
-    parser.add_argument(
-        "--force-kinematics",
-        action="store_true",
-        help="Use --kinematics-suffix/yaml even when SN rules out factory compensation",
+    add_kinematics_calibration_args(
+        parser,
+        include_dir=True,
+        include_force=True,
+        include_nominal=True,
+        include_output_dir=True,
+        include_robot_model=True,
     )
-    parser.add_argument(
-        "--nominal-urdf",
-        action="store_true",
-        help="Use nominal URDF only (skip per-unit kinematics YAML even when --ip is set)",
-    )
-    parser.add_argument("--robot-model", type=str, default=None)
-    parser.add_argument("--calibrated-output-dir", type=str, default=None)
     parser.add_argument("--z-min-mm", type=float, default=None, help="Minimum EE z (mm); default from robot profile")
-    parser.add_argument(
-        "--speed",
-        type=float,
-        default=None,
-        help="Joint speed (rad/s) for real moves; default from robot profile",
-    )
+    add_joint_speed_arg(parser, help="Joint speed (rad/s) for real moves; default from robot profile")
     parser.add_argument(
         "--move-strategy",
         choices=MOVE_STRATEGIES,
@@ -451,19 +439,39 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--report", type=str, default=None, help="CSV report output path")
     parser.add_argument("--jsonl-report", type=str, default=None, help="JSONL report output path")
-    parser.add_argument("-v", "--vis", action="store_true", help="Genesis viewer")
+    add_backend_arg(parser, default="gpu")
+    add_viewer_arg(parser, default_open=False, help="Genesis viewer")
+    return parser
+
+
+def main_hardware_check(argv: Sequence[str] | None = None) -> int:
+    from ufactory.hardware.session import RealRobotSession, RobotMotionError
+    from ufactory.kinematics.calibration import (
+        get_robot_sn,
+        log_kinematics_sn_status,
+        prepare_robot_model_for_verification,
+        validate_kinematics_calibration_request,
+    )
+
+    parser = build_hardware_check_parser()
     args = parser.parse_args(argv)
+    if not args.dry_run and not args.confirm_real:
+        parser.error("v0.2.5 requires --confirm-real before dynamics controller access")
+    ip = resolve_ip(
+        args.ip,
+        parser=parser,
+        required=not args.dry_run,
+        allow_env=not args.dry_run,
+        message="--ip or XARM_IP is required unless --dry-run",
+    )
     runtime = get_robot_runtime_profile(args.robot)
     strict_layers = parse_strict_static_layers(args.strict_static_layers) if args.strict_static else frozenset()
     if args.z_min_mm is None:
         args.z_min_mm = runtime.dynamics.default_z_min_mm
-    if args.speed is None:
-        args.speed = runtime.dynamics.default_move_speed_rad_s
+    speed_rad_s = (
+        runtime.dynamics.default_move_speed_rad_s if args.joint_speed_rad_s is None else args.joint_speed_rad_s
+    )
 
-    if not args.dry_run and not args.ip:
-        parser.error("--ip is required unless --dry-run")
-    if not args.dry_run and not args.confirm_real:
-        parser.error("v0.2.5 requires --confirm-real before dynamics controller access")
     if not args.dry_run and not args.hold_current_only and not runtime.dynamics.supports_hardware_validation:
         parser.error(f"{runtime.model.key} has no hardware dynamics validation pose profile yet")
 
@@ -471,11 +479,11 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
         print(f"[WARN] z_min={args.z_min_mm:.1f} mm is a low-margin hardware mode")
 
     resolved_sn: str | None = None
-    if args.ip and args.kinematics_yaml is None and not args.nominal_urdf:
+    if ip and args.kinematics_yaml is None and not args.nominal_urdf:
         from ufactory.kinematics.calibration import resolve_kinematics_suffix_from_ip
 
         suffix, sn = resolve_kinematics_suffix_from_ip(
-            args.ip,
+            ip,
             runtime.model.robot_name,
             kinematics_suffix=args.kinematics_suffix,
             kinematics_yaml=args.kinematics_yaml,
@@ -515,7 +523,7 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     if dyn_calib is not None:
         print(f"DynCl: {dyn_calib.source_path} (SN={dyn_calib.serial_number})")
     print(
-        f"z_min: {args.z_min_mm:.1f} mm  speed: {args.speed:.4f} rad/s  move_strategy: {args.move_strategy}  "
+        f"z_min: {args.z_min_mm:.1f} mm  speed: {speed_rad_s:.4f} rad/s  move_strategy: {args.move_strategy}  "
         f"dynamics_profile: {args.dynamics_profile}  zero_joint_frictionloss: {args.zero_joint_frictionloss}"
     )
 
@@ -541,7 +549,8 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     scene, robot, ee_link, dof_idx = build_genesis_scene(
         urdf_path_str,
         runtime_profile=runtime,
-        show_viewer=args.vis,
+        show_viewer=args.visual,
+        backend=args.backend,
         zero_joint_frictionloss=args.zero_joint_frictionloss,
         dynamics_profile=args.dynamics_profile,
         dynamics_calibration=dyn_calib,
@@ -575,7 +584,8 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
 
     try:
         if args.hold_current_only:
-            session = RealRobotSession(args.ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+            assert ip is not None
+            session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
             session.configure_for_dynamics()
             session.print_config()
             q, qvel, tau = session.get_joint_states()
@@ -609,7 +619,8 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
                     )
                 )
         else:
-            session = RealRobotSession(args.ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+            assert ip is not None
+            session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
             offset_z_issues = _check_controller_tcp_offset_z(session, safe_poses, runtime.arm.home_qpos)
             if offset_z_issues:
                 session.print_config()
@@ -739,7 +750,7 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
                         motion_started = True
                         real = session.sample_at_hold(
                             pose.q,
-                            speed_rad_s=args.speed,
+                            speed_rad_s=speed_rad_s,
                             move_strategy=args.move_strategy,
                             sample_duration_s=args.sample_duration,
                             sample_poll_s=args.sample_poll,
@@ -801,7 +812,7 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
             try:
                 print("\n--- Returning to home ---")
                 session.return_home(
-                    speed_rad_s=args.speed,
+                    speed_rad_s=speed_rad_s,
                     move_strategy=args.move_strategy,
                 )
             except Exception as exc:
@@ -862,26 +873,22 @@ def cli_hardware_check(argv: Sequence[str] | None = None) -> int:
     return 0 if all_passed and not strict_static_fail else 1
 
 
-def cli_sim_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.kinematics.calibration import prepare_robot_model_for_verification, resolve_kinematics_suffix_from_ip
-
+def build_sim_check_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description=f"UFACTORY Genesis dynamics simulation regression. PD hold torque: {_PD_HOLD_TORQUE_DEF}"
+        prog="dynamics-sim-check",
+        description=f"UFACTORY Genesis dynamics simulation regression. PD hold torque: {_PD_HOLD_TORQUE_DEF}",
+        allow_abbrev=False,
     )
-    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
-    parser.add_argument(
-        "--ip", type=str, default=None, help="Optional robot IP to auto-resolve kinematics suffix from SN"
+    add_robot_arg(parser, default="xarm6")
+    add_ip_arg(parser, help="Optional robot IP to auto-resolve kinematics suffix from SN (explicit --ip only)")
+    add_kinematics_calibration_args(
+        parser,
+        include_dir=True,
+        include_force=False,
+        include_nominal=True,
+        include_output_dir=True,
+        include_robot_model=True,
     )
-    parser.add_argument("--robot-model", type=str, default=None)
-    parser.add_argument("--kinematics-suffix", type=str, default=None)
-    parser.add_argument("--kinematics-yaml", type=str, default=None)
-    parser.add_argument("--kinematics-yaml-dir", type=str, default=None)
-    parser.add_argument(
-        "--nominal-urdf",
-        action="store_true",
-        help="Use nominal URDF only (skip per-unit kinematics YAML even when --ip is set)",
-    )
-    parser.add_argument("--calibrated-output-dir", type=str, default=None)
     parser.add_argument("--z-min-mm", type=float, default=None)
     parser.add_argument("--random-count", type=int, default=100)
     parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio is unavailable")
@@ -915,16 +922,26 @@ def cli_sim_check(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--report", type=str, default=None)
     parser.add_argument("--jsonl-report", type=str, default=None)
+    add_backend_arg(parser, default="gpu")
+    return parser
+
+
+def main_sim_check(argv: Sequence[str] | None = None) -> int:
+    from ufactory.kinematics.calibration import prepare_robot_model_for_verification, resolve_kinematics_suffix_from_ip
+
+    parser = build_sim_check_parser()
     args = parser.parse_args(argv)
+    # Simulation mode never inherits XARM_IP from the environment implicitly.
+    ip = resolve_ip(args.ip, allow_env=False)
     runtime = get_robot_runtime_profile(args.robot)
     strict_layers = parse_strict_static_layers(args.strict_static_layers) if args.strict_static else frozenset()
     if args.z_min_mm is None:
         args.z_min_mm = runtime.dynamics.default_z_min_mm
 
     resolved_sn: str | None = None
-    if args.ip and args.kinematics_yaml is None and not args.nominal_urdf:
+    if ip and args.kinematics_yaml is None and not args.nominal_urdf:
         suffix, sn = resolve_kinematics_suffix_from_ip(
-            args.ip,
+            ip,
             runtime.model.robot_name,
             kinematics_suffix=args.kinematics_suffix,
             kinematics_yaml=args.kinematics_yaml,
@@ -972,6 +989,7 @@ def cli_sim_check(argv: Sequence[str] | None = None) -> int:
     scene, robot, ee_link, dof_idx = build_genesis_scene(
         urdf_path_str,
         runtime_profile=runtime,
+        backend=args.backend,
         zero_joint_frictionloss=args.zero_joint_frictionloss,
         dynamics_profile=args.dynamics_profile,
         dynamics_calibration=dyn_calib,
@@ -1114,26 +1132,18 @@ def write_sim_collision_report(results: Sequence[SimCollisionResult], path: Path
             )
 
 
-def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.hardware.session import (
-        MOVE_STRATEGIES,
-        MOVE_STRATEGY_DIRECT,
-        RealRobotSession,
-        read_controller_settings,
-    )
+def build_sim_collision_check_parser() -> argparse.ArgumentParser:
+    from ufactory.hardware.session import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT
 
     parser = argparse.ArgumentParser(
+        prog="dynamics-sim-collision-check",
         description="xArm simulation-mode chained self-collision check for dynamics poses",
+        allow_abbrev=False,
     )
-    parser.add_argument("--ip", type=str, required=True, help="xArm IP (simulation mode)")
-    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
+    add_ip_arg(parser, help="xArm IP (or set XARM_IP; simulation mode)")
+    add_robot_arg(parser, default="xarm6")
     parser.add_argument("--poses", type=str, default=None, help="Comma-separated pose names to run")
-    parser.add_argument(
-        "--speed",
-        type=float,
-        default=None,
-        help="Joint speed (rad/s); default from robot profile",
-    )
+    add_joint_speed_arg(parser)
     parser.add_argument(
         "--move-strategy",
         choices=MOVE_STRATEGIES,
@@ -1141,11 +1151,26 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         help="Joint move strategy; default direct",
     )
     parser.add_argument("--report", type=str, default=None, help="CSV report output path")
+    return parser
+
+
+def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
+    from ufactory.hardware.session import RealRobotSession, read_controller_settings
+
+    parser = build_sim_collision_check_parser()
     args = parser.parse_args(argv)
+    ip = resolve_ip(
+        args.ip,
+        parser=parser,
+        required=True,
+        message="--ip or XARM_IP is required for dynamics-sim-collision-check",
+    )
+    assert ip is not None
 
     runtime = get_robot_runtime_profile(args.robot)
-    if args.speed is None:
-        args.speed = runtime.dynamics.default_move_speed_rad_s
+    speed_rad_s = (
+        runtime.dynamics.default_move_speed_rad_s if args.joint_speed_rad_s is None else args.joint_speed_rad_s
+    )
     if not runtime.dynamics.supports_hardware_validation:
         parser.error(f"{runtime.model.key} has no hardware dynamics validation pose profile yet")
 
@@ -1160,12 +1185,12 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     print("=" * 78)
     print(f"{runtime.model.key} Simulation Self-Collision Chain Check")
     print("=" * 78)
-    print(f"IP             : {args.ip}")
+    print(f"IP             : {ip}")
     print(f"poses          : {len(configs)}")
-    print(f"speed          : {args.speed:.4f} rad/s")
+    print(f"speed          : {speed_rad_s:.4f} rad/s")
     print(f"move_strategy  : {args.move_strategy}")
 
-    session = RealRobotSession(args.ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+    session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
     settings_before = None
     sim_requested = False
     sc_requested = False
@@ -1178,7 +1203,7 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         print("\n--- Moving to home ---")
         session.move_to(
             runtime.arm.home_qpos,
-            speed_rad_s=args.speed,
+            speed_rad_s=speed_rad_s,
             wait=True,
             move_strategy=args.move_strategy,
         )
@@ -1186,7 +1211,7 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         results = run_sim_collision_chain(
             session,
             configs,
-            speed_rad_s=args.speed,
+            speed_rad_s=speed_rad_s,
             move_strategy=args.move_strategy,
         )
     finally:
@@ -1240,10 +1265,19 @@ def cli_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     return 0 if n_fail == 0 else 1
 
 
-def cli_report_compare(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Compare two dynamics validation reports")
+def build_report_compare_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="dynamics-report-compare",
+        description="Compare two dynamics validation reports",
+        allow_abbrev=False,
+    )
     parser.add_argument("old_report")
     parser.add_argument("new_report")
+    return parser
+
+
+def main_report_compare(argv: Sequence[str] | None = None) -> int:
+    parser = build_report_compare_parser()
     args = parser.parse_args(argv)
 
     old_records = read_report_records(args.old_report)

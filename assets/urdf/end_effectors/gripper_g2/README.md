@@ -43,7 +43,7 @@ Composed URDFs are written to `.cache/ufactory/urdf/composed/`. Runtime configur
 
 ```bash
 python examples/visualization/view_tool.py --tool gripper_g2    # standalone (flange up, fingertips down)
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo
 ```
 
 ## Source / License

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import math
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,7 +20,7 @@ from ufactory.kinematics.calibration import (
 from ufactory.kinematics.genesis import _normalize_init_qpos
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, read_tcp_offset
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.registry import joint_names, robot_cli_choices
+from ufactory.robots.registry import joint_names
 from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation import forward_kinematics, make_rigid_options
 from ufactory.simulation.compat import require_genesis_runtime
@@ -219,7 +218,7 @@ def _run_fk_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
     if kinematics_yaml_path:
         print(f"Calib: {kinematics_yaml_path}")
 
-    _, robot = build_genesis_robot(urdf_path, backend=args.backend, show_viewer=args.vis)
+    _, robot = build_genesis_robot(urdf_path, backend=args.backend, show_viewer=args.visual)
     ee_link = next(l for l in robot.links if l.name.split("/")[-1] == runtime.arm.ee_link)
     arm_dof_idx = _resolve_arm_dof_idx(robot, runtime)
 
@@ -263,7 +262,7 @@ def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
     if kinematics_yaml_path:
         print(f"Calib: {kinematics_yaml_path}")
 
-    _, robot = build_genesis_robot(urdf_path, backend=args.backend, show_viewer=args.vis)
+    _, robot = build_genesis_robot(urdf_path, backend=args.backend, show_viewer=args.visual)
     ee_link = next(l for l in robot.links if l.name.split("/")[-1] == runtime.arm.ee_link)
     arm_dof_idx = _resolve_arm_dof_idx(robot, runtime)
     lower, upper = (
@@ -324,44 +323,3 @@ def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
         return 1
     print("IK checks passed")
     return 0
-
-
-def _positive_int(value: str) -> int:
-    number = int(value)
-    if number < 1:
-        raise argparse.ArgumentTypeError("must be at least 1")
-    return number
-
-
-def _add_common_args(parser: argparse.ArgumentParser, *, default_robot: str, require_robot: bool) -> None:
-    parser.add_argument("--robot", default=default_robot, required=require_robot, choices=robot_cli_choices())
-    parser.add_argument("--ip", required=True)
-    parser.add_argument("--robot-model", default=None)
-    parser.add_argument("--urdf", default=None, help="Alias for --robot-model")
-    parser.add_argument("--kinematics-suffix", default=None)
-    parser.add_argument("--kinematics-yaml", default=None)
-    parser.add_argument("--kinematics-yaml-dir", default=None)
-    parser.add_argument(
-        "--force-kinematics",
-        action="store_true",
-        help="Use kinematics YAML/suffix even when SN rules out factory compensation",
-    )
-    parser.add_argument("--backend", choices=("cpu", "gpu"), default="cpu")
-    parser.add_argument("-v", "--vis", action="store_true")
-
-
-def cli_fk(argv: Sequence[str] | None = None, *, default_robot: str = "xarm6", require_robot: bool = True) -> int:
-    parser = argparse.ArgumentParser(description="FK verification: Genesis URDF vs xArm Python SDK")
-    _add_common_args(parser, default_robot=default_robot, require_robot=require_robot)
-    args = parser.parse_args(argv)
-    return run_fk_validation(args)
-
-
-def cli_ik(argv: Sequence[str] | None = None, *, default_robot: str = "xarm6", require_robot: bool = True) -> int:
-    parser = argparse.ArgumentParser(description="IK verification: Genesis URDF vs xArm Python SDK")
-    _add_common_args(parser, default_robot=default_robot, require_robot=require_robot)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--samples", type=_positive_int, default=10)
-    parser.add_argument("--max-iters", type=int, default=20)
-    args = parser.parse_args(argv)
-    return run_ik_validation(args)

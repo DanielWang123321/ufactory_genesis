@@ -315,7 +315,7 @@ def test_packaging_cli_passes_repetition_and_records_directly(monkeypatch, cycle
     argv = [
         "--mode",
         "sim",
-        "--speed",
+        "--playback-speed",
         "1.5",
         "--table-height",
         "0.8",

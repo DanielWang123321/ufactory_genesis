@@ -28,6 +28,7 @@ from ufactory.simulation.bio_g2_model import (
     gap_to_q,
     q_to_gap,
 )
+from ufactory.cli import pick_place as pick_place_cli
 from ufactory.trajectory.bio_g2_replay import (
     COMBO_MODEL_PATH,
     DOWN_QUAT_WXYZ,
@@ -36,7 +37,6 @@ from ufactory.trajectory.bio_g2_replay import (
     build_xarm6_combo_model,
     default_phases,
     grasp_xyz_to_base_link_xyz,
-    parse_args,
 )
 
 MODEL_PATH = Path(bio_gripper_g2_urdf())
@@ -307,7 +307,7 @@ def test_xarm6_combo_model_preserves_gripper_mass_and_mimic():
         ["--force-percent", "0"],
     ):
         with pytest.raises(SystemExit) as exc_info:
-            parse_args(bad_args)
+            pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", *bad_args])
         assert exc_info.value.code == 2
 
 

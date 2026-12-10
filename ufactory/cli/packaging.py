@@ -5,12 +5,25 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 from dataclasses import asdict
-import os
 from pathlib import Path
 import time
 from typing import Any, Sequence
 
 import numpy as np
+
+from ufactory.cli.args import (
+    EXECUTION_MODES,
+    EXECUTOR_CHOICES,
+    PACKAGING_GRIPPER_CHOICES,
+    add_backend_arg,
+    add_confirm_real_arg,
+    add_gripper_arg,
+    add_ip_arg,
+    add_robot_arg,
+    add_viewer_arg,
+    canonical_robot_name,
+    resolve_ip,
+)
 
 from ufactory.manipulation.commands import (
     build_packaging_backends as _backends,
@@ -43,7 +56,6 @@ from ufactory.manipulation.packaging.core import (
     packaging_scene_sha256,
 )
 from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
-from ufactory.robots.registry import robot_cli_choices
 from ufactory.safety import validate_sdk_simulation
 from ufactory.safety.gate import program_sha256
 from ufactory.simulation import override_simulation_backend
@@ -87,7 +99,7 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
     from ufactory.manipulation.packaging.simulation import PackagingSimulationOptions, run_packaging_simulation
 
     options = PackagingSimulationOptions(
-        speed=args.speed,
+        speed=args.playback_speed,
         executor=args.executor,
         cycles=args.cycles,
         table_height=args.table_height,
@@ -114,28 +126,27 @@ def _sdk_evidence_path(report: Path | None, robot_key: str) -> Path:
     return sdk_evidence_path(report, default=Path("reports") / f"sdk_sim_{robot_key}_packaging.json")
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ufactory-packaging-showcase")
-    parser.add_argument("--robot", default="xarm6", choices=robot_cli_choices())
-    parser.add_argument(
-        "--gripper",
-        choices=("default", "g2", "lite6", "robotiq_2f_85", "robotiq_2f_140"),
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ufactory-packaging-showcase", allow_abbrev=False)
+    add_robot_arg(parser, default="xarm6")
+    add_gripper_arg(
+        parser,
+        choices=PACKAGING_GRIPPER_CHOICES,
         default="default",
         help="Select end-effector variant (robotiq_2f_85, robotiq_2f_140 support xarm5/6/7 and uf850)",
     )
-    parser.add_argument("--mode", default="sim", choices=("sim", "dry-run", "sdk-sim", "real"))
-    parser.add_argument("--executor", default="servo_j", choices=("servo_j", "servo_cartesian"))
+    parser.add_argument("--mode", default="sim", choices=EXECUTION_MODES)
+    parser.add_argument("--executor", default="servo_j", choices=EXECUTOR_CHOICES)
     parser.add_argument("--config", type=Path)
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
+    add_backend_arg(
+        parser,
         default=None,
         help="Override simulation.backend for Genesis (use cpu without a supported GPU)",
     )
     parser.add_argument("--print-config", action="store_true")
-    parser.add_argument("--ip", default=None)
+    add_ip_arg(parser)
     parser.add_argument("--calibration", type=Path)
-    parser.add_argument("--confirm-real", action="store_true")
+    add_confirm_real_arg(parser)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--csv", type=Path)
     parser.add_argument("--sim-report", type=Path)
@@ -153,8 +164,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Override Genesis physics simulation step rate in Hz (default: 50.0)",
     )
-    parser.add_argument("--visual", action="store_true")
-    parser.add_argument("--speed", type=float, default=1.0, help="Simulation-only playback multiplier")
+    add_viewer_arg(parser, default_open=False, help="Sim: hold final viewer frame; real: mirror viewer")
+    parser.add_argument("--playback-speed", type=float, default=1.0, help="Simulation-only playback multiplier")
     parser.add_argument("--cycles", type=_positive_cycles, default=None, help="Simulation cycle count (default: 1)")
     parser.add_argument("--table-height", type=float, default=None)
     parser.add_argument(
@@ -167,8 +178,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
     )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
-    robotiq_error = robotiq_controller_mode_error("packaging", args.robot, args.gripper, args.mode)
+    robot_name = canonical_robot_name(args.robot)
+    robotiq_error = robotiq_controller_mode_error("packaging", robot_name, args.gripper, args.mode)
     if robotiq_error is not None:
         parser.error(robotiq_error)
     sim_section = "robotiq" if args.gripper in ROBOTIQ_ADAPTERS else "g2"
@@ -180,10 +197,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.mode != "sim" and (gripper_overrides or args.csv or args.sim_report):
         parser.error("percentage commands and execution records require --mode sim")
 
-    if args.speed <= 0.0:
-        parser.error("--speed must be positive")
-    if args.mode != "sim" and (args.speed != 1.0 or args.cycles is not None or args.table_height is not None):
-        parser.error("--speed/--cycles/--table-height are simulation-only")
+    if args.playback_speed <= 0.0:
+        parser.error("--playback-speed must be positive")
+    if args.mode != "sim" and (args.playback_speed != 1.0 or args.cycles is not None or args.table_height is not None):
+        parser.error("--playback-speed/--cycles/--table-height are simulation-only")
     if args.mode == "real" and not args.confirm_real:
         parser.error("real packaging motion requires --confirm-real")
     if args.visual and args.mode in {"dry-run", "sdk-sim"}:
@@ -196,7 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cli_overrides["simulation.rate_hz"] = args.sim_rate_hz
     try:
         config = load_runtime_config(
-            args.robot,
+            robot_name,
             task="packaging_showcase",
             gripper=selected_gripper,
             config_path=args.config,
@@ -230,12 +247,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run_sim(args, config)
     _print_summary(config)
 
-    ip = args.ip or os.environ.get("XARM_IP")
+    ip = None
     arm = None
     serial = None
     if args.mode in {"sdk-sim", "real"}:
-        if not ip:
-            parser.error("--ip or XARM_IP is required for sdk-sim/real")
+        ip = resolve_ip(
+            args.ip,
+            parser=parser,
+            required=True,
+            message="--ip or XARM_IP is required for sdk-sim/real",
+        )
         if args.calibration is None:
             parser.error("--calibration is required for sdk-sim/real")
 

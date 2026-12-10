@@ -41,7 +41,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `verify_robot.py` also defaults to `gpu` (pass `--backend cpu`), FK/IK verification defaults to `cpu`, and `dynamics-sim-check` / `dynamics-hardware-check` run Genesis on GPU only. `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, packaging, `verify_robot.py`, and `dynamics-sim-check` / `dynamics-hardware-check` commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). All of them default to `gpu` while FK/IK verification defaults to `cpu`. `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 
@@ -103,44 +103,44 @@ All robots also accept their official aluminium mounting plate (mounted below `l
 python examples/visualization/view_robot.py --robot xarm6
 
 # xArm6 + Gripper G2 static view (fixed open pose)
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2
 
 # xArm6 + Gripper G2 open/close demo
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo
 
 # xArm6 + Robotiq 2F-85 / 2F-140 open/close demo (automatically mounts the 11 mm robotiq_mounting adapter)
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-85 --gripper-demo
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-140 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_85 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_140 --camera d435 --gripper-demo
 
 # UF850 + Bio Gripper G2 static view (fixed open pose)
-python examples/visualization/view_robot.py --robot uf850 --bio-gripper-g2
+python examples/visualization/view_robot.py --robot uf850 --gripper bio_gripper_g2
 
 # xArm6 + Bio Gripper G2 open/close demo
-python examples/visualization/view_robot.py --robot xarm6 --bio-gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper bio_gripper_g2 --gripper-demo
 
 # xArm6 + Vacuum Gripper static view
-python examples/visualization/view_robot.py --robot xarm6 --vacuum-gripper
+python examples/visualization/view_robot.py --robot xarm6 --gripper vacuum_gripper
 
 # xArm6 + camera stand + ZED X Nano + Gripper G2 open/close demo
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo --camera zed_x_nano
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo --camera zed_x_nano
 
 # UF850 + camera stand + D435 + Vacuum Gripper static view
-python examples/visualization/view_robot.py --robot uf850 --vacuum-gripper --camera d435
+python examples/visualization/view_robot.py --robot uf850 --gripper vacuum_gripper --camera d435
 
 # Lite6 + Lite6 Gripper open/close demo
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo
 
 # Lite6 + camera stand + D435 + Lite6 Gripper open/close demo
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo --camera d435
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo --camera d435
 
 # Lite6 + Lite6 Vacuum Gripper static view
-python examples/visualization/view_robot.py --robot lite6 --lite6-vacuum-gripper
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_vacuum_gripper
 
 # xArm6 + Gripper G2 + D435 + mounting plate
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --camera d435 --mounting-plate
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --camera d435 --mounting-plate
 
 # xArm6 + AI1500 F/T sensor + D435 + Gripper G2
-python examples/visualization/view_robot.py --robot xarm6 --ft-sensor --gripper-g2 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --ft-sensor --gripper gripper_g2 --camera d435 --gripper-demo
 
 # Standalone tool, adapter, F/T sensor, and mounting-plate preview
 python examples/visualization/view_tool.py --tool gripper_g2
@@ -161,19 +161,19 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 
 | Flag | Meaning |
 |------|---------|
-| `--robot` | Required profile key |
-| `--gripper-g2` / `--bio-gripper-g2` / `--robotiq-2f-85` / `--robotiq-2f-140` / `--vacuum-gripper` / `--lite6-gripper` / `--lite6-vacuum-gripper` | End-effector combo (at most one) |
-| `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (all robots; bare arm or any end effector except `--bio-gripper-g2`) |
+| `--robot` | Profile key or variant (`default: xarm6`) |
+| `--gripper` | Optional end-effector combo: `gripper_g2` / `bio_gripper_g2` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` / `lite6_gripper` / `lite6_vacuum_gripper` (bare arm when omitted) |
+| `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (all robots; bare arm or any end effector except `--gripper bio_gripper_g2`) |
 | `--ft-sensor` | Mount `ft_sensor_ai1500` on the tool flange (`xarm5`, `xarm6`, `xarm7`, `uf850`; optional value defaults to `ft_sensor_ai1500`) |
 | `--mounting-plate` | Mount the robot's official aluminium mounting plate below `link_base` |
 | `--movable` | Compatibility no-op (grippers always use per-link movable GLBs) |
-| `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires `--gripper-g2`, `--robotiq-2f-85`, `--robotiq-2f-140`, `--lite6-gripper` or `--bio-gripper-g2`) |
+| `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`) |
 | `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` settings for Gripper G2, Robotiq and Bio Gripper G2: closed target in mm (Gripper G2 0–84, Robotiq 2F-85 / 2F-140 0–85 / 0–140, Bio Gripper G2 71–150; default the smallest gap), speed 0–100 % and force 1–100 % (default 50) |
 | `--speed-mm-s` | Bio Gripper G2 `--gripper-demo` speed (41.67–333.33 mm/s; overrides `--speed-percent`) |
 | `--pd` | Smooth joint-motion demo (~0.873 rad/s), visual only |
 | `--show-tcp` | Red flange TCP marker (hidden by default) |
 | `--show-base-axes` | Temporary robot-base RGB axes at the origin (X red, Y green, Z blue) |
-| `--diagnose` | Headless STL/GLB link-pose diagnostic of the arm; accepts the end-effector, `--camera`, `--ft-sensor` and `--mounting-plate` flags |
+| `--diagnose` | Headless STL/GLB link-pose diagnostic of the arm; accepts `--gripper`, `--camera`, `--ft-sensor` and `--mounting-plate` |
 | `--headless` | No viewer window (`--pd`, `--show-tcp` and `--show-base-axes` need the window) |
 | `--backend` | `cpu` / `gpu` (default `gpu`; use `cpu` without a supported GPU) |
 

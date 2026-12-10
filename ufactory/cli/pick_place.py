@@ -7,12 +7,25 @@ from contextlib import nullcontext
 from dataclasses import asdict
 import hashlib
 import json
-import os
 from pathlib import Path
 import time
 from typing import Any, Sequence
 
 import numpy as np
+
+from ufactory.cli.args import (
+    EXECUTION_MODES,
+    EXECUTOR_CHOICES,
+    PICK_PLACE_GRIPPER_CHOICES,
+    add_backend_arg,
+    add_confirm_real_arg,
+    add_gripper_arg,
+    add_ip_arg,
+    add_robot_arg,
+    add_viewer_arg,
+    canonical_robot_name,
+    resolve_ip,
+)
 
 from ufactory.config import (
     dump_runtime_config,
@@ -474,7 +487,7 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
         return default if value is None else value
 
     summary = replay.run_bio_g2_pick_place(
-        robot=args.robot,
+        robot=config.robot.robot_name,
         backend=config.simulation.backend,
         headless=not (bool(args.visual) or bool(config.simulation.show_viewer)),
         executor=args.executor or "servo_cartesian",
@@ -495,14 +508,17 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     return 0 if summary["passed"] else 1
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="ufactory-pick-place")
-    parser.add_argument("--robot", required=True, choices=("xarm5", "xarm6", "xarm7", "uf850", "lite6"))
-    parser.add_argument(
-        "--gripper",
-        choices=("default", "g2", "bio_gripper_g2", "lite6", "robotiq_2f_85", "robotiq_2f_140", "vacuum_gripper"),
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ufactory-pick-place", allow_abbrev=False)
+    add_robot_arg(parser, default="xarm6")
+    add_gripper_arg(
+        parser,
+        choices=PICK_PLACE_GRIPPER_CHOICES,
         default="default",
-        help="Select end-effector variant (bio_gripper_g2, robotiq_2f_85, robotiq_2f_140, vacuum_gripper support xarm5/6/7 and uf850)",
+        help=(
+            "Select end-effector variant "
+            "(bio_gripper_g2, robotiq_2f_85, robotiq_2f_140, vacuum_gripper support xarm5/6/7 and uf850)"
+        ),
     )
     parser.add_argument(
         "--vacuum-hardware-version",
@@ -511,19 +527,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=1,
         help="Vacuum gripper hardware version (1: plug-in TGPIO 0/1, 2: contact TGPIO 3/4)",
     )
-    parser.add_argument("--mode", required=True, choices=("sim", "dry-run", "sdk-sim", "real"))
-    parser.add_argument("--executor", choices=("servo_j", "servo_cartesian"))
+    parser.add_argument("--mode", default="sim", choices=EXECUTION_MODES)
+    parser.add_argument("--executor", default=None, choices=EXECUTOR_CHOICES)
     parser.add_argument("--config", type=Path)
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
+    add_backend_arg(
+        parser,
         default=None,
         help="Override simulation.backend for Genesis (use cpu without a supported GPU)",
     )
     parser.add_argument("--print-config", action="store_true")
-    parser.add_argument("--ip", default=None)
+    add_ip_arg(parser)
     parser.add_argument("--calibration", type=Path)
-    parser.add_argument("--confirm-real", action="store_true")
+    add_confirm_real_arg(parser)
     parser.add_argument("--report", type=Path)
     parser.add_argument("--csv", type=Path, help="Simulation execution samples")
     parser.add_argument("--sim-report", type=Path, help="Simulation execution report")
@@ -544,9 +559,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=None,
         help="Override Genesis physics simulation step rate in Hz (default: 50.0)",
     )
-    parser.add_argument(
-        "--visual",
-        action="store_true",
+    add_viewer_arg(
+        parser,
+        default_open=False,
         help="Sim: force Genesis viewer; real: open kinematic mirror viewer (async, off servo path)",
     )
     parser.add_argument(
@@ -565,21 +580,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
     )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
+    robot_name = canonical_robot_name(args.robot)
     if args.visual_start_hold_s < 0.0:
         parser.error("--visual-start-hold-s must be non-negative")
     if args.visual and args.mode in {"dry-run", "sdk-sim"}:
         parser.error("--visual is only supported with --mode sim or --mode real")
 
-    robotiq_error = robotiq_controller_mode_error("pick_place", args.robot, args.gripper, args.mode)
+    robotiq_error = robotiq_controller_mode_error("pick_place", robot_name, args.gripper, args.mode)
     if robotiq_error is not None:
         parser.error(robotiq_error)
 
-    bio_error = bio_g2_controller_mode_error("pick_place", args.robot, args.gripper, args.mode)
+    bio_error = bio_g2_controller_mode_error("pick_place", robot_name, args.gripper, args.mode)
     if bio_error is not None:
         parser.error(bio_error)
 
-    vacuum_error = vacuum_controller_mode_error("pick_place", args.robot, args.gripper, args.mode)
+    vacuum_error = vacuum_controller_mode_error("pick_place", robot_name, args.gripper, args.mode)
     if vacuum_error is not None:
         parser.error(vacuum_error)
 
@@ -589,7 +610,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     bio_sim_options: dict[str, Any] | None = None
     if args.gripper == "bio_gripper_g2":
-        if args.robot not in {"xarm5", "xarm6", "xarm7", "uf850"}:
+        if robot_name not in {"xarm5", "xarm6", "xarm7", "uf850"}:
             parser.error("--gripper bio_gripper_g2 requires --robot xarm5, xarm6, xarm7 or uf850")
         if args.mode == "sim":
             bio_sim_options = _bio_sim_options(parser, args)
@@ -614,8 +635,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if bio_only:
             parser.error(f"{', '.join(bio_only)}: only supported with --gripper bio_gripper_g2")
 
-    if args.executor is None and bio_sim_options is None:
-        parser.error("--executor is required for this gripper")
+    if args.executor is None:
+        args.executor = "servo_cartesian" if bio_sim_options is not None else "servo_j"
     sim_section = "robotiq" if args.gripper in {"robotiq_2f_85", "robotiq_2f_140"} else "g2"
     # Bio G2 replay speed/force flags are replay parameters, not runtime-config overrides.
     gripper_overrides = (
@@ -637,7 +658,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     selected_gripper = None if args.gripper == "default" else args.gripper
     try:
         config = load_runtime_config(
-            args.robot,
+            robot_name,
             gripper=selected_gripper,
             config_path=args.config,
             overrides=cli_overrides,
@@ -665,12 +686,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             deferred_viewer=bool(args.visual) or bool(config.simulation.show_viewer),
         )
     _print_summary(config)
-    ip = args.ip or os.environ.get("XARM_IP")
+    ip = None
     arm = None
     serial = None
     if args.mode in {"sdk-sim", "real"}:
-        if not ip:
-            parser.error("--ip or XARM_IP is required for sdk-sim/real")
+        ip = resolve_ip(
+            args.ip,
+            parser=parser,
+            required=True,
+            message="--ip or XARM_IP is required for sdk-sim/real",
+        )
         if args.calibration is None:
             parser.error("--calibration is required for sdk-sim/real")
     try:

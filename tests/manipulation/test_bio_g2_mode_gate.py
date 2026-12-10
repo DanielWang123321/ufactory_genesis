@@ -39,7 +39,6 @@ def test_bio_g2_controller_validation_matrix() -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "dry-run"],
         [
             "--robot",
             "xarm6",
@@ -77,6 +76,28 @@ def test_bio_g2_non_sim_gates_reject_unsupported_combinations(argv: list[str]) -
     module = _pick_place_module()
     with pytest.raises(SystemExit) as exc:
         module.main(argv)
+    assert exc.value.code == 2
+
+
+def test_pick_place_defaults_mode_sim_and_executor_by_gripper(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _pick_place_module()
+    monkeypatch.setenv("XARM_IP", "")
+    args_bio = module.build_parser().parse_args(["--gripper", "bio_gripper_g2"])
+    assert args_bio.robot == "xarm6"
+    assert args_bio.mode == "sim"
+    assert args_bio.executor is None
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        module,
+        "_run_bio_sim",
+        lambda args, _cfg, _opts: seen.append(args.executor) or 0,
+    )
+    assert module.main(["--gripper", "bio_gripper_g2"]) == 0
+    assert seen == ["servo_cartesian"]
+
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--robot", "xarm6_1305", "--gripper", "bio_gripper_g2", "--mode", "real", "--confirm-real"])
     assert exc.value.code == 2
 
 

@@ -17,7 +17,13 @@ sys.modules["genesis"] = None
 sys.modules["trimesh"] = None
 import ufactory.simulation
 import ufactory.visualization
-import ufactory.dynamics.cli
+import ufactory.cli.args
+import ufactory.cli.pick_place
+import ufactory.cli.packaging
+import ufactory.cli.dynamics
+import ufactory.cli.observe
+import ufactory.cli.kinematics
+import ufactory.cli.view_tool
 import ufactory.training.tasks
 from ufactory.simulation import G2_PHYSICS_PROFILE, make_rigid_options, GenesisRuntimeManager
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive, gripper_g2_sim_drive_to_gap_m

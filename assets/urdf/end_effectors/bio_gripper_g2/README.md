@@ -88,7 +88,7 @@ if gripper.found:
 
 ```bash
 python examples/visualization/view_tool.py --tool bio_gripper_g2    # standalone, as mounted: adapter up, TCP down
-python examples/visualization/view_robot.py --robot xarm6 --bio-gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper bio_gripper_g2 --gripper-demo
 ```
 
 ## Source / License

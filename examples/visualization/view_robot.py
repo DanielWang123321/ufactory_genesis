@@ -5,9 +5,17 @@ from __future__ import annotations
 import argparse
 from collections.abc import Sequence
 
+from ufactory.cli.args import (
+    CANONICAL_END_EFFECTORS,
+    add_backend_arg,
+    add_gripper_arg,
+    add_gripper_demo_tuning_args,
+    add_robot_arg,
+    add_viewer_arg,
+)
 from ufactory.robots.assembly import accessories, ft_sensors, mounting_plate_for
 from ufactory.robots.paths import robot_visual_glb_urdf
-from ufactory.robots.registry import get_robot_profile, robot_cli_choices
+from ufactory.robots.registry import get_robot_profile
 from ufactory.visualization.demo_settings import (
     CALIBRATED_DEMO_GRIPPERS,
     DEFAULT_DEMO_FORCE_PERCENT,
@@ -16,19 +24,18 @@ from ufactory.visualization.demo_settings import (
     default_demo_position_mm,
 )
 
-# End-effector flag destinations, in flag order; each equals the end-effector name.
-END_EFFECTORS = (
-    "bio_gripper_g2",
-    "gripper_g2",
-    "robotiq_2f_85",
-    "robotiq_2f_140",
-    "vacuum_gripper",
-    "lite6_gripper",
-    "lite6_vacuum_gripper",
-)
 DEMO_GRIPPERS = ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140", "lite6_gripper", "bio_gripper_g2")
 TUNING_FLAGS = ("--position-mm", "--speed-percent", "--speed-mm-s", "--force-percent")
 WINDOW_FLAGS = ("--pd", "--show-tcp", "--show-base-axes")
+_SUPPORT_ATTRS = {
+    "bio_gripper_g2": ("supports_bio_gripper_g2", "Bio Gripper G2"),
+    "gripper_g2": ("supports_gripper_g2", "Gripper G2"),
+    "robotiq_2f_85": ("supports_robotiq_2f_85", "Robotiq 2F-85"),
+    "robotiq_2f_140": ("supports_robotiq_2f_140", "Robotiq 2F-140"),
+    "vacuum_gripper": ("supports_vacuum_gripper", "Vacuum Gripper"),
+    "lite6_gripper": ("supports_lite6_gripper", "Lite6 Gripper"),
+    "lite6_vacuum_gripper": ("supports_lite6_vacuum_gripper", "Lite6 Vacuum Gripper"),
+}
 
 
 def _dest(flag: str) -> str:
@@ -36,49 +43,20 @@ def _dest(flag: str) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="View robot GLB visual model")
-    parser.add_argument("--robot", required=True, choices=robot_cli_choices())
-    parser.add_argument(
-        "--bio-gripper-g2",
-        action="store_true",
-        help="Load Bio Gripper G2 static visual combo URDF",
-    )
-    parser.add_argument(
-        "--lite6-gripper",
-        action="store_true",
-        help="Load Lite6 parallel gripper visual combo URDF (lite6 only)",
-    )
-    parser.add_argument(
-        "--lite6-vacuum-gripper",
-        action="store_true",
-        help="Load Lite6 vacuum gripper static visual combo URDF (lite6 only)",
-    )
-    parser.add_argument(
-        "--gripper-g2",
-        action="store_true",
-        help="Load Gripper G2 visual combo URDF",
-    )
-    parser.add_argument(
-        "--robotiq-2f-85",
-        action="store_true",
-        help="Load Robotiq 2F-85 visual combo URDF",
-    )
-    parser.add_argument(
-        "--robotiq-2f-140",
-        action="store_true",
-        help="Load Robotiq 2F-140 visual combo URDF",
-    )
-    parser.add_argument(
-        "--vacuum-gripper",
-        action="store_true",
-        help="Load xArm/UF850 vacuum gripper static visual combo URDF",
+    parser = argparse.ArgumentParser(prog="view-robot", description="View robot GLB visual model", allow_abbrev=False)
+    add_robot_arg(parser, default="xarm6")
+    add_gripper_arg(
+        parser,
+        choices=CANONICAL_END_EFFECTORS,
+        default=None,
+        help="Mount a visual end-effector combo URDF (bare arm when omitted)",
     )
     parser.add_argument(
         "--camera",
         choices=accessories(),
         default=None,
         help="Mount the camera stand (camera_stand) or a camera on it between the flange and the end effector "
-        "(all robots; bare arm or any end effector except --bio-gripper-g2)",
+        "(all robots; bare arm or any end effector except bio_gripper_g2)",
     )
     parser.add_argument(
         "--ft-sensor",
@@ -101,38 +79,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--gripper-demo",
         action="store_true",
-        help="Cycle gripper open/close with a 0.5 s hold at each endpoint (requires a gripper flag)",
+        help="Cycle gripper open/close with a 0.5 s hold at each endpoint (requires --gripper)",
     )
-    parser.add_argument("--headless", action="store_true", help="No viewer window")
-    parser.add_argument(
-        "--position-mm",
-        type=float,
-        default=None,
-        help="--gripper-demo closed target (mm; Gripper G2, Robotiq, Bio Gripper G2)",
-    )
-    parser.add_argument(
-        "--speed-percent",
-        type=float,
-        default=None,
-        help=f"--gripper-demo speed (%%, default {DEFAULT_DEMO_SPEED_PERCENT:g}; Gripper G2, Robotiq, Bio Gripper G2)",
-    )
-    parser.add_argument(
-        "--speed-mm-s",
-        type=float,
-        default=None,
-        help="--gripper-demo Bio Gripper G2 speed (mm/s, overrides --speed-percent)",
-    )
-    parser.add_argument(
-        "--force-percent",
-        type=float,
-        default=None,
-        help=f"--gripper-demo force limit (%%, default {DEFAULT_DEMO_FORCE_PERCENT:g}; Gripper G2, Robotiq, Bio Gripper G2)",
+    add_viewer_arg(parser, default_open=True, help="No viewer window")
+    add_gripper_demo_tuning_args(
+        parser,
+        position_help="--gripper-demo closed target (mm; Gripper G2, Robotiq, Bio Gripper G2)",
+        speed_percent_help=f"--gripper-demo speed (%%, default {DEFAULT_DEMO_SPEED_PERCENT:g}; Gripper G2, Robotiq, Bio Gripper G2)",
+        speed_mm_s_help="--gripper-demo Bio Gripper G2 speed (mm/s, overrides --speed-percent)",
+        force_percent_help=f"--gripper-demo force limit (%%, default {DEFAULT_DEMO_FORCE_PERCENT:g}; Gripper G2, Robotiq, Bio Gripper G2)",
     )
     parser.add_argument(
         "--diagnose",
         action="store_true",
-        help="Headless STL/GLB link-pose diagnostic (accepts the end-effector, --camera, --ft-sensor and "
-        "--mounting-plate flags)",
+        help="Headless STL/GLB link-pose diagnostic (accepts --gripper, --camera, --ft-sensor and --mounting-plate)",
     )
     parser.add_argument(
         "--pd",
@@ -149,12 +109,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Show temporary robot-base RGB axes at origin (X=red, Y=green, Z=blue)",
     )
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
-        default="gpu",
-        help="Genesis backend (use cpu without a supported GPU)",
-    )
+    add_backend_arg(parser, default="gpu")
     return parser
 
 
@@ -164,28 +119,15 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = parser.parse_args(argv)
 
     profile = get_robot_profile(args.robot)
-    selected = [name for name in END_EFFECTORS if getattr(args, name)]
-    if len(selected) > 1:
-        parser.error("Only one end-effector flag may be set at a time")
-    end_effector = selected[0] if selected else None
+    end_effector: str | None = args.gripper
     if args.gripper_demo and end_effector not in DEMO_GRIPPERS:
         parser.error(
-            "--gripper-demo requires --gripper-g2, --robotiq-2f-85, --robotiq-2f-140, --lite6-gripper, or --bio-gripper-g2"
+            "--gripper-demo requires --gripper gripper_g2, robotiq_2f_85, robotiq_2f_140, lite6_gripper, or bio_gripper_g2"
         )
-    if args.bio_gripper_g2 and not profile.supports_bio_gripper_g2:
-        parser.error(f"{args.robot} does not support Bio Gripper G2")
-    if args.gripper_g2 and not profile.supports_gripper_g2:
-        parser.error(f"{args.robot} does not support Gripper G2")
-    if args.robotiq_2f_85 and not profile.supports_robotiq_2f_85:
-        parser.error(f"{args.robot} does not support Robotiq 2F-85")
-    if args.robotiq_2f_140 and not profile.supports_robotiq_2f_140:
-        parser.error(f"{args.robot} does not support Robotiq 2F-140")
-    if args.vacuum_gripper and not profile.supports_vacuum_gripper:
-        parser.error(f"{args.robot} does not support Vacuum Gripper")
-    if args.lite6_gripper and not profile.supports_lite6_gripper:
-        parser.error(f"{args.robot} does not support Lite6 Gripper")
-    if args.lite6_vacuum_gripper and not profile.supports_lite6_vacuum_gripper:
-        parser.error(f"{args.robot} does not support Lite6 Vacuum Gripper")
+    if end_effector is not None:
+        attr, label = _SUPPORT_ATTRS[end_effector]
+        if not getattr(profile, attr):
+            parser.error(f"{args.robot} does not support {label}")
     if args.ft_sensor and not profile.supports_ft_sensor(args.ft_sensor):
         parser.error(f"--ft-sensor {args.ft_sensor} is not supported on {args.robot}")
     if args.camera and not profile.supports_accessory(args.camera, end_effector):
@@ -203,10 +145,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         if not args.gripper_demo:
             parser.error(f"{', '.join(tuning)}: requires --gripper-demo")
         if end_effector is None or end_effector not in CALIBRATED_DEMO_GRIPPERS:
-            gripper_flag = "--" + str(end_effector).replace("_", "-")
-            parser.error(f"{', '.join(tuning)}: not supported with {gripper_flag} (its demo has no settings)")
+            parser.error(f"{', '.join(tuning)}: not supported with --gripper {end_effector} (its demo has no settings)")
         if args.speed_mm_s is not None and end_effector != "bio_gripper_g2":
-            parser.error("--speed-mm-s is only supported with --bio-gripper-g2")
+            parser.error("--speed-mm-s is only supported with --gripper bio_gripper_g2")
         try:
             check_demo_settings(
                 end_effector,
@@ -226,18 +167,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     from ufactory.visualization.robot_viewer import run_glb_diagnose, run_glb_viewer
 
     profile = get_robot_profile(args.robot)
+    gripper_flags = {f"with_{args.gripper}": True} if args.gripper is not None else {}
     urdf_path = robot_visual_glb_urdf(
         args.robot,
-        with_bio_gripper_g2=args.bio_gripper_g2,
-        with_gripper_g2=args.gripper_g2,
-        with_robotiq_2f_85=args.robotiq_2f_85,
-        with_robotiq_2f_140=args.robotiq_2f_140,
-        with_vacuum_gripper=args.vacuum_gripper,
-        with_lite6_gripper=args.lite6_gripper,
-        with_lite6_vacuum_gripper=args.lite6_vacuum_gripper,
         accessory=args.camera,
         mounting_plate=args.mounting_plate,
         ft_sensor=args.ft_sensor,
+        **gripper_flags,
     )
     if args.diagnose:
         run_glb_diagnose(profile, urdf_path, backend=args.backend)

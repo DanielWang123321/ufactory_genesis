@@ -35,14 +35,22 @@ RUNNER = (
 )
 PICK_PLACE = "examples/simulation/pick_place/run.py"
 PACKAGING = "examples/simulation/packaging/run.py"
-PICK_PLACE_GRIPPERS = ("default", "g2", "bio_gripper_g2", "lite6", "robotiq_2f_85", "robotiq_2f_140", "vacuum_gripper")
-PACKAGING_GRIPPERS = ("default", "g2", "lite6", "robotiq_2f_85", "robotiq_2f_140")
+PICK_PLACE_GRIPPERS = (
+    "default",
+    "gripper_g2",
+    "bio_gripper_g2",
+    "lite6_gripper",
+    "robotiq_2f_85",
+    "robotiq_2f_140",
+    "vacuum_gripper",
+)
+PACKAGING_GRIPPERS = ("default", "gripper_g2", "lite6_gripper", "robotiq_2f_85", "robotiq_2f_140")
 
 
 def _supported(robot: str, gripper: str) -> bool:
     if robot == "lite6":
-        return gripper in ("default", "lite6")
-    return gripper != "lite6"
+        return gripper in ("default", "lite6_gripper")
+    return gripper != "lite6_gripper"
 
 
 def _run(script: str, *args: str) -> subprocess.CompletedProcess:
@@ -103,3 +111,15 @@ def test_view_robot_script_parses_without_genesis():
     result = _run("examples/visualization/view_robot.py", "--help")
     assert result.returncode == 0, result.stderr[-1500:]
     assert "--gripper-demo" in result.stdout
+
+
+def test_remaining_non_rl_example_scripts_parse_help_without_optional_extras():
+    for script, expected_flag in (
+        ("examples/visualization/view_tool.py", "--tool"),
+        ("examples/kinematics/verify_robot.py", "--robot"),
+        ("examples/kinematics/verify_fk.py", "--ip"),
+        ("examples/kinematics/verify_ik.py", "--samples"),
+    ):
+        result = _run(script, "--help")
+        assert result.returncode == 0, f"{script}: {result.stderr[-1500:]}"
+        assert expected_flag in result.stdout, script

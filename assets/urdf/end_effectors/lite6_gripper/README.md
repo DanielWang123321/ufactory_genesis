@@ -36,7 +36,7 @@ The runtime configuration uses `assembly:lite6_gripper:stl` (STL visuals, same c
 
 ```bash
 python examples/visualization/view_tool.py --tool lite6_gripper    # standalone (flange up, fingertips down)
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo
 ```
 
 ## Source / License

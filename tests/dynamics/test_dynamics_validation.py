@@ -13,7 +13,7 @@ from ufactory.dynamics.analysis import (
     classify_torque_result,
     validate_urdf_dynamics,
 )
-from ufactory.dynamics.cli import run_sim_collision_chain
+from ufactory.cli.dynamics import print_compare_table, run_sim_collision_chain
 from ufactory.dynamics.plot import torque_plot_layout, write_torque_plot
 from ufactory.dynamics.poses import dynamics_default_configs, xarm6_default_dynamics_configs
 from ufactory.dynamics.report import (
@@ -32,7 +32,6 @@ from ufactory.dynamics.report import (
     write_csv_report,
     write_jsonl_report,
 )
-from ufactory.dynamics.cli import print_compare_table
 from ufactory.kinematics.calibration import build_calibrated_urdf
 from ufactory.robots.paths import robot_urdf, xarm6_1305_urdf
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S, get_robot_runtime_profile
@@ -425,7 +424,7 @@ def test_run_sim_collision_chain_records_failure_and_recovers(monkeypatch):
 
 
 def test_check_controller_tcp_offset_z_blocks_nonzero_offset_below_table(monkeypatch):
-    from ufactory.dynamics.cli import _check_controller_tcp_offset_z
+    from ufactory.cli.dynamics import _check_controller_tcp_offset_z
 
     clock = {"t": 0.0}
     monkeypatch.setattr("ufactory.kinematics.tcp_offset.time.monotonic", lambda: clock["t"])
@@ -460,7 +459,7 @@ def test_check_controller_tcp_offset_z_blocks_nonzero_offset_below_table(monkeyp
 
 
 def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_precheck(monkeypatch, capsys):
-    from ufactory.dynamics import cli as dyn_cli
+    from ufactory.cli import dynamics as dyn_cli
 
     monkeypatch.setattr(
         "ufactory.kinematics.calibration.resolve_kinematics_suffix_from_ip",
@@ -491,7 +490,7 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
     fake_session.arm.get_forward_kinematics.return_value = (0, [207.0, 0.0, -58.5, 3.14, 0.0, 0.0])
     monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *args, **kwargs: fake_session)
 
-    rc = dyn_cli.cli_hardware_check(["--robot", "xarm6", "--ip", "192.168.1.60", "--confirm-real", "--poses", "0,9"])
+    rc = dyn_cli.main_hardware_check(["--robot", "xarm6", "--ip", "192.168.1.60", "--confirm-real", "--poses", "0,9"])
     out = capsys.readouterr().out
 
     assert rc == 1
@@ -505,7 +504,7 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
 
 @pytest.mark.parametrize("problems", [[], ["tcp_load: [0.82, 0.0, 0.0, 48.0] -> [0.0, 0.0, 0.0, 0.0]"]])
 def test_sim_collision_check_keeps_tool_settings_and_verifies_restore(monkeypatch, capsys, tmp_path, problems):
-    from ufactory.dynamics import cli as dyn_cli
+    from ufactory.cli import dynamics as dyn_cli
     from ufactory.hardware.session import ControllerSettings
 
     fake_session = MagicMock()
@@ -522,7 +521,7 @@ def test_sim_collision_check_keeps_tool_settings_and_verifies_restore(monkeypatc
     )
     report = tmp_path / "sim.csv"
 
-    rc = dyn_cli.cli_sim_collision_check(
+    rc = dyn_cli.main_sim_collision_check(
         ["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0", "--report", str(report)]
     )
     out = capsys.readouterr().out
@@ -576,13 +575,13 @@ def _make_collision_session_for_cli(
 
 
 def test_sim_collision_check_does_not_write_when_ensure_ready_rejects_faulted_controller(monkeypatch, capsys):
-    from ufactory.dynamics import cli as dyn_cli
+    from ufactory.cli import dynamics as dyn_cli
 
     session, arm = _make_collision_session_for_cli(error_code=2, state=4, self_collision=0)
     monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *a, **kw: session)
 
     with pytest.raises(RuntimeError, match="error_code=2"):
-        dyn_cli.cli_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
+        dyn_cli.main_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
 
     arm.set_simulation_robot.assert_not_called()
     arm.set_self_collision_detection.assert_not_called()
@@ -591,7 +590,7 @@ def test_sim_collision_check_does_not_write_when_ensure_ready_rejects_faulted_co
 
 
 def test_sim_collision_check_leaves_sim_without_touching_self_collision_on_switch_timeout(monkeypatch):
-    from ufactory.dynamics import cli as dyn_cli
+    from ufactory.cli import dynamics as dyn_cli
 
     clock = {"t": 0.0}
     monkeypatch.setattr("ufactory.hardware.session.time.monotonic", lambda: clock["t"])
@@ -604,7 +603,7 @@ def test_sim_collision_check_leaves_sim_without_touching_self_collision_on_switc
     monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *a, **kw: session)
 
     with pytest.raises(RuntimeError, match="simulation robot did not switch"):
-        dyn_cli.cli_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
+        dyn_cli.main_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
 
     assert arm.set_simulation_robot.call_args_list == [call(on_off=True), call(on_off=False)]
     arm.set_self_collision_detection.assert_not_called()
@@ -678,3 +677,109 @@ def test_report_roundtrip_and_compare_table_include_physical_current_fields(tmp_
     out = capsys.readouterr().out
     assert "Physical motor current check" in out
     assert "PASS" in out
+
+
+def test_dynamics_sim_and_hardware_forward_backend_visual_speed_and_xarm_ip(monkeypatch, tmp_path: Path):
+    from ufactory.cli import dynamics as dyn_cli
+
+    ip_lookups: list[str] = []
+    scene_calls: list[dict] = []
+    monkeypatch.setenv("XARM_IP", "192.0.2.55")
+    monkeypatch.setattr(
+        "ufactory.kinematics.calibration.resolve_kinematics_suffix_from_ip",
+        lambda ip, *_a, **_kw: ip_lookups.append(ip) or (None, None),
+    )
+    monkeypatch.setattr(
+        "ufactory.kinematics.calibration.prepare_robot_model_for_verification",
+        lambda *_a, **_kw: (xarm6_1305_urdf(), None),
+    )
+    monkeypatch.setattr(dyn_cli, "validate_urdf_dynamics", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        dyn_cli,
+        "build_genesis_scene",
+        lambda *_a, **kw: scene_calls.append(kw) or ("scene", "robot", "ee", [0, 1, 2, 3, 4, 5]),
+    )
+    monkeypatch.setattr(dyn_cli, "compute_ee_z_table_from_sim", lambda *_a, **_kw: {"0": 200.0})
+    monkeypatch.setattr(dyn_cli, "load_reference_backend", lambda *_a, **_kw: None)
+    fake_sample = GenesisDynamicsSample(
+        q_actual=np.zeros(6, dtype=np.float64),
+        qvel=np.zeros(6, dtype=np.float64),
+        pd_hold_tau=np.zeros(6, dtype=np.float64),
+        actual_dof_force=np.zeros(6, dtype=np.float64),
+        mass_matrix=np.eye(6, dtype=np.float64),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+        armature=np.zeros(6, dtype=np.float64),
+    )
+    monkeypatch.setattr(dyn_cli, "_run_genesis_samples", lambda *_a, **_kw: {"0": fake_sample})
+    monkeypatch.setattr(dyn_cli, "genesis_pd_hold_torque_at_q", lambda *_a, **_kw: fake_sample)
+    monkeypatch.setattr(dyn_cli, "read_joint_armature", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(dyn_cli, "read_joint_damping", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(dyn_cli, "read_joint_frictionloss", lambda *_a: np.zeros(6))
+
+    sim_csv = tmp_path / "sim.csv"
+    rc_sim = dyn_cli.main_sim_check(
+        [
+            "--backend",
+            "cpu",
+            "--random-count",
+            "0",
+            "--report",
+            str(sim_csv),
+            "--jsonl-report",
+            str(tmp_path / "sim.jsonl"),
+        ]
+    )
+    assert rc_sim == 0
+    assert ip_lookups == []  # sim check ignores ambient XARM_IP
+    assert scene_calls[-1]["backend"] == "cpu"
+
+    hw_dry_csv = tmp_path / "hw_dry.csv"
+    rc_dry = dyn_cli.main_hardware_check(
+        [
+            "--dry-run",
+            "--backend",
+            "cpu",
+            "--visual",
+            "--joint-speed-rad-s",
+            "0.42",
+            "--poses",
+            "0",
+            "--report",
+            str(hw_dry_csv),
+            "--jsonl-report",
+            str(tmp_path / "hw_dry.jsonl"),
+        ]
+    )
+    assert rc_dry == 0
+    assert ip_lookups == []  # --dry-run ignores ambient XARM_IP
+    assert scene_calls[-1]["backend"] == "cpu"
+    assert scene_calls[-1]["show_viewer"] is True
+
+    fake_session = MagicMock()
+    fake_session.arm.error_code = 0
+    fake_session.arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
+    fake_session.arm.get_forward_kinematics.return_value = (0, [207.0, 0.0, -58.5, 3.14, 0.0, 0.0])
+    session_ips: list[str] = []
+    monkeypatch.setattr(
+        "ufactory.hardware.session.RealRobotSession",
+        lambda ip, *_a, **_kw: session_ips.append(ip) or fake_session,
+    )
+    rc_hw = dyn_cli.main_hardware_check(
+        [
+            "--confirm-real",
+            "--poses",
+            "0",
+            "--backend",
+            "cpu",
+            "--report",
+            str(tmp_path / "hw.csv"),
+            "--jsonl-report",
+            str(tmp_path / "hw.jsonl"),
+        ]
+    )
+    assert rc_hw == 1
+    assert ip_lookups == ["192.0.2.55"]
+    assert session_ips == ["192.0.2.55"]

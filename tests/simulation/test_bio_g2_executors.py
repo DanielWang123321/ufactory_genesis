@@ -71,18 +71,43 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
     assert calls[0]["headless"] is False
 
 
-def test_python_and_parser_default_to_servo_cartesian():
+def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
     import inspect
+
+    from ufactory.cli import pick_place
 
     for entry in (replay.run_bio_g2_pick_place, replay.XArm6BioG2PickPlaceSimulation):
         assert inspect.signature(entry).parameters["executor"].default == "servo_cartesian"
         assert inspect.signature(entry).parameters["robot"].default == "xarm6"
-    assert replay.parse_args([]).executor == "servo_cartesian"
-    assert replay.parse_args(["--executor", "servo_cartesian"]).executor == "servo_cartesian"
+
+    seen: list[str] = []
+    orig_run_bio_g2_pick_place = replay.run_bio_g2_pick_place
+    monkeypatch.setattr(
+        replay,
+        "run_bio_g2_pick_place",
+        lambda **kwargs: seen.append(kwargs["executor"]) or {"passed": True, "metrics": {}},
+    )
+    assert pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
+    assert (
+        pick_place.main(
+            [
+                "--robot",
+                "xarm6",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sim",
+                "--executor",
+                "servo_cartesian",
+            ]
+        )
+        == 0
+    )
+    assert seen == ["servo_cartesian", "servo_cartesian"]
     with pytest.raises(SystemExit):
-        replay.parse_args(["--executor", "unknown"])
+        pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--executor", "unknown"])
     with pytest.raises(ValueError, match="executor"):
-        replay.run_bio_g2_pick_place(executor="unknown")
+        orig_run_bio_g2_pick_place(executor="unknown")
 
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)

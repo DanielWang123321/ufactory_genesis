@@ -422,7 +422,7 @@ def _gripper_params_for(profile: RobotModelSpec, *, gripper: str | None = None) 
         if not profile.supports_gripper_g2:
             raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
         return G2_GRIPPER_PARAMS
-    if choice == "lite6":
+    if choice in {"lite6", "lite6_gripper"}:
         if not profile.supports_lite6_gripper:
             raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
         return LITE6_GRIPPER_PARAMS

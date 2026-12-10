@@ -713,13 +713,18 @@ class ProjectCheck:
         }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="project-check")
     parser.add_argument("mode", choices=MODES)
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--confirm-real", action="store_true")
     parser.add_argument("--version")
     parser.add_argument("--report", type=Path)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
     root = RepositoryAssetStore.discover().root
     check = ProjectCheck(root, args.mode)

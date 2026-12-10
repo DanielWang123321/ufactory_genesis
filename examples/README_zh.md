@@ -40,7 +40,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 ```
 
 4. 支持的 `--robot`：`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`。
-5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱命令加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。`verify_robot.py` 同样默认 `gpu`（需加 `--backend cpu`），FK/IK 校验默认 `cpu`，`dynamics-sim-check` / `dynamics-hardware-check` 只能在 GPU 上运行 Genesis。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
+5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱、`verify_robot.py` 与 `dynamics-sim-check` / `dynamics-hardware-check` 命令均支持加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。以上均默认 `gpu`，FK/IK 校验默认 `cpu`。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
 6. **Windows 下查看器无报错退出：** 若 `view_robot.py` 在 `Building visualizer...` 之后无窗口直接回到提示符：
 
 ```powershell
@@ -102,44 +102,44 @@ python examples/visualization/view_robot.py --robot xarm6
 python examples/visualization/view_robot.py --robot xarm6
 
 # xArm6 + Gripper G2 静态查看（固定张开位姿）
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2
 
 # xArm6 + Gripper G2 开合演示
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo
 
 # xArm6 + Robotiq 2F-85 / 2F-140 开合演示（自动装入 11 mm robotiq_mounting 转接件）
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-85 --gripper-demo
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-140 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_85 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_140 --camera d435 --gripper-demo
 
 # UF850 + Bio Gripper G2 静态查看（固定张开位姿）
-python examples/visualization/view_robot.py --robot uf850 --bio-gripper-g2
+python examples/visualization/view_robot.py --robot uf850 --gripper bio_gripper_g2
 
 # xArm6 + Bio Gripper G2 开合演示
-python examples/visualization/view_robot.py --robot xarm6 --bio-gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper bio_gripper_g2 --gripper-demo
 
 # xArm6 + Vacuum Gripper 静态查看
-python examples/visualization/view_robot.py --robot xarm6 --vacuum-gripper
+python examples/visualization/view_robot.py --robot xarm6 --gripper vacuum_gripper
 
 # xArm6 + 相机支架 + ZED X Nano + Gripper G2 开合演示
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo --camera zed_x_nano
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo --camera zed_x_nano
 
 # UF850 + 相机支架 + D435 + Vacuum Gripper 静态查看
-python examples/visualization/view_robot.py --robot uf850 --vacuum-gripper --camera d435
+python examples/visualization/view_robot.py --robot uf850 --gripper vacuum_gripper --camera d435
 
 # Lite6 + Lite6 Gripper 开合演示
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo
 
 # Lite6 + 相机支架 + D435 + Lite6 Gripper 开合演示
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo --camera d435
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo --camera d435
 
 # Lite6 + Lite6 Vacuum Gripper 静态查看
-python examples/visualization/view_robot.py --robot lite6 --lite6-vacuum-gripper
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_vacuum_gripper
 
 # xArm6 + Gripper G2 + D435 + 安装底板
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --camera d435 --mounting-plate
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --camera d435 --mounting-plate
 
 # xArm6 + AI1500 六维力矩传感器 + D435 + Gripper G2
-python examples/visualization/view_robot.py --robot xarm6 --ft-sensor --gripper-g2 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --ft-sensor --gripper gripper_g2 --camera d435 --gripper-demo
 
 # 末端工具、转接件、力矩传感器与安装底板独立查看
 python examples/visualization/view_tool.py --tool gripper_g2
@@ -160,19 +160,19 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 
 | 参数                                                                                 | 说明                                    |
 | ---------------------------------------------------------------------------------- | ------------------------------------- |
-| `--robot`                                                                          | 必选机型 key                              |
-| `--gripper-g2` / `--bio-gripper-g2` / `--robotiq-2f-85` / `--robotiq-2f-140` / `--vacuum-gripper` / `--lite6-gripper` / `--lite6-vacuum-gripper` | 末端组合（最多选一个）                           |
-| `--camera`                                                                         | `camera_stand`、`d405`、`d435`、`gemini_305` 或 `zed_x_nano`：加装相机支架，可单独装支架，也可再装对应相机（适配所有机型，支持裸臂及除 `--bio-gripper-g2` 外的末端） |
+| `--robot`                                                                          | 机型 key 或别名（默认 `xarm6`）                 |
+| `--gripper`                                                                        | 可选末端组合：`gripper_g2` / `bio_gripper_g2` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` / `lite6_gripper` / `lite6_vacuum_gripper`（省略为裸臂） |
+| `--camera`                                                                         | `camera_stand`、`d405`、`d435`、`gemini_305` 或 `zed_x_nano`：加装相机支架，可单独装支架，也可再装对应相机（适配所有机型，支持裸臂及除 `--gripper bio_gripper_g2` 外的末端） |
 | `--ft-sensor`                                                                      | 在末端法兰加装六维力矩传感器（适配 `xarm5`/`xarm6`/`xarm7`/`uf850`；不填值时默认 `ft_sensor_ai1500`） |
 | `--mounting-plate`                                                                 | 在 `link_base` 下方加装对应铝合金安装底板             |
 | `--movable`                                                                        | 兼容保留（所有夹爪默认均使用逐连杆可动 GLB）              |
-| `--gripper-demo` | 循环开合，到位后保持 0.5 s 切换（需配合 `--gripper-g2`、`--robotiq-2f-85`、`--robotiq-2f-140`、`--lite6-gripper` 或 `--bio-gripper-g2`） |
+| `--gripper-demo` | 循环开合，到位后保持 0.5 s 切换（需配合 `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`） |
 | `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` 参数，适用 Gripper G2、Robotiq、Bio Gripper G2：闭合目标 mm（Gripper G2 0–84，Robotiq 2F-85 / 2F-140 为 0–85 / 0–140，Bio Gripper G2 71–150；默认最小开口），速度 0–100 %、力 1–100 %（默认 50） |
 | `--speed-mm-s` | Bio Gripper G2 的 `--gripper-demo` 速度（41.67–333.33 mm/s，覆盖 `--speed-percent`） |
 | `--pd`                                                                             | 平滑关节运动演示（约 0.873 rad/s），仅视觉           |
 | `--show-tcp`                                                                       | 法兰 TCP 红色标记（默认隐藏）                     |
 | `--show-base-axes` | 在原点显示临时基座 RGB 坐标轴（X 红、Y 绿、Z 蓝） |
-| `--diagnose` | 无窗口 STL/GLB 臂连杆位姿诊断；接受末端、`--camera`、`--ft-sensor`、`--mounting-plate` |
+| `--diagnose` | 无窗口 STL/GLB 臂连杆位姿诊断；接受 `--gripper`、`--camera`、`--ft-sensor`、`--mounting-plate` |
 | `--headless` | 不打开查看器窗口（`--pd`、`--show-tcp`、`--show-base-axes` 需要窗口） |
 | `--backend`                                                                        | `cpu` / `gpu`（默认 `gpu`；无支持显卡时用 `cpu`） |
 

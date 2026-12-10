@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from ufactory.visualization.standalone_gripper import run_standalone_tool_viewer
+import sys
 
-
-def main() -> dict | None:
-    return run_standalone_tool_viewer()
+from ufactory.cli.view_tool import main
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main(sys.argv[1:]))

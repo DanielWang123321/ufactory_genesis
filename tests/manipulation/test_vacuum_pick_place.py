@@ -41,7 +41,7 @@ def test_vacuum_gripper_overlay_rejects_lite6_and_reach() -> None:
     [
         ["--robot", "xarm5", "--gripper", "vacuum_gripper", "--mode", "sim", "--executor", "servo_j"],
         ["--robot", "lite6", "--gripper", "vacuum_gripper", "--mode", "dry-run", "--executor", "servo_j"],
-        ["--robot", "xarm5", "--gripper", "vacuum_gripper", "--mode", "dry-run"],
+        ["--robot", "xarm5", "--gripper", "vacuum_gripper", "--executor", "servo_j"],
     ],
 )
 def test_vacuum_pick_place_cli_rejects_invalid_combinations(argv: list[str]) -> None:
@@ -49,6 +49,28 @@ def test_vacuum_pick_place_cli_rejects_invalid_combinations(argv: list[str]) -> 
     with pytest.raises(SystemExit) as exc:
         module.main(argv)
     assert exc.value.code == 2
+
+
+def test_vacuum_variant_robot_passes_mode_gate_to_ip_check(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    module = _pick_place_module()
+    monkeypatch.delenv("XARM_IP", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        module.main(
+            [
+                "--robot",
+                "xarm5_1305",
+                "--gripper",
+                "vacuum_gripper",
+                "--mode",
+                "real",
+                "--confirm-real",
+            ]
+        )
+    assert exc.value.code == 2
+    assert "--ip or XARM_IP" in capsys.readouterr().err.splitlines()[-1]
 
 
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])

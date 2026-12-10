@@ -126,7 +126,7 @@ def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag
     assert f"Bio Gripper G2 simulation does not support {flag[0]}" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("gripper", ["default", "g2", "robotiq_2f_85", "vacuum_gripper"])
+@pytest.mark.parametrize("gripper", ["default", "gripper_g2", "robotiq_2f_85", "vacuum_gripper"])
 @pytest.mark.parametrize("flag", [["--speed-mm-s", "100"], ["--transport-speed-mm-s", "100"], ["--substeps", "32"]])
 def test_bio_only_flags_are_rejected_for_other_grippers(monkeypatch, capsys, gripper, flag):
     monkeypatch.setattr(pick_place, "load_runtime_config", _forbid("load_runtime_config"))

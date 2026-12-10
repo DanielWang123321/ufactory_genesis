@@ -29,7 +29,7 @@ pytest.importorskip("pinocchio")
 
 pytestmark = pytest.mark.gpu
 
-from ufactory.dynamics.cli import cli_sim_check  # noqa: E402
+from ufactory.cli.dynamics import main_sim_check  # noqa: E402
 from ufactory.robots.runtime import get_robot_runtime_profile  # noqa: E402
 
 _HARDWARE_DYNAMICS_ROBOTS = ("xarm5", "xarm6", "xarm7", "lite6", "uf850")
@@ -99,8 +99,8 @@ def _assert_dynamics_sim_regression(
         argv.extend(["--dynamics-profile", dynamics_profile])
     if strict_l2a:
         argv.extend(["--strict-static", "--strict-static-layers", "l2a"])
-    rc = cli_sim_check(argv)
-    assert rc == 0, f"cli_sim_check({robot_key}, profile={dynamics_profile}) exited {rc}; see {csv_path}/{jsonl_path}"
+    rc = main_sim_check(argv)
+    assert rc == 0, f"main_sim_check({robot_key}, profile={dynamics_profile}) exited {rc}; see {csv_path}/{jsonl_path}"
 
     records = _load_jsonl(jsonl_path)
     run_config = next(r[1] for r in records if isinstance(r, tuple) and r[0] == "run_config")

@@ -596,7 +596,7 @@ def load_runtime_config(
         if normalized_gripper in {"g2", "gripper_g2"}:
             if default_adapter != "g2":
                 raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
-        elif normalized_gripper == "lite6":
+        elif normalized_gripper in {"lite6", "lite6_gripper"}:
             if default_adapter != "lite6":
                 raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
         elif normalized_gripper in {"bio_gripper_g2", "bio_g2"}:
