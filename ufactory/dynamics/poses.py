@@ -12,7 +12,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import numpy.typing as npt
@@ -22,6 +22,12 @@ from ufactory.dynamics.report import SafePose
 from ufactory.robots.paths import DYNAMICS_VALIDATION_POSES_YAML
 from ufactory.robots.registry import get_robot_profile
 from ufactory.robots.runtime import get_robot_runtime_profile
+
+if TYPE_CHECKING:
+    from ufactory.robots.runtime import RobotRuntimeProfile
+
+XARM6_JOINT_NAMES: tuple[str, ...] = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
+JOINT_NAMES = XARM6_JOINT_NAMES
 
 NamedPoseTuple = tuple[tuple[str, tuple[float, ...]], ...]
 
@@ -159,8 +165,16 @@ def stress_configs_for_robot(
     return tuple((str(base + j), tuple(float(v) for v in q)) for j, q in enumerate(stress))
 
 
-XARM6_RUNTIME = get_robot_runtime_profile("xarm6")
-JOINT_NAMES = XARM6_RUNTIME.arm.joint_names
+@lru_cache(maxsize=1)
+def xarm6_runtime() -> RobotRuntimeProfile:
+    """Lazily load and cache the default xArm6 runtime profile (zero I/O on import)."""
+    return get_robot_runtime_profile("xarm6")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "XARM6_RUNTIME":
+        return xarm6_runtime()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def merge_test_configs(

@@ -1,6 +1,11 @@
-"""Minimal robot catalog and source-asset access API."""
+"""Minimal robot catalog and asset access API."""
 
-from ufactory.config.assets import AssetLayoutError, RepositoryAssetStore
+from ufactory.config.assets import (
+    AssetLayoutError,
+    PackageAssetStore,
+    RepositoryAssetStore,
+    discover_asset_store,
+)
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf, supported_end_effectors
 from ufactory.robots.paths import robot_assets, robot_urdf, robot_visual_glb_urdf
@@ -18,8 +23,10 @@ __all__ = [
     "RobotModelSpec",
     "ArmController",
     "AssetLayoutError",
+    "PackageAssetStore",
     "compose_robot_urdf",
     "RepositoryAssetStore",
+    "discover_asset_store",
     "get_robot_profile",
     "robot_assets",
     "robot_cli_choices",

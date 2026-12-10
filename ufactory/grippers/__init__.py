@@ -1,5 +1,9 @@
 """Gripper control and command-space conversion helpers."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 from ufactory.grippers.adapters import (
     BioG2Adapter,
     ConfiguredGripperAdapter,
@@ -75,12 +79,15 @@ from ufactory.grippers.robotiq import (
 from ufactory.grippers.vacuum import (
     VACUUM_GRIPPER_COM_FLANGE_MM,
     VACUUM_GRIPPER_MASS_KG,
-    VACUUM_GRIPPER_SUPPORTED_ROBOTS,
     VACUUM_GRIPPER_TCP_OFFSET_MM_DEG,
     VacuumGripperAdapter,
     vacuum_controller_mode_error,
+    vacuum_gripper_supported_robots,
     vacuum_io_pins,
 )
+
+if TYPE_CHECKING:
+    VACUUM_GRIPPER_SUPPORTED_ROBOTS: frozenset[str]
 
 __all__ = [
     "BIO_G2_BLOCKED_MODES",
@@ -153,5 +160,12 @@ __all__ = [
     "VacuumProfileAdapter",
     "create_gripper_adapter",
     "vacuum_controller_mode_error",
+    "vacuum_gripper_supported_robots",
     "vacuum_io_pins",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "VACUUM_GRIPPER_SUPPORTED_ROBOTS":
+        return vacuum_gripper_supported_robots()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

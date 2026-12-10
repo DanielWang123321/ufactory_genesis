@@ -21,7 +21,8 @@ Current commands, example directories and `ufactory` root exports are listed bel
 
 - Commands: `ufactory-pick-place`, `ufactory-packaging-showcase`, `ufactory-ft-sensor-check`, `ufactory-gen-kinematics-params`, `dynamics-sim-check`, `dynamics-sim-collision-check`, `dynamics-hardware-check`, `dynamics-report-compare`. `project-check` and `observe-hold-current` are maintainer tools.
 - Examples: `examples/visualization`, `examples/kinematics`, `examples/simulation/pick_place`, `examples/simulation/packaging`, `examples/rl/reach`, `examples/rl/pick_place`, including the `runtime.example.yaml` files beside the pick-place and packaging entries. See the [examples guide](examples/README.md) for usage.
-- Library exports from `ufactory` (`ufactory.__all__`): `PROJECT_ROOT`, `ROBOT_PROFILES`, `RobotModelSpec`, `ArmController`, `AssetLayoutError`, `compose_robot_urdf`, `RepositoryAssetStore`, `get_robot_profile`, `robot_assets`, `robot_cli_choices`, `robot_urdf`, `robot_visual_glb_urdf`, `supported_end_effectors`.
+- Library exports from `ufactory` (`ufactory.__all__`): `PROJECT_ROOT`, `ROBOT_PROFILES`, `RobotModelSpec`, `ArmController`, `AssetLayoutError`, `PackageAssetStore`, `compose_robot_urdf`, `RepositoryAssetStore`, `discover_asset_store`, `get_robot_profile`, `robot_assets`, `robot_cli_choices`, `robot_urdf`, `robot_visual_glb_urdf`, `supported_end_effectors`.
+- Compatibility note: `PROJECT_ROOT` resolves to the active asset root in both source checkouts and installed wheels (`ufactory/_bundled`) and is retained as a 0.3.x alias; prefer `discover_asset_store()` for new code.
 
 ### User promotion checklist
 

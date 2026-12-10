@@ -20,7 +20,7 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config.assets import RepositoryAssetStore
+from ufactory.config.assets import AssetStore, discover_asset_store
 from ufactory.config.models import DYNAMICS_PROFILE_RAW
 from ufactory.control.dynamics_chain import (
     DEFAULT_GRAVITY_DIRECTION,
@@ -110,12 +110,12 @@ def _resolve_robot_urdf_path(
     robot_key: str,
     *,
     urdf_path: str | Path | None = None,
-    asset_store: RepositoryAssetStore | None = None,
+    asset_store: AssetStore | None = None,
 ) -> Path:
     if urdf_path is not None:
         return Path(urdf_path).expanduser().resolve()
     profile = get_robot_profile(robot_key)
-    store = asset_store or RepositoryAssetStore.discover()
+    store = asset_store or discover_asset_store()
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
     return Path(
         resolve_robot_urdf(
@@ -218,7 +218,7 @@ class ArmController:
         overload_duration_s: float = 0.0,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
-        asset_store: RepositoryAssetStore | None = None,
+        asset_store: AssetStore | None = None,
     ) -> ArmController:
         """Instantiate a unified controller for any of the 5 UFACTORY arms."""
 

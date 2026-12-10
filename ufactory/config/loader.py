@@ -12,7 +12,7 @@ from typing import Any, Mapping, cast
 
 import yaml
 
-from ufactory.config.assets import RepositoryAssetStore
+from ufactory.config.assets import AssetStore, discover_asset_store
 from ufactory.config.models import (
     DYNAMICS_PROFILE_COMPENSATED,
     VALID_DYNAMICS_PROFILES,
@@ -182,10 +182,10 @@ def _parse_arm_dynamics(raw: Any, *, dof: int) -> ArmDynamicsSpec:
 def load_arm_dynamics_spec(
     robot_key: str,
     *,
-    asset_store: RepositoryAssetStore | None = None,
+    asset_store: AssetStore | None = None,
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
-    store = asset_store or RepositoryAssetStore.discover()
+    store = asset_store or discover_asset_store()
     canonical = get_profile_key_for_robot_name(robot_key)
     rel = f"assets/configs/runtime/robots/{canonical}.yaml"
     yaml_path = store.root / rel
@@ -538,7 +538,7 @@ def load_runtime_config(
     carrier: str | None = None,
     config_path: str | Path | None = None,
     overrides: Mapping[str, Any] | None = None,
-    asset_store: RepositoryAssetStore | None = None,
+    asset_store: AssetStore | None = None,
 ) -> ResolvedRuntimeConfig:
     """Load defaults, an optional user YAML, and explicit dotted overrides.
 
@@ -546,7 +546,7 @@ def load_runtime_config(
     and never influence the reproducibility hash.
     """
 
-    store = asset_store or RepositoryAssetStore.discover()
+    store = asset_store or discover_asset_store()
     canonical = get_profile_key_for_robot_name(robot_key)
     base_paths = (
         store.require(f"assets/configs/runtime/robots/{canonical}.yaml"),

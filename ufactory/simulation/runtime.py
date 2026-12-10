@@ -12,6 +12,7 @@ from types import TracebackType
 from typing import TYPE_CHECKING, Any, Final
 
 from ufactory.config.models import SimulationConfig
+from ufactory.robots.asset_root import default_user_cache_root
 
 if TYPE_CHECKING:
     from ufactory.config.models import ResolvedRuntimeConfig
@@ -35,14 +36,7 @@ SIMULATION_CACHE_ENV_VARS: Final[tuple[tuple[str, str], ...]] = (
 
 def default_simulation_cache_root() -> Path:
     """Return a writable per-user cache root independent of the source tree."""
-    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
-    if xdg_cache:
-        return Path(xdg_cache).expanduser() / "ufactory_genesis"
-    if os.name == "nt":
-        local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
-        if local_appdata:
-            return Path(local_appdata).expanduser() / "ufactory_genesis"
-    return Path.home() / ".cache" / "ufactory_genesis"
+    return default_user_cache_root()
 
 
 def configure_cache_environment(

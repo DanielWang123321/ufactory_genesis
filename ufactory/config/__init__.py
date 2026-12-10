@@ -3,6 +3,7 @@
 from ufactory.config.assets import (
     AssetLayoutError,
     AssetStore,
+    PackageAssetStore,
     RepositoryAssetStore,
     discover_asset_store,
 )
@@ -54,6 +55,7 @@ __all__ = [
     "GraspObjectSpec",
     "JointDynamicsValues",
     "MotionConfig",
+    "PackageAssetStore",
     "ROBOTIQ_2F_140_PHYSICS_PROFILE",
     "ROBOTIQ_2F_85_PHYSICS_PROFILE",
     "RepositoryAssetStore",

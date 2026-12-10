@@ -11,8 +11,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+from ufactory.robots.asset_root import default_urdf_cache_dir
 from ufactory.robots.paths import kinematics_user_dir
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile, robot_name_for_controller
+from ufactory.robots.registry import get_robot_profile, robot_name_for_controller
 
 # SN positions 3-6 (1-based) = four-digit model code, e.g. XI130506... -> 1305
 XARM_KINEMATICS_MIN_SN_MODEL_CODE = 1304  # xarm5/6/7: code < 1304 => no compensation
@@ -245,7 +246,7 @@ def build_calibrated_urdf(
     }
     digest = hashlib.sha256(json.dumps(digest_src, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     if output_dir is None:
-        out_dir = PROJECT_ROOT / ".cache" / "ufactory" / "urdf"
+        out_dir = default_urdf_cache_dir("calibrated")
     else:
         out_dir = Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)

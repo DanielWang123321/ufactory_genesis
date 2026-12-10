@@ -1,0 +1,7 @@
+include LICENSE NOTICE README.md README_zh.md pyproject.toml setup.py
+recursive-include assets *
+prune assets/urdf/cameras/gemini_305
+prune assets/urdf/cameras/zed_x_nano
+recursive-exclude assets/urdf *visual_glb_raw* *visual_glb_src*
+recursive-exclude assets/urdf/robots/*/kinematics/user *.yaml
+global-exclude __pycache__ *.py[cod] .DS_Store Thumbs.db *_calib.urdf relocalize_metrics.json

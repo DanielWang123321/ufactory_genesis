@@ -9,7 +9,9 @@ import math
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -49,8 +51,8 @@ from ufactory.simulation.bio_g2_controller import (
     BioGripperG2Controller as GripperController,
 )
 from ufactory.simulation.bio_g2_microplate import (
-    PLATE_URDF,
     build_microplate,
+    microplate_urdf_path,
     plate_size_m,
 )
 from ufactory.simulation.bio_g2_model import (
@@ -72,29 +74,66 @@ from ufactory.trajectory.bio_g2_frames import (
     rotation_error_rad,
 )
 
-COMBO_MODEL_PATH = Path(compose_robot_urdf("xarm6_1305", "bio_gripper_g2"))
-STANDALONE_BIO_G2_PATH = Path(bio_gripper_g2_urdf())
-
 GLB_FINGER_VISUAL_Y_OFFSET_M = {
     "bio_gripper_g2_left_finger": 0.0069565922021865845,
     "bio_gripper_g2_right_finger": -0.008117303252220154,
 }
 
-# Compatibility exports for the original xArm6 example.
-_XARM6_RUNTIME = BioG2TaskFrames.load().runtime
-ARM_JOINT_NAMES = _XARM6_RUNTIME.arm.joint_names
-XARM6_KP, XARM6_KV = _XARM6_RUNTIME.arm.kp, _XARM6_RUNTIME.arm.kv
-XARM6_EFFORT_LIMITS = _XARM6_RUNTIME.arm.effort_limits
-XARM6_DEFAULT_QPOS = _XARM6_RUNTIME.arm.default_qpos
+
+@lru_cache(maxsize=1)
+def combo_model_path() -> Path:
+    """Lazily compose/locate the xArm6 + Bio Gripper G2 URDF."""
+    return Path(compose_robot_urdf("xarm6_1305", "bio_gripper_g2"))
+
+
+@lru_cache(maxsize=1)
+def standalone_bio_g2_path() -> Path:
+    """Lazily locate the standalone Bio Gripper G2 dynamics URDF."""
+    return Path(bio_gripper_g2_urdf())
+
+
+@lru_cache(maxsize=1)
+def _xarm6_runtime() -> Any:
+    return BioG2TaskFrames.load().runtime
+
+
+@lru_cache(maxsize=1)
+def reagent_kit_size_m() -> tuple[float, float, float]:
+    """Lazily load microplate outer dimensions (m)."""
+    return plate_size_m()
+
 
 # Scene & workstation geometry (meters).
 TABLE_TOP_Z = 0.40
 ROBOT_BASE_POS = (0.0, 0.0, TABLE_TOP_Z)
 NEST_SIZE_M = (0.070, 0.070, 0.030)
 NEST_TOP_Z = TABLE_TOP_Z + NEST_SIZE_M[2]
-REAGENT_KIT_SIZE_M = plate_size_m()
 REAGENT_KIT_MASS_KG = 0.10
-REAGENT_KIT_REST_Z = NEST_TOP_Z + REAGENT_KIT_SIZE_M[2] / 2.0
+
+
+def reagent_kit_rest_z() -> float:
+    """World center Z of the resting microplate on the nest."""
+    return NEST_TOP_Z + reagent_kit_size_m()[2] / 2.0
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy compatibility exports to avoid import-time file I/O."""
+    lazy_exports = {
+        "COMBO_MODEL_PATH": combo_model_path,
+        "STANDALONE_BIO_G2_PATH": standalone_bio_g2_path,
+        "ARM_JOINT_NAMES": lambda: _xarm6_runtime().arm.joint_names,
+        "XARM6_KP": lambda: _xarm6_runtime().arm.kp,
+        "XARM6_KV": lambda: _xarm6_runtime().arm.kv,
+        "XARM6_EFFORT_LIMITS": lambda: _xarm6_runtime().arm.effort_limits,
+        "XARM6_DEFAULT_QPOS": lambda: _xarm6_runtime().arm.default_qpos,
+        "REAGENT_KIT_SIZE_M": reagent_kit_size_m,
+        "REAGENT_KIT_REST_Z": reagent_kit_rest_z,
+    }
+    factory = lazy_exports.get(name)
+    if factory is not None:
+        return factory()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 PICK_XY = (0.38, -0.12)
 PLACE_XY = (0.38, 0.12)
@@ -159,7 +198,7 @@ def build_combo_model(robot: str = "xarm6") -> dict:
     attach_origin = attach_joint.find("origin") if attach_joint is not None else None
     return {
         "robot": frames.runtime.model.key,
-        "gripper_dynamics_urdf_sha256": sha256(STANDALONE_BIO_G2_PATH),
+        "gripper_dynamics_urdf_sha256": sha256(standalone_bio_g2_path()),
         "combo_urdf_sha256": sha256(frames.urdf_path),
         "visual_format": "glb",
         "arm_mass_kg": sum(arm_masses.values()),
@@ -298,10 +337,11 @@ def transport_timing(phases: tuple[PhaseSpec, ...], speed_mm_s: float) -> dict:
 
 
 def default_phases(transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S) -> tuple[PhaseSpec, ...]:
-    pick_grasp = (PICK_XY[0], PICK_XY[1], REAGENT_KIT_REST_Z)
+    rest_z = reagent_kit_rest_z()
+    pick_grasp = (PICK_XY[0], PICK_XY[1], rest_z)
     pick_above = (PICK_XY[0], PICK_XY[1], TRANSPORT_Z)
     place_above = (PLACE_XY[0], PLACE_XY[1], TRANSPORT_Z)
-    place_grasp = (PLACE_XY[0], PLACE_XY[1], REAGENT_KIT_REST_Z + 0.0005)
+    place_grasp = (PLACE_XY[0], PLACE_XY[1], rest_z + 0.0005)
     place_retreat = (PLACE_XY[0], PLACE_XY[1], HOME_GRASP_POS[2])
     phases = (
         PhaseSpec("pregrasp", 0.90, HOME_GRASP_POS, pick_above, gripper_target_mm=150.0),
@@ -711,8 +751,7 @@ class BioG2PickPlaceSimulation:
         self.frames = BioG2TaskFrames.load(robot)
         self.runtime = self.frames.runtime
         self.arm_joint_names = self.runtime.arm.joint_names
-        if not PLATE_URDF.exists():
-            build_microplate()
+        self.plate_urdf = microplate_urdf_path()
 
         from ufactory.simulation.compat import require_genesis_runtime, require_gpu_fp64_support
         from ufactory.simulation.runtime import GenesisRuntimeManager, configure_cache_environment
@@ -826,8 +865,8 @@ class BioG2PickPlaceSimulation:
             with glb_pbr_surfaces():
                 self.reagent_kit = self.scene.add_entity(
                     gs.morphs.URDF(
-                        file=str(PLATE_URDF),
-                        pos=(PICK_XY[0], PICK_XY[1], REAGENT_KIT_REST_Z),
+                        file=str(self.plate_urdf),
+                        pos=(PICK_XY[0], PICK_XY[1], reagent_kit_rest_z()),
                         fixed=False,
                         default_armature=None,
                         merge_fixed_links=False,
@@ -1031,7 +1070,7 @@ class BioG2PickPlaceSimulation:
         for entity in (self.robot, self.reagent_kit):
             for geom in entity.geoms:
                 geom.set_friction(GRIPPER_KIT_FRICTION)
-        self.reagent_kit.set_pos((PICK_XY[0], PICK_XY[1], REAGENT_KIT_REST_Z))
+        self.reagent_kit.set_pos((PICK_XY[0], PICK_XY[1], reagent_kit_rest_z()))
         self.reagent_kit.set_quat((1.0, 0.0, 0.0, 0.0))
         self.reagent_kit.set_dofs_velocity(np.zeros(6, dtype=np.float64))
         self.robot.set_dofs_position(home_arm_q, self.arm_dof_idx)
@@ -1198,7 +1237,7 @@ class BioG2PickPlaceSimulation:
             finger_poses,
             kit_pos,
             kit_quat,
-            np.asarray(REAGENT_KIT_SIZE_M),
+            np.asarray(reagent_kit_size_m()),
         )
         relative = quaternion_rotation(base_quat).T @ (kit_pos - actual_grasp) * 1000.0
 
@@ -1317,7 +1356,7 @@ def execute_trajectory(sim, ticks, speed_mm_s: float, force_percent: float):
 def evaluate_run(rows: list[dict], force_percent: float) -> dict:
     """Evaluate pick-and-place physical metrics and pass/fail checks."""
     expected_force_n = finger_force_n(force_percent)
-    initial_kit_z_mm = REAGENT_KIT_REST_Z * 1000.0
+    initial_kit_z_mm = reagent_kit_rest_z() * 1000.0
     grip_rows = [r for r in rows if r["phase"] == "grip"]
     align_rows = [r for r in rows if r["phase"] == "grasp_align"]
     lift_rows = [r for r in rows if r["phase"] == "lift"]

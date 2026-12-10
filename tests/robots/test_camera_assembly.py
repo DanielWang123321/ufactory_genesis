@@ -185,7 +185,7 @@ def test_every_combination_composes_deterministically_with_relative_existing_mes
                 assert sum(e.tag == "link" for e in root) == sum(e.tag == "joint" for e in root) + 1
                 for mesh in root.iter("mesh"):
                     filename = mesh.get("filename") or ""
-                    assert not os.path.isabs(filename), filename
+                    assert Path(filename).is_absolute() and "\\" not in filename, filename
                     assert (path.parent / filename).resolve().is_file(), filename
                 count += 1
     assert count == (4 * 5 + 3) * 5 * 2

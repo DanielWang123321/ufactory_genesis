@@ -40,7 +40,7 @@ UNSUPPORTED = "unsupported"
 
 
 def _sha256(path: str | Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    return hashlib.sha256(assembly.canonical_urdf_bytes(path)).hexdigest()
 
 
 def _runtime_configs() -> dict[str, object]:

@@ -3,9 +3,10 @@
 Flanges, parts and mounts live in ``assets/urdf/assembly.yaml``. Robots sharing a flange share each part's mount. An
 accessory is a spacer (``camera_stand``) or a camera on a spacer; the spacer sits between the flange and the end
 effector, so the end effector (or the arm's ``link_eef``) moves by the spacer's ``tool_lift_m``. A mounting plate sits
-below ``link_base`` with its top mounting surface at ``z = 0``. Composed files are written under
-``<repo>/.cache/ufactory/urdf/composed/`` with mesh paths relative to that directory, so identical inputs give
-identical bytes (and ``sha256``) on every checkout. File names are content-addressed and writes are atomic.
+below ``link_base`` with its top mounting surface at ``z = 0``. Composed files are written to the per-user cache
+directory (``default_composed_dir()``, e.g. ``~/.cache/ufactory_genesis/urdf/composed/``) with resolved POSIX mesh paths
+so neither the source checkout nor ``site-packages`` is mutated at runtime. File names are content-addressed and writes
+are atomic; use :func:`canonical_urdf_bytes` to hash the geometry/topology independent of asset root location.
 
 Runtime configurations and :func:`ufactory.robots.paths.robot_urdf` accept an assembly reference in place of a
 URDF file name::
@@ -33,14 +34,19 @@ from typing import Any, Mapping, Protocol
 
 import yaml
 
+from ufactory.robots.asset_root import WHEEL_EXCLUDED_CAMERAS, default_urdf_cache_dir
 from ufactory.robots.registry import PROJECT_ROOT, ROBOT_PROFILES, get_profile_key_for_robot_name, get_robot_profile
 
 ASSEMBLY_PREFIX = "assembly:"
 ASSEMBLY_YAML = Path("assets") / "urdf" / "assembly.yaml"
-COMPOSED_DIR = Path(".cache") / "ufactory" / "urdf" / "composed"
 VISUALS = ("glb", "stl")
 # Bump when the composition rules change so cached files are regenerated.
-COMPOSER_VERSION = "1"
+COMPOSER_VERSION = "2"
+
+
+def default_composed_dir() -> Path:
+    """Return the per-user cache directory for composed URDFs."""
+    return default_urdf_cache_dir("composed").resolve()
 
 
 BARE = "bare"
@@ -756,7 +762,14 @@ def validate_assembly(
             )
         sources.append(urdf_root / spacer.source)
         if camera is not None:
-            sources.append(urdf_root / camera.source)
+            cam_path = urdf_root / camera.source
+            if not cam_path.is_file() and camera.name in WHEEL_EXCLUDED_CAMERAS:
+                raise AssemblyError(
+                    f"{camera.name} assets are excluded from PyPI wheel distributions because their upstream vendor "
+                    f"CAD meshes do not carry an open-source redistribution license; use a source repository "
+                    f"checkout for {camera.name} (missing {cam_path})"
+                )
+            sources.append(cam_path)
     for path in sources:
         if not path.is_file():
             raise AssemblyError(f"missing assembly source {path}")
@@ -773,13 +786,14 @@ def _fmt(values: tuple[float, float, float]) -> str:
     return " ".join(repr(v) if v else "0" for v in values)
 
 
-def _rebase_meshes(elem: ET.Element, src_dir: Path, out_dir: Path) -> None:
+def _rebase_meshes(elem: ET.Element, src_dir: Path, out_dir: Path | None = None) -> None:
+    del out_dir
     for mesh in elem.iter("mesh"):
         name = mesh.get("filename")
         if not name or name.startswith(("package://", "file://")):
             continue
-        target = Path(os.path.normpath(Path(name) if os.path.isabs(name) else src_dir / name))
-        mesh.set("filename", Path(os.path.relpath(target, out_dir)).as_posix())
+        target = Path(name) if os.path.isabs(name) else src_dir / name
+        mesh.set("filename", target.resolve().as_posix())
 
 
 def _link_ref(joint: ET.Element, tag: str) -> str | None:
@@ -924,9 +938,9 @@ def build_assembly_tree(
     out_dir: Path | None = None,
     carrier: str | None = None,
 ) -> ET.Element:
-    """Return the composed ``<robot>`` element with mesh paths relative to ``out_dir``."""
+    """Return the composed ``<robot>`` element with resolved POSIX mesh paths."""
     root = (root or PROJECT_ROOT).resolve()
-    out_dir = (out_dir or root / COMPOSED_DIR).resolve()
+    out_dir = (out_dir or default_composed_dir()).resolve()
     key = get_profile_key_for_robot_name(robot_key)
     ee = validate_assembly(
         key,
@@ -1030,6 +1044,23 @@ def serialize_assembly(robot: ET.Element) -> bytes:
     return b'<?xml version="1.0" encoding="utf-8"?>\n' + body + b"\n"
 
 
+def canonical_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes:
+    """Serialize a URDF with mesh paths normalized relative to ``root`` for portable hashing."""
+    urdf_path = Path(urdf).resolve()
+    asset_root = (root or PROJECT_ROOT).resolve()
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    tree = ET.parse(urdf_path, parser=parser)
+    el = tree.getroot()
+    for mesh in el.iter("mesh"):
+        filename = mesh.get("filename")
+        if not filename or filename.startswith(("package://", "file://")):
+            continue
+        target = (urdf_path.parent / filename).resolve()
+        if target.is_relative_to(asset_root):
+            mesh.set("filename", target.relative_to(asset_root).as_posix())
+    return serialize_assembly(el)
+
+
 def _write_composed_urdf(out_dir: Path, stem: str, tree: ET.Element) -> str:
     data = serialize_assembly(tree)
     digest = hashlib.sha256(data).hexdigest()[:12]
@@ -1052,7 +1083,7 @@ def _build_standalone_part_tree(
 ) -> ET.Element:
     """Return a standalone ``<robot>`` element (rooted at ``world``) for one part."""
     root = (root or PROJECT_ROOT).resolve()
-    out_dir = (out_dir or root / COMPOSED_DIR).resolve()
+    out_dir = (out_dir or default_composed_dir()).resolve()
     if visual not in VISUALS:
         raise AssemblyError(f"visual must be one of {VISUALS}")
     urdf_root = root / "assets" / "urdf"
@@ -1108,7 +1139,7 @@ def compose_standalone_end_effector_urdf(
 ) -> str:
     """Compose (or reuse) a standalone end-effector URDF with visuals resolved from ``assembly.yaml``."""
     resolved_root = (root or PROJECT_ROOT).resolve()
-    resolved_out = (out_dir or resolved_root / COMPOSED_DIR).resolve()
+    resolved_out = (out_dir or default_composed_dir()).resolve()
     tree = build_standalone_end_effector_tree(
         end_effector,
         visual=visual,
@@ -1147,7 +1178,7 @@ def compose_standalone_adapter_urdf(
 ) -> str:
     """Compose (or reuse) a standalone flange-adapter URDF with visuals resolved from ``assembly.yaml``."""
     resolved_root = (root or PROJECT_ROOT).resolve()
-    resolved_out = (out_dir or resolved_root / COMPOSED_DIR).resolve()
+    resolved_out = (out_dir or default_composed_dir()).resolve()
     tree = build_standalone_adapter_tree(
         name,
         visual=visual,
@@ -1186,7 +1217,7 @@ def compose_standalone_ft_sensor_urdf(
 ) -> str:
     """Compose (or reuse) a standalone F/T sensor URDF with visuals resolved from ``assembly.yaml``."""
     resolved_root = (root or PROJECT_ROOT).resolve()
-    resolved_out = (out_dir or resolved_root / COMPOSED_DIR).resolve()
+    resolved_out = (out_dir or default_composed_dir()).resolve()
     tree = build_standalone_ft_sensor_tree(
         name,
         visual=visual,
@@ -1225,7 +1256,7 @@ def compose_standalone_mounting_plate_urdf(
 ) -> str:
     """Compose (or reuse) a standalone mounting-plate URDF with visuals resolved from ``assembly.yaml``."""
     resolved_root = (root or PROJECT_ROOT).resolve()
-    resolved_out = (out_dir or resolved_root / COMPOSED_DIR).resolve()
+    resolved_out = (out_dir or default_composed_dir()).resolve()
     tree = build_standalone_mounting_plate_tree(
         name,
         visual=visual,
@@ -1253,7 +1284,7 @@ def compose_robot_urdf(
     ``end_effector`` may be ``None`` (bare arm) when ``ft_sensor``, ``accessory``, or ``mounting_plate=True`` is given.
     """
     root = (root or PROJECT_ROOT).resolve()
-    out_dir = (out_dir or root / COMPOSED_DIR).resolve()
+    out_dir = (out_dir or default_composed_dir()).resolve()
     key = get_profile_key_for_robot_name(robot_key)
     tree = build_assembly_tree(
         key,

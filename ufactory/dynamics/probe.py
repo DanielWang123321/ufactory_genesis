@@ -20,7 +20,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ufactory.dynamics.calibration import DynamicsCalibration, apply_arm_joint_dynamics
-from ufactory.dynamics.poses import XARM6_RUNTIME
+from ufactory.dynamics.poses import xarm6_runtime
 from ufactory.dynamics.report import (
     POS_ERR_TOL,
     SATURATION_MARGIN,
@@ -78,7 +78,7 @@ def build_genesis_scene(
     GenesisRuntimeManager.active()
     import genesis as gs
 
-    runtime = runtime_profile or XARM6_RUNTIME
+    runtime = runtime_profile or xarm6_runtime()
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
@@ -214,7 +214,7 @@ def set_pd_gains(
     runtime_profile: RobotRuntimeProfile | None = None,
 ) -> None:
     """Apply profile-specific arm PD gains and force limits."""
-    runtime = runtime_profile or XARM6_RUNTIME
+    runtime = runtime_profile or xarm6_runtime()
     robot.set_dofs_kp(np.asarray(runtime.arm.kp, dtype=np.float32), dof_idx)
     robot.set_dofs_kv(np.asarray(runtime.arm.kv, dtype=np.float32), dof_idx)
     robot.set_dofs_force_range(
@@ -249,7 +249,7 @@ def genesis_pd_hold_torque_at_q(
     an extra backend call and is only needed for diagnosing simulation-side torque
     anomalies (not part of L1/L2/L3 validation layers).
     """
-    runtime = runtime_profile or XARM6_RUNTIME
+    runtime = runtime_profile or xarm6_runtime()
     set_pd_gains(robot, dof_idx, runtime)
     target = np.asarray(target_q, dtype=np.float32)
     if snap_home_first:

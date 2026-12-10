@@ -193,7 +193,7 @@ def test_every_mounting_plate_combination_composes_deterministically(tmp_path: P
             assert fix.find("child").get("link") == plate.base_link
             for mesh in root.iter("mesh"):
                 fn = mesh.get("filename") or ""
-                assert not os.path.isabs(fn)
+                assert Path(fn).is_absolute() and "\\" not in fn, fn
                 assert (path.parent / fn).resolve().is_file(), fn
             count += 1
     assert count == 74

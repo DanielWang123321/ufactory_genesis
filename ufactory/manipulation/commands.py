@@ -11,7 +11,7 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
-from ufactory.config import RepositoryAssetStore
+from ufactory.config import discover_asset_store
 from ufactory.control import ArmController
 from ufactory.grippers import create_gripper_adapter
 from ufactory.hardware import XArmTransport
@@ -209,7 +209,7 @@ def print_sdk_sim_failures(evidence: Any, evidence_path: Path | None) -> None:
 
 
 def model_and_hashes(config: Any, calibration_path: Path | None, serial_number: str | None) -> tuple[Path, str, str]:
-    store = RepositoryAssetStore.discover()
+    store = discover_asset_store()
     base = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
     if calibration_path is None:
         calibration_hash = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()

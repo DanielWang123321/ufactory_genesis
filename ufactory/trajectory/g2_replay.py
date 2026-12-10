@@ -38,11 +38,13 @@ def save_sim_report(report, csv_path=None, sim_report_path=None, *, failure_subd
     if not report.completed and (csv_path is None or sim_report_path is None):
         from datetime import datetime
 
-        from ufactory.config.assets import discover_asset_store
+        from ufactory.robots.asset_root import default_user_cache_root
 
         stem = (
-            discover_asset_store().root
-            / f"reports/{failure_subdir}/failures"
+            default_user_cache_root()
+            / "reports"
+            / failure_subdir
+            / "failures"
             / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         )
         csv_path = csv_path or stem.with_suffix(".csv")

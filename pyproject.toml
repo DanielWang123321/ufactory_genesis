@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "genesis-ufactory"
 version = "0.3.13"
 description = "UFACTORY robot models and Genesis simulation utilities"
 requires-python = ">=3.12"
-license = {text = "MIT"}
+license = "MIT AND BSD-3-Clause AND Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "assets/**/LICENSE*"]
 authors = [
     {name = "Daniel Wang", email = "daniel.wang@ufactory.cc"},
 ]
@@ -23,7 +24,6 @@ dependencies = [
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -154,9 +154,12 @@ module = [
 ]
 ignore_missing_imports = true
 
-# Source delivery policy: only a cloned repository plus ``pip install -e .``
-# is supported. Wheels, sdists, and remote asset downloads are not supported.
-# discover_asset_store fails closed outside a source checkout.
+# Asset delivery policy:
+# - Source checkouts (`pip install -e .`) read tracked files directly from `assets/`.
+# - Built wheels/sdists bundle redistributable assets under `ufactory/_bundled/assets/`
+#   via `setup.py` / `MANIFEST.in`, excluding vendor CAD camera meshes (`gemini_305`,
+#   `zed_x_nano`) that lack open-source redistribution terms.
+# - Runtime-generated URDFs and artifacts write to the per-user cache directory.
 
 [tool.setuptools.packages.find]
 where = ["."]

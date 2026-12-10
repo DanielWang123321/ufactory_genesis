@@ -104,12 +104,17 @@ def test_composed_urdf_is_deterministic_and_location_independent(tmp_path: Path)
     finally:
         os.chdir(cwd)
     assert first == second
-    assert first.parent == PROJECT_ROOT / assembly.COMPOSED_DIR
+    assert first.parent == assembly.default_composed_dir()
     data = first.read_bytes()
     assert data == assembly.serialize_assembly(assembly.build_assembly_tree("xarm6", "gripper_g2"))
     meshes = [m.get("filename") or "" for m in ET.fromstring(data).iter("mesh")]
-    assert meshes and not any(os.path.isabs(name) for name in meshes)
-    assert all(name.startswith("../../../../assets/urdf/") for name in meshes)
+    assert meshes and all(Path(name).is_absolute() and "\\" not in name for name in meshes)
+    assert all((first.parent / name).resolve().is_file() for name in meshes)
+    custom = Path(compose_robot_urdf("xarm6", "gripper_g2", out_dir=tmp_path))
+    canonical = assembly.canonical_urdf_bytes(first)
+    assert canonical == assembly.canonical_urdf_bytes(custom)
+    canon_meshes = [m.get("filename") or "" for m in ET.fromstring(canonical).iter("mesh")]
+    assert canon_meshes and all(name.startswith("assets/urdf/") for name in canon_meshes)
 
 
 def test_custom_output_directory_keeps_meshes_resolvable(tmp_path: Path) -> None:
@@ -387,7 +392,7 @@ def test_compose_standalone_end_effector_urdf(tmp_path: Path) -> None:
     assert vis is not None
     assert vis.find("material") is None
     mesh_attr = vis.find("geometry/mesh").get("filename")
-    assert mesh_attr is not None and not os.path.isabs(mesh_attr)
+    assert mesh_attr is not None and Path(mesh_attr).is_absolute() and "\\" not in mesh_attr
     assert Path(mesh_attr).name == "lite6_vacuum_gripper_visual_link6.glb"
     assert (composed.parent / mesh_attr).is_file()
 

@@ -12,8 +12,8 @@ pure original MIT-only content.
 - **Upstream:** [xArm-Developer/xarm_ros2](https://github.com/xArm-Developer/xarm_ros2)
   (and related xArm ROS description packages historically used to generate
   standalone URDFs in this tree).
-- **Typical upstream license:** BSD-3-Clause (see the upstream repository's
-  `LICENSE` / package metadata; a full copy is not vendored here).
+- **License:** BSD-3-Clause (full text vendored in `assets/urdf/robots/LICENSE`, from
+  the upstream `xArm-Developer/xarm_ros2` `LICENSE`).
 - **This repository's modifications include (non-exhaustive):**
   - Standalone URDF layouts and combo URDFs for Genesis (arm + end-effector).
   - Collision mesh packaging and visual GLB conversion / Draco compression.
@@ -39,7 +39,9 @@ visual variants, and compressed GLBs are maintained in this repository.
   (`realsense2_description/meshes`, Apache-2.0; full text in `assets/urdf/cameras/d405/LICENSE` and `assets/urdf/cameras/d435/LICENSE`).
   This repository converted them to Draco GLBs and added mount, hole and optical frames, box collisions and inertials.
 - **Orbbec Gemini 305 / Stereolabs ZED X Nano:** meshes converted from the vendors' public CAD downloads (see each
-  part's `README.md`). Product names are trademarks of their owners.
+  part's `README.md`). Because these vendor CAD files carry no open-source redistribution license, they are maintained
+  in the source repository only and **excluded from PyPI wheel and sdist distributions**. Product names are
+  trademarks of their owners.
 
 ### Mounting plates (`assets/urdf/mounts/{xarm_mounting_plate,uf850_mounting_plate,lite6_mounting_plate}/`)
 

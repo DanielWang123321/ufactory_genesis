@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ufactory.robots.asset_root import default_urdf_cache_dir
 from ufactory.robots.registry import PROJECT_ROOT
 from ufactory.simulation.bio_g2_model import sha256
 
@@ -15,6 +16,21 @@ ASSET_DIR = PROJECT_ROOT / "assets" / "urdf" / "objects" / "microplate"
 PLATE_JSON_PATH = ASSET_DIR / "SBS_96_well_plate.json"
 PLATE_URDF = ASSET_DIR / "sbs_96_well.urdf"
 PLATE_MASS_KG = 0.100
+_REQUIRED_FILES = ("sbs_96_well.glb", "sbs_96_well_convex.stl", "sbs_96_well.urdf")
+
+
+def _has_complete_assets(directory: Path, *, export_stl: bool = False) -> bool:
+    return all((directory / name).exists() for name in _REQUIRED_FILES) and (
+        not export_stl or (directory / "sbs_96_well.stl").exists()
+    )
+
+
+def microplate_urdf_path() -> Path:
+    """Return an existing microplate URDF (prebuilt assets if available, else cached)."""
+    if _has_complete_assets(ASSET_DIR):
+        return PLATE_URDF
+    build_microplate()
+    return default_urdf_cache_dir("microplate") / "sbs_96_well.urdf"
 
 
 def plate_definition() -> dict:
@@ -59,7 +75,15 @@ def _deck_cell(pitch: float, radius: float, top: float, thickness: float):
 
 def build_microplate(output_dir: str | Path | None = None, *, export_stl: bool = False) -> dict:
     """Return or generate local GLB/STL/URDF from the ANSI/SLAS 96-well dimensions."""
-    target_dir = ASSET_DIR if output_dir is None else Path(output_dir)
+    if output_dir is not None:
+        target_dir = Path(output_dir)
+        need_generate = True
+    elif _has_complete_assets(ASSET_DIR, export_stl=export_stl):
+        target_dir = ASSET_DIR
+        need_generate = False
+    else:
+        target_dir = default_urdf_cache_dir("microplate")
+        need_generate = not _has_complete_assets(target_dir, export_stl=export_stl)
     definition = plate_definition()
     length, width, height = size = plate_size_m()
     wells = definition["well_dimensions"]
@@ -68,9 +92,6 @@ def build_microplate(output_dir: str | Path | None = None, *, export_stl: bool =
     wall, bottom, skirt_height, skirt_wall = 0.001, 0.001, 0.0061, 0.00127
     inertia = PLATE_MASS_KG / 12 * np.array([width**2 + height**2, length**2 + height**2, length**2 + width**2])
     urdf_path = target_dir / "sbs_96_well.urdf"
-    need_generate = output_dir is not None or not all(
-        (target_dir / name).exists() for name in ("sbs_96_well.glb", "sbs_96_well_convex.stl", "sbs_96_well.urdf")
-    )
     if need_generate:
         import trimesh
 
