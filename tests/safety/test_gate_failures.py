@@ -323,9 +323,7 @@ def test_allowed_task_contacts_and_optional_collision_backend():
 @pytest.mark.parametrize("simulation_model", [False, True], ids=["nominal", "simulation-glb"])
 def test_lite6_has_no_link_wide_contact_exemption(simulation_model):
     config = load_runtime_config("lite6")
-    urdf_path = (
-        robot_visual_glb_urdf(config.robot.key, with_lite6_gripper=True, movable=True) if simulation_model else None
-    )
+    urdf_path = robot_visual_glb_urdf(config.robot.key, with_lite6_gripper=True) if simulation_model else None
     lite_gate = create_safety_gate(
         config,
         kinematics=Kin(),

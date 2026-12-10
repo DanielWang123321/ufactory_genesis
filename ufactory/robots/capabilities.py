@@ -100,7 +100,6 @@ class EndEffectorCapability:
     default_sim_executor: str = "servo_j"
     zero_dof: bool = False
     mirror_disable_carry: bool = False
-    supports_movable_flag: bool = False
     supports_viewer_demo: bool = False
     demo_tuning: DemoTuningSpec | None = None
     tasks: frozenset[str] = frozenset()
@@ -141,7 +140,6 @@ _G2_CAPABILITY = EndEffectorCapability(
     sim_section="g2",
     calibrated_adaptive=True,
     contact_collision_backend="g2",
-    supports_movable_flag=True,
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(min_position_mm=0.0, max_position_mm=84.0, default_position_mm=0.0),
     tasks=frozenset({"pick_place", "packaging_showcase"}),
@@ -184,7 +182,6 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     uses_dedicated_sim_pipeline=True,
     default_sim_executor="servo_cartesian",
     mirror_disable_carry=True,
-    supports_movable_flag=True,
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(
         min_position_mm=71.0,
@@ -230,7 +227,6 @@ _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
     sim_section="robotiq",
     calibrated_adaptive=True,
     contact_collision_backend="robotiq",
-    supports_movable_flag=True,
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(min_position_mm=0.0, max_position_mm=85.0, default_position_mm=0.0),
     tasks=frozenset({"pick_place", "packaging_showcase"}),
@@ -269,7 +265,6 @@ _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
     sim_section="robotiq",
     calibrated_adaptive=True,
     contact_collision_backend="robotiq",
-    supports_movable_flag=True,
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(min_position_mm=0.0, max_position_mm=140.0, default_position_mm=0.0),
     tasks=frozenset({"pick_place", "packaging_showcase"}),
@@ -335,7 +330,6 @@ _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
     aliases=("lite6",),
     legacy_visual_flag="with_lite6_gripper",
     is_base_default_adapter=True,
-    supports_movable_flag=True,
     supports_viewer_demo=True,
     tasks=frozenset({"pick_place", "packaging_showcase"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
@@ -484,11 +478,6 @@ def calibrated_demo_grippers() -> tuple[str, ...]:
         if cap.demo_tuning is not None and name not in ordered:
             ordered.append(name)
     return tuple(ordered)
-
-
-def movable_end_effectors() -> tuple[str, ...]:
-    """Return canonical end-effector names accepted by ``movable=True``."""
-    return tuple(name for name, cap in END_EFFECTOR_CAPABILITIES.items() if cap.supports_movable_flag)
 
 
 def calibrated_adaptive_adapters() -> frozenset[str]:

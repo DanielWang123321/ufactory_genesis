@@ -12,7 +12,6 @@ from ufactory.robots.assembly import (
 )
 from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
-    movable_end_effectors,
     validate_carrier_combination,
 )
 from ufactory.robots.registry import PROJECT_ROOT, URDF_ROOT, get_robot_profile
@@ -96,7 +95,6 @@ def robot_visual_glb_urdf(
     with_vacuum_gripper: bool = False,
     with_lite6_gripper: bool = False,
     with_lite6_vacuum_gripper: bool = False,
-    movable: bool = False,
     accessory: str | None = None,
     mounting_plate: bool = False,
     ft_sensor: str | None = None,
@@ -105,8 +103,8 @@ def robot_visual_glb_urdf(
     """GLB-visual URDF of an arm, optionally composed with an F/T sensor, end effector, accessory, and/or mounting plate.
 
     Without parts this is the arm's ``*_visual.glb.urdf``. With any, the arm and parts are assembled at runtime using
-    per-link visuals; ``movable`` is kept for compatibility (grippers always use per-link movable visuals).
-    ``accessory`` is ``camera_stand`` or a camera on it (``d405``, ``d435``, ``gemini_305``, ``zed_x_nano``). New code
+    per-link movable visuals. ``accessory`` is ``camera_stand`` or a camera on it
+    (``d405``, ``d435``, ``gemini_305``, ``zed_x_nano``). New code
     should call :func:`ufactory.robots.assembly.compose_robot_urdf` directly.
     """
     profile = get_robot_profile(robot_key)
@@ -122,8 +120,6 @@ def robot_visual_glb_urdf(
     selected = [(name, label) for flag, name, label in _ACCESSORY_FLAGS if flags[flag]]
     if len(selected) > 1:
         raise ValueError(", ".join(flag for flag, _, _ in _ACCESSORY_FLAGS) + " are mutually exclusive")
-    if movable and not any(flags[f"with_{name}"] for name in movable_end_effectors()):
-        raise ValueError("movable=True requires " + ", ".join(f"with_{name}=True" for name in movable_end_effectors()))
     if carrier is not None:
         validate_carrier_combination(profile.key, carrier, mounting_plate=mounting_plate)
     if ft_sensor is not None and not profile.supports_ft_sensor(ft_sensor):

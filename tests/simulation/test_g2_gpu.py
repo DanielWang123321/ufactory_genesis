@@ -230,7 +230,7 @@ def test_dynamic_demo_opens_and_closes_without_teleport(robot, tmp_path):
         else:
             result = run_glb_viewer(
                 get_robot_profile(robot),
-                robot_visual_glb_urdf(robot, with_gripper_g2=True, movable=True),
+                robot_visual_glb_urdf(robot, with_gripper_g2=True),
                 headless=True,
                 gripper_demo=True,
             )

@@ -62,9 +62,9 @@ def test_documented_commands_parse(view_robot: types.ModuleType, command: str) -
 @pytest.mark.parametrize(
     "argv",
     [
-        "--robot xarm6 --movable",
-        "--robot lite6 --gripper lite6_vacuum_gripper --movable",
-        "--robot xarm6 --diagnose --headless --movable",
+        "--robot xarm6",
+        "--robot lite6 --gripper lite6_vacuum_gripper",
+        "--robot xarm6 --diagnose --headless",
         "--robot xarm6 --diagnose --gripper bio_gripper_g2 --ft-sensor --mounting-plate",
         "--robot uf850 --diagnose --gripper vacuum_gripper --camera d435",
         "--robot xarm6 --gripper gripper_g2 --gripper-demo --headless --position-mm 84 --speed-percent 0 --force-percent 1",
@@ -81,6 +81,7 @@ def test_supported_combinations_parse(view_robot: types.ModuleType, argv: str) -
     ("argv", "message"),
     [
         ("--robot xarm6 --gripper-g2", "unrecognized arguments: --gripper-g2"),
+        ("--robot xarm6 --movable", "unrecognized arguments: --movable"),
         ("--robot xarm6 --gripper-demo", "--gripper-demo requires"),
         ("--robot xarm6 --gripper vacuum_gripper --gripper-demo", "--gripper-demo requires"),
         ("--robot xarm6 --diagnose --pd", "--diagnose does not support --pd"),
@@ -148,10 +149,8 @@ def test_diagnose_inspects_the_composed_urdf(view_robot: types.ModuleType, viewe
     assert viewer_calls == {"diagnose": (expected, {"backend": "cpu"})}
 
 
-def test_movable_is_a_no_op_and_demo_defaults_reach_the_viewer(
-    view_robot: types.ModuleType, viewer_calls: dict[str, tuple]
-) -> None:
-    assert view_robot.main("--robot xarm6 --gripper gripper_g2 --movable --gripper-demo --headless".split()) == 0
+def test_demo_defaults_reach_the_viewer(view_robot: types.ModuleType, viewer_calls: dict[str, tuple]) -> None:
+    assert view_robot.main("--robot xarm6 --gripper gripper_g2 --gripper-demo --headless".split()) == 0
     urdf_path, kwargs = viewer_calls["viewer"]
     assert urdf_path == robot_visual_glb_urdf("xarm6", with_gripper_g2=True)
     assert kwargs["gripper_demo"] and kwargs["headless"] and not kwargs["pd_demo"]
@@ -160,10 +159,8 @@ def test_movable_is_a_no_op_and_demo_defaults_reach_the_viewer(
     assert kwargs["floor_z"] == 0.0
 
 
-def test_movable_without_a_gripper_loads_the_bare_arm(
-    view_robot: types.ModuleType, viewer_calls: dict[str, tuple]
-) -> None:
-    assert view_robot.main("--robot xarm6 --movable --headless --mounting-plate".split()) == 0
+def test_bare_arm_with_mounting_plate(view_robot: types.ModuleType, viewer_calls: dict[str, tuple]) -> None:
+    assert view_robot.main("--robot xarm6 --headless --mounting-plate".split()) == 0
     urdf_path, kwargs = viewer_calls["viewer"]
     assert urdf_path == robot_visual_glb_urdf("xarm6", mounting_plate=True)
     assert kwargs["floor_z"] < 0.0

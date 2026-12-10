@@ -226,7 +226,7 @@ class XArm6PickPlaceEnv:
         )
 
         if self.high_fidelity:
-            urdf_file = robot_visual_glb_urdf(PICK_PLACE_ROBOT, with_gripper_g2=True, movable=True)
+            urdf_file = robot_visual_glb_urdf(PICK_PLACE_ROBOT, with_gripper_g2=True)
             with glb_pbr_surfaces():
                 self.robot = self.scene.add_entity(
                     gs.morphs.URDF(file=urdf_file, fixed=True),

@@ -165,7 +165,6 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 | `--camera`                                                                         | `camera_stand`、`d405`、`d435`、`gemini_305` 或 `zed_x_nano`：加装相机支架，可单独装支架，也可再装对应相机（适配所有机型，支持裸臂及除 `--gripper bio_gripper_g2` 外的末端） |
 | `--ft-sensor`                                                                      | 在末端法兰加装六维力矩传感器（适配 `xarm5`/`xarm6`/`xarm7`/`uf850`；不填值时默认 `ft_sensor_ai1500`） |
 | `--mounting-plate`                                                                 | 在 `link_base` 下方加装对应铝合金安装底板             |
-| `--movable`                                                                        | 兼容保留（所有夹爪默认均使用逐连杆可动 GLB）              |
 | `--gripper-demo` | 循环开合，到位后保持 0.5 s 切换（需配合 `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`） |
 | `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` 参数，适用 Gripper G2、Robotiq、Bio Gripper G2：闭合目标 mm（Gripper G2 0–84，Robotiq 2F-85 / 2F-140 为 0–85 / 0–140，Bio Gripper G2 71–150；默认最小开口），速度 0–100 %、力 1–100 %（默认 50） |
 | `--speed-mm-s` | Bio Gripper G2 的 `--gripper-demo` 速度（41.67–333.33 mm/s，覆盖 `--speed-percent`） |

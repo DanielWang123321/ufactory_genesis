@@ -166,7 +166,6 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 | `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (all robots; bare arm or any end effector except `--gripper bio_gripper_g2`) |
 | `--ft-sensor` | Mount `ft_sensor_ai1500` on the tool flange (`xarm5`, `xarm6`, `xarm7`, `uf850`; optional value defaults to `ft_sensor_ai1500`) |
 | `--mounting-plate` | Mount the robot's official aluminium mounting plate below `link_base` |
-| `--movable` | Compatibility no-op (grippers always use per-link movable GLBs) |
 | `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`) |
 | `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` settings for Gripper G2, Robotiq and Bio Gripper G2: closed target in mm (Gripper G2 0–84, Robotiq 2F-85 / 2F-140 0–85 / 0–140, Bio Gripper G2 71–150; default the smallest gap), speed 0–100 % and force 1–100 % (default 50) |
 | `--speed-mm-s` | Bio Gripper G2 `--gripper-demo` speed (41.67–333.33 mm/s; overrides `--speed-percent`) |

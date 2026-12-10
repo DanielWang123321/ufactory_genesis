@@ -63,11 +63,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Mount the robot's official aluminium mounting plate below link_base",
     )
     parser.add_argument(
-        "--movable",
-        action="store_true",
-        help="No-op, kept for compatibility (grippers always use per-link movable GLBs)",
-    )
-    parser.add_argument(
         "--gripper-demo",
         action="store_true",
         help="Cycle gripper open/close with a 0.5 s hold at each endpoint (requires --gripper)",

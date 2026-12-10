@@ -354,22 +354,10 @@ def test_validate_robot_urdf_never_composes(monkeypatch: pytest.MonkeyPatch) -> 
 def test_visual_glb_wrapper_maps_flags_to_assemblies() -> None:
     assert Path(robot_visual_glb_urdf("xarm6")).name == "xarm6_1305_visual.glb.urdf"
     cases = {
-        "gripper_g2": (
-            dict(with_gripper_g2=True, movable=True),
-            dict(with_gripper_g2=True),
-        ),
-        "bio_gripper_g2": (
-            dict(with_bio_gripper_g2=True, movable=True),
-            dict(with_bio_gripper_g2=True),
-        ),
-        "robotiq_2f_85": (
-            dict(with_robotiq_2f_85=True, movable=True),
-            dict(with_robotiq_2f_85=True),
-        ),
-        "robotiq_2f_140": (
-            dict(with_robotiq_2f_140=True, movable=True),
-            dict(with_robotiq_2f_140=True),
-        ),
+        "gripper_g2": (dict(with_gripper_g2=True),),
+        "bio_gripper_g2": (dict(with_bio_gripper_g2=True),),
+        "robotiq_2f_85": (dict(with_robotiq_2f_85=True),),
+        "robotiq_2f_140": (dict(with_robotiq_2f_140=True),),
         "vacuum_gripper": (dict(with_vacuum_gripper=True),),
     }
     for end_effector, flag_sets in cases.items():

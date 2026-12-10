@@ -70,7 +70,6 @@ def test_view_robot_gripper_demo_headless_representative():
             "xarm6_1305",
             "--gripper",
             "gripper_g2",
-            "--movable",
             "--gripper-demo",
             "--headless",
         ]
