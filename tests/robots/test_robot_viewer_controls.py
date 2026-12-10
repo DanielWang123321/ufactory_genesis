@@ -118,9 +118,16 @@ class _FakeGenesis:
 
     def __init__(self, scene: _FakeScene):
         self.scene = scene
+        self.backend = None
+        self.init_kwargs: dict[str, object] | None = None
+        self.destroyed = False
 
-    def init(self, backend):
+    def init(self, backend=None, **kwargs):
         self.backend = backend
+        self.init_kwargs = {"backend": backend, **kwargs}
+
+    def destroy(self):
+        self.destroyed = True
 
     def Scene(self, **kwargs):
         self.scene.kwargs = kwargs
@@ -139,6 +146,14 @@ def _load_robot_viewer(monkeypatch):
     return importlib.import_module("ufactory.visualization.robot_viewer")
 
 
+def _patch_fake_genesis(monkeypatch, robot_viewer, fake_gs) -> None:
+    from ufactory.simulation import compat as compat_mod
+
+    monkeypatch.setattr(robot_viewer, "gs", fake_gs)
+    monkeypatch.setattr(compat_mod, "require_genesis_runtime", lambda _gs=None: fake_gs)
+    monkeypatch.setattr(compat_mod, "require_gpu_fp64_support", lambda *_args, **_kwargs: None)
+
+
 def test_g2_demo_holds_arm_with_pd_and_only_drives_master(monkeypatch, tmp_path):
     robot_viewer = _load_robot_viewer(monkeypatch)
     robot = _FakeRobot()
@@ -146,8 +161,7 @@ def test_g2_demo_holds_arm_with_pd_and_only_drives_master(monkeypatch, tmp_path)
     fake_gs = _FakeGenesis(scene)
     arm_pd_calls = []
 
-    monkeypatch.setattr(robot_viewer, "gs", fake_gs)
-    monkeypatch.setattr(robot_viewer, "require_genesis_runtime", lambda _gs: None)
+    _patch_fake_genesis(monkeypatch, robot_viewer, fake_gs)
     monkeypatch.setattr(robot_viewer, "glb_pbr_surfaces", nullcontext)
     monkeypatch.setattr(robot_viewer, "glb_view_surface", lambda: object())
     monkeypatch.setattr(robot_viewer, "setup_arm_pd", lambda *args: arm_pd_calls.append(args))
@@ -252,8 +266,7 @@ def test_lite6_gripper_demo_runs_in_headless_viewer(monkeypatch, tmp_path):
     scene = _FakeScene(robot)
     fake_gs = _FakeGenesis(scene)
 
-    monkeypatch.setattr(robot_viewer, "gs", fake_gs)
-    monkeypatch.setattr(robot_viewer, "require_genesis_runtime", lambda _gs: None)
+    _patch_fake_genesis(monkeypatch, robot_viewer, fake_gs)
     monkeypatch.setattr(robot_viewer, "glb_pbr_surfaces", nullcontext)
     monkeypatch.setattr(robot_viewer, "glb_view_surface", lambda: object())
     monkeypatch.setattr(robot_viewer, "configure_lite6_collision_filters", lambda _robot: None)
@@ -287,8 +300,7 @@ def test_bio_g2_demo_holds_arm_with_pd_and_drives_both_fingers_symmetrically(mon
     fake_gs = _FakeGenesis(scene)
     arm_pd_calls = []
 
-    monkeypatch.setattr(robot_viewer, "gs", fake_gs)
-    monkeypatch.setattr(robot_viewer, "require_genesis_runtime", lambda _gs: None)
+    _patch_fake_genesis(monkeypatch, robot_viewer, fake_gs)
     monkeypatch.setattr(robot_viewer, "glb_pbr_surfaces", nullcontext)
     monkeypatch.setattr(robot_viewer, "glb_view_surface", lambda: object())
     monkeypatch.setattr(robot_viewer, "setup_arm_pd", lambda *args: arm_pd_calls.append(args))
@@ -439,8 +451,7 @@ def test_diagnose_compares_the_given_glb_urdf_with_the_stl_urdf(monkeypatch, cap
         return _FakeURDF(**kwargs)
 
     fake_gs.morphs = types.SimpleNamespace(URDF=load_urdf)
-    monkeypatch.setattr(robot_viewer, "gs", fake_gs)
-    monkeypatch.setattr(robot_viewer, "require_genesis_runtime", lambda _gs: None)
+    _patch_fake_genesis(monkeypatch, robot_viewer, fake_gs)
     monkeypatch.setattr(robot_viewer, "glb_pbr_surfaces", nullcontext)
     monkeypatch.setattr(robot_viewer, "glb_view_surface", lambda: object())
     monkeypatch.setattr(robot_viewer, "configure_lite6_collision_filters", lambda _robot: None)
@@ -454,6 +465,7 @@ def test_diagnose_compares_the_given_glb_urdf_with_the_stl_urdf(monkeypatch, cap
 
     assert loaded == [robot_urdf(profile.key), "combo.glb.urdf"]
     assert fake_gs.backend == fake_gs.cpu
+    assert fake_gs.destroyed is True
     out = capsys.readouterr().out
     assert "max link pose delta STL vs GLB: 0.000 mm" in out
     assert "get_pos vs forward_kinematics: 0.0000 mm" in out

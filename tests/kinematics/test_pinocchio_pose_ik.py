@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import numpy as np
 import pytest
 import torch
@@ -217,7 +219,7 @@ def test_run_ik_validation_normalizes_full_dof_seed_and_passes_dofs_idx_local(mo
         "_prepare_sdk_and_urdf",
         lambda _args, _runtime: (_FakeArm(), "/tmp/xarm6_with_g2.urdf", None, np.zeros(6)),
     )
-    monkeypatch.setattr(val, "build_genesis_robot", lambda *_a, **_kw: (None, _FakeRobot()))
+    monkeypatch.setattr(val, "genesis_robot_session", lambda *_a, **_kw: nullcontext((None, _FakeRobot())))
 
     args = SimpleNamespace(
         robot="xarm6",

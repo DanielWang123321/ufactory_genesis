@@ -51,9 +51,9 @@ from ufactory.dynamics.poses import (
     parse_joint_limits,
 )
 from ufactory.dynamics.probe import (
-    build_genesis_scene,
     check_genesis_path_z,
     compute_ee_z_table_from_sim,
+    genesis_dynamics_scene,
     genesis_pd_hold_torque_at_q,
     read_joint_armature,
     read_joint_damping,
@@ -546,7 +546,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         return 1
 
     print("\n--- Building Genesis scene ---")
-    scene, robot, ee_link, dof_idx = build_genesis_scene(
+    with genesis_dynamics_scene(
         urdf_path_str,
         runtime_profile=runtime,
         show_viewer=args.visual,
@@ -554,271 +554,277 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         zero_joint_frictionloss=args.zero_joint_frictionloss,
         dynamics_profile=args.dynamics_profile,
         dynamics_calibration=dyn_calib,
-    )
-    ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
-    safe_poses, rejected = filter_safe_configs(configs, ee_z_table, args.z_min_mm)
+    ) as (scene, robot, ee_link, dof_idx):
+        ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
+        safe_poses, rejected = filter_safe_configs(configs, ee_z_table, args.z_min_mm)
 
-    print("\n--- Safe pose filter (Genesis link6 z) ---")
-    print_safe_pose_table(safe_poses, rejected)
-    if not safe_poses:
-        print("[FAIL] No safe poses after z filter")
-        return 1
+        print("\n--- Safe pose filter (Genesis link6 z) ---")
+        print_safe_pose_table(safe_poses, rejected)
+        if not safe_poses:
+            print("[FAIL] No safe poses after z filter")
+            return 1
 
-    reference = load_reference_backend(urdf_path_str, required=args.require_reference)
-    if reference is None:
-        print("[WARN] Pinocchio reference unavailable; continuing without independent G(q)/M(q)")
+        reference = load_reference_backend(urdf_path_str, required=args.require_reference)
+        if reference is None:
+            print("[WARN] Pinocchio reference unavailable; continuing without independent G(q)/M(q)")
 
-    print("\n--- Genesis PD hold torques (torques to maintain target joint angles) ---")
-    genesis_data = _run_genesis_samples(scene, robot, dof_idx, safe_poses, reference, runtime)
+        print("\n--- Genesis PD hold torques (torques to maintain target joint angles) ---")
+        genesis_data = _run_genesis_samples(scene, robot, dof_idx, safe_poses, reference, runtime)
 
-    session: RealRobotSession | None = None
-    motion_started = False
-    results: list[DynamicsSample] = []
-    run_config = make_run_config(
-        robot_key=runtime.model.key,
-        urdf_path=urdf_path_str,
-        kinematics_yaml_path=kinematics_yaml_path,
-        mode="dry-run" if args.dry_run else "hardware",
-    )
-    run_config.robot_sn = resolved_sn or run_config.robot_sn
+        session: RealRobotSession | None = None
+        motion_started = False
+        results: list[DynamicsSample] = []
+        run_config = make_run_config(
+            robot_key=runtime.model.key,
+            urdf_path=urdf_path_str,
+            kinematics_yaml_path=kinematics_yaml_path,
+            mode="dry-run" if args.dry_run else "hardware",
+        )
+        run_config.robot_sn = resolved_sn or run_config.robot_sn
 
-    try:
-        if args.hold_current_only:
-            assert ip is not None
-            session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
-            session.configure_for_dynamics()
-            session.print_config()
-            q, qvel, tau = session.get_joint_states()
-            tau_direct = session.get_joints_torque()
-            current = session.get_joint_currents_optional()
-            print(f"\nCurrent q          : {format_torque_row(q)}")
-            print(f"Current dq         : {format_torque_row(qvel)}")
-            print(f"joint_states effort: {format_torque_row(tau)}  (controller model G at steady hold)")
-            if tau_direct is not None:
-                print(f"get_joints_torque  : {format_torque_row(tau_direct)}")
-            if current is not None:
-                print(f"actual_current [A] : {format_torque_row(current)}")
-                tau_cur = motor_current_to_torque(current, runtime)
-                if tau_cur is not None:
-                    print(
-                        f"Kt * current  [Nm] : {format_torque_row(tau_cur)}  (physical motor torque in G +/- friction)"
-                    )
-            return 0
-
-        if args.dry_run:
-            for pose in safe_poses:
-                ref_g = reference.gravity(genesis_data[pose.name].q_actual) if reference is not None else None
-                results.append(
-                    build_dynamics_sample(
-                        pose,
-                        genesis_data[pose.name],
-                        runtime_profile=runtime,
-                        reference_gravity_tau=ref_g,
-                        reference=reference,
-                        skip_reason="dry-run",
-                    )
-                )
-        else:
-            assert ip is not None
-            session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
-            offset_z_issues = _check_controller_tcp_offset_z(session, safe_poses, runtime.arm.home_qpos)
-            if offset_z_issues:
+        try:
+            if args.hold_current_only:
+                assert ip is not None
+                session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+                session.configure_for_dynamics()
                 session.print_config()
-                print(
-                    "\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; "
-                    "real robot will not move:"
-                )
-                for issue in offset_z_issues[:5]:
-                    print(f"  - {issue}")
-                print(
-                    "[HINT] Remove the end-effector and clear controller tcp_offset "
-                    "before running dynamics-hardware-check."
-                )
-                return 1
-            session.configure_for_dynamics()
-            session.print_config()
-            run_config = make_run_config(
-                robot_key=runtime.model.key,
-                urdf_path=urdf_path_str,
-                kinematics_yaml_path=kinematics_yaml_path,
-                mode="hardware",
-                session=session,
-            )
+                q, qvel, tau = session.get_joint_states()
+                tau_direct = session.get_joints_torque()
+                current = session.get_joint_currents_optional()
+                print(f"\nCurrent q          : {format_torque_row(q)}")
+                print(f"Current dq         : {format_torque_row(qvel)}")
+                print(f"joint_states effort: {format_torque_row(tau)}  (controller model G at steady hold)")
+                if tau_direct is not None:
+                    print(f"get_joints_torque  : {format_torque_row(tau_direct)}")
+                if current is not None:
+                    print(f"actual_current [A] : {format_torque_row(current)}")
+                    tau_cur = motor_current_to_torque(current, runtime)
+                    if tau_cur is not None:
+                        print(
+                            f"Kt * current  [Nm] : {format_torque_row(tau_cur)}  (physical motor torque in G +/- friction)"
+                        )
+                return 0
 
-            sn = get_robot_sn(session.arm)
-            run_config.robot_sn = sn or run_config.robot_sn
-            if dyn_calib is not None:
-                dyn_calib.validate_serial(sn)
-            validate_kinematics_calibration_request(
-                sn,
-                runtime.model.robot_name,
-                kinematics_yaml=args.kinematics_yaml,
-                kinematics_suffix=args.kinematics_suffix,
-                allow_sn_override=args.force_kinematics,
-            )
-            log_kinematics_sn_status(
-                sn,
-                runtime.model.robot_name,
-                kinematics_yaml=kinematics_yaml_path,
-                kinematics_suffix=args.kinematics_suffix,
-                allow_sn_override=args.force_kinematics,
-            )
+            if args.dry_run:
+                for pose in safe_poses:
+                    ref_g = reference.gravity(genesis_data[pose.name].q_actual) if reference is not None else None
+                    results.append(
+                        build_dynamics_sample(
+                            pose,
+                            genesis_data[pose.name],
+                            runtime_profile=runtime,
+                            reference_gravity_tau=ref_g,
+                            reference=reference,
+                            skip_reason="dry-run",
+                        )
+                    )
+            else:
+                assert ip is not None
+                session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+                offset_z_issues = _check_controller_tcp_offset_z(session, safe_poses, runtime.arm.home_qpos)
+                if offset_z_issues:
+                    session.print_config()
+                    print(
+                        "\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; "
+                        "real robot will not move:"
+                    )
+                    for issue in offset_z_issues[:5]:
+                        print(f"  - {issue}")
+                    print(
+                        "[HINT] Remove the end-effector and clear controller tcp_offset "
+                        "before running dynamics-hardware-check."
+                    )
+                    return 1
+                session.configure_for_dynamics()
+                session.print_config()
+                run_config = make_run_config(
+                    robot_key=runtime.model.key,
+                    urdf_path=urdf_path_str,
+                    kinematics_yaml_path=kinematics_yaml_path,
+                    mode="hardware",
+                    session=session,
+                )
 
-            joint_lower, joint_upper = parse_joint_limits(urdf_path_str, runtime.arm.joint_names)
-            print("\n--- Hardware sampling ---")
-            hardware_abort = False
-            for pose in safe_poses:
-                if hardware_abort:
-                    break
-                for repeat_i in range(args.repeats):
-                    q_now, _, _ = session.get_joint_states()
-                    unsafe = _hardware_path_reasons_by_waypoint(
-                        session=session,
-                        robot=robot,
-                        scene=scene,
-                        ee_link=ee_link,
-                        dof_idx=dof_idx,
-                        start_q=q_now,
-                        target_q=pose.q,
-                        joint_lower=joint_lower,
-                        joint_upper=joint_upper,
-                        z_min_mm=args.z_min_mm,
+                sn = get_robot_sn(session.arm)
+                run_config.robot_sn = sn or run_config.robot_sn
+                if dyn_calib is not None:
+                    dyn_calib.validate_serial(sn)
+                validate_kinematics_calibration_request(
+                    sn,
+                    runtime.model.robot_name,
+                    kinematics_yaml=args.kinematics_yaml,
+                    kinematics_suffix=args.kinematics_suffix,
+                    allow_sn_override=args.force_kinematics,
+                )
+                log_kinematics_sn_status(
+                    sn,
+                    runtime.model.robot_name,
+                    kinematics_yaml=kinematics_yaml_path,
+                    kinematics_suffix=args.kinematics_suffix,
+                    allow_sn_override=args.force_kinematics,
+                )
+
+                joint_lower, joint_upper = parse_joint_limits(urdf_path_str, runtime.arm.joint_names)
+                print("\n--- Hardware sampling ---")
+                hardware_abort = False
+                for pose in safe_poses:
+                    if hardware_abort:
+                        break
+                    for repeat_i in range(args.repeats):
+                        q_now, _, _ = session.get_joint_states()
+                        unsafe = _hardware_path_reasons_by_waypoint(
+                            session=session,
+                            robot=robot,
+                            scene=scene,
+                            ee_link=ee_link,
+                            dof_idx=dof_idx,
+                            start_q=q_now,
+                            target_q=pose.q,
+                            joint_lower=joint_lower,
+                            joint_upper=joint_upper,
+                            z_min_mm=args.z_min_mm,
+                            move_strategy=args.move_strategy,
+                        )
+                        genesis_sample = genesis_data[pose.name]
+                        if unsafe:
+                            print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; " + "; ".join(unsafe[:2]))
+                            results.append(
+                                DynamicsSample(
+                                    pose=pose.name,
+                                    q=pose.q,
+                                    ee_z_mm=pose.ee_z_mm,
+                                    status=ValidationStatus.UNSAFE,
+                                    settled=False,
+                                    saturated=genesis_sample.saturated,
+                                    q_actual=genesis_sample.q_actual,
+                                    qvel=genesis_sample.qvel,
+                                    pd_hold_tau=genesis_sample.pd_hold_tau,
+                                    actual_dof_force=genesis_sample.actual_dof_force,
+                                    mass_matrix=genesis_sample.mass_matrix,
+                                    skip_reason="unsafe",
+                                    notes=unsafe,
+                                )
+                            )
+                            continue
+                        gate = evaluate_pd_hold_gate(
+                            genesis_sample,
+                            pose.q,
+                            runtime_profile=runtime,
+                            reference=reference,
+                        )
+                        if gate.block_hardware:
+                            status = (
+                                ValidationStatus.NOT_SETTLED
+                                if not genesis_sample.settled
+                                else ValidationStatus.SATURATED
+                            )
+                            print(
+                                f"  [{pose.name}] repeat {repeat_i + 1}: {status.value}; "
+                                f"Genesis PD hold check failed (not settled or saturated); not moving hardware"
+                            )
+                            results.append(
+                                DynamicsSample(
+                                    pose=pose.name,
+                                    q=pose.q,
+                                    ee_z_mm=pose.ee_z_mm,
+                                    status=status,
+                                    settled=genesis_sample.settled,
+                                    saturated=genesis_sample.saturated,
+                                    q_actual=genesis_sample.q_actual,
+                                    qvel=genesis_sample.qvel,
+                                    pd_hold_tau=genesis_sample.pd_hold_tau,
+                                    actual_dof_force=genesis_sample.actual_dof_force,
+                                    mass_matrix=genesis_sample.mass_matrix,
+                                    skip_reason=status.value.lower(),
+                                )
+                            )
+                            continue
+
+                        genesis_for_compare = genesis_sample_for_torque_compare(genesis_sample, gate)
+                        if gate.reason == "pd_tracking_saturation":
+                            print(
+                                f"  [{pose.name}] Genesis PD tracking saturation at joints "
+                                f"{list(gate.tracking_limited_joints)}; pin_G(target) used for theory torque"
+                            )
+
+                        print(f"  Moving to [{pose.name}] repeat {repeat_i + 1}/{args.repeats} ...")
+                        try:
+                            motion_started = True
+                            real = session.sample_at_hold(
+                                pose.q,
+                                speed_rad_s=speed_rad_s,
+                                move_strategy=args.move_strategy,
+                                sample_duration_s=args.sample_duration,
+                                sample_poll_s=args.sample_poll,
+                            )
+                        except RobotMotionError as exc:
+                            print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; motion failed: {exc}")
+                            results.append(
+                                DynamicsSample(
+                                    pose=pose.name,
+                                    q=pose.q,
+                                    ee_z_mm=pose.ee_z_mm,
+                                    status=ValidationStatus.UNSAFE,
+                                    settled=False,
+                                    saturated=genesis_sample.saturated,
+                                    q_actual=genesis_sample.q_actual,
+                                    qvel=genesis_sample.qvel,
+                                    pd_hold_tau=genesis_sample.pd_hold_tau,
+                                    actual_dof_force=genesis_sample.actual_dof_force,
+                                    mass_matrix=genesis_sample.mass_matrix,
+                                    skip_reason="motion_error",
+                                    notes=[str(exc)],
+                                )
+                            )
+                            hardware_abort = True
+                            break
+                        ref_g = reference.gravity(real.q) if reference is not None else None
+                        sample = build_dynamics_sample(
+                            pose,
+                            genesis_for_compare,
+                            runtime_profile=runtime,
+                            tau_real=real.tau,
+                            tau_real_median=real.tau_median,
+                            tau_real_std=real.tau_std,
+                            tau_real_min=real.tau_min,
+                            tau_real_max=real.tau_max,
+                            tau_direct=real.tau_direct,
+                            current_real=real.current,
+                            current_real_median=real.current_median,
+                            current_real_std=real.current_std,
+                            current_real_min=real.current_min,
+                            current_real_max=real.current_max,
+                            n_real_samples=real.n_samples,
+                            reference_gravity_tau=ref_g,
+                            reference=reference,
+                            skip_reason="" if real.settled else "not settled",
+                        )
+                        if not real.settled and sample.status == ValidationStatus.INSUFFICIENT_DATA:
+                            sample.status = ValidationStatus.NOT_SETTLED
+                        print(f"  [{pose.name}] tau_real_mean={format_torque_row(real.tau)}  [{sample.status.value}]")
+                        if sample.tau_current_real is not None:
+                            print(
+                                f"    Kt*I={format_torque_row(sample.tau_current_real)}  "
+                                f"[band={sample.tau_current_band_status.upper()} excess_l2={sample.tau_current_excess_l2:.3f} Nm]"
+                            )
+                        results.append(sample)
+
+        finally:
+            if session is not None and not args.hold_current_only and motion_started:
+                try:
+                    print("\n--- Returning to home ---")
+                    session.return_home(
+                        speed_rad_s=speed_rad_s,
                         move_strategy=args.move_strategy,
                     )
-                    genesis_sample = genesis_data[pose.name]
-                    if unsafe:
-                        print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; " + "; ".join(unsafe[:2]))
-                        results.append(
-                            DynamicsSample(
-                                pose=pose.name,
-                                q=pose.q,
-                                ee_z_mm=pose.ee_z_mm,
-                                status=ValidationStatus.UNSAFE,
-                                settled=False,
-                                saturated=genesis_sample.saturated,
-                                q_actual=genesis_sample.q_actual,
-                                qvel=genesis_sample.qvel,
-                                pd_hold_tau=genesis_sample.pd_hold_tau,
-                                actual_dof_force=genesis_sample.actual_dof_force,
-                                mass_matrix=genesis_sample.mass_matrix,
-                                skip_reason="unsafe",
-                                notes=unsafe,
-                            )
-                        )
-                        continue
-                    gate = evaluate_pd_hold_gate(
-                        genesis_sample,
-                        pose.q,
-                        runtime_profile=runtime,
-                        reference=reference,
-                    )
-                    if gate.block_hardware:
-                        status = (
-                            ValidationStatus.NOT_SETTLED if not genesis_sample.settled else ValidationStatus.SATURATED
-                        )
-                        print(
-                            f"  [{pose.name}] repeat {repeat_i + 1}: {status.value}; "
-                            f"Genesis PD hold check failed (not settled or saturated); not moving hardware"
-                        )
-                        results.append(
-                            DynamicsSample(
-                                pose=pose.name,
-                                q=pose.q,
-                                ee_z_mm=pose.ee_z_mm,
-                                status=status,
-                                settled=genesis_sample.settled,
-                                saturated=genesis_sample.saturated,
-                                q_actual=genesis_sample.q_actual,
-                                qvel=genesis_sample.qvel,
-                                pd_hold_tau=genesis_sample.pd_hold_tau,
-                                actual_dof_force=genesis_sample.actual_dof_force,
-                                mass_matrix=genesis_sample.mass_matrix,
-                                skip_reason=status.value.lower(),
-                            )
-                        )
-                        continue
+                except Exception as exc:
+                    print(f"[WARN] return_home failed: {exc}")
+            if session is not None:
+                session.disconnect()
 
-                    genesis_for_compare = genesis_sample_for_torque_compare(genesis_sample, gate)
-                    if gate.reason == "pd_tracking_saturation":
-                        print(
-                            f"  [{pose.name}] Genesis PD tracking saturation at joints "
-                            f"{list(gate.tracking_limited_joints)}; pin_G(target) used for theory torque"
-                        )
-
-                    print(f"  Moving to [{pose.name}] repeat {repeat_i + 1}/{args.repeats} ...")
-                    try:
-                        motion_started = True
-                        real = session.sample_at_hold(
-                            pose.q,
-                            speed_rad_s=speed_rad_s,
-                            move_strategy=args.move_strategy,
-                            sample_duration_s=args.sample_duration,
-                            sample_poll_s=args.sample_poll,
-                        )
-                    except RobotMotionError as exc:
-                        print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; motion failed: {exc}")
-                        results.append(
-                            DynamicsSample(
-                                pose=pose.name,
-                                q=pose.q,
-                                ee_z_mm=pose.ee_z_mm,
-                                status=ValidationStatus.UNSAFE,
-                                settled=False,
-                                saturated=genesis_sample.saturated,
-                                q_actual=genesis_sample.q_actual,
-                                qvel=genesis_sample.qvel,
-                                pd_hold_tau=genesis_sample.pd_hold_tau,
-                                actual_dof_force=genesis_sample.actual_dof_force,
-                                mass_matrix=genesis_sample.mass_matrix,
-                                skip_reason="motion_error",
-                                notes=[str(exc)],
-                            )
-                        )
-                        hardware_abort = True
-                        break
-                    ref_g = reference.gravity(real.q) if reference is not None else None
-                    sample = build_dynamics_sample(
-                        pose,
-                        genesis_for_compare,
-                        runtime_profile=runtime,
-                        tau_real=real.tau,
-                        tau_real_median=real.tau_median,
-                        tau_real_std=real.tau_std,
-                        tau_real_min=real.tau_min,
-                        tau_real_max=real.tau_max,
-                        tau_direct=real.tau_direct,
-                        current_real=real.current,
-                        current_real_median=real.current_median,
-                        current_real_std=real.current_std,
-                        current_real_min=real.current_min,
-                        current_real_max=real.current_max,
-                        n_real_samples=real.n_samples,
-                        reference_gravity_tau=ref_g,
-                        reference=reference,
-                        skip_reason="" if real.settled else "not settled",
-                    )
-                    if not real.settled and sample.status == ValidationStatus.INSUFFICIENT_DATA:
-                        sample.status = ValidationStatus.NOT_SETTLED
-                    print(f"  [{pose.name}] tau_real_mean={format_torque_row(real.tau)}  [{sample.status.value}]")
-                    if sample.tau_current_real is not None:
-                        print(
-                            f"    Kt*I={format_torque_row(sample.tau_current_real)}  "
-                            f"[band={sample.tau_current_band_status.upper()} excess_l2={sample.tau_current_excess_l2:.3f} Nm]"
-                        )
-                    results.append(sample)
-
-    finally:
-        if session is not None and not args.hold_current_only and motion_started:
-            try:
-                print("\n--- Returning to home ---")
-                session.return_home(
-                    speed_rad_s=speed_rad_s,
-                    move_strategy=args.move_strategy,
-                )
-            except Exception as exc:
-                print(f"[WARN] return_home failed: {exc}")
-        if session is not None:
-            session.disconnect()
+        run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
+        run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
+        run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
 
     print_compare_table(results, runtime_profile=runtime)
     _, strict_static_fail = print_static_layer_summary(results, strict_layers=strict_layers)
@@ -833,9 +839,6 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     run_config.dynamics_profile = args.dynamics_profile
     run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
     run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
-    run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
-    run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
-    run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
     write_csv_report(results, csv_path, runtime_profile=runtime)
     write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=urdf_issues, runtime_profile=runtime)
     plot_written = write_torque_plot(results, plot_path, runtime_profile=runtime)
@@ -986,37 +989,6 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
             serial_number=resolved_sn,
         )
 
-    scene, robot, ee_link, dof_idx = build_genesis_scene(
-        urdf_path_str,
-        runtime_profile=runtime,
-        backend=args.backend,
-        zero_joint_frictionloss=args.zero_joint_frictionloss,
-        dynamics_profile=args.dynamics_profile,
-        dynamics_calibration=dyn_calib,
-    )
-    ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
-    safe_poses, rejected = filter_safe_configs(configs, ee_z_table, args.z_min_mm)
-    print_safe_pose_table(safe_poses, rejected[:10])
-    reference = load_reference_backend(urdf_path_str, required=args.require_reference)
-
-    results: list[DynamicsSample] = []
-    for pose in safe_poses:
-        gs_sample = genesis_pd_hold_torque_at_q(robot, scene, dof_idx, pose.q, runtime_profile=runtime)
-        ref_g = reference.gravity(gs_sample.q_actual) if reference is not None else None
-        results.append(
-            build_dynamics_sample(
-                pose,
-                gs_sample,
-                runtime_profile=runtime,
-                reference_gravity_tau=ref_g,
-                reference=reference,
-                skip_reason="sim-only",
-            )
-        )
-
-    print_compare_table(results, runtime_profile=runtime)
-    _, strict_static_fail = print_static_layer_summary(results, strict_layers=strict_layers)
-
     stamp = now_stamp()
     run_config = make_run_config(
         robot_key=runtime.model.key,
@@ -1025,18 +997,50 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
         mode="sim",
     )
     run_config.robot_sn = resolved_sn or run_config.robot_sn
+    run_config.dynamics_profile = args.dynamics_profile
+    run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
+    run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
+
+    with genesis_dynamics_scene(
+        urdf_path_str,
+        runtime_profile=runtime,
+        backend=args.backend,
+        zero_joint_frictionloss=args.zero_joint_frictionloss,
+        dynamics_profile=args.dynamics_profile,
+        dynamics_calibration=dyn_calib,
+    ) as (scene, robot, ee_link, dof_idx):
+        ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
+        safe_poses, rejected = filter_safe_configs(configs, ee_z_table, args.z_min_mm)
+        print_safe_pose_table(safe_poses, rejected[:10])
+        reference = load_reference_backend(urdf_path_str, required=args.require_reference)
+
+        results: list[DynamicsSample] = []
+        for pose in safe_poses:
+            gs_sample = genesis_pd_hold_torque_at_q(robot, scene, dof_idx, pose.q, runtime_profile=runtime)
+            ref_g = reference.gravity(gs_sample.q_actual) if reference is not None else None
+            results.append(
+                build_dynamics_sample(
+                    pose,
+                    gs_sample,
+                    runtime_profile=runtime,
+                    reference_gravity_tau=ref_g,
+                    reference=reference,
+                    skip_reason="sim-only",
+                )
+            )
+        run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
+        run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
+        run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
+
+    print_compare_table(results, runtime_profile=runtime)
+    _, strict_static_fail = print_static_layer_summary(results, strict_layers=strict_layers)
+
     csv_path, jsonl_path, plot_path = dynamics_report_paths(
         identity=run_config.robot_sn or runtime.model.key,
         report=args.report,
         jsonl_report=args.jsonl_report,
         stamp=stamp,
     )
-    run_config.dynamics_profile = args.dynamics_profile
-    run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
-    run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
-    run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
-    run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
-    run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
     write_csv_report(results, csv_path, runtime_profile=runtime)
     write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=issues, runtime_profile=runtime)
     plot_written = write_torque_plot(results, plot_path, runtime_profile=runtime)

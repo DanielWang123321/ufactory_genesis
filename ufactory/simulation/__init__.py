@@ -28,8 +28,11 @@ from ufactory.simulation.compat import (
 )
 from ufactory.simulation.runtime import (
     BACKEND_INIT_HINT,
+    SIMULATION_CACHE_ENV_VARS,
     GenesisRuntimeError,
     GenesisRuntimeManager,
+    configure_cache_environment,
+    default_simulation_cache_root,
     genesis_backend_constant,
     override_simulation_backend,
 )
@@ -120,6 +123,7 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "BACKEND_INIT_HINT",
+    "SIMULATION_CACHE_ENV_VARS",
     "BIO_G2_CONTACT_SOL_PARAMS",
     "BIO_G2_MIMIC_SOL_PARAMS",
     "BIO_G2_PHYSICS_PROFILE",
@@ -153,7 +157,9 @@ __all__ = [
     "bio_g2_physics_summary",
     "configure_bio_g2_drive",
     "configure_bio_g2_mimic_constraints",
+    "configure_cache_environment",
     "configure_g2_mimic_constraints",
+    "default_simulation_cache_root",
     "g2_physics_summary",
     "forward_kinematics",
     "genesis_backend_constant",

@@ -9,7 +9,19 @@ import shutil
 import sys
 
 
+from ufactory.simulation.runtime import configure_cache_environment
 from ufactory.visualization.viewer import patch_pyglet_screen as patch_pyglet_screen
+
+TRAINING_CACHE_ENV_VARS = (
+    ("XDG_CACHE_HOME", "xdg"),
+    ("NUMBA_CACHE_DIR", "numba"),
+    ("GS_CACHE_FILE_PATH", "genesis"),
+    ("QD_OFFLINE_CACHE_FILE_PATH", "quadrants"),
+    ("CUDA_CACHE_PATH", "cuda"),
+    ("__GL_SHADER_DISK_CACHE_PATH", "gl"),
+    ("TORCH_HOME", "torch"),
+    ("MPLCONFIGDIR", "matplotlib"),
+)
 
 
 def configure_runtime(
@@ -19,19 +31,7 @@ def configure_runtime(
     cache_root = Path(cache_root).expanduser().resolve()
     if not cache_root.is_relative_to(project_root.resolve()):
         raise ValueError("training caches must stay inside the project directory")
-    for variable, name in (
-        ("XDG_CACHE_HOME", "xdg"),
-        ("NUMBA_CACHE_DIR", "numba"),
-        ("GS_CACHE_FILE_PATH", "genesis"),
-        ("QD_OFFLINE_CACHE_FILE_PATH", "quadrants"),
-        ("CUDA_CACHE_PATH", "cuda"),
-        ("__GL_SHADER_DISK_CACHE_PATH", "gl"),
-        ("TORCH_HOME", "torch"),
-        ("MPLCONFIGDIR", "matplotlib"),
-    ):
-        path = cache_root / name
-        path.mkdir(parents=True, exist_ok=True)
-        os.environ[variable] = str(path)
+    configure_cache_environment(cache_root, override=True, variables=TRAINING_CACHE_ENV_VARS)
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if viewer and (viewer_platform == "glx" or os.environ.get("DISPLAY")):

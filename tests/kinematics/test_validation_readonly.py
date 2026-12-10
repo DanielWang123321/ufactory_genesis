@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -34,7 +35,7 @@ def arm(monkeypatch):
         joints=(),
         get_dofs_limit=lambda dofs_idx_local: (torch.full((6,), -3.0), torch.full((6,), 3.0)),
     )
-    monkeypatch.setattr(validation, "build_genesis_robot", lambda *_a, **_kw: (None, robot))
+    monkeypatch.setattr(validation, "genesis_robot_session", lambda *_a, **_kw: nullcontext((None, robot)))
     monkeypatch.setattr(
         validation,
         "genesis_fk",

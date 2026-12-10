@@ -29,7 +29,7 @@ pip install -e ".[sim]"
 
 抓放与装箱在所有模式（含 `sim`，Bio G2 `sim` 除外）都会运行 Pinocchio/Coal 碰撞预检，需安装 `.[sim,real]`。`pin==4.0.0`、`coal==3.0.3` 的 PyPI 轮子只覆盖 Linux（x86_64/aarch64）与 macOS；Windows 请用 WSL2（conda-forge 有 win-64 构建，本项目未验证）。
 
-3. 运行依赖 Genesis 的流程前，设置可写的 Numba 缓存目录：
+3. 依赖 Genesis 的流程现会自动将未设置的缓存目录（`NUMBA_CACHE_DIR`、`GS_CACHE_FILE_PATH`、`QD_OFFLINE_CACHE_FILE_PATH`、`CUDA_CACHE_PATH`、`__GL_SHADER_DISK_CACHE_PATH`、`MPLCONFIGDIR`）默认引导至 `~/.cache/ufactory_genesis`（`setdefault` 语义，不会覆盖已有环境变量）。如需显式指定：
 
 ```bash
 # Linux / macOS

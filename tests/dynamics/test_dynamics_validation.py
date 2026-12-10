@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import MagicMock, call
 
@@ -471,7 +472,9 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
     )
     monkeypatch.setattr(dyn_cli, "validate_urdf_dynamics", lambda *args, **kwargs: [])
     monkeypatch.setattr(
-        dyn_cli, "build_genesis_scene", lambda *args, **kwargs: ("scene", "robot", "ee", [0, 1, 2, 3, 4, 5])
+        dyn_cli,
+        "genesis_dynamics_scene",
+        lambda *args, **kwargs: nullcontext(("scene", "robot", "ee", [0, 1, 2, 3, 4, 5])),
     )
     monkeypatch.setattr(dyn_cli, "compute_ee_z_table_from_sim", lambda *args, **kwargs: {"0": 200.0, "9": 113.5})
     monkeypatch.setattr(dyn_cli, "load_reference_backend", lambda *args, **kwargs: None)
@@ -696,8 +699,8 @@ def test_dynamics_sim_and_hardware_forward_backend_visual_speed_and_xarm_ip(monk
     monkeypatch.setattr(dyn_cli, "validate_urdf_dynamics", lambda *_a, **_kw: [])
     monkeypatch.setattr(
         dyn_cli,
-        "build_genesis_scene",
-        lambda *_a, **kw: scene_calls.append(kw) or ("scene", "robot", "ee", [0, 1, 2, 3, 4, 5]),
+        "genesis_dynamics_scene",
+        lambda *_a, **kw: scene_calls.append(kw) or nullcontext(("scene", "robot", "ee", [0, 1, 2, 3, 4, 5])),
     )
     monkeypatch.setattr(dyn_cli, "compute_ee_z_table_from_sim", lambda *_a, **_kw: {"0": 200.0})
     monkeypatch.setattr(dyn_cli, "load_reference_backend", lambda *_a, **_kw: None)

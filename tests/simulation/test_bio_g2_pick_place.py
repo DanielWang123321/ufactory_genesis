@@ -53,7 +53,9 @@ def test_scene_is_hidden_even_for_visual_run(monkeypatch, substeps):
         assert kwargs["rigid_options"].tolerance is None
         raise SceneRequested
 
-    monkeypatch.setattr(gs, "_initialized", True)
+    from ufactory.simulation import GenesisRuntimeManager
+
+    monkeypatch.setattr(GenesisRuntimeManager, "is_active", classmethod(lambda cls: True))
     monkeypatch.setattr(gs, "backend", gs.cpu, raising=False)
     monkeypatch.setattr(gs, "device", SimpleNamespace(type="cpu"), raising=False)
     monkeypatch.setattr(gs, "np_float", np.float32, raising=False)

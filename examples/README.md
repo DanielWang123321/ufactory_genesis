@@ -29,7 +29,7 @@ pip install -e ".[sim]"
 
 Pick-place and packaging run the Pinocchio/Coal collision preflight in every mode, `sim` included (Bio G2 `sim` excepted), so install `.[sim,real]` for them. `pin==4.0.0` and `coal==3.0.3` publish PyPI wheels for Linux (x86_64/aarch64) and macOS only; on Windows use WSL2 (conda-forge win-64 builds exist but are untested here).
 
-3. Set a writable Numba cache directory before Genesis-backed runs:
+3. Cache directories (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) are initialized automatically under `~/.cache/ufactory_genesis` (using `setdefault`, so pre-set paths win). To override `NUMBA_CACHE_DIR` explicitly:
 
 ```bash
 # Linux / macOS

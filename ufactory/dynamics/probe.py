@@ -11,7 +11,8 @@ rather than GS tensors.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,8 +30,7 @@ from ufactory.dynamics.report import (
     _effort_limits,
 )
 from ufactory.dynamics.poses import _XARM6_RUNTIME
-from ufactory.simulation import make_rigid_options
-from ufactory.simulation.compat import require_genesis_runtime
+from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
 if TYPE_CHECKING:
     from ufactory.robots.runtime import RobotRuntimeProfile
@@ -65,7 +65,7 @@ def build_genesis_scene(
     dynamics_profile: str | None = None,
     dynamics_calibration: DynamicsCalibration | None = None,
 ):
-    """Create a minimal fixed-base Genesis scene for dynamics checks.
+    """Create a minimal fixed-base Genesis scene for dynamics checks under caller's runtime.
 
     Joint ``armature``, ``damping`` and ``frictionloss`` are applied from the
     model-level ``dynamics_profile`` (``compensated`` by default, or ``raw``)
@@ -73,11 +73,11 @@ def build_genesis_scene(
     ``dynamics_calibration``. Pass an explicit scalar ``default_armature``
     only for diagnostic overrides.
     """
-    gs = require_genesis_runtime()
+    del backend
+    GenesisRuntimeManager.active()
+    import genesis as gs
 
     runtime = runtime_profile or _XARM6_RUNTIME
-    gs_backend = gs.gpu if backend == "gpu" else gs.cpu
-    gs.init(backend=gs_backend)
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
@@ -119,6 +119,36 @@ def build_genesis_scene(
     if default_armature is not None and hasattr(robot, "set_dofs_armature"):
         robot.set_dofs_armature(np.full(len(dof_idx), float(default_armature), dtype=np.float32), dof_idx)
     return scene, robot, ee_link, dof_idx
+
+
+@contextmanager
+def genesis_dynamics_scene(
+    urdf_path: str,
+    *,
+    runtime_profile: RobotRuntimeProfile | None = None,
+    show_viewer: bool = False,
+    sim_dt: float = SIM_DT,
+    sim_substeps: int = SIM_SUBSTEPS,
+    backend: str = "gpu",
+    zero_joint_frictionloss: bool = False,
+    default_armature: float | None = None,
+    dynamics_profile: str | None = None,
+    dynamics_calibration: DynamicsCalibration | None = None,
+) -> Iterator[tuple[Any, Any, Any, list[int]]]:
+    """Own ``GenesisRuntimeManager`` for the lifetime of a dynamics scene."""
+    with GenesisRuntimeManager.for_backend(backend, show_viewer=show_viewer):
+        yield build_genesis_scene(
+            urdf_path,
+            runtime_profile=runtime_profile,
+            show_viewer=show_viewer,
+            sim_dt=sim_dt,
+            sim_substeps=sim_substeps,
+            backend=backend,
+            zero_joint_frictionloss=zero_joint_frictionloss,
+            default_armature=default_armature,
+            dynamics_profile=dynamics_profile,
+            dynamics_calibration=dynamics_calibration,
+        )
 
 
 def read_joint_armature(robot, dof_idx: Sequence[int]) -> np.ndarray:

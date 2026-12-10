@@ -22,7 +22,6 @@ from ufactory.robots.paths import (
 )
 from ufactory.simulation import make_rigid_options
 from ufactory.simulation.collision import configure_lite6_collision_filters
-from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.visualization.viewer import start_deferred_viewer
 
@@ -254,11 +253,49 @@ def _run_standalone_viewer(
     camera_pos: tuple[float, float, float] = CAMERA_POS,
     camera_lookat: tuple[float, float, float] = CAMERA_LOOKAT,
 ) -> dict | None:
-    from ufactory.simulation import genesis_backend_constant
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend(backend, logging_level="error", show_viewer=not headless):
+        return _run_standalone_viewer_in_session(
+            urdf_path,
+            controller,
+            headless=headless,
+            headless_steps=headless_steps,
+            calibrated_g2=calibrated_g2,
+            calibrated_bio_g2=calibrated_bio_g2,
+            calibrated_robotiq=calibrated_robotiq,
+            base_pos=base_pos,
+            base_quat=base_quat,
+            position_mm=position_mm,
+            speed_percent=speed_percent,
+            speed_mm_s=speed_mm_s,
+            force_percent=force_percent,
+            camera_pos=camera_pos,
+            camera_lookat=camera_lookat,
+        )
+
+
+def _run_standalone_viewer_in_session(
+    urdf_path: str,
+    controller: Callable[[object], Callable[[int], None]] | None,
+    *,
+    headless: bool,
+    headless_steps: int,
+    calibrated_g2: bool,
+    calibrated_bio_g2: bool,
+    calibrated_robotiq: str | None,
+    base_pos: tuple[float, float, float] | None,
+    base_quat: tuple[float, float, float, float] | None,
+    position_mm: float | None,
+    speed_percent: float,
+    speed_mm_s: float | None,
+    force_percent: float,
+    camera_pos: tuple[float, float, float],
+    camera_lookat: tuple[float, float, float],
+) -> dict | None:
+    import genesis as gs
 
     calibrated = calibrated_g2 or calibrated_bio_g2 or calibrated_robotiq is not None
-    gs = require_genesis_runtime()
-    gs.init(backend=genesis_backend_constant(gs, backend), logging_level="error")
     scene = gs.Scene(
         show_viewer=False,
         sim_options=gs.options.SimOptions(dt=0.02, substeps=32) if calibrated else gs.options.SimOptions(dt=0.01),

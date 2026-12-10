@@ -100,6 +100,9 @@ def _assert_dynamics_sim_regression(
     if strict_l2a:
         argv.extend(["--strict-static", "--strict-static-layers", "l2a"])
     rc = main_sim_check(argv)
+    import genesis as gs
+
+    assert not getattr(gs, "_initialized", False)
     assert rc == 0, f"main_sim_check({robot_key}, profile={dynamics_profile}) exited {rc}; see {csv_path}/{jsonl_path}"
 
     records = _load_jsonl(jsonl_path)

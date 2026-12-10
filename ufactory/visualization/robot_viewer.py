@@ -7,6 +7,15 @@ import time
 import numpy as np
 import torch
 
+from ufactory.simulation import (
+    GenesisRuntimeManager,
+    configure_cache_environment,
+    forward_kinematics,
+    make_rigid_options,
+)
+
+configure_cache_environment()
+
 import genesis as gs
 from ufactory.grippers.bio_g2 import BioGripperG2
 from ufactory.grippers.robotiq import get_robotiq_spec
@@ -15,9 +24,7 @@ from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.robots.registry import RobotModelSpec, joint_names
-from ufactory.simulation import forward_kinematics, make_rigid_options
 from ufactory.simulation.collision import configure_lite6_collision_filters
-from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.visualization.viewer import start_deferred_viewer
 
 from ufactory.visualization.gripper_g2_viewer import (
@@ -198,54 +205,52 @@ def run_glb_diagnose(profile: RobotModelSpec, glb_path: str, *, backend: str = "
     ``glb_path`` is the bare arm or a combo from ``robot_visual_glb_urdf`` (end effector, camera,
     F/T sensor, mounting plate); only the arm links are compared.
     """
-    from ufactory.simulation import genesis_backend_constant
-
-    require_genesis_runtime(gs)
-    gs.init(backend=genesis_backend_constant(gs, backend))
     stl_path = robot_urdf(profile.key)
     link_names = tuple(["link_base"] + [f"link{i}" for i in range(1, profile.dof + 1)])
 
-    def load_robot(urdf_path: str, use_glb: bool = False):
-        scene = gs.Scene(
-            show_viewer=False,
-            sim_options=gs.options.SimOptions(dt=0.01),
-            rigid_options=make_rigid_options(gs),
-        )
-        morph = gs.morphs.URDF(file=urdf_path, pos=(0.0, 0.0, 0.0), fixed=True, requires_jac_and_IK=True)
-        if use_glb:
-            with glb_pbr_surfaces():
-                robot = scene.add_entity(morph, surface=glb_view_surface())
-        else:
-            robot = scene.add_entity(morph)
-        configure_lite6_collision_filters(robot)
-        scene.build()
-        return robot, scene, _link_world_positions(robot, link_names)
+    with GenesisRuntimeManager.for_backend(backend):
 
-    _, _, stl_pos = load_robot(stl_path)
-    robot, scene, glb_pos = load_robot(glb_path, use_glb=True)
+        def load_robot(urdf_path: str, use_glb: bool = False):
+            scene = gs.Scene(
+                show_viewer=False,
+                sim_options=gs.options.SimOptions(dt=0.01),
+                rigid_options=make_rigid_options(gs),
+            )
+            morph = gs.morphs.URDF(file=urdf_path, pos=(0.0, 0.0, 0.0), fixed=True, requires_jac_and_IK=True)
+            if use_glb:
+                with glb_pbr_surfaces():
+                    robot = scene.add_entity(morph, surface=glb_view_surface())
+            else:
+                robot = scene.add_entity(morph)
+            configure_lite6_collision_filters(robot)
+            scene.build()
+            return robot, scene, _link_world_positions(robot, link_names)
 
-    max_delta_mm = 0.0
-    for link in set(stl_pos) & set(glb_pos):
-        delta = float(np.linalg.norm(np.array(stl_pos[link]) - np.array(glb_pos[link])) * 1000)
-        max_delta_mm = max(max_delta_mm, delta)
-    print(f"max link pose delta STL vs GLB: {max_delta_mm:.3f} mm")
+        _, _, stl_pos = load_robot(stl_path)
+        robot, scene, glb_pos = load_robot(glb_path, use_glb=True)
 
-    runtime = get_robot_runtime_profile(profile.key)
-    joint_map = {j.name.split("/")[-1]: j for j in robot.joints}
-    arm_dof_idx = [joint_map[n].dofs_idx_local[0] for n in runtime.arm.joint_names if n in joint_map]
-    if arm_dof_idx:
-        home = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
-        robot.set_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
-        for _ in range(5):
-            scene.step()
-    ee_link = resolve_robot_link(robot, runtime.arm.ee_link)
-    qpos = robot.get_dofs_position()
-    if hasattr(qpos, "cpu"):
-        qpos = qpos.cpu().numpy()
-    fk_pos = _fk_link_pos(robot, ee_link, np.asarray(qpos).reshape(-1))
-    ee_pos = _to_numpy3(ee_link.get_pos())
-    fk_delta_mm = float(np.linalg.norm(fk_pos - ee_pos) * 1000)
-    print(f"{runtime.arm.ee_link} get_pos vs forward_kinematics: {fk_delta_mm:.4f} mm")
+        max_delta_mm = 0.0
+        for link in set(stl_pos) & set(glb_pos):
+            delta = float(np.linalg.norm(np.array(stl_pos[link]) - np.array(glb_pos[link])) * 1000)
+            max_delta_mm = max(max_delta_mm, delta)
+        print(f"max link pose delta STL vs GLB: {max_delta_mm:.3f} mm")
+
+        runtime = get_robot_runtime_profile(profile.key)
+        joint_map = {j.name.split("/")[-1]: j for j in robot.joints}
+        arm_dof_idx = [joint_map[n].dofs_idx_local[0] for n in runtime.arm.joint_names if n in joint_map]
+        if arm_dof_idx:
+            home = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
+            robot.set_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
+            for _ in range(5):
+                scene.step()
+        ee_link = resolve_robot_link(robot, runtime.arm.ee_link)
+        qpos = robot.get_dofs_position()
+        if hasattr(qpos, "cpu"):
+            qpos = qpos.cpu().numpy()
+        fk_pos = _fk_link_pos(robot, ee_link, np.asarray(qpos).reshape(-1))
+        ee_pos = _to_numpy3(ee_link.get_pos())
+        fk_delta_mm = float(np.linalg.norm(fk_pos - ee_pos) * 1000)
+        print(f"{runtime.arm.ee_link} get_pos vs forward_kinematics: {fk_delta_mm:.4f} mm")
 
 
 def _set_gripper_kinematic(robot, all_gripper_dof_idx: list[int], value: float) -> None:
@@ -409,8 +414,6 @@ def run_glb_viewer(
     headless_steps: int = 600,
     floor_z: float = 0.0,
 ) -> dict | None:
-    from ufactory.simulation import genesis_backend_constant
-
     import xml.etree.ElementTree as ET
 
     urdf_root = ET.parse(urdf_path).getroot()
@@ -439,8 +442,48 @@ def run_glb_viewer(
             force_percent=force_percent,
             speed_mm_s=speed_mm_s,
         )
-    require_genesis_runtime(gs)
-    gs.init(backend=genesis_backend_constant(gs, backend))
+    with GenesisRuntimeManager.for_backend(backend, show_viewer=not headless):
+        return _run_glb_viewer_in_session(
+            profile=profile,
+            urdf_path=urdf_path,
+            headless=headless,
+            pd_demo=pd_demo,
+            gripper_demo=gripper_demo,
+            show_tcp=show_tcp,
+            show_base_axes=show_base_axes,
+            resolved_position_mm=resolved_position_mm,
+            speed_percent=speed_percent,
+            force_percent=force_percent,
+            speed_mm_s=speed_mm_s,
+            headless_steps=headless_steps,
+            floor_z=floor_z,
+            calibrated_g2=calibrated_g2,
+            calibrated_robotiq=calibrated_robotiq,
+            calibrated_bio_g2=calibrated_bio_g2,
+            calibrated_dynamic=calibrated_dynamic,
+        )
+
+
+def _run_glb_viewer_in_session(
+    *,
+    profile: RobotModelSpec,
+    urdf_path: str,
+    headless: bool,
+    pd_demo: bool,
+    gripper_demo: bool,
+    show_tcp: bool,
+    show_base_axes: bool,
+    resolved_position_mm: float,
+    speed_percent: float,
+    force_percent: float,
+    speed_mm_s: float | None,
+    headless_steps: int,
+    floor_z: float,
+    calibrated_g2: bool,
+    calibrated_robotiq: str | None,
+    calibrated_bio_g2: bool,
+    calibrated_dynamic: bool,
+) -> dict | None:
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
