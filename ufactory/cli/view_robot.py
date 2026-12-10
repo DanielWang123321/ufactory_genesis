@@ -14,28 +14,19 @@ from ufactory.cli.args import (
     add_viewer_arg,
 )
 from ufactory.robots.assembly import accessories, ft_sensors, mounting_plate_for
+from ufactory.robots.capabilities import get_end_effector_capability, viewer_demo_grippers
 from ufactory.robots.paths import robot_visual_glb_urdf
 from ufactory.robots.registry import get_robot_profile
 from ufactory.visualization.demo_settings import (
-    CALIBRATED_DEMO_GRIPPERS,
     DEFAULT_DEMO_FORCE_PERCENT,
     DEFAULT_DEMO_SPEED_PERCENT,
     check_demo_settings,
     default_demo_position_mm,
 )
 
-DEMO_GRIPPERS = ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140", "lite6_gripper", "bio_gripper_g2")
+DEMO_GRIPPERS = viewer_demo_grippers()
 TUNING_FLAGS = ("--position-mm", "--speed-percent", "--speed-mm-s", "--force-percent")
 WINDOW_FLAGS = ("--pd", "--show-tcp", "--show-base-axes")
-_SUPPORT_ATTRS = {
-    "bio_gripper_g2": ("supports_bio_gripper_g2", "Bio Gripper G2"),
-    "gripper_g2": ("supports_gripper_g2", "Gripper G2"),
-    "robotiq_2f_85": ("supports_robotiq_2f_85", "Robotiq 2F-85"),
-    "robotiq_2f_140": ("supports_robotiq_2f_140", "Robotiq 2F-140"),
-    "vacuum_gripper": ("supports_vacuum_gripper", "Vacuum Gripper"),
-    "lite6_gripper": ("supports_lite6_gripper", "Lite6 Gripper"),
-    "lite6_vacuum_gripper": ("supports_lite6_vacuum_gripper", "Lite6 Vacuum Gripper"),
-}
 
 
 def _dest(flag: str) -> str:
@@ -121,13 +112,10 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     profile = get_robot_profile(args.robot)
     end_effector: str | None = args.gripper
     if args.gripper_demo and end_effector not in DEMO_GRIPPERS:
-        parser.error(
-            "--gripper-demo requires --gripper gripper_g2, robotiq_2f_85, robotiq_2f_140, lite6_gripper, or bio_gripper_g2"
-        )
-    if end_effector is not None:
-        attr, label = _SUPPORT_ATTRS[end_effector]
-        if not getattr(profile, attr):
-            parser.error(f"{args.robot} does not support {label}")
+        parser.error(f"--gripper-demo requires --gripper {', '.join(DEMO_GRIPPERS)}")
+    end_effector_cap = get_end_effector_capability(end_effector) if end_effector is not None else None
+    if end_effector_cap is not None and not profile.supports(end_effector_cap.name):
+        parser.error(f"{args.robot} does not support {end_effector_cap.display_name}")
     if args.ft_sensor and not profile.supports_ft_sensor(args.ft_sensor):
         parser.error(f"--ft-sensor {args.ft_sensor} is not supported on {args.robot}")
     if args.camera and not profile.supports_accessory(args.camera, end_effector):
@@ -144,9 +132,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if tuning:
         if not args.gripper_demo:
             parser.error(f"{', '.join(tuning)}: requires --gripper-demo")
-        if end_effector is None or end_effector not in CALIBRATED_DEMO_GRIPPERS:
+        if end_effector_cap is None or end_effector_cap.demo_tuning is None:
             parser.error(f"{', '.join(tuning)}: not supported with --gripper {end_effector} (its demo has no settings)")
-        if args.speed_mm_s is not None and end_effector != "bio_gripper_g2":
+        if args.speed_mm_s is not None and not end_effector_cap.demo_tuning.supports_speed_mm_s:
             parser.error("--speed-mm-s is only supported with --gripper bio_gripper_g2")
         try:
             check_demo_settings(

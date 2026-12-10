@@ -426,6 +426,31 @@ class SimulationConfig:
 
 
 @dataclass(frozen=True)
+class CarrierProfile:
+    """Linear rail / external carrier mounted below link_base."""
+
+    name: str
+    joint_names: tuple[str, ...]
+    joint_type: str = "prismatic"
+    travel_lower_m: float = 0.0
+    travel_upper_m: float = 0.0
+    mount_z_m: float = 0.0
+    mount_yaw_rad: float = 0.0
+    dynamic_visual_plugin: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.name or not self.joint_names:
+            raise ValueError("CarrierProfile name and joint_names are required")
+        if self.joint_type not in {"prismatic", "revolute", "continuous", "fixed"}:
+            raise ValueError(f"unsupported CarrierProfile joint_type: {self.joint_type!r}")
+        for attr in ("travel_lower_m", "travel_upper_m", "mount_z_m", "mount_yaw_rad"):
+            if not math.isfinite(float(getattr(self, attr))):
+                raise ValueError(f"CarrierProfile {attr} must be finite")
+        if self.travel_upper_m < self.travel_lower_m:
+            raise ValueError("CarrierProfile travel_upper_m cannot be less than travel_lower_m")
+
+
+@dataclass(frozen=True)
 class ResolvedRuntimeConfig:
     """Fully merged configuration plus reproducibility provenance."""
 
@@ -439,6 +464,7 @@ class ResolvedRuntimeConfig:
     safety: SafetyPolicy
     sources: tuple[str, ...]
     sha256: str
+    carrier: CarrierProfile | None = None
 
     def __post_init__(self) -> None:
         if self.schema_version != 1:

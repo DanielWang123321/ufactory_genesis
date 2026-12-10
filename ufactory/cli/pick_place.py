@@ -56,9 +56,14 @@ from ufactory.manipulation.commands import (
     print_preflight_complete as _print_preflight_complete,
     print_preflight_violation_summary as _print_preflight_violation_summary,
 )
-from ufactory.grippers.bio_g2 import bio_g2_controller_mode_error
-from ufactory.grippers.robotiq import robotiq_controller_mode_error
-from ufactory.grippers.vacuum import vacuum_controller_mode_error
+from ufactory.robots.assembly import supports_end_effector
+from ufactory.robots.capabilities import (
+    find_end_effector_capability,
+    gripper_mode_error,
+    is_calibrated_adaptive_gripper,
+    simulation_section_for_gripper,
+    supported_robot_names_for_end_effector,
+)
 from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
 from ufactory.hardware import XArmTransport
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
@@ -307,7 +312,8 @@ def _build_ik_scene(
 
 def _mirror_attach_dist_m(config: Any) -> float | None:
     """Return mirror carry latch distance override, disabling carry for empty Bio G2 / vacuum runs."""
-    if str(getattr(config.gripper, "adapter", "")) in {"bio_g2", "vacuum_gripper"}:
+    cap = find_end_effector_capability(getattr(config.gripper, "adapter", None))
+    if cap is not None and cap.mirror_disable_carry:
         return 0.0
     return None
 
@@ -354,7 +360,8 @@ def _close_gap_m(config: Any) -> float:
     adapter = str(getattr(config.gripper, "adapter", ""))
     if adapter == "lite6":
         return LITE6_DEFAULT_GRIPPER_GRASP_GAP_M
-    if adapter == "vacuum_gripper":
+    cap = find_end_effector_capability(adapter)
+    if cap is not None and cap.zero_dof:
         return float(getattr(config.gripper, "closed_gap_m", 0.0))
     closed_gap = float(getattr(config.gripper, "closed_gap_m", 0.0))
     return max(DEFAULT_GRIPPER_GRASP_GAP_M, closed_gap)
@@ -592,26 +599,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.visual and args.mode in {"dry-run", "sdk-sim"}:
         parser.error("--visual is only supported with --mode sim or --mode real")
 
-    robotiq_error = robotiq_controller_mode_error("pick_place", robot_name, args.gripper, args.mode)
-    if robotiq_error is not None:
-        parser.error(robotiq_error)
-
-    bio_error = bio_g2_controller_mode_error("pick_place", robot_name, args.gripper, args.mode)
-    if bio_error is not None:
-        parser.error(bio_error)
-
-    vacuum_error = vacuum_controller_mode_error("pick_place", robot_name, args.gripper, args.mode)
-    if vacuum_error is not None:
-        parser.error(vacuum_error)
+    mode_error = gripper_mode_error("pick_place", robot_name, args.gripper, args.mode)
+    if mode_error is not None:
+        parser.error(mode_error)
 
     # Refuse before any configuration, controller connection or SDK simulation.
     if args.mode == "real" and not args.confirm_real:
         parser.error("real pick-place motion requires --confirm-real")
 
     bio_sim_options: dict[str, Any] | None = None
-    if args.gripper == "bio_gripper_g2":
-        if robot_name not in {"xarm5", "xarm6", "xarm7", "uf850"}:
-            parser.error("--gripper bio_gripper_g2 requires --robot xarm5, xarm6, xarm7 or uf850")
+    selected_cap = find_end_effector_capability(args.gripper)
+    if selected_cap is not None and selected_cap.uses_dedicated_sim_pipeline:
+        if not supports_end_effector(robot_name, selected_cap.name):
+            supported_robots = supported_robot_names_for_end_effector(selected_cap.name)
+            robot_list = (
+                f"{', '.join(supported_robots[:-1])} or {supported_robots[-1]}"
+                if len(supported_robots) > 1
+                else supported_robots[0]
+            )
+            parser.error(f"--gripper {selected_cap.name} requires --robot {robot_list}")
         if args.mode == "sim":
             bio_sim_options = _bio_sim_options(parser, args)
         elif (
@@ -636,8 +642,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"{', '.join(bio_only)}: only supported with --gripper bio_gripper_g2")
 
     if args.executor is None:
-        args.executor = "servo_cartesian" if bio_sim_options is not None else "servo_j"
-    sim_section = "robotiq" if args.gripper in {"robotiq_2f_85", "robotiq_2f_140"} else "g2"
+        args.executor = (
+            selected_cap.default_sim_executor if bio_sim_options is not None and selected_cap is not None else "servo_j"
+        )
+    sim_section = simulation_section_for_gripper(args.gripper)
     # Bio G2 replay speed/force flags are replay parameters, not runtime-config overrides.
     gripper_overrides = (
         {}
@@ -665,14 +673,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     except ValueError as exc:
         parser.error(str(exc))
-    if args.mode == "sim" and config.gripper.adapter == "g2" and config.simulation.g2.speed_percent <= 0:
-        parser.error("automatic G2 manipulation requires --speed-percent > 0")
-    if (
-        args.mode == "sim"
-        and config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}
-        and config.simulation.robotiq.speed_percent <= 0
-    ):
-        parser.error("automatic Robotiq manipulation requires --speed-percent > 0")
+    if args.mode == "sim" and config.gripper is not None and is_calibrated_adaptive_gripper(config.gripper.adapter):
+        cfg_section = simulation_section_for_gripper(config.gripper.adapter)
+        if getattr(config.simulation, cfg_section).speed_percent <= 0:
+            label = "Robotiq" if cfg_section == "robotiq" else "G2"
+            parser.error(f"automatic {label} manipulation requires --speed-percent > 0")
     if args.backend is not None:
         config = override_simulation_backend(config, args.backend)
     if args.print_config:
@@ -733,9 +738,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 ik_ctx.arm_controller = kinematics
                 q_home = _arm_q_from_scene(ik_ctx)
                 program = _build_program(config, q_home=q_home)
-                if config.gripper.adapter == "g2":
+                cfg_cap = find_end_effector_capability(config.gripper.adapter)
+                backend_kind = cfg_cap.contact_collision_backend if cfg_cap is not None else None
+                if backend_kind == "g2":
                     program = prepare_g2_program(program, config.simulation.g2)
-                elif config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
+                elif backend_kind == "robotiq":
                     program = prepare_robotiq_program(program, config.simulation.robotiq, config.gripper.adapter)
                 if args.executor == "servo_j":
                     program = compile_cartesian_program_to_joint_stream(program, ik_ctx)
@@ -798,7 +805,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                     f"home_drift_mm={sim_report.home_drift_mm:.3f} "
                     f"metric_settle_ticks={sim_report.metric_settle_ticks}"
                 )
-                calibrated_adaptive = config.gripper.adapter in {"g2", "robotiq_2f_85", "robotiq_2f_140"}
+                calibrated_adaptive = config.gripper is not None and is_calibrated_adaptive_gripper(
+                    config.gripper.adapter
+                )
                 if calibrated_adaptive:
                     print(
                         f"completed={sim_report.completed} timing={'PASS' if sim_report.timing_passed else 'FAIL'} "

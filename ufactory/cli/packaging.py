@@ -47,8 +47,12 @@ from ufactory.manipulation.commands import (
     write_json as _write_json,
 )
 from ufactory.config import dump_runtime_config, load_runtime_config
-from ufactory.grippers.robotiq import ROBOTIQ_ADAPTERS, robotiq_controller_mode_error
 from ufactory.hardware import XArmTransport
+from ufactory.robots.capabilities import (
+    gripper_mode_error,
+    is_calibrated_adaptive_gripper,
+    simulation_section_for_gripper,
+)
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.manipulation.packaging.core import (
     build_packaging_program,
@@ -185,10 +189,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     robot_name = canonical_robot_name(args.robot)
-    robotiq_error = robotiq_controller_mode_error("packaging", robot_name, args.gripper, args.mode)
-    if robotiq_error is not None:
-        parser.error(robotiq_error)
-    sim_section = "robotiq" if args.gripper in ROBOTIQ_ADAPTERS else "g2"
+    mode_error = gripper_mode_error("packaging", robot_name, args.gripper, args.mode)
+    if mode_error is not None:
+        parser.error(mode_error)
+    sim_section = simulation_section_for_gripper(args.gripper)
     gripper_overrides = {
         f"simulation.{sim_section}.{name}": getattr(args, name)
         for name in ("position_mm", "speed_percent", "force_percent")
@@ -236,14 +240,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             deferred_viewer=True,
         )
     if args.mode == "sim":
-        if config.gripper is not None and config.gripper.adapter == "g2" and config.simulation.g2.speed_percent <= 0:
-            parser.error("automatic G2 manipulation requires --speed-percent > 0")
-        if (
-            config.gripper is not None
-            and config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}
-            and config.simulation.robotiq.speed_percent <= 0
-        ):
-            parser.error("automatic Robotiq manipulation requires --speed-percent > 0")
+        if config.gripper is not None and is_calibrated_adaptive_gripper(config.gripper.adapter):
+            cfg_section = simulation_section_for_gripper(config.gripper.adapter)
+            if getattr(config.simulation, cfg_section).speed_percent <= 0:
+                label = "Robotiq" if cfg_section == "robotiq" else "G2"
+                parser.error(f"automatic {label} manipulation requires --speed-percent > 0")
         return _run_sim(args, config)
     _print_summary(config)
 

@@ -7,35 +7,14 @@ from collections.abc import Sequence
 import os
 from typing import Final
 
+from ufactory.robots.capabilities import canonical_end_effectors, task_gripper_choices
 from ufactory.robots.registry import get_robot_profile, robot_cli_choices
 
-CANONICAL_END_EFFECTORS: Final[tuple[str, ...]] = (
-    "gripper_g2",
-    "bio_gripper_g2",
-    "robotiq_2f_85",
-    "robotiq_2f_140",
-    "vacuum_gripper",
-    "lite6_gripper",
-    "lite6_vacuum_gripper",
-)
+CANONICAL_END_EFFECTORS: Final[tuple[str, ...]] = canonical_end_effectors()
 
-PICK_PLACE_GRIPPER_CHOICES: Final[tuple[str, ...]] = (
-    "default",
-    "gripper_g2",
-    "bio_gripper_g2",
-    "lite6_gripper",
-    "robotiq_2f_85",
-    "robotiq_2f_140",
-    "vacuum_gripper",
-)
+PICK_PLACE_GRIPPER_CHOICES: Final[tuple[str, ...]] = task_gripper_choices("pick_place")
 
-PACKAGING_GRIPPER_CHOICES: Final[tuple[str, ...]] = (
-    "default",
-    "gripper_g2",
-    "lite6_gripper",
-    "robotiq_2f_85",
-    "robotiq_2f_140",
-)
+PACKAGING_GRIPPER_CHOICES: Final[tuple[str, ...]] = task_gripper_choices("packaging_showcase")
 
 BACKEND_CHOICES: Final[tuple[str, ...]] = ("cpu", "gpu")
 EXECUTION_MODES: Final[tuple[str, ...]] = ("sim", "dry-run", "sdk-sim", "real")

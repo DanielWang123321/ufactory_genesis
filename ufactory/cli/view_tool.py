@@ -6,6 +6,7 @@ import argparse
 from collections.abc import Sequence
 
 from ufactory.cli.args import add_backend_arg, add_gripper_demo_tuning_args, add_viewer_arg
+from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.visualization.demo_settings import (
     DEFAULT_DEMO_FORCE_PERCENT,
     DEFAULT_DEMO_SPEED_PERCENT,
@@ -49,13 +50,15 @@ def parse_args(argv: Sequence[str] | None = None) -> tuple[StandaloneToolSpec, a
     args = parser.parse_args(argv)
 
     spec = STANDALONE_TOOL_SPECS[args.tool]
+    cap = find_end_effector_capability(spec.name)
+    tuning = cap.demo_tuning if cap is not None else None
     gripper_opts = ("--position-mm", "--speed-percent", "--speed-mm-s", "--force-percent")
-    if not (spec.calibrated_g2 or spec.calibrated_bio_g2 or spec.calibrated_robotiq):
+    if tuning is None:
         bad = [flag for flag in gripper_opts if getattr(args, flag.lstrip("-").replace("-", "_")) is not None]
         if bad:
             parser.error(f"{', '.join(bad)} not supported for --tool {spec.name}")
     else:
-        if (spec.calibrated_g2 or spec.calibrated_robotiq) and args.speed_mm_s is not None:
+        if not tuning.supports_speed_mm_s and args.speed_mm_s is not None:
             parser.error("--speed-mm-s is only supported for --tool bio_gripper_g2")
         if args.position_mm is None:
             args.position_mm = default_demo_position_mm(spec.name)

@@ -24,6 +24,7 @@ from ufactory.hardware.xarm import (
 )
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
 from ufactory.robots.assembly import resolve_robot_urdf
+from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
 from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
@@ -79,11 +80,13 @@ def build_manipulation_backends(
         relocated_stages=tuple(relocated_stages),
     )
     if calibrated_g2 and config.gripper is not None:
-        if config.gripper.adapter == "g2":
+        cap = find_end_effector_capability(config.gripper.adapter)
+        backend_kind = cap.contact_collision_backend if cap is not None else None
+        if backend_kind == "g2":
             from ufactory.simulation.g2_adapter import G2ContactCollisionBackend
 
             collision = G2ContactCollisionBackend(collision, object_width_m=float(object_width_m))
-        elif config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
+        elif backend_kind == "robotiq":
             from ufactory.simulation.robotiq_adapter import RobotiqContactCollisionBackend
 
             collision = RobotiqContactCollisionBackend(

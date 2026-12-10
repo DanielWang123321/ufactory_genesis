@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import count
 
+from ufactory.robots.assembly import get_mounting_plate
+from ufactory.robots.capabilities import get_end_effector_capability
 from ufactory.robots.paths import (
     bio_gripper_g2_movable_visual_urdf,
     ft_sensor_ai1500_urdf,
@@ -122,30 +124,60 @@ def _robotiq_controller(variant: str) -> Callable[[object], Callable[[int], None
     return _setup
 
 
+def _ee_tool_spec(
+    name: str,
+    description: str,
+    urdf_loader: Callable[[], str],
+    base_pos: tuple[float, float, float],
+    controller: Callable[[object], Callable[[int], None]] | None = None,
+) -> StandaloneToolSpec:
+    cap = get_end_effector_capability(name)
+    return StandaloneToolSpec(
+        name=name,
+        description=description,
+        urdf_loader=urdf_loader,
+        base_pos=base_pos,
+        controller=controller,
+        calibrated_g2=bool(cap.calibrated_adaptive and cap.sim_section == "g2"),
+        calibrated_bio_g2=cap.uses_dedicated_sim_pipeline,
+        calibrated_robotiq=cap.name if cap.calibrated_adaptive and cap.sim_section == "robotiq" else None,
+    )
+
+
+def _plate_tool_spec(name: str, description: str, urdf_loader: Callable[[], str]) -> StandaloneToolSpec:
+    plate = get_mounting_plate(name)
+    return StandaloneToolSpec(
+        name=name,
+        description=description,
+        urdf_loader=urdf_loader,
+        base_pos=(0.0, 0.0, plate.thickness_m),
+        base_quat=UPRIGHT_QUAT_WXYZ,
+        camera_pos=PLATE_CAMERA_POS,
+        camera_lookat=PLATE_CAMERA_LOOKAT,
+    )
+
+
 STANDALONE_TOOL_SPECS: dict[str, StandaloneToolSpec] = {
-    "gripper_g2": StandaloneToolSpec(
-        name="gripper_g2",
-        description="Gripper G2 open/close demo (standalone)",
-        urdf_loader=gripper_g2_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.35),
-        controller=_gripper_g2_controller,
-        calibrated_g2=True,
+    "gripper_g2": _ee_tool_spec(
+        "gripper_g2",
+        "Gripper G2 open/close demo (standalone)",
+        gripper_g2_movable_visual_urdf,
+        (0.0, 0.0, 0.35),
+        _gripper_g2_controller,
     ),
-    "robotiq_2f_85": StandaloneToolSpec(
-        name="robotiq_2f_85",
-        description="Robotiq 2F-85 open/close demo (standalone)",
-        urdf_loader=robotiq_2f_85_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.35),
-        controller=_robotiq_controller("robotiq_2f_85"),
-        calibrated_robotiq="robotiq_2f_85",
+    "robotiq_2f_85": _ee_tool_spec(
+        "robotiq_2f_85",
+        "Robotiq 2F-85 open/close demo (standalone)",
+        robotiq_2f_85_movable_visual_urdf,
+        (0.0, 0.0, 0.35),
+        _robotiq_controller("robotiq_2f_85"),
     ),
-    "robotiq_2f_140": StandaloneToolSpec(
-        name="robotiq_2f_140",
-        description="Robotiq 2F-140 open/close demo (standalone)",
-        urdf_loader=robotiq_2f_140_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.40),
-        controller=_robotiq_controller("robotiq_2f_140"),
-        calibrated_robotiq="robotiq_2f_140",
+    "robotiq_2f_140": _ee_tool_spec(
+        "robotiq_2f_140",
+        "Robotiq 2F-140 open/close demo (standalone)",
+        robotiq_2f_140_movable_visual_urdf,
+        (0.0, 0.0, 0.40),
+        _robotiq_controller("robotiq_2f_140"),
     ),
     "robotiq_mounting": StandaloneToolSpec(
         name="robotiq_mounting",
@@ -165,59 +197,46 @@ STANDALONE_TOOL_SPECS: dict[str, StandaloneToolSpec] = {
         camera_pos=(0.18, -0.22, 0.14),
         camera_lookat=(0.0, 0.0, 0.03),
     ),
-    "bio_gripper_g2": StandaloneToolSpec(
-        name="bio_gripper_g2",
-        description="Bio Gripper G2 open/close demo (standalone)",
-        urdf_loader=bio_gripper_g2_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.29),
-        controller=_bio_gripper_g2_controller,
-        calibrated_bio_g2=True,
+    "bio_gripper_g2": _ee_tool_spec(
+        "bio_gripper_g2",
+        "Bio Gripper G2 open/close demo (standalone)",
+        bio_gripper_g2_movable_visual_urdf,
+        (0.0, 0.0, 0.29),
+        _bio_gripper_g2_controller,
     ),
-    "lite6_gripper": StandaloneToolSpec(
-        name="lite6_gripper",
-        description="Lite6 gripper open/close demo (standalone)",
-        urdf_loader=lite6_gripper_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.30),
-        controller=_lite6_gripper_controller,
+    "lite6_gripper": _ee_tool_spec(
+        "lite6_gripper",
+        "Lite6 gripper open/close demo (standalone)",
+        lite6_gripper_movable_visual_urdf,
+        (0.0, 0.0, 0.30),
+        _lite6_gripper_controller,
     ),
-    "vacuum_gripper": StandaloneToolSpec(
-        name="vacuum_gripper",
-        description="Vacuum gripper static preview (standalone)",
-        urdf_loader=vacuum_gripper_urdf,
-        base_pos=(0.0, 0.0, 0.20),
+    "vacuum_gripper": _ee_tool_spec(
+        "vacuum_gripper",
+        "Vacuum gripper static preview (standalone)",
+        vacuum_gripper_urdf,
+        (0.0, 0.0, 0.20),
     ),
-    "lite6_vacuum_gripper": StandaloneToolSpec(
-        name="lite6_vacuum_gripper",
-        description="Lite6 vacuum gripper static preview (standalone)",
-        urdf_loader=lite6_vacuum_gripper_visual_glb_urdf,
-        base_pos=(0.0, 0.0, 0.17),
+    "lite6_vacuum_gripper": _ee_tool_spec(
+        "lite6_vacuum_gripper",
+        "Lite6 vacuum gripper static preview (standalone)",
+        lite6_vacuum_gripper_visual_glb_urdf,
+        (0.0, 0.0, 0.17),
     ),
-    "xarm_mounting_plate": StandaloneToolSpec(
-        name="xarm_mounting_plate",
-        description="xArm5/6/7 mounting plate static preview (standalone)",
-        urdf_loader=xarm_mounting_plate_urdf,
-        base_pos=(0.0, 0.0, 0.008),
-        base_quat=UPRIGHT_QUAT_WXYZ,
-        camera_pos=PLATE_CAMERA_POS,
-        camera_lookat=PLATE_CAMERA_LOOKAT,
+    "xarm_mounting_plate": _plate_tool_spec(
+        "xarm_mounting_plate",
+        "xArm5/6/7 mounting plate static preview (standalone)",
+        xarm_mounting_plate_urdf,
     ),
-    "uf850_mounting_plate": StandaloneToolSpec(
-        name="uf850_mounting_plate",
-        description="UF850 mounting plate static preview (standalone)",
-        urdf_loader=uf850_mounting_plate_urdf,
-        base_pos=(0.0, 0.0, 0.010),
-        base_quat=UPRIGHT_QUAT_WXYZ,
-        camera_pos=PLATE_CAMERA_POS,
-        camera_lookat=PLATE_CAMERA_LOOKAT,
+    "uf850_mounting_plate": _plate_tool_spec(
+        "uf850_mounting_plate",
+        "UF850 mounting plate static preview (standalone)",
+        uf850_mounting_plate_urdf,
     ),
-    "lite6_mounting_plate": StandaloneToolSpec(
-        name="lite6_mounting_plate",
-        description="Lite 6 mounting plate static preview (standalone)",
-        urdf_loader=lite6_mounting_plate_urdf,
-        base_pos=(0.0, 0.0, 0.005),
-        base_quat=UPRIGHT_QUAT_WXYZ,
-        camera_pos=PLATE_CAMERA_POS,
-        camera_lookat=PLATE_CAMERA_LOOKAT,
+    "lite6_mounting_plate": _plate_tool_spec(
+        "lite6_mounting_plate",
+        "Lite 6 mounting plate static preview (standalone)",
+        lite6_mounting_plate_urdf,
     ),
 }
 

@@ -6,29 +6,43 @@ so the CLIs can validate these flags at parse time.
 
 from __future__ import annotations
 
-from ufactory.grippers.g2 import GRIPPER_G2_OPEN_GAP_MM
-from ufactory.grippers.robotiq import get_robotiq_spec
-from ufactory.simulation.bio_g2_model import MAX_GAP_MM, MAX_SPEED_MM_S, MIN_GAP_MM, MIN_SPEED_MM_S
-from ufactory.simulation.g2_model import checked
+import math
 
-CALIBRATED_DEMO_GRIPPERS = ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140", "bio_gripper_g2")
+from ufactory.robots.capabilities import (
+    DemoTuningSpec,
+    calibrated_demo_grippers,
+    find_end_effector_capability,
+)
+
+CALIBRATED_DEMO_GRIPPERS = calibrated_demo_grippers()
 DEFAULT_DEMO_SPEED_PERCENT = 50.0
 DEFAULT_DEMO_FORCE_PERCENT = 50.0
 
 
+def _checked(value: float, low: float, high: float, name: str) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be finite and within {low:g}–{high:g}")
+    number = float(value)
+    if not math.isfinite(number) or not low <= number <= high:
+        raise ValueError(f"{name} must be finite and within {low:g}–{high:g}")
+    return number
+
+
+def _demo_tuning(gripper: str) -> DemoTuningSpec:
+    cap = find_end_effector_capability(gripper)
+    if cap is None or cap.demo_tuning is None:
+        raise ValueError(f"{gripper} has no calibrated demo settings")
+    return cap.demo_tuning
+
+
 def _position_range_mm(gripper: str) -> tuple[float, float]:
-    if gripper == "gripper_g2":
-        return 0.0, GRIPPER_G2_OPEN_GAP_MM
-    if gripper in ("robotiq_2f_85", "robotiq_2f_140"):
-        return 0.0, get_robotiq_spec(gripper).open_gap_mm
-    if gripper == "bio_gripper_g2":
-        return MIN_GAP_MM, MAX_GAP_MM
-    raise ValueError(f"{gripper} has no calibrated demo settings")
+    spec = _demo_tuning(gripper)
+    return spec.min_position_mm, spec.max_position_mm
 
 
 def default_demo_position_mm(gripper: str) -> float:
     """Return the demo's closed target: the gripper's smallest gap (Bio G2: 71 mm, others: 0 mm)."""
-    return _position_range_mm(gripper)[0]
+    return _demo_tuning(gripper).default_position_mm
 
 
 def check_demo_settings(
@@ -43,11 +57,11 @@ def check_demo_settings(
 
     ``speed_mm_s`` is only accepted for ``bio_gripper_g2``.
     """
-    low, high = _position_range_mm(gripper)
-    checked(position_mm, low, high, "position_mm")
-    checked(speed_percent, 0, 100, "speed_percent")
-    checked(force_percent, 1, 100, "force_percent")
+    spec = _demo_tuning(gripper)
+    _checked(position_mm, spec.min_position_mm, spec.max_position_mm, "position_mm")
+    _checked(speed_percent, 0, 100, "speed_percent")
+    _checked(force_percent, 1, 100, "force_percent")
     if speed_mm_s is not None:
-        if gripper != "bio_gripper_g2":
+        if not spec.supports_speed_mm_s or spec.min_speed_mm_s is None or spec.max_speed_mm_s is None:
             raise ValueError("speed_mm_s is only supported by bio_gripper_g2")
-        checked(speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
+        _checked(speed_mm_s, spec.min_speed_mm_s, spec.max_speed_mm_s, "speed_mm_s")

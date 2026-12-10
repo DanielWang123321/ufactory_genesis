@@ -16,6 +16,7 @@ from ufactory.config.loader import (
 from ufactory.config.models import (
     ArmControlProfile,
     ArmDynamicsSpec,
+    CarrierProfile,
     DYNAMICS_PROFILE_COMPENSATED,
     DYNAMICS_PROFILE_RAW,
     DynamicsDomainRandomization,
@@ -41,6 +42,7 @@ __all__ = [
     "ArmDynamicsSpec",
     "AssetLayoutError",
     "AssetStore",
+    "CarrierProfile",
     "ConfigError",
     "DYNAMICS_PROFILE_COMPENSATED",
     "DYNAMICS_PROFILE_RAW",

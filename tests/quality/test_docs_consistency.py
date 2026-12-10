@@ -160,3 +160,52 @@ def test_roadmap_lists_every_console_script():
     listed = re.findall(r"`([A-Za-z0-9_-]+)`", line.split(":", 1)[1])
     assert len(listed) == len(set(listed)), f"duplicate commands in ROADMAP.md: {listed}"
     assert sorted(listed) == sorted(scripts)
+
+
+def _markdown_table_at(path: Path, header_prefix: str) -> list[str]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(header_prefix))
+    table: list[str] = []
+    for line in lines[start:]:
+        if not line.startswith("|"):
+            break
+        table.append(line)
+    return table
+
+
+def _first_col_backtick_keys(table_lines: list[str], *, col_idx: int = 0) -> list[str]:
+    keys: list[str] = []
+    for line in table_lines[2:]:
+        cells = [part.strip() for part in line.strip("|").split("|")]
+        m = re.search(r"`([A-Za-z0-9_]+)`", cells[col_idx])
+        if m:
+            keys.append(m.group(1))
+    return keys
+
+
+def test_examples_readme_capability_tables_match_registry():
+    from ufactory.robots import assembly
+    from ufactory.robots.capabilities import render_robot_capability_table
+    from ufactory.visualization.standalone_gripper import STANDALONE_TOOL_SPECS
+
+    en_doc = ROOT / "examples" / "README.md"
+    zh_doc = ROOT / "examples" / "README_zh.md"
+
+    assert _markdown_table_at(en_doc, "| Robot | End effectors |") == render_robot_capability_table("en")
+    assert _markdown_table_at(zh_doc, "| 机械臂 | 可用末端 |") == render_robot_capability_table("zh")
+
+    en_accessories = _first_col_backtick_keys(_markdown_table_at(en_doc, "| Accessory key | Name |"))
+    zh_accessories = _first_col_backtick_keys(_markdown_table_at(zh_doc, "| 配件 key | 名称 |"))
+    assert en_accessories == list(assembly.accessories())
+    assert zh_accessories == list(assembly.accessories())
+
+    en_plates = _first_col_backtick_keys(_markdown_table_at(en_doc, "| Mounting plate | Robots |"), col_idx=-1)
+    zh_plates = _first_col_backtick_keys(_markdown_table_at(zh_doc, "| 安装底板 | 适配机型 |"), col_idx=-1)
+    assert set(en_plates) == set(assembly.mounting_plates())
+    assert set(zh_plates) == set(assembly.mounting_plates())
+
+    for doc in (en_doc, zh_doc):
+        text = doc.read_text(encoding="utf-8")
+        match = re.search(r"`--tool \{([^}]+)\}`", text)
+        assert match is not None, f"missing --tool choice list in {doc}"
+        assert set(match.group(1).split(",")) == set(STANDALONE_TOOL_SPECS)

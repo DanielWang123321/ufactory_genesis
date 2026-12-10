@@ -18,17 +18,11 @@ import numpy as np
 
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, rpy_matrix
+from ufactory.robots.capabilities import tool_tip_link_for_gripper
 from ufactory.types import FloatArray
 
 DEFAULT_REAL_TCP_POS_TOL_MM = 10.0
 DEFAULT_REAL_TCP_ROT_TOL_DEG = 2.0
-
-_ADAPTER_TOOL_TIP_LINKS: dict[str, str] = {
-    "bio_g2": "bio_gripper_g2_tcp_link",
-    "bio_gripper_g2": "bio_gripper_g2_tcp_link",
-    "vacuum_gripper": "vacuum_tcp",
-    "lite6_vacuum_gripper": "link_tcp",
-}
 
 
 def _as_vec6(values: Sequence[float] | np.ndarray[Any, Any], *, name: str) -> FloatArray:
@@ -141,14 +135,14 @@ def resolve_tool_tcp_spec(config_or_gripper: Any) -> ToolTcpSpec:
                 float(vec[4]),
                 float(vec[5]),
             ),
-            tool_tip_link=_ADAPTER_TOOL_TIP_LINKS.get(adapter),
+            tool_tip_link=tool_tip_link_for_gripper(adapter),
             grasp_table_clearance_m=float(getattr(config_or_gripper, "grasp_table_clearance_m", 0.0)),
             grasp_height_extra_m=float(getattr(config_or_gripper, "grasp_height_extra_m", 0.0)),
         )
     if hasattr(config_or_gripper, "tcp_offset_mm_deg"):
         vec = _as_vec6(config_or_gripper.tcp_offset_mm_deg, name="gripper.tcp_offset_mm_deg")
         family = str(getattr(config_or_gripper, "family", ""))
-        tip_link = getattr(config_or_gripper, "tool_tip_link", None) or _ADAPTER_TOOL_TIP_LINKS.get(family)
+        tip_link = getattr(config_or_gripper, "tool_tip_link", None) or tool_tip_link_for_gripper(family)
         return ToolTcpSpec(
             tcp_offset_mm_deg=(
                 float(vec[0]),

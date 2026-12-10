@@ -43,6 +43,11 @@ from ufactory.manipulation.packaging.scene import (
     build_packaging_scene,
     make_layout,
 )
+from ufactory.robots.capabilities import (
+    find_end_effector_capability,
+    is_calibrated_adaptive_gripper,
+    simulation_section_for_gripper,
+)
 from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
@@ -138,7 +143,7 @@ def _setup_robot(
     all_gripper_dof_idx = [robot.get_joint(name).dofs_idx_local[0] for name in gripper.all_joint_names]
     opening_gripper_dof_idx = (
         list(gripper_dof_idx)
-        if calibrated_g2 or gripper.adapter not in {"g2", "robotiq_2f_85", "robotiq_2f_140"}
+        if calibrated_g2 or not is_calibrated_adaptive_gripper(gripper.adapter)
         else [gripper_dof_idx[0], all_gripper_dof_idx[3]]
     )
     JointServoDrive.configure_entity(
@@ -170,11 +175,13 @@ def _setup_robot(
         all_gripper_dof_idx,
     )
 
-    if calibrated_g2 and gripper.adapter == "g2":
+    cap = find_end_effector_capability(gripper.adapter)
+    backend_kind = cap.contact_collision_backend if cap is not None else None
+    if calibrated_g2 and backend_kind == "g2":
         from ufactory.simulation.g2_adapter import configure_g2_drive
 
         configure_g2_drive(robot, damping=gripper.damping, frictionloss=gripper.frictionloss)
-    elif calibrated_g2 and gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
+    elif calibrated_g2 and backend_kind == "robotiq":
         from ufactory.simulation.robotiq_adapter import configure_robotiq_drive
 
         configure_robotiq_drive(
@@ -270,8 +277,10 @@ def init_showcase_robot(
     from ufactory.simulation.g2_model import G2Model
     from ufactory.simulation.robotiq_model import RobotiqModel
 
-    is_g2 = calibrated_g2 and gripper.adapter == "g2"
-    is_robotiq = calibrated_g2 and gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}
+    cap = find_end_effector_capability(gripper.adapter)
+    backend_kind = cap.contact_collision_backend if cap is not None else None
+    is_g2 = bool(calibrated_g2 and backend_kind == "g2")
+    is_robotiq = bool(calibrated_g2 and backend_kind == "robotiq")
     if is_g2:
         open_drive = G2Model.load().linkage.drive_for_gap_m(0.084)
     elif is_robotiq:
@@ -613,11 +622,13 @@ def run_pick_place_cycle(
         )
     else:
         raise ValueError(f"unknown packaging executor: {executor}")
-    if config.gripper.adapter == "g2":
+    cap = find_end_effector_capability(config.gripper.adapter)
+    backend_kind = cap.contact_collision_backend if cap is not None else None
+    if backend_kind == "g2":
         from ufactory.trajectory.g2_confirmation import prepare_g2_program
 
         program = prepare_g2_program(program, config.simulation.g2)
-    elif config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
+    elif backend_kind == "robotiq":
         from ufactory.trajectory.g2_confirmation import prepare_robotiq_program
 
         program = prepare_robotiq_program(program, config.simulation.robotiq, config.gripper.adapter)
@@ -686,7 +697,7 @@ def run_pick_place_cycle(
         f"\n  Place error: {report.place_error_mm:.1f} mm  "
         f"Home drift: {report.home_drift_mm:.1f} mm  {'OK' if ok else 'CHECK'}"
     )
-    if config.gripper.adapter in {"g2", "robotiq_2f_85", "robotiq_2f_140"}:
+    if is_calibrated_adaptive_gripper(config.gripper.adapter):
         print(
             f"  completed={report.completed} timing={'PASS' if report.timing_passed else 'FAIL'} "
             f"transport={'PASS' if report.transport_passed else 'FAIL'}"
@@ -763,13 +774,11 @@ def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config
         raise ValueError("cycles must be at least 1")
     if runtime_config.gripper is None:
         raise ValueError("packaging requires a configured gripper")
-    if runtime_config.gripper.adapter == "g2" and runtime_config.simulation.g2.speed_percent <= 0:
-        raise ValueError("automatic G2 manipulation requires speed_percent > 0")
-    if (
-        runtime_config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}
-        and runtime_config.simulation.robotiq.speed_percent <= 0
-    ):
-        raise ValueError("automatic Robotiq manipulation requires speed_percent > 0")
+    if is_calibrated_adaptive_gripper(runtime_config.gripper.adapter):
+        sim_section = simulation_section_for_gripper(runtime_config.gripper.adapter)
+        if getattr(runtime_config.simulation, sim_section).speed_percent <= 0:
+            label = "Robotiq" if sim_section == "robotiq" else "G2"
+            raise ValueError(f"automatic {label} manipulation requires speed_percent > 0")
     require_genesis_capabilities(gs, pbr=True, deferred_viewer=True)
     with GenesisRuntimeManager(runtime_config.simulation):
         return _run_packaging_sim_body(options, runtime_config)

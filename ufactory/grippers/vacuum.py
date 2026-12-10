@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
+from ufactory.robots.capabilities import (
+    END_EFFECTOR_CAPABILITIES,
+    gripper_mode_error,
+    supported_robot_names_for_end_effector,
+)
+
 _VACUUM_IO_PINS: dict[int, tuple[int, int]] = {
     1: (0, 1),
     2: (3, 4),
 }
 
-VACUUM_GRIPPER_SUPPORTED_ROBOTS: frozenset[str] = frozenset({"xarm5", "xarm6", "xarm7", "uf850"})
-VACUUM_GRIPPER_TCP_OFFSET_MM_DEG: tuple[float, float, float, float, float, float] = (
-    0.0,
-    0.0,
-    126.0,
-    0.0,
-    0.0,
-    0.0,
-)
+VACUUM_GRIPPER_SUPPORTED_ROBOTS: frozenset[str] = frozenset(supported_robot_names_for_end_effector("vacuum_gripper"))
+VACUUM_GRIPPER_TCP_OFFSET_MM_DEG: tuple[float, float, float, float, float, float] = END_EFFECTOR_CAPABILITIES[
+    "vacuum_gripper"
+].control.tcp_offset_mm_deg
 VACUUM_GRIPPER_MASS_KG: float = 0.61
 VACUUM_GRIPPER_COM_FLANGE_MM: tuple[float, float, float] = (0.0, 0.0, 53.0)
 
@@ -34,14 +35,8 @@ def vacuum_controller_mode_error(task: str, robot: str, gripper: str, mode: str)
     """Return an error message when a vacuum gripper CLI mode/robot combination is unsupported."""
     if gripper != "vacuum_gripper":
         return None
-    if robot not in VACUUM_GRIPPER_SUPPORTED_ROBOTS:
-        return "--gripper vacuum_gripper requires --robot xarm5, xarm6, xarm7 or uf850"
-    if mode == "sim":
-        return (
-            f"vacuum_gripper {task} does not model suction physics for --mode sim; "
-            "use --mode dry-run, --mode sdk-sim, or --mode real (optionally with --visual)"
-        )
-    return None
+    result: str | None = gripper_mode_error(task, robot, gripper, mode)
+    return result
 
 
 class VacuumGripperAdapter:

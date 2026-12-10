@@ -46,6 +46,7 @@ COMPOSER_VERSION = "1"
 BARE = "bare"
 MOUNTING_PLATE = "mounting_plate"
 FT_SENSOR_PREFIX = "ft_sensor_"
+CARRIER_PREFIXES = ("carrier_", "linear_motor_")
 
 
 class AssemblyError(ValueError):
@@ -153,6 +154,24 @@ class MountingPlate:
     stl_materials: Mapping[str, str]
 
 
+@dataclass(frozen=True)
+class Carrier:
+    name: str
+    source: str
+    base_link: str
+    carriage_link: str
+    joint_name: str
+    joint_type: str
+    mount_joint: str
+    robots: tuple[str, ...]
+    travel_m: tuple[float, float]
+    mount: Pose
+    dynamic_visual_plugin: str | None
+    glb_visuals: Mapping[str, str]
+    stl_visuals: Mapping[str, str]
+    stl_materials: Mapping[str, str]
+
+
 class _VisualParts(Protocol):
     @property
     def glb_visuals(self) -> Mapping[str, str]: ...
@@ -172,6 +191,7 @@ class _Catalog:
     spacers: dict[str, Spacer]
     cameras: dict[str, Camera]
     mounting_plates: dict[str, MountingPlate]
+    carriers: dict[str, Carrier]
 
 
 @dataclass(frozen=True)
@@ -181,6 +201,7 @@ class AssemblyRef:
     accessory: str | None = None
     mounting_plate: bool = False
     ft_sensor: str | None = None
+    carrier: str | None = None
 
     def __str__(self) -> str:
         return assembly_ref(
@@ -189,6 +210,7 @@ class AssemblyRef:
             accessory=self.accessory,
             mounting_plate=self.mounting_plate,
             ft_sensor=self.ft_sensor,
+            carrier=self.carrier,
         )
 
 
@@ -226,7 +248,7 @@ def _str_map(value: Any) -> dict[str, str]:
 @lru_cache(maxsize=8)
 def _load_catalog(path: Path, mtime_ns: int) -> _Catalog:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("schema_version") not in (3, 4, 5, 6):
+    if not isinstance(data, dict) or data.get("schema_version") not in (3, 4, 5, 6, 7):
         raise AssemblyError(f"{path}: unsupported assembly schema")
     flanges = _load_flanges(data, path)
 
@@ -393,7 +415,51 @@ def _load_catalog(path: Path, mtime_ns: int) -> _Catalog:
             stl_visuals=_str_map(spec.get("stl_visuals")),
             stl_materials=_str_map(spec.get("stl_materials")),
         )
-    sections = (set(out), set(adapter_map), set(ft_sensor_map), set(spacers), set(cameras), set(plates))
+    carrier_map: dict[str, Carrier] = {}
+    for name, spec in (data.get("carriers") or {}).items():
+        carrier_name = str(name)
+        if not carrier_name.startswith(CARRIER_PREFIXES):
+            raise AssemblyError(f"{carrier_name}: carriers entry name must start with {CARRIER_PREFIXES!r}")
+        robots = tuple(get_profile_key_for_robot_name(str(r)) for r in spec.get("robots") or ())
+        if not robots:
+            raise AssemblyError(f"{carrier_name}: robots must be a non-empty list")
+        carriage_link = str(spec.get("carriage_link", "")).strip()
+        joint_name = str(spec.get("joint_name", "")).strip()
+        if not carriage_link or not joint_name:
+            raise AssemblyError(f"{carrier_name}: carriage_link and joint_name are required")
+        joint_type = str(spec.get("joint_type", "prismatic"))
+        raw_travel = spec.get("travel_m") or [0.0, 0.0]
+        if not isinstance(raw_travel, list | tuple) or len(raw_travel) != 2:
+            raise AssemblyError(f"{carrier_name}: travel_m must contain two numbers [min, max]")
+        travel = (float(raw_travel[0]), float(raw_travel[1]))
+        if travel[1] <= travel[0]:
+            raise AssemblyError(f"{carrier_name}: travel_m must satisfy min < max")
+        plugin = spec.get("dynamic_visual_plugin")
+        carrier_map[carrier_name] = Carrier(
+            name=carrier_name,
+            source=str(spec["source"]),
+            base_link=str(spec["base_link"]),
+            carriage_link=carriage_link,
+            joint_name=joint_name,
+            joint_type=joint_type,
+            mount_joint=str(spec["mount_joint"]),
+            robots=robots,
+            travel_m=travel,
+            mount=_pose(spec, carrier_name),
+            dynamic_visual_plugin=None if plugin is None else str(plugin),
+            glb_visuals=_str_map(spec.get("glb_visuals")),
+            stl_visuals=_str_map(spec.get("stl_visuals")),
+            stl_materials=_str_map(spec.get("stl_materials")),
+        )
+    sections = (
+        set(out),
+        set(adapter_map),
+        set(ft_sensor_map),
+        set(spacers),
+        set(cameras),
+        set(plates),
+        set(carrier_map),
+    )
     seen: set[str] = set()
     clash: set[str] = set()
     for sec in sections:
@@ -404,7 +470,7 @@ def _load_catalog(path: Path, mtime_ns: int) -> _Catalog:
         raise AssemblyError(
             f"{path}: part names must be unique across sections and not {BARE!r}/{MOUNTING_PLATE!r}: {sorted(clash)}"
         )
-    return _Catalog(out, adapter_map, ft_sensor_map, spacers, cameras, plates)
+    return _Catalog(out, adapter_map, ft_sensor_map, spacers, cameras, plates, carrier_map)
 
 
 def _catalog(root: Path | None = None) -> _Catalog:
@@ -467,6 +533,30 @@ def cameras(root: Path | None = None) -> dict[str, Camera]:
 def mounting_plates(root: Path | None = None) -> dict[str, MountingPlate]:
     """Mounting plates declared in ``assets/urdf/assembly.yaml``."""
     return _catalog(root).mounting_plates
+
+
+def carriers(root: Path | None = None) -> dict[str, Carrier]:
+    """Base-mounted carriers (e.g. linear rails) declared in ``assets/urdf/assembly.yaml``."""
+    return _catalog(root).carriers
+
+
+def get_carrier(name: str, root: Path | None = None) -> Carrier:
+    """Return a declared carrier by name."""
+    parts = carriers(root)
+    if name not in parts:
+        raise AssemblyError(f"unknown carrier {name!r}; expected one of {sorted(parts)}")
+    return parts[name]
+
+
+def supported_carriers(robot_key: str, root: Path | None = None) -> tuple[str, ...]:
+    """Carriers compatible with ``robot_key``."""
+    key = get_profile_key_for_robot_name(robot_key)
+    return tuple(name for name, carrier in carriers(root).items() if key in carrier.robots)
+
+
+def supports_carrier(robot_key: str, carrier: str, root: Path | None = None) -> bool:
+    """Whether ``carrier`` fits ``robot_key``."""
+    return carrier in supported_carriers(robot_key, root)
 
 
 def get_mounting_plate(name: str, root: Path | None = None) -> MountingPlate:
@@ -545,10 +635,15 @@ def assembly_ref(
     accessory: str | None = None,
     mounting_plate: bool = False,
     ft_sensor: str | None = None,
+    carrier: str | None = None,
 ) -> str:
     """Canonical reference string, omitting default fields."""
-    if end_effector is None and ft_sensor is None and accessory is None and not mounting_plate:
-        raise AssemblyError("an assembly needs an end effector or an accessory, an F/T sensor, or a mounting plate")
+    if end_effector is None and ft_sensor is None and accessory is None and not mounting_plate and carrier is None:
+        raise AssemblyError(
+            "an assembly needs an end effector or an accessory, an F/T sensor, a mounting plate, or a carrier"
+        )
+    if mounting_plate and carrier is not None:
+        raise AssemblyError("carrier and mounting_plate are mutually exclusive")
     tokens = [end_effector or BARE]
     if ft_sensor:
         tokens.append(ft_sensor)
@@ -556,6 +651,8 @@ def assembly_ref(
         tokens.append(accessory)
     if mounting_plate:
         tokens.append(MOUNTING_PLATE)
+    if carrier:
+        tokens.append(carrier)
     parts = ["+".join(tokens)]
     if visual != "glb":
         parts.append(visual)
@@ -563,7 +660,7 @@ def assembly_ref(
 
 
 def parse_assembly_ref(value: str) -> AssemblyRef | None:
-    """Parse ``assembly:<end_effector|bare>[+<ft_sensor>][+<accessory>][+mounting_plate][:<visual>]``; ``None`` for a file name."""
+    """Parse ``assembly:<end_effector|bare>[+<ft_sensor>][+<accessory>][+mounting_plate|<carrier>][:<visual>]``."""
     if not value.startswith(ASSEMBLY_PREFIX):
         return None
     fields = value[len(ASSEMBLY_PREFIX) :].split(":")
@@ -573,21 +670,34 @@ def parse_assembly_ref(value: str) -> AssemblyRef | None:
     if any(not tok for tok in tokens):
         raise AssemblyError(f"malformed assembly reference {value!r}")
     head, *extras = tokens
-    if head == MOUNTING_PLATE or head.startswith(FT_SENSOR_PREFIX) or extras.count(MOUNTING_PLATE) > 1:
+    if (
+        head == MOUNTING_PLATE
+        or head.startswith(FT_SENSOR_PREFIX)
+        or head.startswith(CARRIER_PREFIXES)
+        or extras.count(MOUNTING_PLATE) > 1
+    ):
         raise AssemblyError(f"malformed assembly reference {value!r}")
     has_mounting_plate = MOUNTING_PLATE in extras
     ft_tokens = [tok for tok in extras if tok.startswith(FT_SENSOR_PREFIX)]
-    acc_tokens = [tok for tok in extras if tok != MOUNTING_PLATE and not tok.startswith(FT_SENSOR_PREFIX)]
-    if len(ft_tokens) > 1 or len(acc_tokens) > 1:
+    carrier_tokens = [tok for tok in extras if tok.startswith(CARRIER_PREFIXES)]
+    acc_tokens = [
+        tok
+        for tok in extras
+        if tok != MOUNTING_PLATE and not tok.startswith(FT_SENSOR_PREFIX) and not tok.startswith(CARRIER_PREFIXES)
+    ]
+    if len(ft_tokens) > 1 or len(acc_tokens) > 1 or len(carrier_tokens) > 1:
         raise AssemblyError(f"malformed assembly reference {value!r}")
     ft_sensor = ft_tokens[0] if ft_tokens else None
+    carrier = carrier_tokens[0] if carrier_tokens else None
+    if has_mounting_plate and carrier is not None:
+        raise AssemblyError("carrier and mounting_plate are mutually exclusive")
     accessory = acc_tokens[0] if acc_tokens else None
-    if head == BARE and ft_sensor is None and accessory is None and not has_mounting_plate:
+    if head == BARE and ft_sensor is None and accessory is None and not has_mounting_plate and carrier is None:
         raise AssemblyError(f"malformed assembly reference {value!r}")
     visual = fields[1] if len(fields) > 1 else "glb"
     if visual not in VISUALS:
         raise AssemblyError(f"{value!r}: visual must be one of {VISUALS}")
-    return AssemblyRef(None if head == BARE else head, visual, accessory, has_mounting_plate, ft_sensor)
+    return AssemblyRef(None if head == BARE else head, visual, accessory, has_mounting_plate, ft_sensor, carrier)
 
 
 def validate_assembly(
@@ -599,19 +709,29 @@ def validate_assembly(
     mounting_plate: bool = False,
     ft_sensor: str | None = None,
     root: Path | None = None,
+    carrier: str | None = None,
 ) -> EndEffector | None:
     """Check that the assembly can be composed, without writing anything."""
     root = root or PROJECT_ROOT
     key = get_profile_key_for_robot_name(robot_key)
     if visual not in VISUALS:
         raise AssemblyError(f"visual must be one of {VISUALS}")
-    if end_effector is None and ft_sensor is None and accessory is None and not mounting_plate:
-        raise AssemblyError("an assembly needs an end effector or an accessory, an F/T sensor, or a mounting plate")
+    if mounting_plate and carrier is not None:
+        raise AssemblyError("carrier and mounting_plate are mutually exclusive")
+    if end_effector is None and ft_sensor is None and accessory is None and not mounting_plate and carrier is None:
+        raise AssemblyError(
+            "an assembly needs an end effector or an accessory, an F/T sensor, a mounting plate, or a carrier"
+        )
     urdf_root = root / "assets" / "urdf"
     sources = [_arm_source(key, visual, root)]
     if mounting_plate:
         plate = mounting_plate_for(key, root)
         sources.append(urdf_root / plate.source)
+    if carrier is not None:
+        car = get_carrier(carrier, root)
+        if key not in car.robots:
+            raise AssemblyError(f"{carrier} is not supported on {key}; supported robots: {list(car.robots)}")
+        sources.append(urdf_root / car.source)
     if ft_sensor is not None:
         ft = get_ft_sensor(ft_sensor, root)
         if key not in ft.robots:
@@ -775,15 +895,20 @@ def _assembly_label(
     accessory: str | None,
     mounting_plate: bool = False,
     ft_sensor: str | None = None,
+    carrier: str | None = None,
 ) -> str:
-    if ft_sensor is None:
+    if ft_sensor is None and carrier is None:
         label = f"{end_effector or BARE}__{accessory}" if accessory else (end_effector or BARE)
         return f"{label}__{MOUNTING_PLATE}" if mounting_plate else label
-    parts = [end_effector or BARE, ft_sensor]
+    parts = [end_effector or BARE]
+    if ft_sensor:
+        parts.append(ft_sensor)
     if accessory:
         parts.append(accessory)
     if mounting_plate:
         parts.append(MOUNTING_PLATE)
+    if carrier:
+        parts.append(carrier)
     return "__".join(parts)
 
 
@@ -797,6 +922,7 @@ def build_assembly_tree(
     ft_sensor: str | None = None,
     root: Path | None = None,
     out_dir: Path | None = None,
+    carrier: str | None = None,
 ) -> ET.Element:
     """Return the composed ``<robot>`` element with mesh paths relative to ``out_dir``."""
     root = (root or PROJECT_ROOT).resolve()
@@ -810,7 +936,10 @@ def build_assembly_tree(
         mounting_plate=mounting_plate,
         ft_sensor=ft_sensor,
         root=root,
+        carrier=carrier,
     )
+    if carrier is not None:
+        raise AssemblyError(f"carrier URDF composition for {carrier!r} is not yet implemented")
     urdf_root = root / "assets" / "urdf"
     arm_file = _arm_source(key, visual, root)
     flange = get_robot_profile(key).ee_link
@@ -1117,6 +1246,7 @@ def compose_robot_urdf(
     ft_sensor: str | None = None,
     root: Path | None = None,
     out_dir: Path | None = None,
+    carrier: str | None = None,
 ) -> str:
     """Compose (or reuse) the assembled URDF and return its absolute path.
 
@@ -1134,10 +1264,11 @@ def compose_robot_urdf(
         ft_sensor=ft_sensor,
         root=root,
         out_dir=out_dir,
+        carrier=carrier,
     )
     return _write_composed_urdf(
         out_dir,
-        f"{key}__{_assembly_label(end_effector, accessory, mounting_plate, ft_sensor)}__{visual}",
+        f"{key}__{_assembly_label(end_effector, accessory, mounting_plate, ft_sensor, carrier)}__{visual}",
         tree,
     )
 
@@ -1162,6 +1293,7 @@ def resolve_robot_urdf(
                 mounting_plate=ref.mounting_plate,
                 ft_sensor=ref.ft_sensor,
                 root=root,
+                carrier=ref.carrier,
             )
         )
     directory = Path(assets_dir) if assets_dir is not None else get_robot_profile(robot_key).assets_dir
@@ -1193,4 +1325,5 @@ def validate_robot_urdf(
         mounting_plate=ref.mounting_plate,
         ft_sensor=ref.ft_sensor,
         root=store.root,
+        carrier=ref.carrier,
     )
