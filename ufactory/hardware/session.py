@@ -12,18 +12,20 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
-from ufactory.kinematics.tcp_offset import read_tcp_offset
-from ufactory.robots.registry import get_robot_profile
-from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     format_arm_status,
     prepare_arm_for_motion,
     verify_controller_robot,
 )
+from ufactory.kinematics.tcp_offset import read_tcp_offset
+from ufactory.robots.registry import get_robot_profile
+from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 
 DEFAULT_GRAVITY_DIRECTION = [0.0, 0.0, -1.0]
 MOVE_STRATEGY_AXIS_SEQUENTIAL = "axis-sequential"
@@ -36,7 +38,7 @@ SETTLE_POLL_S = 0.1
 SIMULATION_SWITCH_TIMEOUT_S = 10.0
 
 
-def _check_config_code(label: str, code) -> None:
+def _check_config_code(label: str, code: Any) -> None:
     """Raise when a controller configuration command is rejected."""
     if code is not None and int(code) != 0:
         raise RuntimeError(f"{label} failed with code {code}")
@@ -52,14 +54,14 @@ class ControllerSettings:
     self_collision_detection: bool | None
 
 
-def _float_tuple(value) -> tuple[float, ...] | None:
+def _float_tuple(value: Any) -> tuple[float, ...] | None:
     try:
         return tuple(float(v) for v in np.asarray(value, dtype=np.float64).reshape(-1))
     except (TypeError, ValueError):
         return None
 
 
-def read_controller_settings(arm) -> ControllerSettings:
+def read_controller_settings(arm: Any) -> ControllerSettings:
     """Read tool/dynamics settings from the SDK report stream and one query, without writing anything."""
     tcp_load = getattr(arm, "tcp_load", None)
     try:
@@ -98,8 +100,8 @@ def controller_settings_changes(before: ControllerSettings, after: ControllerSet
 
 
 def controller_tool_z_issues(
-    arm,
-    targets: Sequence[tuple[str, Sequence[float]]],
+    arm: Any,
+    targets: Sequence[tuple[str, Sequence[float] | npt.NDArray[Any]]],
     *,
     timeout_s: float = 2.0,
     poll_s: float = 0.05,
@@ -190,9 +192,9 @@ class RobotMotionError(RuntimeError):
         code: int,
         waypoint_index: int,
         waypoint_count: int,
-        target_q: Sequence[float],
-        waypoint_q: Sequence[float],
-        actual_q: Sequence[float] | None = None,
+        target_q: Sequence[float] | npt.NDArray[Any],
+        waypoint_q: Sequence[float] | npt.NDArray[Any],
+        actual_q: Sequence[float] | npt.NDArray[Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.code = code
@@ -204,8 +206,8 @@ class RobotMotionError(RuntimeError):
 
 
 def build_axis_sequential_waypoints(
-    start_q: Sequence[float],
-    target_q: Sequence[float],
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
     *,
     atol: float = 1e-9,
 ) -> list[np.ndarray]:
@@ -227,8 +229,8 @@ def build_axis_sequential_waypoints(
 
 
 def build_motion_waypoints(
-    start_q: Sequence[float],
-    target_q: Sequence[float],
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
     *,
     strategy: str = MOVE_STRATEGY_DIRECT,
 ) -> list[np.ndarray]:
@@ -560,7 +562,7 @@ class RealRobotSession:
 
     def observe_at_hold(
         self,
-        q: Sequence[float],
+        q: Sequence[float] | npt.NDArray[Any],
         *,
         speed_rad_s: float = DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
         move_strategy: str = MOVE_STRATEGY_DIRECT,
@@ -576,7 +578,7 @@ class RealRobotSession:
 
     def move_to(
         self,
-        q: Sequence[float],
+        q: Sequence[float] | npt.NDArray[Any],
         *,
         speed_rad_s: float = DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
         wait: bool = True,
@@ -624,7 +626,7 @@ class RealRobotSession:
 
     def sample_at_hold(
         self,
-        q: Sequence[float],
+        q: Sequence[float] | npt.NDArray[Any],
         *,
         speed_rad_s: float = DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
         move_strategy: str = MOVE_STRATEGY_DIRECT,

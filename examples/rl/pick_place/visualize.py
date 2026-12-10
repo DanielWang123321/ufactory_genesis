@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
@@ -26,8 +26,8 @@ else:
 require_rsl_runtime()
 
 import genesis as gs
-from rsl_rl.runners import OnPolicyRunner
 import torch
+from rsl_rl.runners import OnPolicyRunner
 
 from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (

@@ -22,11 +22,11 @@ Conservative admittance / force-control verification (requires --confirm-real):
 from __future__ import annotations
 
 import argparse
+import json
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
-import json
 from pathlib import Path
-import time
 from typing import Any
 
 from ufactory.cli.args import add_confirm_real_arg, add_ip_arg, add_robot_arg, resolve_ip
@@ -51,7 +51,7 @@ def _supported_robot_choices() -> list[str]:
 
 
 def _default_arm_factory(ip: str) -> Any:
-    from xarm.wrapper import XArmAPI  # type: ignore[import-untyped]
+    from xarm.wrapper import XArmAPI
 
     arm = XArmAPI(ip, is_radian=True)
     time.sleep(0.5)

@@ -38,6 +38,7 @@ from ufactory.hardware.session import (
     build_axis_sequential_waypoints,
     build_motion_waypoints,
 )
+from ufactory.hardware.transport import XArmTransport
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
@@ -48,7 +49,6 @@ from ufactory.hardware.xarm import (
     prepare_arm_for_motion,
     verify_controller_robot,
 )
-from ufactory.hardware.transport import XArmTransport
 
 __all__ = [
     "MOVE_STRATEGIES",

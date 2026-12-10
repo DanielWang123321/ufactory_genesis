@@ -15,9 +15,8 @@ import torch
 
 from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.grippers.g2 import G2_JOINT_NAMES, gripper_g2_sim_drive_to_gap_m
-
 from ufactory.simulation.g2_controller import ControlOutput, G2Controller
-from ufactory.simulation.g2_model import G2Model, G2_KP, G2_KV, G2_ARMATURE
+from ufactory.simulation.g2_model import G2_ARMATURE, G2_KP, G2_KV, G2Model
 
 G2_MAX_RIGID_SUBSTEP_DT_S = 0.000625
 # Genesis solver tuple:

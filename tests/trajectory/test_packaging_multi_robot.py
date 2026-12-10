@@ -7,15 +7,14 @@ import pytest
 
 from ufactory.cli.packaging import _backends, _model_and_hashes, _sdk_evidence_path
 from ufactory.config import ConfigError, load_runtime_config
-from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.manipulation.packaging import (
     build_packaging_program,
     packaging_layout,
     packaging_obstacles,
     packaging_scene_sha256,
 )
+from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.trajectory.preflight import create_safety_gate
-
 
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 G2_ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850")

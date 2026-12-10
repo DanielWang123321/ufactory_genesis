@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
 import multiprocessing as mp
-from pathlib import Path
 import queue
 import sys
 import time
 import traceback
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from ufactory.trajectory.segments import Program, Segment
@@ -109,10 +109,10 @@ def _packaging_mirror_worker(
 ) -> None:
     ready_sent = False
     try:
+        from ufactory.manipulation.packaging import packaging_layout
         from ufactory.manipulation.packaging.simulation import build_packaging_context
         from ufactory.simulation import GenesisRuntimeManager
         from ufactory.trajectory.mirror_executor import KinematicCarryTracker, TrajKinematicMirror
-        from ufactory.manipulation.packaging import packaging_layout
         from ufactory.visualization import start_deferred_viewer
 
         config = config_request.resolve()

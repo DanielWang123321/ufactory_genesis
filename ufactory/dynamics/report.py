@@ -550,11 +550,11 @@ def make_run_config(
         firmware = str(getattr(arm, "version", "")) or None
         robot_sn = str(getattr(arm, "sn", "")) or None
         try:
-            tcp_load = list(getattr(arm, "tcp_load"))
+            tcp_load = list(arm.tcp_load)
         except Exception:
             tcp_load = None
         try:
-            gravity_direction = list(getattr(arm, "gravity_direction"))
+            gravity_direction = list(arm.gravity_direction)
         except Exception:
             gravity_direction = None
 

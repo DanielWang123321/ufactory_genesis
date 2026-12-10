@@ -8,8 +8,8 @@ import pytest
 
 from ufactory.config import load_runtime_config
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.runtime import ABS_ERR_FRACTION, get_robot_runtime_profile
 from ufactory.robots.registry import ROBOT_PROFILES, joint_names
+from ufactory.robots.runtime import ABS_ERR_FRACTION, get_robot_runtime_profile
 
 
 @pytest.mark.parametrize("robot_key", sorted(ROBOT_PROFILES))

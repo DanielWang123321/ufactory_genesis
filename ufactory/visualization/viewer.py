@@ -64,13 +64,13 @@ def start_deferred_viewer(scene, *, kinematic_mirror: bool = False) -> None:
     sleep to the same scene rate creates a second, drifting 50 Hz clock beside
     the safety-critical sender.
     """
-    import genesis as gs
-
     visualizer = scene.visualizer
     if visualizer.viewer is not None:
         if kinematic_mirror:
             visualizer.viewer.realtime_factor = None
         return
+
+    import genesis as gs
 
     viewer_api = load_deferred_viewer_api(gs)
 

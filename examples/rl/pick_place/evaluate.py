@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Sequence
-from copy import deepcopy
 import csv
 import hashlib
 import json
-from pathlib import Path
 import sys
 import time
+from collections.abc import Callable, Sequence
+from copy import deepcopy
+from pathlib import Path
 from typing import Any
 
 from .runtime import DEFAULT_RECIPE, configure_runtime, require_backend, require_checkpoint, require_rsl_runtime
@@ -20,11 +20,10 @@ require_rsl_runtime()
 
 import genesis as gs
 import numpy as np
-from rsl_rl.runners import OnPolicyRunner
 import torch
+from rsl_rl.runners import OnPolicyRunner
 
 from ufactory.robots.paths import robot_urdf
-from ufactory.training.pick_place_config import PICK_PLACE_ROBOT, PICK_PLACE_URDF
 from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (
     PICK_PLACE_RL_ROBOTS,
@@ -32,6 +31,7 @@ from ufactory.training import (
     load_pick_place_rl_runtime_config,
     validate_and_load_rsl_checkpoint,
 )
+from ufactory.training.pick_place_config import PICK_PLACE_ROBOT, PICK_PLACE_URDF
 
 from .env import SUBSTEPS, XArm6PickPlaceEnv
 from .expert import PickPlaceExpert

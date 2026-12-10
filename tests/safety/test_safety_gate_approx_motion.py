@@ -20,7 +20,7 @@ from ufactory.safety import (
     ViolationType,
 )
 from ufactory.trajectory.preflight import create_safety_gate
-from ufactory.trajectory.segments import JointLimits, Program, make_movel, make_movej
+from ufactory.trajectory.segments import JointLimits, Program, make_movej, make_movel
 
 
 class _PassCollision:

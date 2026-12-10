@@ -7,19 +7,19 @@ the xArm servo stream without adding measurable tick overrun.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import threading
 import time
+from collections.abc import Sequence
 
 import numpy as np
 import torch
 
+from ufactory.grippers.lite6 import snap_object_to_lite6_glb_grasp
 from ufactory.kinematics.genesis import solve_link6_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.trajectory.ik import ik_damping_for_context
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
-from ufactory.grippers.lite6 import snap_object_to_lite6_glb_grasp
 
 
 def gap_m_from_drive(drive: float, gripper) -> float:

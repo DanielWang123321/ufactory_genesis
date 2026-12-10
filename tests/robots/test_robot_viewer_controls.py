@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 import importlib
 import sys
 import types
+from contextlib import nullcontext
 from pathlib import Path
 
 _TESTS_ROOT = Path(__file__).resolve().parents[1]
@@ -332,8 +332,8 @@ def test_g2_demo_cycle_starts_closing_and_waits_half_second_after_arrival():
     from ufactory.visualization.gripper_g2_viewer import (
         GRIPPER_CLOSE,
         GRIPPER_OPEN,
-        step_gripper_demo_target,
         get_g2_demo_cycle,
+        step_gripper_demo_target,
     )
 
     state = {"gap_mm": 84.0, "ref_mm": 84.0}

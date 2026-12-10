@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import itertools
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from ufactory.config import RepositoryAssetStore
 from ufactory.robots import assembly
 from ufactory.robots.assembly import (
     AssemblyError,
@@ -25,7 +26,6 @@ from ufactory.robots.assembly import (
 )
 from ufactory.robots.paths import ft_sensor_ai1500_urdf, robot_urdf, robot_visual_glb_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
-from ufactory.config import RepositoryAssetStore
 
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
 SENSOR_DIR = URDF_ROOT / "accessories" / "ft_sensor_ai1500"

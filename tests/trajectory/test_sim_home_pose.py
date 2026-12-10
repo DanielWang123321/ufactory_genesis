@@ -29,6 +29,7 @@ CASES = [
 @pytest.mark.parametrize(("robot", "gripper"), CASES)
 def test_sim_home_pose_is_the_program_start_point(robot: str, gripper: str) -> None:
     import genesis as gs
+
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
     from ufactory.config import load_runtime_config
     from ufactory.safety.statistics import compute_motion_statistics

@@ -8,13 +8,14 @@ real-robot / kinematics stack is imported lazily inside each entry so that
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
 import csv
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ufactory.cli.args import (
     add_backend_arg,
@@ -43,7 +44,6 @@ from ufactory.dynamics.analysis import (
 from ufactory.dynamics.calibration import DynamicsCalibration, load_dynamics_calibration
 from ufactory.dynamics.plot import write_torque_plot
 from ufactory.dynamics.poses import (
-    SafePose,
     check_joint_limit_path,
     dynamics_default_configs,
     filter_safe_configs,
@@ -62,6 +62,7 @@ from ufactory.dynamics.probe import (
 from ufactory.dynamics.reference import load_reference_backend
 from ufactory.dynamics.report import (
     DynamicsSample,
+    SafePose,
     ValidationStatus,
     compare_report_records,
     dynamics_report_paths,
@@ -259,13 +260,13 @@ _PD_HOLD_TORQUE_DEF = (
 
 
 def _run_genesis_samples(
-    scene,
-    robot,
-    dof_idx,
+    scene: Any,
+    robot: Any,
+    dof_idx: Any,
     safe_poses: Sequence[SafePose],
     reference: Any,
     runtime_profile: Any | None = None,
-):
+) -> dict[str, Any]:
     runtime = runtime_profile or get_robot_runtime_profile("xarm6")
     out: dict[str, Any] = {}
     print(f"  pd_hold_tau = PD hold torque ({_PD_HOLD_TORQUE_DEF})")
@@ -299,7 +300,11 @@ def _run_genesis_samples(
 
 
 def _sdk_path_z_reasons(
-    session, start_q: Sequence[float], target_q: Sequence[float], z_min_mm: float, steps: int = 10
+    session: Any,
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
+    z_min_mm: float,
+    steps: int = 10,
 ) -> list[str]:
     reasons: list[str] = []
     start = np.asarray(start_q, dtype=np.float64)
@@ -323,7 +328,7 @@ def _sdk_path_z_reasons(
 
 
 def _check_controller_tcp_offset_z(
-    session,
+    session: Any,
     safe_poses: Sequence[SafePose],
     home_qpos: Sequence[float],
 ) -> list[str]:
@@ -335,15 +340,15 @@ def _check_controller_tcp_offset_z(
 
 def _hardware_path_reasons_by_waypoint(
     *,
-    session,
-    robot,
-    scene,
-    ee_link,
-    dof_idx,
-    start_q: Sequence[float],
-    target_q: Sequence[float],
-    joint_lower: Sequence[float],
-    joint_upper: Sequence[float],
+    session: Any,
+    robot: Any,
+    scene: Any,
+    ee_link: Any,
+    dof_idx: Any,
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
+    joint_lower: Sequence[float] | npt.NDArray[Any],
+    joint_upper: Sequence[float] | npt.NDArray[Any],
     z_min_mm: float,
     move_strategy: str,
 ) -> list[str]:
@@ -628,8 +633,8 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         "\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; "
                         "real robot will not move:"
                     )
-                    for issue in offset_z_issues[:5]:
-                        print(f"  - {issue}")
+                    for offset_issue in offset_z_issues[:5]:
+                        print(f"  - {offset_issue}")
                     print(
                         "[HINT] Remove the end-effector and clear controller tcp_offset "
                         "before running dynamics-hardware-check."
@@ -1068,7 +1073,7 @@ class SimCollisionResult:
 
 
 def run_sim_collision_chain(
-    session,
+    session: Any,
     poses: Sequence[tuple[str, np.ndarray]],
     *,
     speed_rad_s: float,

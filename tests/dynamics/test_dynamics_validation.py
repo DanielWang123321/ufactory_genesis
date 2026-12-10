@@ -9,12 +9,12 @@ from unittest.mock import MagicMock, call
 import numpy as np
 import pytest
 
+from ufactory.cli.dynamics import print_compare_table, run_sim_collision_chain
 from ufactory.dynamics.analysis import (
     build_dynamics_sample,
     classify_torque_result,
     validate_urdf_dynamics,
 )
-from ufactory.cli.dynamics import print_compare_table, run_sim_collision_chain
 from ufactory.dynamics.plot import torque_plot_layout, write_torque_plot
 from ufactory.dynamics.poses import dynamics_default_configs, xarm6_default_dynamics_configs
 from ufactory.dynamics.report import (
@@ -33,10 +33,10 @@ from ufactory.dynamics.report import (
     write_csv_report,
     write_jsonl_report,
 )
+from ufactory.hardware.session import RealRobotSession
 from ufactory.kinematics.calibration import build_calibrated_urdf
 from ufactory.robots.paths import robot_urdf, xarm6_1305_urdf
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S, get_robot_runtime_profile
-from ufactory.hardware.session import RealRobotSession
 
 
 def test_xarm6_urdf_dynamics_static_checks_have_no_errors():

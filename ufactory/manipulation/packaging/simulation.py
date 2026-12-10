@@ -14,28 +14,29 @@ Usage:
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from dataclasses import dataclass, replace
 import math
 import time
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+import genesis as gs
 import numpy as np
 import torch
-
-import genesis as gs
 from genesis.utils.geom import transform_quat_by_quat, xyz_to_quat
 
 from ufactory.config import load_runtime_config, runtime_config_dict
-from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.config.loader import config_sha256
+from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.grippers import create_gripper_adapter
-from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_OPEN_DRIVE as GRIPPER_OPEN,
     GRIPPER_G2_SIM_CLOSE_DRIVE as GRIPPER_CLOSE,
 )
+from ufactory.grippers.g2 import (
+    GRIPPER_G2_SIM_OPEN_DRIVE as GRIPPER_OPEN,
+)
+from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.manipulation.packaging.core import build_packaging_program, packaging_layout
 from ufactory.manipulation.packaging.scene import (
     FINGER_FRICTION_MU,
@@ -664,8 +665,8 @@ def run_pick_place_cycle(
     # Preflight the exact built model and executable program.
     from ufactory.manipulation.commands import build_packaging_backends, write_json
     from ufactory.manipulation.packaging.core import packaging_scene_sha256
-    from ufactory.trajectory.preflight import create_safety_gate
     from ufactory.trajectory.g2_replay import save_sim_report
+    from ufactory.trajectory.preflight import create_safety_gate
 
     urdf = Path(traj_ctx.robot_urdf_path)
     kinematics, collision = build_packaging_backends(

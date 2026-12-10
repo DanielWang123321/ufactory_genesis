@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import numpy as np
@@ -23,10 +23,10 @@ from ufactory.hardware.xarm import (
     verify_stationary_ready,
 )
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
-from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
+from ufactory.robots.assembly import resolve_robot_urdf
+from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
 from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
 from ufactory.safety.gate import sha256_file
@@ -76,8 +76,8 @@ def build_manipulation_backends(
             obstacles=tuple(obstacles),
             tool_root_link=config.robot.ee_link,
         ),
-        spawn_center_m=tuple(map(float, spawn_center_m)),
-        place_center_m=tuple(map(float, place_center_m)),
+        spawn_center_m=(float(spawn_center_m[0]), float(spawn_center_m[1]), float(spawn_center_m[2])),
+        place_center_m=(float(place_center_m[0]), float(place_center_m[1]), float(place_center_m[2])),
         relocated_stages=tuple(relocated_stages),
     )
     if calibrated_g2 and config.gripper is not None:

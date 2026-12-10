@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from importlib import metadata
 import os
-from pathlib import Path
 import shutil
 import sys
-
+from importlib import metadata
+from pathlib import Path
 
 from ufactory.simulation.runtime import configure_cache_environment
 from ufactory.visualization.viewer import patch_pyglet_screen as patch_pyglet_screen

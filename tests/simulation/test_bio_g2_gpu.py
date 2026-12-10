@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import csv
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from ufactory.trajectory.bio_g2_replay import compare_substeps
-from ufactory.trajectory.bio_g2_frames import BioG2TaskFrames, SUPPORTED_ROBOTS
 from ufactory.simulation.bio_g2_collision import audit_collisions
+from ufactory.trajectory.bio_g2_frames import SUPPORTED_ROBOTS, BioG2TaskFrames
+from ufactory.trajectory.bio_g2_replay import compare_substeps
 
 pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 

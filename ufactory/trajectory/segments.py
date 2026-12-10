@@ -123,16 +123,16 @@ class JointLimits:
         speed_rad_s: float,
         mvacc_rad_s2: float,
         *,
-        reach_m: float = P._DEFAULT_LINK_LINEAR_REACH_M,
+        reach_m: float = P.DEFAULT_LINK_LINEAR_REACH_M,
         linear_speed_m_s: float | None = None,
         linear_acc_m_s2: float | None = None,
     ) -> JointLimits:
         v_j, a_j = P.joint_limits(speed_rad_s, mvacc_rad_s2)
         v_l, a_l = P.linear_limits_from_joint(speed_rad_s, mvacc_rad_s2, reach_m=reach_m)
         if linear_speed_m_s is not None:
-            v_l = float(linear_speed_m_s) if float(linear_speed_m_s) > 0.0 else P._EPS
+            v_l = float(linear_speed_m_s) if float(linear_speed_m_s) > 0.0 else P.LSPB_EPS
         if linear_acc_m_s2 is not None:
-            a_l = float(linear_acc_m_s2) if float(linear_acc_m_s2) > 0.0 else P._EPS
+            a_l = float(linear_acc_m_s2) if float(linear_acc_m_s2) > 0.0 else P.LSPB_EPS
         return cls(v_j, a_j, v_l, a_l)
 
 

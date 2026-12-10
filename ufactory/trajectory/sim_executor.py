@@ -8,15 +8,14 @@ Reports per-segment duration/profile and final place/home error.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
 import math
 import time
-
-import numpy as np
-import torch
+from collections.abc import Callable
+from dataclasses import dataclass, field
 
 import genesis as gs
+import numpy as np
+import torch
 
 from ufactory.grippers.lite6 import LITE6_GRIPPER_HOLD_BIAS_GAP_M
 from ufactory.simulation import reset_arm_servo, step_arm_servo
@@ -621,7 +620,7 @@ def _object_finger_contact_links(
     force_b = _contact_force_array(contacts, "force_b", link_a.size)
 
     out: set[int] = set()
-    for a_raw, b_raw, force_vec_a, force_vec_b, is_valid in zip(link_a, link_b, force_a, force_b, valid):
+    for a_raw, b_raw, force_vec_a, force_vec_b, is_valid in zip(link_a, link_b, force_a, force_b, valid, strict=True):
         if not bool(is_valid):
             continue
         a = int(a_raw)

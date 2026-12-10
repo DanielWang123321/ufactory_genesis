@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import math
+from collections.abc import Sequence
 
 import numpy as np
-
 
 GRIPPER_DOWN_RPY_RAD: tuple[float, float, float] = (math.pi, 0.0, 0.0)
 GRIPPER_DOWN_QUAT_XYZW: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)

@@ -10,9 +10,9 @@ import pytest
 
 from ufactory.trajectory import bio_g2_replay as replay
 from ufactory.trajectory.bio_g2_frames import (
-    BioG2TaskFrames,
     HOME_GRASP_XYZ_M,
     SUPPORTED_ROBOTS,
+    BioG2TaskFrames,
     pose_components,
     pose_matrix,
     quaternion_slerp,

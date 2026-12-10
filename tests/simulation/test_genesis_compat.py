@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import inspect
 import math
 import sys
 import textwrap
-from types import SimpleNamespace
 import warnings
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 

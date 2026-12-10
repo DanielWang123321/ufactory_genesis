@@ -11,8 +11,10 @@ from ufactory.simulation.bio_g2_model import (
     BioGripperG2Model,
     bio_g2_physics_summary,
 )
+from ufactory.simulation.compat import (
+    forward_kinematics,
+)
 from ufactory.simulation.g2_model import G2Model, g2_physics_summary
-from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
 from ufactory.simulation.physics import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -23,9 +25,7 @@ from ufactory.simulation.physics import (
     make_rigid_options,
     validate_rigid_physics,
 )
-from ufactory.simulation.compat import (
-    forward_kinematics,
-)
+from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
 from ufactory.simulation.runtime import (
     BACKEND_INIT_HINT,
     SIMULATION_CACHE_ENV_VARS,

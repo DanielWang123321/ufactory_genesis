@@ -144,7 +144,7 @@ def test_preparation_and_stream_match_centered_joint_velocities(ik_sim, executor
         else:
             actual.append(ik_sim.joint_targets[idx])
     assert len(calls) == moving_count + 1
-    for (_, seed), (previous_xyz, _) in zip(calls[1:], calls):
+    for (_, seed), (previous_xyz, _) in zip(calls[1:], calls, strict=False):
         np.testing.assert_array_equal(seed, np.r_[previous_xyz**2, np.sin(previous_xyz)])
     previous = ik_sim.home_arm_q
     for block in sorted({tick["motion_block"] for tick in ticks}):

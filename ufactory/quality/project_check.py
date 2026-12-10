@@ -3,27 +3,26 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 import importlib.metadata
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Sequence
 import tomllib
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Sequence
 
 import yaml
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
 from ufactory.safety.gate import sha256_file
-
 
 MODES = ("fast", "sim", "sdk-sim", "hardware", "release", "deep")
 ROBOT_KEYS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850", "lite6")
@@ -297,14 +296,42 @@ class ProjectCheck:
                 "-m",
                 "mypy",
                 "--strict",
-                "--follow-imports=skip",
+                "--follow-imports=silent",
+                "ufactory/__init__.py",
+                "ufactory/types.py",
                 "ufactory/config",
                 "ufactory/control",
+                "ufactory/robots",
+                "ufactory/cli",
+                "ufactory/hardware",
+                "ufactory/quality",
+                "ufactory/training/__init__.py",
+                "ufactory/training/artifacts.py",
+                "ufactory/training/pick_place_config.py",
+                "ufactory/training/reach_config.py",
+                "ufactory/training/recipe.py",
+                "ufactory/training/runtime.py",
+                "ufactory/training/tasks.py",
+                "ufactory/grippers/__init__.py",
                 "ufactory/grippers/vacuum.py",
-                "ufactory/hardware/ft_sensor.py",
+                "ufactory/grippers/g2.py",
+                "ufactory/grippers/robotiq.py",
+                "ufactory/grippers/adapters.py",
+                "ufactory/kinematics/__init__.py",
+                "ufactory/kinematics/orientation.py",
                 "ufactory/kinematics/controller_fk.py",
+                "ufactory/kinematics/tcp_offset.py",
+                "ufactory/kinematics/calibration.py",
+                "ufactory/manipulation/__init__.py",
                 "ufactory/manipulation/tcp.py",
                 "ufactory/manipulation/workflow.py",
+                "ufactory/manipulation/commands.py",
+                "ufactory/manipulation/packaging/core.py",
+                "ufactory/dynamics/__init__.py",
+                "ufactory/dynamics/calibration.py",
+                "ufactory/dynamics/analysis.py",
+                "ufactory/dynamics/poses.py",
+                "ufactory/safety/__init__.py",
                 "ufactory/safety/models.py",
                 "ufactory/safety/interfaces.py",
                 "ufactory/safety/statistics.py",
@@ -312,11 +339,14 @@ class ProjectCheck:
                 "ufactory/safety/gate.py",
                 "ufactory/safety/approved.py",
                 "ufactory/safety/clock.py",
+                "ufactory/trajectory/profile.py",
                 "ufactory/trajectory/segments.py",
                 "ufactory/trajectory/planner.py",
                 "ufactory/trajectory/validation.py",
                 "ufactory/trajectory/execution.py",
                 "ufactory/trajectory/preflight.py",
+                "ufactory/trajectory/bio_g2_frames.py",
+                "ufactory/trajectory/g2_confirmation.py",
             ),
         )
         self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples", "scripts"))

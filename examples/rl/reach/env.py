@@ -19,17 +19,17 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import genesis as gs
 import numpy as np
 import torch
 from tensordict import TensorDict
 
-import genesis as gs
 from ufactory.control.dynamics_chain import ArmDynamicsChain
 from ufactory.dynamics.poses import parse_joint_limits
 from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation import JointServoDrive, make_rigid_options
-from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M
 from ufactory.training.logic import action_penalty, reach_action_delta_torch, reach_observation, reward_reach_position
+from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M
 
 
 class ReachEnv:

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import fields, is_dataclass
-from enum import Enum
 import hashlib
 import json
 import math
+from dataclasses import fields, is_dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, cast
 
@@ -14,12 +14,13 @@ import yaml
 
 from ufactory.config.assets import RepositoryAssetStore
 from ufactory.config.models import (
+    DYNAMICS_PROFILE_COMPENSATED,
+    VALID_DYNAMICS_PROFILES,
     ArmControlProfile,
     ArmDynamicsSpec,
-    DYNAMICS_PROFILE_COMPENSATED,
     DynamicsDomainRandomization,
-    GripperProfile,
     G2SimulationConfig,
+    GripperProfile,
     JointDynamicsValues,
     MotionConfig,
     ResolvedRuntimeConfig,
@@ -27,12 +28,11 @@ from ufactory.config.models import (
     RobotSpec,
     SimulationConfig,
     TaskProfile,
-    VALID_DYNAMICS_PROFILES,
 )
+from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
 from ufactory.robots.assembly import AssemblyError, parse_assembly_ref, validate_assembly, validate_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability, validate_carrier_combination
 from ufactory.robots.registry import get_profile_key_for_robot_name
-from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
 
 
 class ConfigError(ValueError):

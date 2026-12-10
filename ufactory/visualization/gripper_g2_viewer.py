@@ -7,9 +7,13 @@ import numpy as np
 from ufactory.grippers.g2 import (
     G2_JOINT_NAMES,
     GRIPPER_G2_OPEN_GAP_MM,
-    GRIPPER_G2_SIM_OPEN_DRIVE as GRIPPER_OPEN,
-    GRIPPER_G2_SIM_CLOSE_DRIVE as GRIPPER_CLOSE,
     gripper_g2_sim_drive_to_gap_m,
+)
+from ufactory.grippers.g2 import (
+    GRIPPER_G2_SIM_CLOSE_DRIVE as GRIPPER_CLOSE,
+)
+from ufactory.grippers.g2 import (
+    GRIPPER_G2_SIM_OPEN_DRIVE as GRIPPER_OPEN,
 )
 
 GRIPPER_HOLD_STEPS = 200

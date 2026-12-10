@@ -1,8 +1,8 @@
 """Representative Robotiq 2F-85 and 2F-140 GPU acceptance: pick-place, faults, packaging and batch control."""
 
-from dataclasses import asdict
 import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -38,6 +38,7 @@ def _paths(base_dir: Path, suite: str, name: str):
 
 def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=None, monkeypatch=None):
     import genesis as gs
+
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program
     from ufactory.config import load_runtime_config
     from ufactory.grippers.robotiq import get_robotiq_spec
@@ -115,6 +116,7 @@ def test_robotiq_timeout_stops_following_motion(variant, fault, monkeypatch, tmp
 @pytest.mark.parametrize("robot,variant,executor,cycles", PACKAGING_CASES)
 def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycles, tmp_path):
     import genesis as gs
+
     from ufactory.config import load_runtime_config
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
@@ -155,6 +157,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
 @pytest.mark.parametrize("variant", ("robotiq_2f_85", "robotiq_2f_140"))
 def test_robotiq_batch_controller_four_envs(variant):
     import genesis as gs
+
     from ufactory.config import load_runtime_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf

@@ -9,11 +9,10 @@ import pytest
 import torch
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
-from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
+from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety.adapters.pinocchio import PinocchioKinematicsBackend
 from ufactory.trajectory.scene import dry_heights
-
 
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 
@@ -127,7 +126,9 @@ def test_uf850_gripper_down_shadow_stays_below_joint_acceleration_limit():
 def test_solve_link6_ik_accepts_pos_world_and_rejects_large_fk_residual(monkeypatch):
     pytest.importorskip("genesis")
     from types import SimpleNamespace
+
     import genesis as gs
+
     from ufactory.kinematics.genesis import solve_link6_ik
 
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
@@ -179,7 +180,9 @@ def test_solve_link6_ik_accepts_pos_world_and_rejects_large_fk_residual(monkeypa
 def test_run_ik_validation_normalizes_full_dof_seed_and_passes_dofs_idx_local(monkeypatch):
     pytest.importorskip("genesis")
     from types import SimpleNamespace
+
     import genesis as gs
+
     import ufactory.kinematics.validation as val
 
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)

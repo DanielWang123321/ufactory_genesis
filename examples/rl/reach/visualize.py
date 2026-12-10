@@ -33,12 +33,10 @@ else:
     patch_pyglet_screen()
 require_rsl_runtime()
 
+import genesis as gs
 import torch
 from rsl_rl.runners import OnPolicyRunner
 
-import genesis as gs
-from .realtime_env import RealtimeReachEnv
-from .realtime_viewer import RealtimeClock, shutdown, start_viewer, warmup
 from ufactory.config import load_runtime_config
 from ufactory.robots.paths import robot_visual_glb_urdf
 from ufactory.simulation.compat import require_genesis_runtime
@@ -48,6 +46,9 @@ from ufactory.training import (
     validate_and_load_rsl_checkpoint,
 )
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+
+from .realtime_env import RealtimeReachEnv
+from .realtime_viewer import RealtimeClock, shutdown, start_viewer, warmup
 
 
 def main() -> None:
@@ -134,6 +135,7 @@ def main() -> None:
                             infos["reach_done_envs_idx"].tolist(),
                             infos["reach_done_distance_m"].tolist(),
                             infos["reach_done_success"].tolist(),
+                            strict=True,
                         ):
                             completed += 1
                             print(

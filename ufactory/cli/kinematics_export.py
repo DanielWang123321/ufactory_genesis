@@ -25,11 +25,11 @@ When --kinematics-suffix is omitted, defaults to the last 6 characters of the ro
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Sequence
 import ipaddress
 import math
-from pathlib import Path
 import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -191,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _default_arm_factory(ip: str) -> Any:
-    from xarm.wrapper import XArmAPI  # type: ignore[import-untyped]
+    from xarm.wrapper import XArmAPI
 
     return XArmAPI(ip, is_radian=True)
 

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
 import hashlib
 import json
 import math
-from pathlib import Path
 import sys
+from copy import deepcopy
+from pathlib import Path
 
 from .runtime import (
     DEFAULT_RECIPE,
@@ -25,10 +25,10 @@ from .runtime import (
 configure_runtime()
 require_rsl_runtime()
 
-from rsl_rl.runners import OnPolicyRunner
-
 import genesis as gs
 import torch
+from rsl_rl.runners import OnPolicyRunner
+
 from ufactory.config import load_runtime_config
 from ufactory.robots.paths import robot_urdf
 from ufactory.simulation.compat import require_genesis_runtime

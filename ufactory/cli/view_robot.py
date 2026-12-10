@@ -129,6 +129,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
             parser.error(f"{', '.join(tuning)}: requires --gripper-demo")
         if end_effector_cap is None or end_effector_cap.demo_tuning is None:
             parser.error(f"{', '.join(tuning)}: not supported with --gripper {end_effector} (its demo has no settings)")
+        assert end_effector is not None
         if args.speed_mm_s is not None and not end_effector_cap.demo_tuning.supports_speed_mm_s:
             parser.error("--speed-mm-s is only supported with --gripper bio_gripper_g2")
         try:
@@ -150,13 +151,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     from ufactory.visualization.robot_viewer import run_glb_diagnose, run_glb_viewer
 
     profile = get_robot_profile(args.robot)
-    gripper_flags = {f"with_{args.gripper}": True} if args.gripper is not None else {}
     urdf_path = robot_visual_glb_urdf(
         args.robot,
+        with_bio_gripper_g2=args.gripper == "bio_gripper_g2",
+        with_gripper_g2=args.gripper == "gripper_g2",
+        with_robotiq_2f_85=args.gripper == "robotiq_2f_85",
+        with_robotiq_2f_140=args.gripper == "robotiq_2f_140",
+        with_vacuum_gripper=args.gripper == "vacuum_gripper",
+        with_lite6_gripper=args.gripper == "lite6_gripper",
+        with_lite6_vacuum_gripper=args.gripper == "lite6_vacuum_gripper",
         accessory=args.camera,
         mounting_plate=args.mounting_plate,
         ft_sensor=args.ft_sensor,
-        **gripper_flags,
     )
     if args.diagnose:
         run_glb_diagnose(profile, urdf_path, backend=args.backend)

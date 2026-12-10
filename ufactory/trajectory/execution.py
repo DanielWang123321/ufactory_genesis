@@ -10,7 +10,7 @@ import numpy as np
 
 from ufactory.safety import ApprovedProgram, ArmTransport, Clock, FaultClass, SafetyViolation, SystemClock
 from ufactory.safety.gate import program_sha256
-from ufactory.trajectory.segments import Segment
+from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 
 
@@ -381,7 +381,7 @@ def execute_real(
 T = TypeVar("T")
 
 
-def execute_sim(approved: ApprovedProgram, runner: Callable[[object], T]) -> T:
+def execute_sim(approved: ApprovedProgram, runner: Callable[[Program], T]) -> T:
     """Run an unchanged approved program through an injected simulator."""
 
     if not isinstance(approved, ApprovedProgram):

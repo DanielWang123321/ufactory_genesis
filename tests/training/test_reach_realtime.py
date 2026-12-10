@@ -5,9 +5,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import os
-from pathlib import Path
 import random
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -19,9 +19,9 @@ pytest.importorskip("rsl_rl")
 pytest.importorskip("pyglet")
 
 from examples.rl.reach import visualize as vis_realtime
+from examples.rl.reach.env import XArm6ReachEnv
 from examples.rl.reach.realtime_env import RealtimeReachEnv
 from examples.rl.reach.realtime_viewer import RealtimeClock, warmup
-from examples.rl.reach.env import XArm6ReachEnv
 
 
 def test_visualize_import_does_not_force_glx() -> None:
@@ -361,6 +361,7 @@ class _StopAfterInit(RuntimeError):
 @pytest.mark.parametrize("backend", ["cpu", "cuda", "amdgpu", "metal"])
 def test_reach_cli_entries_forward_selected_backend_to_gs_init(entry, backend, tmp_path, monkeypatch):
     from importlib import import_module
+
     from examples.rl.reach.runtime import reach_backend_constant
 
     module = import_module("examples.rl.reach." + entry)
@@ -445,6 +446,7 @@ def test_evaluate_rejects_mismatched_summary_json_count_before_gs_init(tmp_path,
 
 def test_evaluate_batches_multiple_checkpoints_and_seeds_on_single_env(tmp_path, monkeypatch):
     import json
+
     from examples.rl.reach import evaluate
     from ufactory.training import load_training_config, write_checkpoint_manifest
 

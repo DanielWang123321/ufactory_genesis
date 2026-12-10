@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from rsl_rl.runners import OnPolicyRunner
 import torch
+from rsl_rl.runners import OnPolicyRunner
 
 from ufactory.training.artifacts import write_checkpoint_manifest
 

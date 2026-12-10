@@ -7,14 +7,20 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.manipulation.commands import (
-    ensure_program_start as _ensure_program_start,
-    ensure_cartesian_program_start as _ensure_cartesian_program_start,
-    sdk_sim_feedback as _sdk_sim_feedback,
-    validate_robot_identity as _validate_robot_identity,
-)
 from ufactory.config import load_runtime_config
 from ufactory.hardware.transport import XArmTransport
+from ufactory.manipulation.commands import (
+    ensure_cartesian_program_start as _ensure_cartesian_program_start,
+)
+from ufactory.manipulation.commands import (
+    ensure_program_start as _ensure_program_start,
+)
+from ufactory.manipulation.commands import (
+    sdk_sim_feedback as _sdk_sim_feedback,
+)
+from ufactory.manipulation.commands import (
+    validate_robot_identity as _validate_robot_identity,
+)
 from ufactory.trajectory.segments import Program, Segment
 
 

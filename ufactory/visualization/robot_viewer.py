@@ -17,16 +17,15 @@ from ufactory.simulation import (
 configure_cache_environment()
 
 import genesis as gs
+
 from ufactory.grippers.bio_g2 import BioGripperG2
 from ufactory.grippers.robotiq import get_robotiq_spec
+from ufactory.robots.paths import robot_urdf
+from ufactory.robots.registry import RobotModelSpec, joint_names
+from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.simulation.collision import configure_lite6_collision_filters
 from ufactory.visualization.demo_settings import check_demo_settings, default_demo_position_mm
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
-from ufactory.robots.paths import robot_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile
-from ufactory.robots.registry import RobotModelSpec, joint_names
-from ufactory.simulation.collision import configure_lite6_collision_filters
-from ufactory.visualization.viewer import start_deferred_viewer
-
 from ufactory.visualization.gripper_g2_viewer import (
     GRIPPER_OPEN,
     control_gripper_pose,
@@ -53,6 +52,7 @@ from ufactory.visualization.robotiq_viewer import (
     setup_robotiq_pd,
     step_robotiq_demo_target,
 )
+from ufactory.visualization.viewer import start_deferred_viewer
 
 TCP_MARKER_RADIUS = 0.008
 

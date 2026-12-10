@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ufactory.kinematics.tcp_offset import matrix_to_rpy, rpy_matrix
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation.bio_g2_adapter import origin_transform, quaternion_rotation
 from ufactory.simulation.bio_g2_model import GRASP_OFFSET_IN_BASE_LINK
+from ufactory.types import FloatArray
 
 SUPPORTED_ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850")
 # Home grasp-point pose in the robot base frame (the scene translates the base by +400 mm Z). The flange home
@@ -25,7 +29,7 @@ HOME_POSITION_TOL_MM = 0.5
 HOME_ROTATION_TOL_RAD = 1e-3
 
 
-def rotation_quaternion(rotation: np.ndarray) -> np.ndarray:
+def rotation_quaternion(rotation: npt.NDArray[Any]) -> FloatArray:
     """Convert a rotation matrix to a normalized WXYZ quaternion."""
     roll, pitch, yaw = matrix_to_rpy(rotation)
     cr, cp, cy = np.cos(np.array([roll, pitch, yaw]) / 2)
@@ -36,32 +40,35 @@ def rotation_quaternion(rotation: np.ndarray) -> np.ndarray:
             sr * cp * cy - cr * sp * sy,
             cr * sp * cy + sr * cp * sy,
             cr * cp * sy - sr * sp * cy,
-        ]
+        ],
+        dtype=np.float64,
     )
-    return q / np.linalg.norm(q)
+    return np.asarray(q / np.linalg.norm(q), dtype=np.float64)
 
 
-def pose_matrix(xyz, quat) -> np.ndarray:
-    xyz, quat = np.asarray(xyz, dtype=np.float64), np.asarray(quat, dtype=np.float64)
-    if xyz.shape != (3,) or quat.shape != (4,) or not np.all(np.isfinite(np.r_[xyz, quat])):
+def pose_matrix(xyz: Sequence[float] | npt.NDArray[Any], quat: Sequence[float] | npt.NDArray[Any]) -> FloatArray:
+    xyz_arr, quat_arr = np.asarray(xyz, dtype=np.float64), np.asarray(quat, dtype=np.float64)
+    if xyz_arr.shape != (3,) or quat_arr.shape != (4,) or not np.all(np.isfinite(np.r_[xyz_arr, quat_arr])):
         raise ValueError("pose must contain finite XYZ and WXYZ quaternion")
-    if np.linalg.norm(quat) < 1e-12:
+    if np.linalg.norm(quat_arr) < 1e-12:
         raise ValueError("pose quaternion must have nonzero norm")
-    result = np.eye(4)
-    result[:3, :3], result[:3, 3] = quaternion_rotation(quat), xyz
+    result = np.eye(4, dtype=np.float64)
+    result[:3, :3], result[:3, 3] = quaternion_rotation(quat_arr), xyz_arr
     return result
 
 
-def pose_components(matrix) -> tuple[np.ndarray, np.ndarray]:
-    return matrix[:3, 3].copy(), rotation_quaternion(matrix[:3, :3])
+def pose_components(matrix: npt.NDArray[Any]) -> tuple[FloatArray, FloatArray]:
+    return np.asarray(matrix[:3, 3], dtype=np.float64).copy(), rotation_quaternion(matrix[:3, :3])
 
 
-def rotation_error_rad(first, second) -> float:
-    a, b = np.asarray(first), np.asarray(second)
+def rotation_error_rad(first: Sequence[float] | npt.NDArray[Any], second: Sequence[float] | npt.NDArray[Any]) -> float:
+    a, b = np.asarray(first, dtype=np.float64), np.asarray(second, dtype=np.float64)
     return float(2 * np.arccos(np.clip(abs(np.dot(a / np.linalg.norm(a), b / np.linalg.norm(b))), 0, 1)))
 
 
-def quaternion_slerp(first, second, progress: float) -> np.ndarray:
+def quaternion_slerp(
+    first: Sequence[float] | npt.NDArray[Any], second: Sequence[float] | npt.NDArray[Any], progress: float
+) -> FloatArray:
     """Interpolate the shortest quaternion arc, including equal and antipodal inputs."""
     a, b = np.asarray(first, dtype=np.float64), np.asarray(second, dtype=np.float64)
     a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
@@ -74,10 +81,10 @@ def quaternion_slerp(first, second, progress: float) -> np.ndarray:
     else:
         angle = math.acos(np.clip(dot, -1, 1))
         q = (np.sin((1 - u) * angle) * a + np.sin(u * angle) * b) / np.sin(angle)
-    return q / np.linalg.norm(q)
+    return np.asarray(q / np.linalg.norm(q), dtype=np.float64)
 
 
-def pose_report(matrix, frame: str) -> dict:
+def pose_report(matrix: npt.NDArray[Any], frame: str) -> dict[str, Any]:
     xyz, quat = pose_components(matrix)
     return {
         "frame": frame,
@@ -102,11 +109,15 @@ class BioG2TaskFrames:
         path = Path(compose_robot_urdf(runtime.model.key, "bio_gripper_g2"))
         root = ET.parse(path).getroot()
         attach = root.find("joint[@name='bio_gripper_g2_attach']")
+        parent_elem = attach.find("parent") if attach is not None else None
+        child_elem = attach.find("child") if attach is not None else None
         if (
             attach is None
             or attach.get("type") != "fixed"
-            or attach.find("parent").get("link") != runtime.arm.ee_link
-            or attach.find("child").get("link") != "bio_gripper_g2_base_link"
+            or parent_elem is None
+            or child_elem is None
+            or parent_elem.get("link") != runtime.arm.ee_link
+            or child_elem.get("link") != "bio_gripper_g2_base_link"
         ):
             raise ValueError("Bio G2 URDF must attach the gripper directly to the configured flange")
         mounting = origin_transform(attach.find("origin"))
@@ -120,14 +131,14 @@ class BioG2TaskFrames:
             return np.array([0, 0, 0, 0.5, -math.pi, -0.5, math.pi])
         return np.asarray(self.runtime.arm.default_qpos, dtype=np.float64)
 
-    def home_flange(self, base_xyz=(0, 0, 0)) -> np.ndarray:
-        grasp = np.eye(4)
-        grasp[:3, 3] = np.asarray(HOME_GRASP_XYZ_M) + base_xyz
+    def home_flange(self, base_xyz: Sequence[float] | npt.NDArray[Any] = (0, 0, 0)) -> FloatArray:
+        grasp = np.eye(4, dtype=np.float64)
+        grasp[:3, 3] = np.asarray(HOME_GRASP_XYZ_M, dtype=np.float64) + base_xyz
         grasp[:3, :3] = rpy_matrix(*np.radians(HOME_GRASP_RPY_DEG))
         return self.tcp_to_flange(grasp)
 
-    def tcp_to_flange(self, tcp_pose: np.ndarray) -> np.ndarray:
-        return tcp_pose @ np.linalg.inv(self.flange_to_tcp)
+    def tcp_to_flange(self, tcp_pose: npt.NDArray[Any]) -> FloatArray:
+        return np.asarray(tcp_pose @ np.linalg.inv(self.flange_to_tcp), dtype=np.float64)
 
-    def flange_to_tcp_pose(self, flange_pose: np.ndarray) -> np.ndarray:
-        return flange_pose @ self.flange_to_tcp
+    def flange_to_tcp_pose(self, flange_pose: npt.NDArray[Any]) -> FloatArray:
+        return np.asarray(flange_pose @ self.flange_to_tcp, dtype=np.float64)

@@ -17,8 +17,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ufactory.dynamics.calibration import DynamicsCalibration, apply_arm_joint_dynamics
+from ufactory.dynamics.poses import XARM6_RUNTIME
 from ufactory.dynamics.report import (
     POS_ERR_TOL,
     SATURATION_MARGIN,
@@ -29,7 +31,6 @@ from ufactory.dynamics.report import (
     GenesisDynamicsSample,
     effort_limits_for_runtime,
 )
-from ufactory.dynamics.poses import XARM6_RUNTIME
 from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
 if TYPE_CHECKING:
@@ -341,12 +342,12 @@ def compute_ee_z_table_from_sim(
 
 
 def check_genesis_path_z(
-    robot,
-    scene,
-    ee_link,
-    dof_idx,
-    start_q: Sequence[float],
-    target_q: Sequence[float],
+    robot: Any,
+    scene: Any,
+    ee_link: Any,
+    dof_idx: Any,
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
     *,
     z_min_mm: float,
     steps: int = 25,

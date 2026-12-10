@@ -27,10 +27,10 @@ import pytest
 pytest.importorskip("pinocchio")
 
 from ufactory.dynamics.analysis import build_dynamics_sample
+from ufactory.dynamics.poses import dynamics_default_configs
 from ufactory.dynamics.reference import load_reference_backend
 from ufactory.dynamics.report import GenesisDynamicsSample, SafePose
 from ufactory.robots.paths import xarm6_1305_urdf
-from ufactory.dynamics.poses import dynamics_default_configs
 from ufactory.robots.runtime import get_robot_runtime_profile
 
 _RUNTIME = get_robot_runtime_profile("xarm6")

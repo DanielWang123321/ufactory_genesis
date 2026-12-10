@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import math
 
+import genesis as gs
 import torch
 from tensordict import TensorDict
 
-import genesis as gs
-from .env import ReachEnv
 from ufactory.simulation import make_rigid_options
+
+from .env import ReachEnv
 
 
 class RealtimeReachEnv(ReachEnv):

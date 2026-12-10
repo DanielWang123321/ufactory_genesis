@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
 import os
+from collections.abc import Sequence
 from typing import Final
 
 from ufactory.robots.capabilities import canonical_end_effectors, task_gripper_choices

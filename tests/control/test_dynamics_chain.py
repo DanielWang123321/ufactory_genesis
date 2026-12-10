@@ -243,7 +243,7 @@ def test_pinocchio_bio_g2_subtree_gravity_parity() -> None:
     q_arm = np.array([0.2, -0.6, 0.4, -0.3, 0.7, -0.2], dtype=np.float64)
 
     q_pin = pin.neutral(pin_model)
-    for jname, val in zip(arm_joints, q_arm):
+    for jname, val in zip(arm_joints, q_arm, strict=True):
         jid = pin_model.getJointId(jname)
         q_pin[pin_model.joints[jid].idx_q] = val
 

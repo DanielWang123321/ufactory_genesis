@@ -2,23 +2,23 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
 import hashlib
-from importlib import metadata
 import json
 import math
-from pathlib import Path
 import platform
 import subprocess
 import sys
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from importlib import metadata
+from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
 
-from ufactory.training.reach_config import REACH_SUCCESS_DISTANCE_M
-from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT, PICK_PLACE_ENV_VERSION
 from ufactory.config.models import G2_PHYSICS_PROFILE
+from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT, PICK_PLACE_ENV_VERSION
+from ufactory.training.reach_config import REACH_SUCCESS_DISTANCE_M
 
 
 class ArtifactError(ValueError):

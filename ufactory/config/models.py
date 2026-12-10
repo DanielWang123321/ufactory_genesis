@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
+from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Mapping
 
 from ufactory.config.safety_policy import SafetyPolicy
-
 
 FloatTuple = tuple[float, ...]
 TcpOffsetTuple = tuple[float, float, float, float, float, float]

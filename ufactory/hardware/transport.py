@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ufactory.hardware.ft_sensor import XArmFTSensor
 from ufactory.hardware.xarm import (
@@ -60,8 +61,8 @@ class XArmTransport:
 
     def flange_to_command_pose(
         self,
-        xyz_m: np.ndarray,
-        rpy_rad: Sequence[float] | None = None,
+        xyz_m: Sequence[float] | npt.NDArray[Any],
+        rpy_rad: Sequence[float] | npt.NDArray[Any] | None = None,
     ) -> list[float]:
         """Convert a flange pose (xyz in m) to the controller TCP pose ``[mm, mm, mm, rad, rad, rad]``."""
 
@@ -70,7 +71,7 @@ class XArmTransport:
             raise ValueError("flange position must contain 3 finite values")
         rpy = self.cartesian_orientation_rpy_rad if rpy_rad is None else tuple(map(float, rpy_rad))
         flange = [*(xyz * 1000.0).tolist(), *rpy]
-        return pose_flange_to_tcp(flange, self.tcp_offset).tolist()
+        return [float(v) for v in pose_flange_to_tcp(flange, self.tcp_offset)]
 
     def read_state(self) -> ArmState:
         code, angles = self.arm.get_servo_angle(is_radian=True)

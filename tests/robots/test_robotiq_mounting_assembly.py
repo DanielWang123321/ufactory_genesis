@@ -6,9 +6,9 @@ import itertools
 import json
 import math
 import os
-from pathlib import Path
 import struct
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest

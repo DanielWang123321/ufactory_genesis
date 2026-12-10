@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import genesis as gs
 import torch
 
-import genesis as gs
 from ufactory.config import load_runtime_config
-from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
-from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.manipulation.packaging.core import packaging_layout
+from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.simulation import (
     configure_g2_mimic_constraints,
     configure_robotiq_mimic_constraints,
@@ -18,8 +17,9 @@ from ufactory.simulation import (
     validate_g2_contact_substeps,
     validate_robotiq_contact_substeps,
 )
-from ufactory.trajectory.scene import FINGER_FRICTION, OBJ_FRICTION
 from ufactory.simulation.collision import apply_collision_geometry_filters
+from ufactory.trajectory.scene import FINGER_FRICTION, OBJ_FRICTION
+from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 
 # Layout (meters, world frame). Table X=1.2 m (long), Y=0.8 m (short).
 DEFAULT_TABLE_TOP_Z = 0.75

@@ -100,7 +100,7 @@ def audit_collisions(frames: BioG2TaskFrames, joint_artifact: dict, *, exhaustiv
     gripper_id = model.getFrameId("bio_gripper_g2_base_link")
     for kind, index, phase, arm, right, left in samples:
         q = pin.neutral(model)
-        for name, value in zip(frames.runtime.arm.joint_names, arm):
+        for name, value in zip(frames.runtime.arm.joint_names, arm, strict=True):
             q[indices[name]] = value
         q[indices[RIGHT_JOINT]], q[indices[LEFT_JOINT]] = right, left
         pin.forwardKinematics(model, data, q)

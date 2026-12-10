@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
@@ -35,25 +35,53 @@ from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation.commands import (
     build_arm_controller,
     build_manipulation_backends,
-    connect as _connect,
-    ensure_cartesian_program_start as _ensure_cartesian_program_start,
-    ensure_program_start as _ensure_program_start,
-    model_and_hashes as _model_and_hashes,
-    paced_start_hold as _paced_start_hold,
     prepare_real_gripper_sender,
     prime_first_movej_sample,
-    print_ik_compile_complete as _print_ik_compile_complete,
-    print_preflight_complete as _print_preflight_complete,
-    print_preflight_start as _print_preflight_start,
-    print_preflight_violation_summary as _print_preflight_violation_summary,
     print_real_execution_summary,
     print_sdk_sim_failures,
-    print_summary as _print_summary,
-    read_q as _read_q,
     sdk_evidence_path,
-    sdk_sim_feedback as _sdk_sim_feedback,
     shutdown_real_gripper,
+)
+from ufactory.manipulation.commands import (
+    connect as _connect,
+)
+from ufactory.manipulation.commands import (
+    ensure_cartesian_program_start as _ensure_cartesian_program_start,
+)
+from ufactory.manipulation.commands import (
+    ensure_program_start as _ensure_program_start,
+)
+from ufactory.manipulation.commands import (
+    model_and_hashes as _model_and_hashes,
+)
+from ufactory.manipulation.commands import (
+    paced_start_hold as _paced_start_hold,
+)
+from ufactory.manipulation.commands import (
+    print_ik_compile_complete as _print_ik_compile_complete,
+)
+from ufactory.manipulation.commands import (
+    print_preflight_complete as _print_preflight_complete,
+)
+from ufactory.manipulation.commands import (
+    print_preflight_start as _print_preflight_start,
+)
+from ufactory.manipulation.commands import (
+    print_preflight_violation_summary as _print_preflight_violation_summary,
+)
+from ufactory.manipulation.commands import (
+    print_summary as _print_summary,
+)
+from ufactory.manipulation.commands import (
+    read_q as _read_q,
+)
+from ufactory.manipulation.commands import (
+    sdk_sim_feedback as _sdk_sim_feedback,
+)
+from ufactory.manipulation.commands import (
     validate_robot_identity as _validate_robot_identity,
+)
+from ufactory.manipulation.commands import (
     write_json as _write_json,
 )
 from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
@@ -91,7 +119,6 @@ from ufactory.trajectory.planner import (
 )
 from ufactory.trajectory.preflight import create_safety_gate
 
-
 G2_GRIP_SETTLE_S = 0.5
 LITE6_GRIPPER_DURATION_S = 0.5
 LITE6_PLACE_SETTLE_S = 0.18
@@ -111,11 +138,15 @@ def _json_sha256(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=list).encode()).hexdigest()
 
 
+def _vec3(values: Sequence[float]) -> tuple[float, float, float]:
+    return (float(values[0]), float(values[1]), float(values[2]))
+
+
 def _backends(config: Any, urdf: Path, *, calibrated_g2: bool = False) -> tuple[Any, Any]:
     params = config.task.parameters
-    object_size = tuple(map(float, params["object_size_m"]))
-    object_position = tuple(map(float, params["fixed_object_position_m"]))
-    target_position = tuple(map(float, params["fixed_target_position_m"]))
+    object_size = _vec3(params["object_size_m"])
+    object_position = _vec3(params["fixed_object_position_m"])
+    target_position = _vec3(params["fixed_target_position_m"])
     obstacles = (
         EnvironmentObstacle("table", (1.2, 1.2, 0.05), (0.3, 0.0, -0.025)),
         EnvironmentObstacle("object", object_size, object_position),
@@ -287,7 +318,8 @@ def _build_ik_scene(
     gripper_name = config.gripper.adapter if config.gripper is not None else None
     tool_tcp = resolve_tool_tcp_spec(config)
     has_xy_offset = any(abs(v) > 1e-9 for v in tool_tcp.tcp_offset_flange_m[:2])
-    home_xy_base = tuple(float(v) for v in _home_xyz_m(config)[:2]) if has_xy_offset else None
+    home_xy = _home_xyz_m(config)
+    home_xy_base = (float(home_xy[0]), float(home_xy[1])) if has_xy_offset else None
     return build_scene(
         robot_key=config.robot.key,
         rate=config.simulation.rate_hz,

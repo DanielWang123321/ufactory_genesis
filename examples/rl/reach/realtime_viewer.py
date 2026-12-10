@@ -7,10 +7,10 @@ import os
 import random
 import time
 
+import genesis as gs
 import numpy as np
 import torch
 
-import genesis as gs
 from ufactory.simulation.compat import load_deferred_viewer_api
 from ufactory.visualization.render_patch import install_present_hold, should_present_frame
 from ufactory.visualization.viewer import (

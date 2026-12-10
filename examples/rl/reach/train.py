@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import shutil
+from datetime import datetime, timezone
+from pathlib import Path
 
 from .runtime import (
     DEFAULT_RECIPE,
@@ -25,6 +25,7 @@ configure_runtime()
 require_rsl_runtime()
 
 import genesis as gs
+
 from ufactory.config import load_runtime_config
 from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (
@@ -38,7 +39,6 @@ from ufactory.training import (
     write_run_provenance,
     write_training_config,
 )
-
 from ufactory.training.runner import ArtifactOnPolicyRunner
 from ufactory.training.runtime import prepare_log_dir
 

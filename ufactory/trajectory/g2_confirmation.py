@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
 import math
 import statistics
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
 from ufactory.grippers.robotiq import get_robotiq_spec
 from ufactory.simulation.g2_model import checked, speed_mm_s
 from ufactory.simulation.robotiq_model import robotiq_speed_mm_s
-
 
 CONFIRMATION_FRAMES = 2
 
@@ -25,10 +25,10 @@ class ConsecutiveFrameGate(ABC):
     confirmed_time_s: float | None = None
 
     @abstractmethod
-    def matches(self, row: dict) -> bool:
+    def matches(self, row: dict[str, Any]) -> bool:
         """Whether this sample satisfies the phase's completion condition."""
 
-    def observe(self, row: dict) -> bool:
+    def observe(self, row: dict[str, Any]) -> bool:
         if self.confirmed_time_s is not None:
             return True
         now = row["time_s"]
@@ -53,7 +53,7 @@ def grip_timeout_s(reference_gap_mm: float, position_mm: float, speed_percent: f
     return max(2.0, abs(reference - position) / speed + 1.0)
 
 
-def force_at_target(row: dict) -> bool:
+def force_at_target(row: dict[str, Any]) -> bool:
     left, right, target = (row[key] for key in ("left_normal_n", "right_normal_n", "expected_static_force_n"))
     return (
         all(math.isfinite(value) for value in (left, right, target))
@@ -64,7 +64,7 @@ def force_at_target(row: dict) -> bool:
 
 
 class GripForceGate(ConsecutiveFrameGate):
-    def matches(self, row: dict) -> bool:
+    def matches(self, row: dict[str, Any]) -> bool:
         return force_at_target(row)
 
 
@@ -91,7 +91,7 @@ def robotiq_release_timeout_s(variant: str, reference_gap_mm: float, speed_perce
     return robotiq_grip_timeout_s(variant, reference_gap_mm, spec.open_gap_mm, speed_percent)
 
 
-def release_at_target(row: dict, *, open_position_mm: float = OPEN_POSITION_MM) -> bool:
+def release_at_target(row: dict[str, Any], *, open_position_mm: float = OPEN_POSITION_MM) -> bool:
     gap, left, right = (row[key] for key in ("gap_mm", "left_normal_n", "right_normal_n"))
     return (
         all(math.isfinite(value) for value in (gap, left, right))
@@ -105,18 +105,18 @@ def release_at_target(row: dict, *, open_position_mm: float = OPEN_POSITION_MM) 
 class ReleaseGate(ConsecutiveFrameGate):
     open_position_mm: float = OPEN_POSITION_MM
 
-    def matches(self, row: dict) -> bool:
+    def matches(self, row: dict[str, Any]) -> bool:
         return release_at_target(row, open_position_mm=self.open_position_mm)
 
 
 def _prepare_confirmed_program(
-    program,
+    program: Any,
     *,
     close_mm: float,
     open_mm: float,
     grip_duration_s: float,
     release_duration_s: float,
-):
+) -> Any:
     close = close_mm / 1000.0
     open_gap_m = open_mm / 1000.0
     segments = []
@@ -144,7 +144,7 @@ def _prepare_confirmed_program(
     return replace(program, segments=segments)
 
 
-def prepare_g2_program(program, settings):
+def prepare_g2_program(program: Any, settings: Any) -> Any:
     """Keep the arm path; gripper durations become state-confirmed deadlines."""
     if settings.speed_percent <= 0:
         raise ValueError("automatic G2 manipulation requires speed_percent > 0")
@@ -157,7 +157,7 @@ def prepare_g2_program(program, settings):
     )
 
 
-def prepare_robotiq_program(program, settings, variant: str = "robotiq_2f_85"):
+def prepare_robotiq_program(program: Any, settings: Any, variant: str = "robotiq_2f_85") -> Any:
     """Keep the arm path; Robotiq gripper durations become state-confirmed deadlines."""
     if settings.speed_percent <= 0:
         raise ValueError("automatic Robotiq manipulation requires speed_percent > 0")
@@ -207,12 +207,12 @@ class G2Telemetry:
 
 
 def summarize(
-    rows: list[dict],
-    config,
+    rows: list[dict[str, Any]],
+    config: Any,
     *,
     packaging: bool = False,
     open_position_mm: float = OPEN_POSITION_MM,
-) -> dict:
+) -> dict[str, Any]:
     if not rows:
         raise ValueError("no pick-place samples")
     params = config.task.parameters
@@ -223,8 +223,8 @@ def summarize(
     object_final = np.array([final[f"object_base_{axis}_mm"] for axis in "xyz"])
     rate = config.motion.rate_hz
     gate = GripForceGate(rate)
-    confirmation_index = None
-    confirmation = []
+    confirmation_index: int | None = None
+    confirmation: list[dict[str, Any]] = []
     grip_indices = [i for i, row in enumerate(rows) if row["phase"] == "grip"]
     for i in grip_indices:
         if gate.observe(rows[i]):
@@ -235,10 +235,14 @@ def summarize(
     confirmed_before_lift = (
         confirmation_index is not None and lift_index is not None and confirmation_index < lift_index
     )
-    delay = rows[lift_index]["time_s"] - gate.confirmed_time_s if confirmed_before_lift else None
+    delay = (
+        rows[lift_index]["time_s"] - gate.confirmed_time_s
+        if lift_index is not None and gate.confirmed_time_s is not None and confirmed_before_lift
+        else None
+    )
     release_gate = ReleaseGate(rate, open_position_mm=open_position_mm)
-    release_index = None
-    release_confirmation = []
+    release_index: int | None = None
+    release_confirmation: list[dict[str, Any]] = []
     release_indices = [i for i, row in enumerate(rows) if row["phase"] == "release"]
     for i in release_indices:
         if release_gate.observe(rows[i]):
@@ -249,11 +253,18 @@ def summarize(
         (i for i, row in enumerate(rows) if row["phase"] == ("post-release-settle" if packaging else "retreat")), None
     )
     confirmed_before_retreat = release_index is not None and retreat_index is not None and release_index < retreat_index
-    release_delay = rows[retreat_index]["time_s"] - release_gate.confirmed_time_s if confirmed_before_retreat else None
+    release_delay = (
+        rows[retreat_index]["time_s"] - release_gate.confirmed_time_s
+        if retreat_index is not None and release_gate.confirmed_time_s is not None and confirmed_before_retreat
+        else None
+    )
     timing_checks = {
         "grip_force_confirmed": confirmation_index is not None,
         "lift_next_control_tick": (
-            confirmed_before_lift
+            confirmation_index is not None
+            and lift_index is not None
+            and delay is not None
+            and confirmed_before_lift
             and lift_index == confirmation_index + 1
             and math.isclose(delay, 1 / rate, rel_tol=0, abs_tol=1e-9)
         ),
@@ -264,7 +275,10 @@ def summarize(
         "unconfirmed_grip_prevents_lift": lift_index is None or confirmed_before_lift,
         "release_confirmed": release_index is not None,
         "retreat_next_control_tick": (
-            confirmed_before_retreat
+            release_index is not None
+            and retreat_index is not None
+            and release_delay is not None
+            and confirmed_before_retreat
             and retreat_index == release_index + 1
             and math.isclose(release_delay, 1 / rate, rel_tol=0, abs_tol=1e-9)
         ),

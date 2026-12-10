@@ -15,8 +15,8 @@ from typing import Any
 
 import torch
 
-from ufactory.grippers.g2 import G2_LINKAGE_GEOMETRY, G2LinkageGeometry, GRIPPER_G2_OPEN_GAP_M
-from ufactory.simulation.g2_model import G2Model, G2_KP, G2_KV, G2_KI, ForceLookup, checked
+from ufactory.grippers.g2 import G2_LINKAGE_GEOMETRY, GRIPPER_G2_OPEN_GAP_M, G2LinkageGeometry
+from ufactory.simulation.g2_model import G2_KI, G2_KP, G2_KV, ForceLookup, G2Model, checked
 
 
 def drive_for_gap_m(gap_m: torch.Tensor, geometry: G2LinkageGeometry = G2_LINKAGE_GEOMETRY) -> torch.Tensor:

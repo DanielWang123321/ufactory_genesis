@@ -1,5 +1,18 @@
 """Gripper control and command-space conversion helpers."""
 
+from ufactory.grippers.adapters import (
+    BioG2Adapter,
+    ConfiguredGripperAdapter,
+    G2Adapter,
+    GripperAdapter,
+    GripperCapabilities,
+    Lite6Adapter,
+    Robotiq2F85Adapter,
+    Robotiq2F140Adapter,
+    RobotiqAdapter,
+    VacuumProfileAdapter,
+    create_gripper_adapter,
+)
 from ufactory.grippers.bio_g2 import (
     BIO_G2_BLOCKED_MODES,
     BIO_G2_CONTROLLER_VALIDATED,
@@ -58,19 +71,6 @@ from ufactory.grippers.robotiq import (
     robotiq_percent_to_register,
     robotiq_register_to_gap_m,
     robotiq_sim_drive_to_gap_m,
-)
-from ufactory.grippers.adapters import (
-    BioG2Adapter,
-    ConfiguredGripperAdapter,
-    G2Adapter,
-    GripperAdapter,
-    GripperCapabilities,
-    Lite6Adapter,
-    Robotiq2F85Adapter,
-    Robotiq2F140Adapter,
-    RobotiqAdapter,
-    VacuumProfileAdapter,
-    create_gripper_adapter,
 )
 from ufactory.grippers.vacuum import (
     VACUUM_GRIPPER_COM_FLANGE_MM,

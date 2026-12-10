@@ -3,8 +3,8 @@ from __future__ import annotations
 from itertools import combinations
 from types import SimpleNamespace
 
-import pytest
 import numpy as np
+import pytest
 
 from ufactory.config import load_runtime_config
 from ufactory.simulation.collision import apply_collision_geometry_filters

@@ -8,12 +8,12 @@ Zero runtime dependency on Pinocchio, Genesis, Torch, or xArm SDK.
 
 from __future__ import annotations
 
+import math
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-import math
 from pathlib import Path
 from typing import Any
-import xml.etree.ElementTree as ET
 
 import numpy as np
 

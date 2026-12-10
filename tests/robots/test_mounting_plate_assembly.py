@@ -6,9 +6,9 @@ import itertools
 import json
 import math
 import os
-from pathlib import Path
 import struct
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -634,8 +634,8 @@ def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
 )
 def test_genesis_drop_sphere_lands_on_plate_and_filled_holes(plate: str, xy_mm: tuple[float, float]) -> None:
     gs = pytest.importorskip("genesis")
-    from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
     from ufactory.config import load_runtime_config
+    from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
     config = load_runtime_config("xarm6")
     radius = 0.004 if xy_mm in ((0.0, 0.0), (0.0, 75.0), (0.0, 105.0), (0.0, 70.0)) else 0.002

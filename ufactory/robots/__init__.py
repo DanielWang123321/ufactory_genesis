@@ -1,14 +1,5 @@
 """Robot model registry, asset paths, and runtime profiles."""
 
-from ufactory.robots.registry import (
-    PROJECT_ROOT,
-    ROBOT_PROFILES,
-    RobotModelSpec,
-    get_profile_key_for_robot_name,
-    get_robot_profile,
-    joint_names,
-    robot_cli_choices,
-)
 from ufactory.robots.assembly import (
     AssemblyError,
     Carrier,
@@ -63,14 +54,23 @@ from ufactory.robots.paths import (
     robot_assets,
     robot_urdf,
     robot_visual_glb_urdf,
-    robotiq_2f_140_movable_visual_urdf,
     robotiq_2f_85_movable_visual_urdf,
+    robotiq_2f_140_movable_visual_urdf,
     robotiq_mounting_urdf,
     vacuum_gripper_urdf,
     xarm5_urdf,
     xarm6_1305_urdf,
     xarm6_urdf,
     xarm7_urdf,
+)
+from ufactory.robots.registry import (
+    PROJECT_ROOT,
+    ROBOT_PROFILES,
+    RobotModelSpec,
+    get_profile_key_for_robot_name,
+    get_robot_profile,
+    joint_names,
+    robot_cli_choices,
 )
 from ufactory.robots.runtime import (
     ABS_ERR_FRACTION,

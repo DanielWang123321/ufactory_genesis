@@ -15,30 +15,31 @@ Depends on ``report`` (dataclasses + runtime/limits helpers) and ``poses``
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-import xml.etree.ElementTree as ET
 
 import numpy as np
+import numpy.typing as npt
 
+from ufactory.dynamics.poses import (
+    XARM6_RUNTIME,
+)
 from ufactory.dynamics.reference import armature_aligned_mass
 from ufactory.dynamics.report import (
     L2_ERR_LIMIT,
     POS_ERR_TOL,
     REL_ERR_LIMIT,
     SATURATION_MARGIN,
-    GenesisDynamicsSample,
     DynamicsSample,
+    GenesisDynamicsSample,
+    SafePose,
     UrdfDynamicsIssue,
     ValidationStatus,
     abs_err_limits_for_runtime,
     effort_limits_for_runtime,
-)
-from ufactory.dynamics.poses import (
-    SafePose,
-    XARM6_RUNTIME,
 )
 
 if TYPE_CHECKING:
@@ -170,7 +171,7 @@ class StaticPoseAnalysis:
     warnings: list[str] = field(default_factory=list)
 
 
-def format_torque_row(values) -> str:
+def format_torque_row(values: Sequence[float] | npt.NDArray[Any]) -> str:
     return "[" + ", ".join(f"{float(v):8.3f}" for v in values) + "]"
 
 
@@ -198,12 +199,12 @@ def parse_strict_static_layers(value: str | None) -> frozenset[str]:
 
 
 def estimate_pd_residual(
-    q_target: Sequence[float],
-    q_actual: Sequence[float],
-    qvel: Sequence[float],
+    q_target: Sequence[float] | npt.NDArray[Any],
+    q_actual: Sequence[float] | npt.NDArray[Any],
+    qvel: Sequence[float] | npt.NDArray[Any],
     *,
-    kp: Sequence[float],
-    kv: Sequence[float],
+    kp: Sequence[float] | npt.NDArray[Any],
+    kv: Sequence[float] | npt.NDArray[Any],
 ) -> np.ndarray:
     """Estimate PD feedback torque: Kp*(q* - q) + Kv*(0 - qdot)."""
     target = np.asarray(q_target, dtype=np.float64).reshape(-1)
@@ -282,7 +283,7 @@ def analyze_genesis_internal(
 
 def analyze_pd_vs_pinocchio(
     pd_hold_tau: np.ndarray,
-    q_actual: Sequence[float],
+    q_actual: Sequence[float] | npt.NDArray[Any],
     *,
     reference: Any,
     runtime_profile: Any,
@@ -490,7 +491,7 @@ def pinocchio_static_at_q(reference: Any, q: Sequence[float]) -> dict[str, Any]:
 
 def build_static_pose_analysis(
     pose_name: str,
-    q_target: Sequence[float],
+    q_target: Sequence[float] | npt.NDArray[Any],
     genesis_sample: Any,
     *,
     runtime_profile: Any,

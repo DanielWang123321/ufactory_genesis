@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from ufactory.config.models import (
-    ArmDynamicsSpec,
     DYNAMICS_PROFILE_COMPENSATED,
+    ArmDynamicsSpec,
     JointDynamicsValues,
 )
 from ufactory.robots.capabilities import (
@@ -17,7 +18,6 @@ from ufactory.robots.capabilities import (
     find_end_effector_capability,
 )
 from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names
-
 
 FloatTuple = tuple[float, ...]
 NamedPoseTuple = tuple[tuple[str, FloatTuple], ...]
@@ -181,7 +181,7 @@ _GRIPPER_CONTROL_PARAMS: dict[str, GripperControlParams] = {
 }
 
 
-def _tuple(values) -> FloatTuple:
+def _tuple(values: Iterable[float]) -> FloatTuple:
     return tuple(map(float, values))
 
 
@@ -195,7 +195,7 @@ def abs_err_limits_from_efforts(
 
 
 def _l2_err_limit_from_abs(abs_limits: FloatTuple) -> float:
-    return max(2.0, sum(v * v for v in abs_limits) ** 0.5)
+    return max(2.0, math.sqrt(sum(v * v for v in abs_limits)))
 
 
 def _fit(values: tuple[float, ...], n: int, *, fill: float = 0.0) -> FloatTuple:
@@ -216,8 +216,9 @@ def _parse_effort_limits(profile: RobotModelSpec) -> FloatTuple:
     for name in joint_names(profile):
         joint = by_name.get(name)
         limit = joint.find("limit") if joint is not None else None
+        effort_attr = limit.get("effort") if limit is not None else None
         try:
-            efforts.append(abs(float(limit.get("effort"))) if limit is not None else fallback[len(efforts)])
+            efforts.append(abs(float(effort_attr)) if effort_attr is not None else fallback[len(efforts)])
         except Exception:
             efforts.append(fallback[len(efforts)])
     return _tuple(efforts)
@@ -323,12 +324,12 @@ def _gripper_params_for(profile: RobotModelSpec, *, gripper: str | None = None) 
             if cap.is_base_default_adapter and profile.supports(name):
                 return _GRIPPER_CONTROL_PARAMS[name]
         return None
-    cap = find_end_effector_capability(choice)
-    if cap is None:
+    matched_cap = find_end_effector_capability(choice)
+    if matched_cap is None:
         raise ValueError(f"Unknown gripper {choice!r} for robot {profile.key}")
-    if not profile.supports(cap.name):
+    if not profile.supports(matched_cap.name):
         raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-    return _GRIPPER_CONTROL_PARAMS[cap.name]
+    return _GRIPPER_CONTROL_PARAMS[matched_cap.name]
 
 
 def _build_runtime_profile(profile: RobotModelSpec, *, gripper: str | None = None) -> RobotRuntimeProfile:

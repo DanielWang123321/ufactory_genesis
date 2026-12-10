@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Protocol, runtime_checkable, cast
+from typing import Iterable, Protocol, cast, runtime_checkable
 
 
 class AssetLayoutError(RuntimeError):

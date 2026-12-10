@@ -5,12 +5,12 @@ This module has no Genesis or hardware connection. Simulations load the project 
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from functools import lru_cache
 import hashlib
 import math
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass
+from functools import lru_cache
+from pathlib import Path
 
 BIO_G2_PHYSICS_PROFILE = "bio_g2_calibrated_v1"
 

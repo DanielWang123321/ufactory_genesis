@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from dataclasses import replace
-import os
 from pathlib import Path
-import threading
 from types import TracebackType
 from typing import TYPE_CHECKING, Any, Final
 

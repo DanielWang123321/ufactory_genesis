@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
-
-import torch
+from dataclasses import dataclass
 
 import genesis as gs
+import torch
+
 from ufactory.config import ResolvedRuntimeConfig
 from ufactory.manipulation.packaging.core import packaging_layout
 from ufactory.manipulation.packaging.scene import build_packaging_scene

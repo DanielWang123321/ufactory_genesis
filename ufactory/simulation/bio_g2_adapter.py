@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
-import xml.etree.ElementTree as ET
 
 import numpy as np
 
 from ufactory.simulation.bio_g2_controller import (
+    DEFAULT_SERVO_PARAMETERS,
     BioG2ControlOutput,
     BioGripperG2Controller,
     ServoParameters,
@@ -81,7 +82,7 @@ def _resolve_joint(robot: Any, name: str) -> Any:
 
 def configure_bio_g2_drive(
     robot: Any,
-    parameters: ServoParameters = ServoParameters(),
+    parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
     *,
     damping: float = 0.0,
     frictionloss: float = 0.0,
@@ -105,7 +106,7 @@ def configure_bio_g2_drive(
 class BioG2GenesisAdapter:
     """Low-level Genesis adapter for Bio Gripper G2 symmetric split-drive servo."""
 
-    def __init__(self, entity: Any, parameters: ServoParameters = ServoParameters()) -> None:
+    def __init__(self, entity: Any, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
         self.entity, self.parameters = entity, parameters
         drive_idx, indices = configure_bio_g2_drive(entity, parameters)
         self.right = indices[0]
@@ -160,7 +161,7 @@ class BioG2GenesisController:
         robot: Any,
         *,
         initial_position_mm: float = 150.0,
-        parameters: ServoParameters = ServoParameters(),
+        parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
     ) -> None:
         self.robot = robot
         self.model = BioGripperG2Model.load()
@@ -276,7 +277,7 @@ def signed_plate_gaps_mm(
     )
     corners = corners @ quaternion_rotation(plate_quat).T + np.asarray(plate_pos, dtype=np.float64)
     gaps = []
-    for (point, normal), (position, quat) in zip(planes, finger_poses):
+    for (point, normal), (position, quat) in zip(planes, finger_poses, strict=True):
         rotation = quaternion_rotation(quat)
         world_point = rotation @ point + position
         gaps.append(float(np.min((corners - world_point) @ (rotation @ normal))) * 1000.0)

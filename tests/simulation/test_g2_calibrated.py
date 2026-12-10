@@ -7,15 +7,15 @@ import pytest
 
 from ufactory.grippers.g2 import (
     G2_LINKAGE_GEOMETRY,
-    GRIPPER_G2_SIM_OPEN_DRIVE,
     GRIPPER_G2_SIM_CLOSE_DRIVE,
+    GRIPPER_G2_SIM_OPEN_DRIVE,
     gripper_g2_gap_m_to_sim_drive,
     gripper_g2_sim_drive_to_gap_m,
 )
 from ufactory.simulation.g2_model import (
-    G2Model,
     REFERENCE_GAP_MM,
     REFERENCE_RAW_POSITION,
+    G2Model,
     sdk_position_counts,
     sdk_position_mm,
     sdk_speed_rpm,
@@ -109,7 +109,7 @@ def test_public_scalar_conversion_matches_pad_geometry(gap_mm):
 def test_scalar_conversion_is_monotonic_and_clamps_to_nominal_stroke():
     gaps = (0, 10, REFERENCE_GAP_MM, 30, 60, 84)
     angles = [gripper_g2_gap_m_to_sim_drive(gap / 1000) for gap in gaps]
-    assert all(a > b for a, b in zip(angles, angles[1:]))
+    assert all(a > b for a, b in zip(angles, angles[1:], strict=False))
     assert gripper_g2_gap_m_to_sim_drive(-0.01) == pytest.approx(GRIPPER_G2_SIM_CLOSE_DRIVE)
     assert gripper_g2_gap_m_to_sim_drive(0.1) == pytest.approx(GRIPPER_G2_SIM_OPEN_DRIVE)
     assert gripper_g2_sim_drive_to_gap_m(0) == pytest.approx(0.084)

@@ -26,7 +26,7 @@ def test_tcp_z_200mm_shifts_down_when_flange_points_down():
     offset = np.array([0.0, 0.0, 200.0, 0.0, 0.0, 0.0], dtype=np.float64)
     tcp = pose_flange_to_tcp(flange, offset)
     assert tcp[:3] == pytest.approx([87.0, 0.0, -46.4], abs=1e-6)
-    assert max(angle_diff_deg(a, b) for a, b in zip(tcp[3:], flange[3:])) < 1e-6
+    assert max(angle_diff_deg(a, b) for a, b in zip(tcp[3:], flange[3:], strict=True)) < 1e-6
 
 
 def test_pose_tcp_round_trip_restores_flange():
@@ -35,7 +35,7 @@ def test_pose_tcp_round_trip_restores_flange():
     tcp = pose_flange_to_tcp(flange, offset)
     restored = pose_tcp_to_flange(tcp, offset)
     assert restored[:3] == pytest.approx(flange[:3], abs=1e-9)
-    assert max(angle_diff_deg(a, b) for a, b in zip(restored[3:], flange[3:])) < 1e-9
+    assert max(angle_diff_deg(a, b) for a, b in zip(restored[3:], flange[3:], strict=True)) < 1e-9
 
 
 def test_zero_tcp_offset_is_identity():

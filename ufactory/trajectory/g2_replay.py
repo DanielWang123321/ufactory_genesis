@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import asdict
 import json
 import math
-from pathlib import Path
 import time
+from dataclasses import asdict
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -37,6 +37,7 @@ from ufactory.trajectory.g2_confirmation import (
 def save_sim_report(report, csv_path=None, sim_report_path=None, *, failure_subdir: str = "g2") -> None:
     if not report.completed and (csv_path is None or sim_report_path is None):
         from datetime import datetime
+
         from ufactory.config.assets import discover_asset_store
 
         stem = (

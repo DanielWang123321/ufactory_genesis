@@ -7,9 +7,9 @@ on these models, never the other way around.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from enum import StrEnum
-import math
 from types import MappingProxyType
 from typing import Any, Mapping
 

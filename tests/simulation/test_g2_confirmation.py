@@ -5,6 +5,7 @@ from copy import deepcopy
 import numpy as np
 import pytest
 
+from ufactory.config.models import G2SimulationConfig
 from ufactory.simulation.g2_model import G2Model
 from ufactory.trajectory.g2_confirmation import (
     GripForceGate,
@@ -13,7 +14,6 @@ from ufactory.trajectory.g2_confirmation import (
     prepare_g2_program,
     summarize,
 )
-from ufactory.config.models import G2SimulationConfig
 
 
 def build_program(config, speed_percent=50, position_mm=0):
@@ -23,8 +23,8 @@ def build_program(config, speed_percent=50, position_mm=0):
     return prepare_g2_program(_build_program(config), G2SimulationConfig(position_mm, speed_percent, 50))
 
 
-from ufactory.trajectory.g2_confirmation import ReleaseGate, release_at_target, release_timeout_s
 from ufactory.config import load_runtime_config
+from ufactory.trajectory.g2_confirmation import ReleaseGate, release_at_target, release_timeout_s
 
 
 @pytest.fixture(scope="module")
@@ -361,8 +361,8 @@ def test_metrics_reject_retreat_without_release_confirmation(config, key, value)
 
 @pytest.mark.parametrize("fault", [None, "grip", "release"])
 def test_confirmation_controls_next_tick_and_timeout_saves_failure(fault, monkeypatch, tmp_path):
-    from types import SimpleNamespace
     import json
+    from types import SimpleNamespace
 
     torch = pytest.importorskip("torch")
     import ufactory.trajectory.g2_replay as replay

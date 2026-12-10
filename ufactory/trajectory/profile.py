@@ -36,7 +36,7 @@ from ufactory.control.lspb import (
     sample_grid,
 )
 
-_DEFAULT_LINK_LINEAR_REACH_M = 0.4
+DEFAULT_LINK_LINEAR_REACH_M = 0.4
 
 
 def joint_lspb_samples(
@@ -139,7 +139,7 @@ def linear_limits_from_joint(
     speed_rad_s: float,
     mvacc_rad_s2: float,
     *,
-    reach_m: float = _DEFAULT_LINK_LINEAR_REACH_M,
+    reach_m: float = DEFAULT_LINK_LINEAR_REACH_M,
 ) -> tuple[float, float]:
     """Derive (v_lin m/s, a_lin m/s²) from joint (speed, mvacc) via a working reach.
 
@@ -147,11 +147,12 @@ def linear_limits_from_joint(
     a single ``--speed-rad-s`` / ``--mvacc-rad-s2`` CLI pair drives both MoveJ
     and MoveL while staying physically reasonable.
     """
-    r = float(reach_m) if reach_m > 0 else _DEFAULT_LINK_LINEAR_REACH_M
+    r = float(reach_m) if reach_m > 0 else DEFAULT_LINK_LINEAR_REACH_M
     return joint_limits(speed_rad_s * r, mvacc_rad_s2 * r)
 
 
 __all__ = [
+    "DEFAULT_LINK_LINEAR_REACH_M",
     "LSPB_EPS",
     "gap_lspb_samples",
     "joint_limits",

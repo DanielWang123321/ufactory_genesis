@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
     gripper_mode_error,
@@ -46,34 +48,34 @@ class VacuumGripperAdapter:
         self.on_pin, self.off_pin = vacuum_io_pins(hardware_version)
         self.hardware_version = int(hardware_version)
 
-    def prepare_real(self, arm: object) -> int:
+    def prepare_real(self, arm: Any) -> int:
         missing = [
             name for name in ("set_vacuum_gripper", "get_vacuum_gripper") if not callable(getattr(arm, name, None))
         ]
         if missing:
             raise RuntimeError(f"Vacuum gripper SDK capability is unavailable: {', '.join(missing)}")
-        code, _state = getattr(arm, "get_vacuum_gripper")(hardware_version=self.hardware_version)
+        code, _state = arm.get_vacuum_gripper(hardware_version=self.hardware_version)
         return int(code)
 
-    def send_real_suction(self, arm: object, on: bool, *, sync: bool | None = None) -> int:
+    def send_real_suction(self, arm: Any, on: bool, *, sync: bool | None = None) -> int:
         if isinstance(on, bool):
             suction_on = on
         elif isinstance(on, (int, float)) and on in (0, 1):
             suction_on = bool(on)
         else:
             raise ValueError(f"on must be a boolean, got {on!r}")
-        method = getattr(arm, "set_vacuum_gripper")
+        method = arm.set_vacuum_gripper
         if sync is None:
             return int(method(suction_on, wait=False, hardware_version=self.hardware_version))
         return int(method(suction_on, wait=False, sync=bool(sync), hardware_version=self.hardware_version))
 
-    def read_real(self, arm: object) -> tuple[int, int]:
-        code, state = getattr(arm, "get_vacuum_gripper")(hardware_version=self.hardware_version)
+    def read_real(self, arm: Any) -> tuple[int, int]:
+        code, state = arm.get_vacuum_gripper(hardware_version=self.hardware_version)
         return int(code), int(state)
 
-    def read_real_output(self, arm: object) -> tuple[int, tuple[int, int]]:
+    def read_real_output(self, arm: Any) -> tuple[int, tuple[int, int]]:
         """Read ``(on_pin, off_pin)`` TGPIO output levels without relying on object-suction detection."""
-        code, outputs = getattr(arm, "get_tgpio_output_digital")()
+        code, outputs = arm.get_tgpio_output_digital()
         if int(code) != 0:
             return int(code), (-1, -1)
         values = list(outputs)

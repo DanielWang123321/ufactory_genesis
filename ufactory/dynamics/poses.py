@@ -8,13 +8,14 @@ yield 20 named poses ``"0"`` … ``"19"`` in radians.
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
-import xml.etree.ElementTree as ET
 
 import numpy as np
+import numpy.typing as npt
 import yaml
 
 from ufactory.dynamics.report import SafePose
@@ -234,10 +235,10 @@ def parse_joint_limits(
 
 
 def check_joint_limit_path(
-    start_q: Sequence[float],
-    target_q: Sequence[float],
-    lower: Sequence[float],
-    upper: Sequence[float],
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
+    lower: Sequence[float] | npt.NDArray[Any],
+    upper: Sequence[float] | npt.NDArray[Any],
     *,
     margin_rad: float = 0.02,
     steps: int = 25,

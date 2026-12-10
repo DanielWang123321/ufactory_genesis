@@ -8,10 +8,10 @@ matching the pick-place demo.
 
 from __future__ import annotations
 
+import genesis as gs
 import numpy as np
 import torch
 
-import genesis as gs
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 
 

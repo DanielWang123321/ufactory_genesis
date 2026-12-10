@@ -6,6 +6,5 @@ import sys
 
 from ufactory.cli.kinematics import main_ik
 
-
 if __name__ == "__main__":
     raise SystemExit(main_ik(sys.argv[1:]))

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import math
 import os
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
-from ufactory.robots.paths import PROJECT_ROOT, kinematics_user_dir
-from ufactory.robots.registry import get_robot_profile, robot_name_for_controller
+from ufactory.robots.paths import kinematics_user_dir
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile, robot_name_for_controller
 
 # SN positions 3-6 (1-based) = four-digit model code, e.g. XI130506... -> 1305
 XARM_KINEMATICS_MIN_SN_MODEL_CODE = 1304  # xarm5/6/7: code < 1304 => no compensation
@@ -332,6 +332,7 @@ def prepare_robot_model_for_verification(
     if kinematics_yaml is not None:
         yaml_path = Path(kinematics_yaml).expanduser().resolve()
     else:
+        assert kinematics_suffix is not None
         yaml_path = find_kinematics_yaml(kinematics_suffix, kinematics_yaml_dir, robot_name=profile.robot_name)
 
     calibration = load_kinematics_calibration(
@@ -390,7 +391,7 @@ def has_per_unit_kinematics_calibration(sn: str, robot_name: str) -> bool:
     return True
 
 
-def get_robot_sn(arm) -> str:
+def get_robot_sn(arm: Any) -> str:
     """Read robot SN from an XArmAPI instance."""
     code, sn = arm.get_robot_sn()
     if code == 0 and sn:

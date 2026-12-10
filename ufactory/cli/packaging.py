@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Any, Sequence
 
 import numpy as np
@@ -27,24 +27,52 @@ from ufactory.hardware import XArmTransport
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.manipulation.commands import (
     build_packaging_backends as _backends,
+)
+from ufactory.manipulation.commands import (
     connect as _connect,
+)
+from ufactory.manipulation.commands import (
     ensure_cartesian_program_start as _ensure_cartesian_program_start,
+)
+from ufactory.manipulation.commands import (
     ensure_program_start as _ensure_program_start,
+)
+from ufactory.manipulation.commands import (
     model_and_hashes as _model_and_hashes,
+)
+from ufactory.manipulation.commands import (
     prepare_real_gripper_sender,
     prime_first_movej_sample,
-    print_ik_compile_complete as _print_ik_compile_complete,
-    print_preflight_complete as _print_preflight_complete,
-    print_preflight_start as _print_preflight_start,
-    print_preflight_violation_summary as _print_preflight_violation_summary,
     print_real_execution_summary,
     print_sdk_sim_failures,
-    print_summary as _print_summary,
-    read_q as _read_q,
     sdk_evidence_path,
-    sdk_sim_feedback as _sdk_sim_feedback,
     shutdown_real_gripper,
+)
+from ufactory.manipulation.commands import (
+    print_ik_compile_complete as _print_ik_compile_complete,
+)
+from ufactory.manipulation.commands import (
+    print_preflight_complete as _print_preflight_complete,
+)
+from ufactory.manipulation.commands import (
+    print_preflight_start as _print_preflight_start,
+)
+from ufactory.manipulation.commands import (
+    print_preflight_violation_summary as _print_preflight_violation_summary,
+)
+from ufactory.manipulation.commands import (
+    print_summary as _print_summary,
+)
+from ufactory.manipulation.commands import (
+    read_q as _read_q,
+)
+from ufactory.manipulation.commands import (
+    sdk_sim_feedback as _sdk_sim_feedback,
+)
+from ufactory.manipulation.commands import (
     validate_robot_identity as _validate_robot_identity,
+)
+from ufactory.manipulation.commands import (
     write_json as _write_json,
 )
 from ufactory.manipulation.packaging.core import (

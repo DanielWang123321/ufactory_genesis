@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import ast
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,9 +13,9 @@ import pytest
 from ufactory.config import load_runtime_config
 from ufactory.simulation import (
     BACKEND_INIT_HINT,
+    SIMULATION_CACHE_ENV_VARS,
     GenesisRuntimeError,
     GenesisRuntimeManager,
-    SIMULATION_CACHE_ENV_VARS,
     configure_cache_environment,
     genesis_backend_constant,
     override_simulation_backend,
@@ -180,6 +180,7 @@ def test_default_pick_place_holds_the_cube_without_creep(tmp_path: Path) -> None
     import json
     import subprocess
     import sys
+
     import pytest
 
     pytest.importorskip("genesis")

@@ -11,10 +11,10 @@ singularity avoidance.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-import math
 from pathlib import Path
 from typing import Any
 
@@ -34,14 +34,6 @@ from ufactory.control.kinematics_chain import (
     slerp_rotation,
     so3_log,
 )
-from ufactory.control.solvers import (
-    ApproxMotionConfig,
-    IKStepResult,
-    solve_cartesian_step,
-    solve_exact_ik,
-)
-from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.control.lspb import (
     LSPB_EPS,
     joint_lspb_trajectory,
@@ -51,6 +43,14 @@ from ufactory.control.lspb import (
     lspb_velocity,
     sample_grid,
 )
+from ufactory.control.solvers import (
+    ApproxMotionConfig,
+    IKStepResult,
+    solve_cartesian_step,
+    solve_exact_ik,
+)
+from ufactory.robots.assembly import resolve_robot_urdf
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.types import FloatArray
 
 MODE_POSITION = 0

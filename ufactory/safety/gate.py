@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import math
-from pathlib import Path
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -29,12 +29,12 @@ from ufactory.safety.models import (
     SafetyViolation,
     ViolationType,
 )
-from ufactory.safety.statistics import compute_motion_statistics
 from ufactory.safety.sdk_sim import (
     SDK_SIMULATION_EVIDENCE_MAX_AGE_S,
     SdkSimulationEvidence,
     stream_sha256,
 )
+from ufactory.safety.statistics import compute_motion_statistics
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 

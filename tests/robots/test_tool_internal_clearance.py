@@ -8,8 +8,8 @@ the single independent drive joint over its full URDF range and allows only the 
 
 from __future__ import annotations
 
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest

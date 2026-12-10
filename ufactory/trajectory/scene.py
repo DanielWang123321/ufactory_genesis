@@ -13,16 +13,18 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
+import genesis as gs
 import numpy as np
 import torch
-
-import genesis as gs
 from genesis.utils.geom import xyz_to_quat
+
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
 from ufactory.kinematics.calibration import prepare_robot_model_for_verification
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
-from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+from ufactory.robots.assembly import compose_robot_urdf
+from ufactory.robots.registry import joint_names
+from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -41,9 +43,7 @@ from ufactory.simulation import (
     validate_robotiq_contact_substeps,
 )
 from ufactory.simulation.collision import apply_collision_geometry_filters
-from ufactory.robots.assembly import compose_robot_urdf
-from ufactory.robots.registry import joint_names
-from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
+from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 
 TABLE_HEIGHT = 0.4  # meters; robot base sits on the table surface
 DEFAULT_ROBOT_BASE_POS = (0.30, 0.00, TABLE_HEIGHT)

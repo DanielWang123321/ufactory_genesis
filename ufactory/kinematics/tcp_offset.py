@@ -10,12 +10,13 @@ expressed in the flange (tool) frame:
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from importlib import metadata
 import math
 import re
 import sys
 import time
+from collections.abc import Sequence
+from importlib import metadata
+from typing import Any
 
 import numpy as np
 
@@ -176,7 +177,7 @@ def pose_tcp_to_flange(
 
 
 def read_tcp_offset(
-    arm: object,
+    arm: Any,
     *,
     timeout_s: float = 2.0,
     poll_s: float = 0.05,
@@ -201,12 +202,12 @@ def read_tcp_offset(
     last = np.zeros(_TCP_OFFSET_LEN, dtype=np.float64)
     while time.monotonic() < deadline:
         _raise_if_tcp_offset_unreported(arm, sdk_version=sdk_version)
-        current = _as_pose6(getattr(arm, "tcp_offset"), name="arm.tcp_offset")
+        current = _as_pose6(arm.tcp_offset, name="arm.tcp_offset")
         last = current
         if float(np.linalg.norm(current[:3])) > 1e-6 or float(np.linalg.norm(current[3:])) > 1e-9:
             time.sleep(poll_s)
             _raise_if_tcp_offset_unreported(arm, sdk_version=sdk_version)
-            return _as_pose6(getattr(arm, "tcp_offset"), name="arm.tcp_offset")
+            return _as_pose6(arm.tcp_offset, name="arm.tcp_offset")
         time.sleep(poll_s)
     _raise_if_tcp_offset_unreported(arm, sdk_version=sdk_version)
     return last

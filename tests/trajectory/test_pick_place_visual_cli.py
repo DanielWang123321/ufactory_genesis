@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from types import SimpleNamespace
-import numpy as np
 
+import numpy as np
 import pytest
 
 from ufactory.cli import pick_place
@@ -60,8 +61,8 @@ def test_visual_compatibility_fails_before_hardware_connection(monkeypatch):
 )
 def test_headless_servo_j_skips_genesis_for_pick_place_and_packaging(monkeypatch, tmp_path, cli_name, argv):
     pytest.importorskip("pinocchio")
-    from ufactory.cli import packaging
     import ufactory.simulation as simulation_pkg
+    from ufactory.cli import packaging
 
     def _forbid_genesis(*_args, **_kwargs):
         raise AssertionError("Genesis must not be checked or initialized for headless servo_j")
@@ -311,9 +312,10 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
         "_hold_viewer",
         lambda target, **_kwargs: calls.append(f"hold_viewer:{target is ctx}"),
     )
-    monkeypatch.setattr(
-        "ufactory.trajectory.sim_executor.replay_sim",
-        lambda *_args, **_kwargs: calls.append("replay_sim"),
+    monkeypatch.setitem(
+        sys.modules,
+        "ufactory.trajectory.sim_executor",
+        SimpleNamespace(replay_sim=lambda *_args, **_kwargs: calls.append("replay_sim")),
     )
     monkeypatch.setattr(pick_place, "_write_json", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
@@ -396,8 +398,9 @@ def test_mirror_visual_update_drops_frame_when_render_lock_is_busy():
 def test_mirror_visual_update_supports_genesis_1_4_7_rigid_geoms_t():
     pytest.importorskip("torch")
     pytest.importorskip("genesis")
-    from ufactory.trajectory.mirror_executor import update_scene_visualizer
     import numpy as np
+
+    from ufactory.trajectory.mirror_executor import update_scene_visualizer
 
     class FreeLock:
         def acquire(self, *, blocking: bool) -> bool:

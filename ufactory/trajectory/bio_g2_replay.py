@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import csv
-from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import math
-from pathlib import Path
 import time
 import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 
 import numpy as np
 
@@ -18,20 +18,35 @@ from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_urdf
 from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_CONTACT_SOL_PARAMS as CONTACT_SOL_PARAMS,
+)
+from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_DT as DT,
+)
+from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_MIMIC_SOL_PARAMS as MIMIC_SOL_PARAMS,
+)
+from ufactory.simulation.bio_g2_adapter import (
     DOWN_QUAT_WXYZ,
-    BioG2GenesisAdapter as GenesisAdapter,
     base_link_xyz_to_grasp_xyz,
     collision_gripping_planes,
-    grasp_xyz_to_base_link_xyz as grasp_xyz_to_base_link_xyz,
     quaternion_rotation,
     signed_plate_gaps_mm,
+)
+from ufactory.simulation.bio_g2_adapter import (
+    BioG2GenesisAdapter as GenesisAdapter,
+)
+from ufactory.simulation.bio_g2_adapter import (
+    grasp_xyz_to_base_link_xyz as grasp_xyz_to_base_link_xyz,
+)
+from ufactory.simulation.bio_g2_adapter import (
     to_numpy as numpy,
 )
 from ufactory.simulation.bio_g2_controller import (
-    BioGripperG2Controller as GripperController,
+    DEFAULT_SERVO_PARAMETERS,
     ServoParameters,
+)
+from ufactory.simulation.bio_g2_controller import (
+    BioGripperG2Controller as GripperController,
 )
 from ufactory.simulation.bio_g2_microplate import (
     PLATE_URDF,
@@ -46,10 +61,10 @@ from ufactory.simulation.bio_g2_model import (
     sha256,
 )
 from ufactory.trajectory.bio_g2_frames import (
-    BioG2TaskFrames,
     HOME_POSITION_TOL_MM,
     HOME_ROTATION_TOL_RAD,
     TRANSITION_DURATION_S,
+    BioG2TaskFrames,
     pose_components,
     pose_matrix,
     pose_report,
@@ -638,7 +653,7 @@ class GripForceGuard:
 class PickPlaceAdapter(GenesisAdapter):
     """Share measured joint state within a physics step, never across steps."""
 
-    def __init__(self, entity, scene, parameters: ServoParameters = ServoParameters()) -> None:
+    def __init__(self, entity, scene, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
         super().__init__(entity, parameters)
         self.scene = scene
         self._sample_step = None
@@ -679,7 +694,7 @@ class BioG2PickPlaceSimulation:
         self,
         backend: str = "gpu",
         headless: bool = True,
-        parameters: ServoParameters = ServoParameters(),
+        parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
         substeps: int = DEFAULT_SUBSTEPS,
         transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
         executor: str = "servo_cartesian",
@@ -1119,17 +1134,17 @@ class BioG2PickPlaceSimulation:
             sum(
                 (int(a) in finger_ids and int(b) in self.nest_link_ids)
                 or (int(b) in finger_ids and int(a) in self.nest_link_ids)
-                for a, b in zip(la, lb)
+                for a, b in zip(la, lb, strict=True)
             )
         )
         self.last_environment_contacts = {
             "robot_table_contacts": sum(
                 (int(a) in self.table_link_ids and int(b) != self.base_link_idx)
                 or (int(b) in self.table_link_ids and int(a) != self.base_link_idx)
-                for a, b in zip(la, lb)
+                for a, b in zip(la, lb, strict=True)
             ),
             "robot_nest_contacts": sum(
-                int(a) in self.nest_link_ids or int(b) in self.nest_link_ids for a, b in zip(la, lb)
+                int(a) in self.nest_link_ids or int(b) in self.nest_link_ids for a, b in zip(la, lb, strict=True)
             ),
         }
         return forces[0], forces[1], nest_contacts
@@ -1177,7 +1192,7 @@ class BioG2PickPlaceSimulation:
         flange_quat = numpy(self.flange_link.get_quat()).reshape(4)
         target_flange_xyz, target_flange_quat = pose_components(target_flange)
         kit_quat = numpy(self.reagent_kit.get_quat()).reshape(4)
-        finger_poses = list(zip(gripper_positions[1:], gripper_quaternions[1:]))
+        finger_poses = list(zip(gripper_positions[1:], gripper_quaternions[1:], strict=True))
         left_gap, right_gap = signed_plate_gaps_mm(
             self.gripping_planes,
             finger_poses,

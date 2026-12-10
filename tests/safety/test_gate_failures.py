@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -94,14 +94,17 @@ def program(samples=None, *, rate=50.0, robot="xarm6_1305", label="approach"):
     )
 
 
-def gate(*, kin=Kin(), collision=Collision(), config=None):
+_UNSET = object()
+
+
+def gate(*, kin=_UNSET, collision=_UNSET, config=None):
     cfg = config or load_runtime_config("xarm6")
     return SafetyGate(
         cfg,
         joint_lower_rad=[-3.0] * 6,
         joint_upper_rad=[3.0] * 6,
-        kinematics=kin,
-        collision=collision,
+        kinematics=Kin() if kin is _UNSET else kin,
+        collision=Collision() if collision is _UNSET else collision,
         urdf_sha256="u" * 64,
         calibration_sha256="c" * 64,
         scene_sha256="s" * 64,

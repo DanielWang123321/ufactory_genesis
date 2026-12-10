@@ -8,12 +8,12 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib
-from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import tomllib
+from pathlib import Path
 
 import pytest
 

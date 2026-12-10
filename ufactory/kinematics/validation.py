@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-import torch
 
 from ufactory.kinematics.calibration import (
     get_robot_sn,
@@ -18,17 +17,10 @@ from ufactory.kinematics.calibration import (
     resolve_kinematics_suffix,
     validate_kinematics_calibration_request,
 )
-from ufactory.kinematics.genesis import normalize_init_qpos
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, read_tcp_offset
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import get_robot_profile, joint_names
 from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
-from ufactory.simulation import (
-    GenesisRuntimeManager,
-    JointServoDrive,
-    forward_kinematics,
-    make_rigid_options,
-)
 
 PASS_POS_MM = 1.0
 PASS_RPY_DEG = 0.5
@@ -103,8 +95,11 @@ def validation_configs(runtime: RobotRuntimeProfile) -> list[tuple[str, np.ndarr
 def build_genesis_robot(urdf_path: str, *, backend: str = "cpu", show_viewer: bool = False):
     """Build a fixed-base Genesis robot scene under the caller's ``GenesisRuntimeManager``."""
     del backend
-    GenesisRuntimeManager.active()
     import genesis as gs
+
+    from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
+
+    GenesisRuntimeManager.active()
 
     scene = gs.Scene(show_viewer=show_viewer, rigid_options=make_rigid_options(gs))
     robot = scene.add_entity(gs.morphs.URDF(file=urdf_path, fixed=True, requires_jac_and_IK=True))
@@ -120,6 +115,8 @@ def genesis_robot_session(
     show_viewer: bool = False,
 ) -> Iterator[tuple[object, object]]:
     """Own ``GenesisRuntimeManager`` for the lifetime of a kinematics validation robot scene."""
+    from ufactory.simulation import GenesisRuntimeManager
+
     with GenesisRuntimeManager.for_backend(backend, show_viewer=show_viewer):
         yield build_genesis_robot(urdf_path, backend=backend, show_viewer=show_viewer)
 
@@ -140,6 +137,10 @@ def genesis_fk(
     arm_dof_idx: Sequence[int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     import genesis as gs
+    import torch
+
+    from ufactory.kinematics.genesis import normalize_init_qpos
+    from ufactory.simulation import forward_kinematics
 
     dof_idx = list(range(int(np.asarray(q).size))) if arm_dof_idx is None else list(arm_dof_idx)
     q_t = normalize_init_qpos(robot, q, dof_idx).to(dtype=torch.float32, device=gs.device)
@@ -257,7 +258,7 @@ def _run_fk_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
             flange_pose = np.concatenate([g_pos_mm, g_rpy])
             genesis_tcp = pose_flange_to_tcp(flange_pose, tcp_offset)
             pos_mm = float(np.linalg.norm(genesis_tcp[:3] - sdk_pose[:3]))
-            rpy_deg = max(angle_diff_deg(a, b) for a, b in zip(genesis_tcp[3:6], sdk_pose[3:6]))
+            rpy_deg = max(angle_diff_deg(a, b) for a, b in zip(genesis_tcp[3:6], sdk_pose[3:6], strict=True))
             ok = pos_mm < PASS_POS_MM and rpy_deg < PASS_RPY_DEG
             print(f"{'PASS' if ok else 'FAIL'} {name}: pos={pos_mm:.2f}mm rpy={rpy_deg:.2f}deg")
             failed += 0 if ok else 1
@@ -287,6 +288,9 @@ def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
     skipped = 0
     with genesis_robot_session(urdf_path, backend=args.backend, show_viewer=args.visual) as (_, robot):
         import genesis as gs
+        import torch
+
+        from ufactory.kinematics.genesis import normalize_init_qpos
 
         ee_link = next(l for l in robot.links if l.name.split("/")[-1] == runtime.arm.ee_link)
         arm_dof_idx = _resolve_arm_dof_idx(robot, runtime)
@@ -332,7 +336,7 @@ def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
                 continue
             pose2_tcp = np.asarray(pose2[:6], dtype=np.float64)
             pos_mm = float(np.linalg.norm(pose2_tcp[:3] - target_tcp[:3]))
-            rpy_deg = max(angle_diff_deg(a, b) for a, b in zip(pose2_tcp[3:6], target_tcp[3:6]))
+            rpy_deg = max(angle_diff_deg(a, b) for a, b in zip(pose2_tcp[3:6], target_tcp[3:6], strict=True))
             ok = pos_mm < PASS_POS_MM and rpy_deg < PASS_RPY_DEG
             print(f"{'PASS' if ok else 'FAIL'} ik_{i}: pos={pos_mm:.2f}mm rpy={rpy_deg:.2f}deg")
             failed += 0 if ok else 1
@@ -377,8 +381,11 @@ def run_robot_verification(profile_key: str, urdf_path: str, visual: bool, *, ba
             failures.append(failed)
         return ok
 
+    from ufactory.simulation import GenesisRuntimeManager, JointServoDrive, forward_kinematics, make_rigid_options
+
     with GenesisRuntimeManager.for_backend(backend, show_viewer=visual):
         import genesis as gs
+        import torch
 
         scene = gs.Scene(
             show_viewer=visual,

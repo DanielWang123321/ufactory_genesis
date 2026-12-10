@@ -9,8 +9,6 @@ from typing import Any
 from ufactory.config import ConfigError, load_runtime_config
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import robot_cli_choices
-from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M, effective_max_joint_delta_rad
-from ufactory.training.recipe import load_training_recipe
 from ufactory.training.pick_place_config import (
     PICK_PLACE_CONTROL,
     PICK_PLACE_ENV_VERSION,
@@ -19,6 +17,8 @@ from ufactory.training.pick_place_config import (
     SPAWN_XY_LOWER,
     SPAWN_XY_UPPER,
 )
+from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M, effective_max_joint_delta_rad
+from ufactory.training.recipe import load_training_recipe
 
 PICK_PLACE_RL_ROBOTS = ("xarm6", "xarm6_1305")
 REACH_RL_ROBOTS = tuple(robot_cli_choices())
@@ -127,7 +127,7 @@ def build_train_config(
 ) -> dict[str, Any]:
     """Resolve PPO settings with command-line run settings taking precedence."""
 
-    train_cfg = deepcopy(load_training_recipe(recipe_path)["train"])
+    train_cfg: dict[str, Any] = deepcopy(load_training_recipe(recipe_path)["train"])
     train_cfg["runner"]["experiment_name"] = experiment_name
     train_cfg["runner"]["max_iterations"] = int(max_iterations)
     return train_cfg

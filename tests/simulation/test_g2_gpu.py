@@ -1,8 +1,8 @@
 """Representative G2 GPU acceptance: manipulation, faults, RL and dynamic demos."""
 
-from dataclasses import asdict
 import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -46,6 +46,7 @@ def test_pick_place_timing_matrix(robot, executor, speed, force, tmp_path):
 
 def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, monkeypatch=None):
     import genesis as gs
+
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager
@@ -118,6 +119,7 @@ def test_pick_place_timeout_stops_following_motion(executor, fault, monkeypatch,
 @pytest.mark.parametrize("robot,executor,cycles", PACKAGING_CASES)
 def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
     import genesis as gs
+
     from ufactory.config import load_runtime_config
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
@@ -160,6 +162,7 @@ def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
 @pytest.mark.parametrize("num_envs", [1, 4])
 def test_rl_batch_control_and_independent_reset(num_envs):
     import genesis as gs
+
     from examples.rl.pick_place.env import XArm6PickPlaceEnv
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager
@@ -219,6 +222,7 @@ def test_rl_batch_control_and_independent_reset(num_envs):
 @pytest.mark.parametrize("robot", ["standalone", "xarm6"])
 def test_dynamic_demo_opens_and_closes_without_teleport(robot, tmp_path):
     import genesis as gs
+
     from ufactory.robots.paths import robot_visual_glb_urdf
     from ufactory.robots.registry import get_robot_profile
     from ufactory.visualization.robot_viewer import run_glb_viewer

@@ -243,6 +243,7 @@ def test_distant_spawn_lift_has_no_negative_transit_potential_jump(monkeypatch):
 
 def test_make_spawns_is_deterministic_and_within_configured_bounds():
     import numpy as np
+
     from examples.rl.pick_place.evaluate import make_spawns
 
     first = make_spawns(64, seed=17000)
@@ -396,8 +397,10 @@ def test_v3_checkpoint_loads_when_contract_matches(tmp_path):
 
 def test_public_pick_place_policy_samples_stay_finite_and_bounded() -> None:
     from importlib import metadata
+
     from packaging.version import Version
     from tensordict import TensorDict
+
     from ufactory.training import load_training_recipe
 
     pytest.importorskip("rsl_rl")
@@ -480,6 +483,7 @@ def test_checkpoint_ranking_and_acceptance_use_pressing():
 def test_three_seed_runner_preserves_failed_evaluation_and_still_records(monkeypatch, tmp_path):
     import json
     import subprocess
+
     from examples.rl.pick_place import run_seeds
 
     monkeypatch.setattr(run_seeds, "OUTPUT_ROOT", tmp_path)

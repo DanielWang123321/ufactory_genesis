@@ -26,6 +26,7 @@ from ufactory.robots.registry import ROBOT_PROFILES, get_robot_profile, joint_na
 
 ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
+_DEFAULT_TILT_RAD = math.radians(0.02)
 
 
 def _chain(robot: str):
@@ -40,7 +41,7 @@ def _flange(offset_m: float, tilt_rad: float) -> np.ndarray:
     return flange
 
 
-def _controller(chain, *, seed=1, offset_m=200e-6, tilt_rad=math.radians(0.02), perturb=True):
+def _controller(chain, *, seed=1, offset_m=200e-6, tilt_rad=_DEFAULT_TILT_RAD, perturb=True):
     """Rigid controller chain: perturbed joint origins, flange off the last axis."""
 
     rng = np.random.default_rng(seed)

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
 import time
-from typing import Protocol, runtime_checkable
+from dataclasses import dataclass
+from typing import Any, Protocol, runtime_checkable
 
 from ufactory.config.models import GripperProfile
 from ufactory.grippers.bio_g2 import bio_gripper_g2_gap_m_to_sim_drive, bio_gripper_g2_sim_drive_to_gap_m
@@ -30,8 +30,8 @@ class GripperAdapter(Protocol):
     def capabilities(self) -> GripperCapabilities: ...
     def gap_to_drive(self, gap_m: float) -> float: ...
     def drive_to_gap(self, drive: float) -> float: ...
-    def prepare_real(self, arm: object) -> int: ...
-    def send_real_gap(self, arm: object, gap_m: float) -> int: ...
+    def prepare_real(self, arm: Any) -> int: ...
+    def send_real_gap(self, arm: Any, gap_m: float) -> int: ...
 
 
 class ConfiguredGripperAdapter:
@@ -73,7 +73,7 @@ class ConfiguredGripperAdapter:
         ratio = (value - self.profile.closed_drive) / denominator
         return self.profile.closed_gap_m + ratio * (self.profile.open_gap_m - self.profile.closed_gap_m)
 
-    def send_real_gap(self, arm: object, gap_m: float) -> int:
+    def send_real_gap(self, arm: Any, gap_m: float) -> int:
         raise NotImplementedError
 
     def prepare_real(self, arm: object) -> int:
@@ -95,20 +95,20 @@ class G2Adapter(ConfiguredGripperAdapter):
             raise ValueError(f"drive {value} outside [{lo}, {hi}]")
         return gripper_g2_sim_drive_to_gap_m(value)
 
-    def prepare_real(self, arm: object) -> int:
-        code, error = getattr(arm, "get_gripper_err_code")()
+    def prepare_real(self, arm: Any) -> int:
+        code, error = arm.get_gripper_err_code()
         if int(code) != 0:
             return int(code)
         if int(error) != 0:
             raise RuntimeError(f"G2 has error {error}; recover manually before real motion")
-        code = int(getattr(arm, "set_gripper_enable")(True))
-        return code if code != 0 else int(getattr(arm, "set_gripper_mode")(0))
+        code = int(arm.set_gripper_enable(True))
+        return code if code != 0 else int(arm.set_gripper_mode(0))
 
-    def send_real_gap(self, arm: object, gap_m: float) -> int:
+    def send_real_gap(self, arm: Any, gap_m: float) -> int:
         if not self.capabilities.real_command:
             raise RuntimeError("real G2 commands are not enabled for this robot profile")
         # xArm SDK G2 position uses total finger gap in millimetres.
-        method = getattr(arm, "set_gripper_g2_position")
+        method = arm.set_gripper_g2_position
         return int(method(pos=self._finite(gap_m, "gap_m") * 1000.0, wait=False))
 
 
@@ -123,7 +123,7 @@ class Lite6Adapter(ConfiguredGripperAdapter):
             raise RuntimeError(f"Lite6 gripper SDK capability is unavailable: {', '.join(missing)}")
         return 0
 
-    def send_real_gap(self, arm: object, gap_m: float) -> int:
+    def send_real_gap(self, arm: Any, gap_m: float) -> int:
         if not self.capabilities.real_command:
             raise RuntimeError("real Lite6 gripper commands are not enabled")
         gap = self._finite(gap_m, "gap_m")
@@ -180,27 +180,27 @@ class BioG2Adapter(ConfiguredGripperAdapter):
             raise ValueError(f"drive {value} outside [{lo}, {hi}]")
         return bio_gripper_g2_sim_drive_to_gap_m(value)
 
-    def prepare_real(self, arm: object) -> int:
+    def prepare_real(self, arm: Any) -> int:
         self._last_sent_mm = None
-        code, error = getattr(arm, "get_bio_gripper_error")()
+        code, error = arm.get_bio_gripper_error()
         if int(code) != 0:
             return int(code)
         if int(error) != 0:
             raise RuntimeError(f"Bio Gripper G2 has error {error}; recover manually before real motion")
-        enable_code = int(getattr(arm, "set_bio_gripper_enable")(True))
+        enable_code = int(arm.set_bio_gripper_enable(True))
         if enable_code != 0:
             return enable_code
         # Pre-cache SDK _bio_gripper_version/_bio_gripper_mode before real-time streaming.
-        pos_code, _ = getattr(arm, "get_bio_gripper_g2_position")()
+        pos_code, _ = arm.get_bio_gripper_g2_position()
         return int(pos_code)
 
-    def send_real_gap(self, arm: object, gap_m: float) -> int:
+    def send_real_gap(self, arm: Any, gap_m: float) -> int:
         if not self.capabilities.real_command:
             raise RuntimeError("real Bio Gripper G2 commands are not enabled for this robot profile")
         pos_mm = self._finite(gap_m, "gap_m") * 1000.0
         if self._last_sent_mm is not None and abs(pos_mm - self._last_sent_mm) < self.DEDUP_TOL_MM:
             return 0
-        method = getattr(arm, "set_bio_gripper_g2_position")
+        method = arm.set_bio_gripper_g2_position
         code = int(
             method(
                 pos=pos_mm,
@@ -250,12 +250,13 @@ class RobotiqAdapter(ConfiguredGripperAdapter):
     COMM_TIMEOUT_REREAD_S = 0.1
 
     @staticmethod
-    def _read_status(arm: object) -> tuple[int, dict, int]:
-        code, _ret = getattr(arm, "robotiq_get_status")(number_of_registers=3)
-        status = getattr(arm, "robotiq_status", {}) or {}
+    def _read_status(arm: Any) -> tuple[int, dict[str, Any], int]:
+        code, _ret = arm.robotiq_get_status(number_of_registers=3)
+        status_raw = getattr(arm, "robotiq_status", {}) or {}
+        status: dict[str, Any] = status_raw if isinstance(status_raw, dict) else {}
         return int(code), status, int(status.get("gFLT", getattr(arm, "robotiq_error_code", 0)))
 
-    def prepare_real(self, arm: object) -> int:
+    def prepare_real(self, arm: Any) -> int:
         code, status, fault = self._read_status(arm)
         for _ in range(self.COMM_TIMEOUT_REREADS):
             if code != 0 or fault != self.COMM_TIMEOUT_FAULT:
@@ -270,14 +271,14 @@ class RobotiqAdapter(ConfiguredGripperAdapter):
         if bool(getattr(arm, "robotiq_is_activated", False)) or gsta == 3:
             return 0
         # Never call robotiq_reset(); fail on faults and activate explicitly only if unactivated without fault.
-        act_result = getattr(arm, "robotiq_set_activate")(wait=True)
+        act_result = arm.robotiq_set_activate(wait=True)
         return int(act_result[0]) if isinstance(act_result, tuple) else int(act_result)
 
-    def send_real_gap(self, arm: object, gap_m: float) -> int:
+    def send_real_gap(self, arm: Any, gap_m: float) -> int:
         if not self.capabilities.real_command:
             raise RuntimeError(f"real {self.spec.display_name} commands are not enabled for this robot profile")
         pos = self.spec.gap_m_to_register(self._finite(gap_m, "gap_m"))
-        method = getattr(arm, "robotiq_set_position")
+        method = arm.robotiq_set_position
         result = method(
             pos,
             speed=self.speed_register,
@@ -333,7 +334,7 @@ class VacuumProfileAdapter(ConfiguredGripperAdapter):
             self._last_suction_on = False
         return code
 
-    def send_real_gap(self, arm: object, gap_m: float) -> int:
+    def send_real_gap(self, arm: Any, gap_m: float) -> int:
         if not self.capabilities.real_command:
             raise RuntimeError("real vacuum gripper commands are not enabled for this robot profile")
         gap = self._finite(gap_m, "gap_m")
@@ -398,5 +399,7 @@ def create_gripper_adapter(profile: GripperProfile, *, hardware_version: int = 1
     except KeyError as exc:
         raise ValueError(f"unknown gripper adapter: {profile.adapter}") from exc
     if adapter_type is VacuumProfileAdapter:
-        return VacuumProfileAdapter(profile, hardware_version=hardware_version)
-    return adapter_type(profile)
+        adapter: GripperAdapter = VacuumProfileAdapter(profile, hardware_version=hardware_version)
+        return adapter
+    adapter = adapter_type(profile)
+    return adapter
