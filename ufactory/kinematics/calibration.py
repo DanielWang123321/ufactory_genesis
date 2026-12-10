@@ -105,7 +105,7 @@ def load_kinematics_calibration(
             raise ValueError(
                 f"{yaml_path}: legacy calibration schema with root 'kinematics' is not accepted; "
                 "regenerate this robot-bound file with "
-                "'python scripts/gen_kinematics_params.py <robot-ip>' so it includes "
+                "'ufactory-gen-kinematics-params --ip <robot-ip>' so it includes "
                 "schema_version, robot_key, full serial_number, units and joints"
             )
         raise ValueError(f"{yaml_path}: root fields must be exactly {sorted(expected_root)}, got {sorted(actual_root)}")
@@ -166,7 +166,7 @@ def find_kinematics_yaml(
 
     raise FileNotFoundError(
         f"Cannot find kinematics YAML for {robot_name} suffix '{suffix}'. "
-        f"Run: python scripts/gen_kinematics_params.py <robot_ip> {suffix}"
+        f"Run: ufactory-gen-kinematics-params --ip <robot-ip> --kinematics-suffix {suffix}"
     )
 
 
@@ -579,5 +579,5 @@ def log_kinematics_sn_status(
         if not wants_calib:
             print(
                 "[WARN] No --kinematics-suffix/--kinematics-yaml: URDF may not match "
-                "firmware calibration. Run: python scripts/gen_kinematics_params.py <ip>"
+                "firmware calibration. Run: ufactory-gen-kinematics-params --ip <ip>"
             )

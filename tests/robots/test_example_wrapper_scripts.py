@@ -123,3 +123,51 @@ def test_remaining_non_rl_example_scripts_parse_help_without_optional_extras():
         result = _run(script, "--help")
         assert result.returncode == 0, f"{script}: {result.stderr[-1500:]}"
         assert expected_flag in result.stdout, script
+
+
+def test_non_rl_examples_reject_invalid_args_without_optional_extras():
+    cases = (
+        ("examples/visualization/view_robot.py", ("--robot", "lite6", "--gripper", "bio_gripper_g2")),
+        ("examples/visualization/view_tool.py", ("--tool", "unknown")),
+        ("examples/kinematics/verify_robot.py", ("--robot", "unknown")),
+        ("examples/kinematics/verify_fk.py", ()),
+        ("examples/kinematics/verify_ik.py", ()),
+    )
+    for script, args in cases:
+        result = _run(script, *args)
+        assert result.returncode == 2, f"{script} {args}: exit={result.returncode}\n{result.stderr}"
+        assert "Traceback" not in result.stderr, f"{script} {args}:\n{result.stderr}"
+
+
+def test_console_script_entries_help_and_errors_without_optional_extras():
+    env = {key: value for key, value in os.environ.items() if key != "XARM_IP"}
+    env.update(OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS="1")
+    runner = (
+        "import importlib, importlib.abc, sys\n"
+        "class _NotInstalled(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        f"        if name.partition('.')[0] in {NOT_IN_DEV!r}:\n"
+        "            raise ModuleNotFoundError(f'{name} is not installed by .[dev]')\n"
+        "sys.meta_path.insert(0, _NotInstalled())\n"
+        "mod_name, attr = sys.argv[1].split(':', 1)\n"
+        "fn = getattr(importlib.import_module(mod_name), attr)\n"
+        "raise SystemExit(fn(sys.argv[2:]))\n"
+    )
+    for target, argv, expected_code in (
+        ("ufactory.cli.ft_sensor:main", ("--help",), 0),
+        ("ufactory.cli.ft_sensor:main", ("status", "--robot", "lite6", "--ip", "192.0.2.1"), 2),
+        ("ufactory.cli.kinematics_export:main", ("--help",), 0),
+        ("ufactory.cli.kinematics_export:main", ("192.0.2.1",), 2),
+        ("ufactory.cli.kinematics_export:main", ("--ip", "::1"), 2),
+    ):
+        result = subprocess.run(
+            [sys.executable, "-c", runner, target, *argv],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == expected_code, f"{target} {argv}: {result.stderr}"
+        assert "Traceback" not in result.stderr, f"{target} {argv}:\n{result.stderr}"

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import shlex
 import sys
 import types
@@ -10,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
+from ufactory.cli import view_robot as view_robot_cli
 from ufactory.robots.paths import robot_visual_glb_urdf
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = PROJECT_ROOT / "examples" / "visualization" / "view_robot.py"
 COMMAND_PREFIX = "python examples/visualization/view_robot.py "
 
 
@@ -37,11 +36,7 @@ DOCUMENTED_COMMANDS = _documented_commands()
 
 @pytest.fixture(scope="module")
 def view_robot() -> types.ModuleType:
-    spec = importlib.util.spec_from_file_location("view_robot_example", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return view_robot_cli
 
 
 @pytest.fixture

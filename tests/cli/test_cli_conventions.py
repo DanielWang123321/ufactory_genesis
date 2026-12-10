@@ -5,19 +5,29 @@ Runs on CI ``.[dev]`` without Torch, Genesis, Pinocchio, Coal, or xArm SDK.
 
 from __future__ import annotations
 
+import argparse
 import ast
 import importlib
-import importlib.util
 from pathlib import Path
 import re
 import shlex
 import shutil
 import subprocess
 import tomllib
-from types import ModuleType
 
 import pytest
 
+from ufactory.cli import (
+    dynamics,
+    ft_sensor,
+    kinematics,
+    kinematics_export,
+    observe,
+    packaging,
+    pick_place,
+    view_robot,
+    view_tool,
+)
 from ufactory.cli.args import (
     BACKEND_CHOICES,
     CANONICAL_END_EFFECTORS,
@@ -28,7 +38,6 @@ from ufactory.cli.args import (
     canonical_robot_name,
     resolve_ip,
 )
-from ufactory.cli import dynamics, kinematics, observe, packaging, pick_place, view_tool
 from ufactory.quality import project_check
 from ufactory.robots.registry import ROBOT_PROFILES, robot_cli_choices
 
@@ -36,18 +45,6 @@ ROOT = Path(__file__).resolve().parents[2]
 FENCE = re.compile(r"^\s*(```|~~~)")
 _MAPPING_RE = re.compile(r"ufactory\.[A-Za-z0-9_.]+:[A-Za-z0-9_]+")
 _ENV_PREFIX_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
-
-
-def _load_script_module(relative_path: str, name: str) -> ModuleType:
-    spec = importlib.util.spec_from_file_location(name, ROOT / relative_path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-_VIEW_ROBOT = _load_script_module("examples/visualization/view_robot.py", "view_robot_conventions")
-_VERIFY_ROBOT = _load_script_module("examples/kinematics/verify_robot.py", "verify_robot_conventions")
 
 _ROBOT_PARSERS = (
     ("ufactory-pick-place", pick_place.build_parser),
@@ -58,14 +55,16 @@ _ROBOT_PARSERS = (
     ("observe-hold-current", observe.build_parser),
     ("verify-fk", kinematics.build_fk_parser),
     ("verify-ik", kinematics.build_ik_parser),
-    ("view-robot", _VIEW_ROBOT.build_parser),
-    ("verify-robot", _VERIFY_ROBOT.build_parser),
+    ("view-robot", view_robot.build_parser),
+    ("verify-robot", kinematics.build_verify_robot_parser),
 )
 
 _ALL_PARSERS = (
     *_ROBOT_PARSERS,
     ("dynamics-report-compare", dynamics.build_report_compare_parser),
     ("view-tool", view_tool.build_parser),
+    ("ufactory-ft-sensor-check", ft_sensor.build_parser),
+    ("ufactory-gen-kinematics-params", kinematics_export.build_parser),
     ("project-check", project_check.build_parser),
 )
 
@@ -158,10 +157,11 @@ def test_dynamics_sim_and_hardware_checks_accept_backend(build_fn) -> None:
         (kinematics.build_fk_parser, ["--vis"]),
         (kinematics.build_fk_parser, ["-v"]),
         (kinematics.build_ik_parser, ["--vis"]),
-        (_VIEW_ROBOT.build_parser, ["--gripper-g2"]),
-        (_VIEW_ROBOT.build_parser, ["--bio-gripper-g2"]),
-        (_VERIFY_ROBOT.build_parser, ["-v"]),
-        (_VERIFY_ROBOT.build_parser, ["--vis"]),
+        (view_robot.build_parser, ["--gripper-g2"]),
+        (view_robot.build_parser, ["--bio-gripper-g2"]),
+        (kinematics.build_verify_robot_parser, ["-v"]),
+        (kinematics.build_verify_robot_parser, ["--vis"]),
+        (kinematics_export.build_parser, ["192.168.1.65"]),
     ],
 )
 def test_legacy_flags_and_aliases_fail_cleanly(build_fn, legacy_argv: list[str]) -> None:
@@ -169,6 +169,19 @@ def test_legacy_flags_and_aliases_fail_cleanly(build_fn, legacy_argv: list[str])
     with pytest.raises(SystemExit) as exc:
         parser.parse_args(legacy_argv)
     assert exc.value.code == 2
+
+
+def test_ft_sensor_subparsers_contract() -> None:
+    parser = ft_sensor.build_parser()
+    subparsers_action = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+    for subcmd, subparser in subparsers_action.choices.items():
+        assert subparser.allow_abbrev is False, subcmd
+        robot_action = subparser._option_string_actions["--robot"]
+        assert robot_action.default == "xarm6", subcmd
+        assert "lite6" not in robot_action.choices, subcmd
+        assert "--ip" in subparser._option_string_actions, subcmd
+        opts = set(subparser._option_string_actions)
+        assert "-v" not in opts and "--vis" not in opts and "--speed" not in opts, subcmd
 
 
 def test_only_cli_and_quality_import_argparse() -> None:
@@ -206,11 +219,13 @@ def _extract_doc_commands() -> list[tuple[str, str, list[str]]]:
         "dynamics-hardware-check": dynamics.build_hardware_check_parser,
         "dynamics-report-compare": dynamics.build_report_compare_parser,
         "observe-hold-current": observe.build_parser,
+        "ufactory-ft-sensor-check": ft_sensor.build_parser,
+        "ufactory-gen-kinematics-params": kinematics_export.build_parser,
         "examples/kinematics/verify_fk.py": kinematics.build_fk_parser,
         "examples/kinematics/verify_ik.py": kinematics.build_ik_parser,
         "examples/visualization/view_tool.py": view_tool.build_parser,
-        "examples/visualization/view_robot.py": _VIEW_ROBOT.build_parser,
-        "examples/kinematics/verify_robot.py": _VERIFY_ROBOT.build_parser,
+        "examples/visualization/view_robot.py": view_robot.build_parser,
+        "examples/kinematics/verify_robot.py": kinematics.build_verify_robot_parser,
         "project-check": project_check.build_parser,
     }
 
@@ -273,11 +288,13 @@ def test_all_readme_cli_commands_parse_with_real_parsers() -> None:
         "dynamics-hardware-check": dynamics.build_hardware_check_parser,
         "dynamics-report-compare": dynamics.build_report_compare_parser,
         "observe-hold-current": observe.build_parser,
+        "ufactory-ft-sensor-check": ft_sensor.build_parser,
+        "ufactory-gen-kinematics-params": kinematics_export.build_parser,
         "examples/kinematics/verify_fk.py": kinematics.build_fk_parser,
         "examples/kinematics/verify_ik.py": kinematics.build_ik_parser,
         "examples/visualization/view_tool.py": view_tool.build_parser,
-        "examples/visualization/view_robot.py": _VIEW_ROBOT.build_parser,
-        "examples/kinematics/verify_robot.py": _VERIFY_ROBOT.build_parser,
+        "examples/visualization/view_robot.py": view_robot.build_parser,
+        "examples/kinematics/verify_robot.py": kinematics.build_verify_robot_parser,
         "project-check": project_check.build_parser,
     }
     commands = _extract_doc_commands()
@@ -286,7 +303,7 @@ def test_all_readme_cli_commands_parse_with_real_parsers() -> None:
         try:
             parser_map[prog]().parse_args(argv)
             if prog == "examples/visualization/view_robot.py":
-                _VIEW_ROBOT.parse_args(argv)
+                view_robot.parse_args(argv)
             elif prog == "examples/visualization/view_tool.py":
                 view_tool.parse_args(argv)
         except SystemExit as exc:

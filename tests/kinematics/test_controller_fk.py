@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import math
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from ufactory.cli import kinematics_export
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
 from ufactory.kinematics.controller_fk import (
     CalibrationIdentificationError,
@@ -164,12 +164,7 @@ def test_controller_flange_fk_removes_the_tcp_offset():
 
 
 def _script():
-    spec = importlib.util.spec_from_file_location(
-        "gen_kinematics_params", ROOT / "scripts" / "gen_kinematics_params.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return kinematics_export
 
 
 def test_export_writes_a_loadable_calibration_that_reproduces_the_controller(tmp_path, monkeypatch):
@@ -283,3 +278,33 @@ def test_export_accepts_threshold_and_uf850_without_force(tmp_path, monkeypatch,
     path = tmp_path / f"{profile.kinematics_prefix}_kinematics_TEST01.yaml"
     calibration = load_kinematics_calibration(str(path), robot_key=robot, serial_number=sn)
     assert calibration.serial_number == sn
+
+
+def test_kinematics_export_cli_main_uses_xarm_ip_flags_and_disconnects(tmp_path, monkeypatch):
+    monkeypatch.setenv("XARM_IP", "192.0.2.65")
+    monkeypatch.setattr(kinematics_export, "_read_world_offset", lambda arm: np.asarray(arm.world_offset))
+
+    class _ManagedArm(FakeArm):
+        def __init__(self):
+            super().__init__()
+            self.connected = True
+            self.disconnected = False
+
+        def disconnect(self):
+            self.disconnected = True
+
+    arm = _ManagedArm()
+    seen_ips: list[str] = []
+
+    def _factory(ip: str):
+        seen_ips.append(ip)
+        return arm
+
+    rc = kinematics_export.main(
+        ["--kinematics-suffix", "CUSTOM", "--output-dir", str(tmp_path)],
+        arm_factory=_factory,
+    )
+    assert rc == 0
+    assert seen_ips == ["192.0.2.65"]
+    assert arm.disconnected is True
+    assert (tmp_path / "xarm6_kinematics_CUSTOM.yaml").is_file()

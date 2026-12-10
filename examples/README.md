@@ -233,7 +233,7 @@ See the [RL index](rl/README.md) for training and inference. The packaging showc
 > 2. Physical motion carries collision and equipment damage risks. Every motion command requires `--confirm-real`; pick-place and packaging motion also require exact per-unit kinematics calibration (`--calibration`). Omitting either rejects before connection.
 > 3. Real-robot commands are strictly capped at **1 cycle**.
 
-Per-unit calibration (`--calibration`): `python scripts/gen_kinematics_params.py <ip>` identifies the unit's kinematics from the controller FK (read-only queries) and writes `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<suffix>.yaml` (suffix: last 6 SN characters by default; git-ignored). It writes nothing when held-out validation exceeds 1 mm / 0.5°. See [scripts/README.md](../scripts/README.md).
+Per-unit calibration (`--calibration`): `ufactory-gen-kinematics-params --ip <ip>` identifies the unit's kinematics from the controller FK (read-only queries) and writes `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<suffix>.yaml` (suffix: last 6 SN characters by default; git-ignored). It writes nothing when held-out validation exceeds 1 mm / 0.5°. See [ROADMAP.md](../ROADMAP.md#current-entry-points) and [scripts/README.md](../scripts/README.md).
 
 ### 1. Inspection Commands (Joints Do Not Move)
 

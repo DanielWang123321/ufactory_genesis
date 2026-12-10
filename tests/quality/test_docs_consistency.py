@@ -9,6 +9,7 @@ import ast
 import re
 import shutil
 import subprocess
+import tomllib
 from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
@@ -147,3 +148,15 @@ def test_roadmap_lists_every_root_export():
     )
     listed = re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", line.split(":", 1)[1])
     assert sorted(listed) == sorted(exported)
+
+
+def test_roadmap_lists_every_console_script():
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    line = next(
+        line
+        for line in (ROOT / "ROADMAP.md").read_text(encoding="utf-8").splitlines()
+        if line.startswith("- Commands:")
+    )
+    listed = re.findall(r"`([A-Za-z0-9_-]+)`", line.split(":", 1)[1])
+    assert len(listed) == len(set(listed)), f"duplicate commands in ROADMAP.md: {listed}"
+    assert sorted(listed) == sorted(scripts)

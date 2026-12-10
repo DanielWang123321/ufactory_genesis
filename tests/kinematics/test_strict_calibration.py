@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
-import subprocess
-import sys
 
 import pytest
 import yaml
 
+from ufactory.cli import kinematics_export
 from ufactory.kinematics import load_kinematics_calibration
 
 
@@ -66,7 +65,7 @@ def test_legacy_calibration_error_explains_safe_regeneration(tmp_path: Path):
     legacy = {"kinematics": _data()["joints"]}
     path = _write(tmp_path / "xarm6_kinematics_legacy.yaml", legacy)
 
-    with pytest.raises(ValueError, match=r"legacy calibration schema.*gen_kinematics_params\.py"):
+    with pytest.raises(ValueError, match=r"legacy calibration schema.*ufactory-gen-kinematics-params"):
         load_kinematics_calibration(
             str(path),
             robot_key="xarm6",
@@ -74,34 +73,43 @@ def test_legacy_calibration_error_explains_safe_regeneration(tmp_path: Path):
         )
 
 
-def test_malformed_robot_ip_is_rejected_before_sdk_connection():
-    repo_root = Path(__file__).resolve().parents[2]
-    script = repo_root / "scripts" / "gen_kinematics_params.py"
-    result = subprocess.run(
-        [sys.executable, str(script), "192168.1.65"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_malformed_robot_ip_is_rejected_before_sdk_connection(capsys):
+    called = False
 
-    assert result.returncode == 2
-    assert "invalid IPv4 address '192168.1.65'" in result.stderr
-    assert "192.168.1.65" in result.stderr
-    assert "connect serial failed" not in result.stderr
+    def _fail_factory(_ip: str):
+        nonlocal called
+        called = True
+        raise AssertionError("factory should not be reached")
+
+    with pytest.raises(SystemExit) as exc:
+        kinematics_export.main(["--ip", "192168.1.65"], arm_factory=_fail_factory)
+
+    err = capsys.readouterr().err
+    assert exc.value.code == 2
+    assert "invalid IPv4 address '192168.1.65'" in err
+    assert "192.168.1.65" in err
+    assert not called
 
 
-def test_ipv6_robot_address_is_rejected_before_sdk_connection():
-    repo_root = Path(__file__).resolve().parents[2]
-    script = repo_root / "scripts" / "gen_kinematics_params.py"
-    result = subprocess.run(
-        [sys.executable, str(script), "::1"],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def test_ipv6_robot_address_is_rejected_before_sdk_connection(capsys, monkeypatch):
+    called = False
 
-    assert result.returncode == 2
-    assert "IPv6 is not supported" in result.stderr
-    assert "connect serial failed" not in result.stderr
+    def _fail_factory(_ip: str):
+        nonlocal called
+        called = True
+        raise AssertionError("factory should not be reached")
+
+    with pytest.raises(SystemExit) as exc:
+        kinematics_export.main(["--ip", "::1"], arm_factory=_fail_factory)
+
+    err = capsys.readouterr().err
+    assert exc.value.code == 2
+    assert "IPv6 is not supported" in err
+    assert not called
+
+    monkeypatch.setenv("XARM_IP", "::1")
+    with pytest.raises(SystemExit) as env_exc:
+        kinematics_export.main([], arm_factory=_fail_factory)
+    assert env_exc.value.code == 2
+    assert "IPv6 is not supported" in capsys.readouterr().err
+    assert not called

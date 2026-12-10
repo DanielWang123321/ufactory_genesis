@@ -240,7 +240,7 @@ Linux/NVIDIA 上的仿真示例按以下顺序运行：
 
 
 
-逐台标定文件（`--calibration`）：`python scripts/gen_kinematics_params.py <ip>` 通过控制器 FK 辨识该台运动学（只读查询），写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [scripts/README.md](../scripts/README.md)。
+逐台标定文件（`--calibration`）：`ufactory-gen-kinematics-params --ip <ip>` 通过控制器 FK 辨识该台运动学（只读查询），写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [ROADMAP.md](../ROADMAP.md#current-entry-points) 与 [scripts/README.md](../scripts/README.md)。
 
 ### 1. 检查类指令（真实关节不动作）
 

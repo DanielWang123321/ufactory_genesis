@@ -16,64 +16,55 @@ SN eligibility (no compensation file expected):
   - UF850: all units have compensation
 
 Usage:
-    python scripts/gen_kinematics_params.py <robot-ip> [suffix] [output_dir]
-    python scripts/gen_kinematics_params.py <robot-ip> [suffix] --force
+    ufactory-gen-kinematics-params --ip <robot-ip> [--kinematics-suffix SUFFIX] [--output-dir DIR]
+    ufactory-gen-kinematics-params --ip <robot-ip> --force
 
-When suffix is omitted, defaults to the last 6 characters of the robot SN.
+When --kinematics-suffix is omitted, defaults to the last 6 characters of the robot SN.
 """
 
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable, Sequence
 import ipaddress
 import math
-import sys
-import time
 from pathlib import Path
+import time
+from typing import Any
 
 import numpy as np
 from yaml import dump
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
-if str(_REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(_REPO_ROOT))
-
-from ufactory.kinematics.calibration import (  # noqa: E402
+from ufactory.cli.args import add_ip_arg, resolve_ip
+from ufactory.kinematics.calibration import (
     get_robot_sn,
     has_per_unit_kinematics_calibration,
     kinematics_suffix_from_sn,
     log_kinematics_sn_status,
     parse_sn_model_code,
 )
-from ufactory.kinematics.controller_fk import (  # noqa: E402
+from ufactory.kinematics.controller_fk import (
     CalibrationIdentificationError,
     controller_flange_fk,
     identify_from_controller_fk,
     load_nominal_chain,
 )
-from ufactory.kinematics.tcp_offset import read_tcp_offset  # noqa: E402
-from ufactory.robots.registry import get_robot_profile, joint_names, robot_name_for_controller  # noqa: E402
+from ufactory.kinematics.tcp_offset import read_tcp_offset
+from ufactory.robots.paths import kinematics_user_dir
+from ufactory.robots.registry import get_robot_profile, joint_names, robot_name_for_controller
 
 
-def _parse_robot_ipv4(value: str) -> str:
+def _validate_robot_ipv4(value: str, *, parser: argparse.ArgumentParser) -> str:
     try:
         address = ipaddress.ip_address(value)
     except ValueError:
-        raise argparse.ArgumentTypeError(
-            f"invalid IPv4 address {value!r}; use dotted-decimal form, e.g. 192.168.1.65"
-        ) from None
+        parser.error(f"invalid IPv4 address {value!r}; use dotted-decimal form, e.g. 192.168.1.65")
     if address.version != 4:
-        raise argparse.ArgumentTypeError(
-            f"invalid robot IPv4 address {value!r}; IPv6 is not supported by the xArm controller"
-        )
+        parser.error(f"invalid robot IPv4 address {value!r}; IPv6 is not supported by the xArm controller")
     return str(address)
 
 
-def _output_dir_for_robot(robot_name: str) -> Path:
-    return _REPO_ROOT / "assets" / "urdf" / "robots" / robot_name / "kinematics" / "user"
-
-
-def _read_world_offset(arm, timeout_s: float = 2.0, poll_s: float = 0.05) -> np.ndarray:
+def _read_world_offset(arm: Any, timeout_s: float = 2.0, poll_s: float = 0.05) -> np.ndarray:
     """``arm.world_offset`` once the rich report has delivered it (all-zero until then)."""
     deadline = time.monotonic() + timeout_s
     offset = np.zeros(6)
@@ -85,7 +76,7 @@ def _read_world_offset(arm, timeout_s: float = 2.0, poll_s: float = 0.05) -> np.
     return offset
 
 
-def _export(arm, args: argparse.Namespace) -> int:
+def _export(arm: Any, args: argparse.Namespace) -> int:
     axis, device_type = int(arm.axis), int(arm.device_type)
     robot_name = robot_name_for_controller(axis, device_type)
     if robot_name is None:
@@ -156,9 +147,9 @@ def _export(arm, args: argparse.Namespace) -> int:
         "(exact at last joint 0)"
     )
 
-    output_dir = Path(args.output_dir).resolve() if args.output_dir else _output_dir_for_robot(robot_name)
+    output_dir = Path(args.output_dir).resolve() if args.output_dir else kinematics_user_dir(robot_name)
     output_dir.mkdir(parents=True, exist_ok=True)
-    output_file = output_dir / "{}_kinematics_{}.yaml".format(profile.kinematics_prefix, args.kinematics_suffix)
+    output_file = output_dir / f"{profile.kinematics_prefix}_kinematics_{args.kinematics_suffix}.yaml"
     data = {
         "schema_version": 1,
         "robot_key": profile.key,
@@ -168,48 +159,67 @@ def _export(arm, args: argparse.Namespace) -> int:
     }
     with open(output_file, "w", encoding="utf-8") as f:
         dump(data, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
-    print("[Success] save to {}".format(output_file))
+    print(f"[Success] save to {output_file}")
     return 0
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Export per-unit kinematics YAML from the controller FK")
-    parser.add_argument(
-        "robot_ip",
-        type=_parse_robot_ipv4,
-        help="Robot IPv4 address in dotted-decimal form (e.g. 192.168.1.65)",
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ufactory-gen-kinematics-params",
+        description="Export per-unit kinematics YAML from the controller FK",
+        allow_abbrev=False,
     )
+    add_ip_arg(parser, help="Robot IPv4 address in dotted-decimal form, e.g. 192.168.1.65 (or set XARM_IP)")
     parser.add_argument(
-        "kinematics_suffix",
-        nargs="?",
+        "--kinematics-suffix",
+        type=str,
         default=None,
         help="Suffix for output YAML filename (default: last 6 characters of SN)",
     )
-    parser.add_argument("output_dir", nargs="?", default=None, help="Optional output directory")
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default=None,
+        help="Optional output directory (default: robot kinematics/user directory)",
+    )
     parser.add_argument(
         "--force",
         action="store_true",
         help="Export even when SN indicates no factory compensation (e.g. POE calibration in firmware)",
     )
-    args = parser.parse_args()
+    return parser
 
-    from xarm.wrapper import XArmAPI
 
+def _default_arm_factory(ip: str) -> Any:
+    from xarm.wrapper import XArmAPI  # type: ignore[import-untyped]
+
+    return XArmAPI(ip, is_radian=True)
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    arm_factory: Callable[[str], Any] | None = None,
+) -> int:
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    raw_ip = resolve_ip(args.ip, parser=parser, required=True, message="--ip or XARM_IP is required")
+    assert raw_ip is not None
+    robot_ip = _validate_robot_ipv4(raw_ip, parser=parser)
+
+    factory = _default_arm_factory if arm_factory is None else arm_factory
     arm = None
     try:
         try:
-            arm = XArmAPI(args.robot_ip, is_radian=True)
+            arm = factory(robot_ip)
         except Exception as exc:
             print(
-                f"[Failed] cannot connect to {args.robot_ip}: {exc}. "
+                f"[Failed] cannot connect to {robot_ip}: {exc}. "
                 "Check the IP, controller power, and host network settings."
             )
             return 1
-        if not arm.connected:
-            print(
-                f"[Failed] cannot connect to {args.robot_ip}. "
-                "Check the IP, controller power, and host network settings."
-            )
+        if not getattr(arm, "connected", False):
+            print(f"[Failed] cannot connect to {robot_ip}. Check the IP, controller power, and host network settings.")
             return 1
         return _export(arm, args)
     finally:
@@ -218,7 +228,3 @@ def main() -> int:
                 arm.disconnect()
             except Exception:
                 pass
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
