@@ -12,8 +12,22 @@ import time
 import traceback
 from typing import Any
 
-from ufactory.manipulation.commands import paced_start_hold as _paced_start_hold
 from ufactory.trajectory.segments import Program, Segment
+
+
+def paced_start_hold(mirror: Any, hold_s: float) -> None:
+    """Step ``mirror.hold_step()`` at mirror rate for ``hold_s`` seconds."""
+    if hold_s <= 0.0:
+        return
+    tick_s = 1.0 / float(mirror.rate)
+    steps = max(1, int(round(float(hold_s) / tick_s)))
+    deadline = time.monotonic()
+    for _ in range(steps):
+        mirror.hold_step()
+        deadline += tick_s
+        sleep_s = deadline - time.monotonic()
+        if sleep_s > 0.0:
+            time.sleep(sleep_s)
 
 
 def effective_config_sha256(config: Any) -> str:
@@ -95,7 +109,7 @@ def _packaging_mirror_worker(
 ) -> None:
     ready_sent = False
     try:
-        from ufactory.cli.packaging import _build_packaging_context
+        from ufactory.manipulation.packaging.simulation import build_packaging_context
         from ufactory.simulation import GenesisRuntimeManager
         from ufactory.trajectory.mirror_executor import KinematicCarryTracker, TrajKinematicMirror
         from ufactory.manipulation.packaging import packaging_layout
@@ -103,13 +117,13 @@ def _packaging_mirror_worker(
 
         config = config_request.resolve()
         with GenesisRuntimeManager(config.simulation):
-            ctx = _build_packaging_context(config, Path(urdf_path), show_viewer=False)
+            ctx = build_packaging_context(config, Path(urdf_path), show_viewer=False)
             mirror = TrajKinematicMirror(ctx, program)
             mirror.prime_to_home()
             # This process contains no hardware sender, so retain the scene's
             # full 60 Hz viewer repaint rate.
             start_deferred_viewer(ctx.scene)
-            _paced_start_hold(mirror, start_hold_s)
+            paced_start_hold(mirror, start_hold_s)
             tracker = KinematicCarryTracker(
                 mirror,
                 grasp_gap_m=packaging_layout(config).grasp_gap_m,

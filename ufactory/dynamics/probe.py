@@ -27,9 +27,9 @@ from ufactory.dynamics.report import (
     SIM_SUBSTEPS,
     VEL_TOL,
     GenesisDynamicsSample,
-    _effort_limits,
+    effort_limits_for_runtime,
 )
-from ufactory.dynamics.poses import _XARM6_RUNTIME
+from ufactory.dynamics.poses import XARM6_RUNTIME
 from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
 if TYPE_CHECKING:
@@ -77,7 +77,7 @@ def build_genesis_scene(
     GenesisRuntimeManager.active()
     import genesis as gs
 
-    runtime = runtime_profile or _XARM6_RUNTIME
+    runtime = runtime_profile or XARM6_RUNTIME
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
@@ -213,7 +213,7 @@ def set_pd_gains(
     runtime_profile: RobotRuntimeProfile | None = None,
 ) -> None:
     """Apply profile-specific arm PD gains and force limits."""
-    runtime = runtime_profile or _XARM6_RUNTIME
+    runtime = runtime_profile or XARM6_RUNTIME
     robot.set_dofs_kp(np.asarray(runtime.arm.kp, dtype=np.float32), dof_idx)
     robot.set_dofs_kv(np.asarray(runtime.arm.kv, dtype=np.float32), dof_idx)
     robot.set_dofs_force_range(
@@ -248,7 +248,7 @@ def genesis_pd_hold_torque_at_q(
     an extra backend call and is only needed for diagnosing simulation-side torque
     anomalies (not part of L1/L2/L3 validation layers).
     """
-    runtime = runtime_profile or _XARM6_RUNTIME
+    runtime = runtime_profile or XARM6_RUNTIME
     set_pd_gains(robot, dof_idx, runtime)
     target = np.asarray(target_q, dtype=np.float32)
     if snap_home_first:
@@ -283,7 +283,7 @@ def genesis_pd_hold_torque_at_q(
     pos_err = float(np.abs(qpos - target).max())
     vel_mag = float(np.abs(qvel).max())
     settled = pos_err <= pos_tol and vel_mag <= vel_tol
-    limits = effort_limits if effort_limits is not None else _effort_limits(runtime)
+    limits = effort_limits if effort_limits is not None else effort_limits_for_runtime(runtime)
     saturated = bool(np.any(np.abs(pd_hold_tau) >= np.asarray(limits, dtype=np.float64) * SATURATION_MARGIN))
     self_contacts = capture_self_contacts(robot) if capture_contacts else None
     return GenesisDynamicsSample(

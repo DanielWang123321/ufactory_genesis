@@ -18,7 +18,7 @@ from ufactory.kinematics.calibration import (
     resolve_kinematics_suffix,
     validate_kinematics_calibration_request,
 )
-from ufactory.kinematics.genesis import _normalize_init_qpos
+from ufactory.kinematics.genesis import normalize_init_qpos
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, read_tcp_offset
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import get_robot_profile, joint_names
@@ -142,7 +142,7 @@ def genesis_fk(
     import genesis as gs
 
     dof_idx = list(range(int(np.asarray(q).size))) if arm_dof_idx is None else list(arm_dof_idx)
-    q_t = _normalize_init_qpos(robot, q, dof_idx).to(dtype=torch.float32, device=gs.device)
+    q_t = normalize_init_qpos(robot, q, dof_idx).to(dtype=torch.float32, device=gs.device)
     links_pos, links_quat = forward_kinematics(robot, q_t)
     if links_pos.ndim == 2:
         return links_pos[ee_link_idx].cpu().numpy(), links_quat[ee_link_idx].cpu().numpy()
@@ -307,7 +307,7 @@ def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
             flange_pose = pose_tcp_to_flange(target_tcp, tcp_offset)
             target_pos = flange_pose[:3] / 1000.0
             target_quat = np.asarray(rpy_to_quat(*flange_pose[3:6]), dtype=np.float64)
-            init_q = _normalize_init_qpos(robot, q_seed, arm_dof_idx)
+            init_q = normalize_init_qpos(robot, q_seed, arm_dof_idx)
             result = robot.inverse_kinematics(
                 link=ee_link,
                 pos=torch.tensor(target_pos, dtype=gs.tc_float, device=gs.device),

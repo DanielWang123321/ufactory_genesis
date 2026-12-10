@@ -42,14 +42,14 @@ from ufactory.control.solvers import (
 )
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
-from ufactory.trajectory.profile import (
-    _EPS,
-    _lspb_alpha_for_duration,
-    _lspb_displacement,
-    _lspb_velocity,
-    _sample_grid,
+from ufactory.control.lspb import (
+    LSPB_EPS,
     joint_lspb_trajectory,
+    lspb_alpha_for_duration,
+    lspb_displacement,
     lspb_duration,
+    lspb_velocity,
+    sample_grid,
 )
 from ufactory.types import FloatArray
 
@@ -824,7 +824,7 @@ class ArmController:
         lin_dist = float(np.linalg.norm(p1 - p0))
         omega_total = so3_log(r0.T @ r1)
         rot_dist = float(np.linalg.norm(omega_total))
-        if lin_dist < _EPS and rot_dist < _EPS:
+        if lin_dist < LSPB_EPS and rot_dist < LSPB_EPS:
             q_stat = q0.reshape(1, -1).copy()
             zeros_stat: FloatArray = np.zeros((1, self.dof), dtype=np.float64)
             stat_torques, stat_peak, stat_ov_joint, stat_ov_dur, err_code, err_msg = self._evaluate_trajectory_torques(
@@ -846,28 +846,28 @@ class ArmController:
                 max_overload_duration_s=stat_ov_dur,
             )
 
-        dur_lin = lspb_duration(lin_dist, speed_m_s, acc_m_s2) if lin_dist >= _EPS else 0.0
-        dur_rot = lspb_duration(rot_dist, rot_speed_rad_s, rot_acc_rad_s2) if rot_dist >= _EPS else 0.0
+        dur_lin = lspb_duration(lin_dist, speed_m_s, acc_m_s2) if lin_dist >= LSPB_EPS else 0.0
+        dur_rot = lspb_duration(rot_dist, rot_speed_rad_s, rot_acc_rad_s2) if rot_dist >= LSPB_EPS else 0.0
         duration = max(dur_lin, dur_rot)
-        if duration <= _EPS:
-            duration = max(_EPS, lin_dist / max(speed_m_s, _EPS), rot_dist / max(rot_speed_rad_s, _EPS))
-        n = max(1, int(math.ceil(duration * rate - _EPS)))
+        if duration <= LSPB_EPS:
+            duration = max(LSPB_EPS, lin_dist / max(speed_m_s, LSPB_EPS), rot_dist / max(rot_speed_rad_s, LSPB_EPS))
+        n = max(1, int(math.ceil(duration * rate - LSPB_EPS)))
         duration = float(n) / rate
-        u = _sample_grid(n)
+        u = sample_grid(n)
 
-        if lin_dist >= _EPS:
-            alpha_lin = _lspb_alpha_for_duration(lin_dist, speed_m_s, acc_m_s2, duration)
-            s_lin = _lspb_displacement(u, lin_dist, alpha_lin) / lin_dist
-            v_lin_mag = _lspb_velocity(u, lin_dist, alpha_lin, duration)
+        if lin_dist >= LSPB_EPS:
+            alpha_lin = lspb_alpha_for_duration(lin_dist, speed_m_s, acc_m_s2, duration)
+            s_lin = lspb_displacement(u, lin_dist, alpha_lin) / lin_dist
+            v_lin_mag = lspb_velocity(u, lin_dist, alpha_lin, duration)
             v_lin_dir = (p1 - p0) / lin_dist
         else:
             s_lin = u
             v_lin_mag = np.zeros(n, dtype=np.float64)
             v_lin_dir = np.zeros(3, dtype=np.float64)
-        if rot_dist >= _EPS:
-            alpha_rot = _lspb_alpha_for_duration(rot_dist, rot_speed_rad_s, rot_acc_rad_s2, duration)
-            s_rot = _lspb_displacement(u, rot_dist, alpha_rot) / rot_dist
-            w_rot_mag = _lspb_velocity(u, rot_dist, alpha_rot, duration)
+        if rot_dist >= LSPB_EPS:
+            alpha_rot = lspb_alpha_for_duration(rot_dist, rot_speed_rad_s, rot_acc_rad_s2, duration)
+            s_rot = lspb_displacement(u, rot_dist, alpha_rot) / rot_dist
+            w_rot_mag = lspb_velocity(u, rot_dist, alpha_rot, duration)
             w_rot_dir = r0 @ (omega_total / rot_dist)
         else:
             s_rot = u

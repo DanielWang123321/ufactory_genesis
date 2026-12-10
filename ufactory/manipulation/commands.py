@@ -30,6 +30,7 @@ from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
 from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
 from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
 from ufactory.safety.gate import sha256_file
+from ufactory.trajectory.mirror_process import paced_start_hold as paced_start_hold
 
 
 def build_arm_controller(
@@ -115,20 +116,6 @@ def build_packaging_backends(config: Any, urdf: Path, *, calibrated_g2: bool = F
         object_width_m=layout.object_size_m[1],
         calibrated_g2=calibrated_g2,
     )
-
-
-def paced_start_hold(mirror: Any, hold_s: float) -> None:
-    if hold_s <= 0.0:
-        return
-    tick_s = 1.0 / float(mirror.rate)
-    steps = max(1, int(round(float(hold_s) / tick_s)))
-    deadline = time.monotonic()
-    for _ in range(steps):
-        mirror.hold_step()
-        deadline += tick_s
-        sleep_s = deadline - time.monotonic()
-        if sleep_s > 0.0:
-            time.sleep(sleep_s)
 
 
 def prime_first_movej_sample(

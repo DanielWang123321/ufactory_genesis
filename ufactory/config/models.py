@@ -7,7 +7,7 @@ import math
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from ufactory.safety.models import SafetyPolicy
+from ufactory.config.safety_policy import SafetyPolicy
 
 
 FloatTuple = tuple[float, ...]

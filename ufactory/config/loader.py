@@ -32,7 +32,7 @@ from ufactory.config.models import (
 from ufactory.robots.assembly import AssemblyError, parse_assembly_ref, validate_assembly, validate_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability, validate_carrier_combination
 from ufactory.robots.registry import get_profile_key_for_robot_name
-from ufactory.safety.models import CollisionExemption, SafetyPolicy
+from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
 
 
 class ConfigError(ValueError):

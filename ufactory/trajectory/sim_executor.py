@@ -103,7 +103,7 @@ def physics_steps_for_tick(
     return steps, remainder
 
 
-def _resolve_sim_rate_hz(ctx: TrajSceneContext, default_rate_hz: float) -> float:
+def resolve_sim_rate_hz(ctx: TrajSceneContext, default_rate_hz: float) -> float:
     sim_params = getattr(ctx, "simulation_parameters", None)
     if isinstance(sim_params, dict) and sim_params.get("sim_rate_hz") is not None:
         return float(sim_params["sim_rate_hz"])
@@ -190,7 +190,7 @@ def replay_sim(
     opening_only_grip_idx = [idx for idx in all_opening_grip_control_idx if idx not in grip_control_idx]
     rate = float(program.rate)
     ctrl_dt = 1.0 / rate
-    sim_rate_hz = _resolve_sim_rate_hz(ctx, rate)
+    sim_rate_hz = resolve_sim_rate_hz(ctx, rate)
     sim_dt = 1.0 / sim_rate_hz
     sim_time_acc = 0.0
     if not np.isfinite(final_metric_settle_s) or final_metric_settle_s < 0.0:
@@ -321,7 +321,7 @@ def replay_sim(
                     sim_dt=sim_dt,
                     target_qd=zero_arm_qd,
                 )
-                _assert_finite_replay_state(ctx, phase=status.label, tick=t)
+                assert_finite_replay_state(ctx, phase=status.label, tick=t)
                 if on_tick is not None:
                     on_tick(seg, t)
                 if (
@@ -384,7 +384,7 @@ def replay_sim(
                     sim_dt=sim_dt,
                     target_qd=target_qd,
                 )
-                _assert_finite_replay_state(ctx, phase=status.label, tick=t)
+                assert_finite_replay_state(ctx, phase=status.label, tick=t)
                 if on_tick is not None:
                     on_tick(seg, t)
 
@@ -423,7 +423,7 @@ def replay_sim(
                     enable_feedforward=arm_feedforward,
                 )
             scene.step()
-        _assert_finite_replay_state(ctx, phase="final-settle", tick=settle_tick)
+        assert_finite_replay_state(ctx, phase="final-settle", tick=settle_tick)
 
     # Final metrics: place error + home drift, both against the complete
     # three-dimensional positions consumed when the scene was constructed.
@@ -461,7 +461,7 @@ class _TensorBuffers:
     gripper_numpy: np.ndarray | None = None
 
 
-def _assert_finite_replay_state(ctx: TrajSceneContext, *, phase: str, tick: int) -> None:
+def assert_finite_replay_state(ctx: TrajSceneContext, *, phase: str, tick: int) -> None:
     """Fail at the first corrupted trajectory state with phase-local context."""
 
     all_gripper_dof_idx = list(getattr(ctx, "all_gripper_dof_idx", ctx.gripper_dof_idx))

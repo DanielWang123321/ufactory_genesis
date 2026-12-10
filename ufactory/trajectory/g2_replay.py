@@ -202,9 +202,9 @@ def _replay_calibrated(
     from ufactory.trajectory.sim_executor import (
         PhaseStatus,
         SimReport,
-        _assert_finite_replay_state,
-        _resolve_sim_rate_hz,
+        assert_finite_replay_state,
         physics_steps_for_tick,
+        resolve_sim_rate_hz,
     )
 
     if not math.isfinite(final_metric_settle_s) or final_metric_settle_s < 0:
@@ -215,7 +215,7 @@ def _replay_calibrated(
     report.physics_parameters["command"] = asdict(settings)
     report.physics_parameters.update(getattr(ctx, "simulation_parameters", {}))
     rate, dt = float(program.rate), 1 / float(program.rate)
-    sim_rate_hz = _resolve_sim_rate_hz(ctx, rate)
+    sim_rate_hz = resolve_sim_rate_hz(ctx, rate)
     sim_dt = 1.0 / sim_rate_hz
     report.physics_parameters["rate_hz"] = program.rate
     report.physics_parameters["sim_rate_hz"] = sim_rate_hz
@@ -253,7 +253,7 @@ def _replay_calibrated(
                 )
             output = adapter.apply(sim_dt)
             ctx.scene.step()
-        _assert_finite_replay_state(ctx, phase=segment.label, tick=tick_index)
+        assert_finite_replay_state(ctx, phase=segment.label, tick=tick_index)
         row = _record(
             ctx,
             adapter,

@@ -21,11 +21,11 @@ import numpy as np
 
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.trajectory.profile import (
-    _EPS,
-    _lspb_alpha_for_duration,
-    _lspb_displacement,
-    _sample_grid,
+    LSPB_EPS,
+    lspb_alpha_for_duration,
+    lspb_displacement,
     lspb_duration,
+    sample_grid,
 )
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.trajectory.validation import validate_program
@@ -113,7 +113,7 @@ def compile_cartesian_program_to_joint_stream(program: Program, ctx) -> Program:
     compiled_ticks = 0
     plateau_collapsed = 0
     any_retimed = False
-    ik_damping = _ik_damping_for_context(ctx)
+    ik_damping = ik_damping_for_context(ctx)
 
     for seg in program.segments:
         if seg.kind == "gripper":
@@ -255,7 +255,7 @@ def retime_ik_joint_stream(
     seg_lens = np.linalg.norm(np.diff(keys, axis=0), axis=1)
     cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
     path_len = float(cum[-1])
-    if path_len < _EPS:
+    if path_len < LSPB_EPS:
         n = max(1, int(round(max(float(duration_s), 0.0) * rate)))
         duration = float(n) / rate
         return np.tile(keys[-1], (n, 1)), n, duration, n_keys
@@ -265,31 +265,31 @@ def retime_ik_joint_stream(
     a_lim = float(a_max)
     if v_lim > 0.0 and a_lim > 0.0:
         needed = lspb_duration(path_len, v_lim, a_lim)
-        if needed <= _EPS:
-            needed = max(_EPS, path_len / max(v_lim, _EPS))
+        if needed <= LSPB_EPS:
+            needed = max(LSPB_EPS, path_len / max(v_lim, LSPB_EPS))
     elif v_lim > 0.0:
-        needed = max(_EPS, path_len / v_lim)
+        needed = max(LSPB_EPS, path_len / v_lim)
     else:
         needed = 0.0
     # Never compress the joint polyline into a window shorter than the LSPB
     # bound; Cartesian duration is a lower bound only when it is already safe.
     if duration < needed:
         duration = needed
-    if duration <= _EPS:
-        duration = max(_EPS, needed)
+    if duration <= LSPB_EPS:
+        duration = max(LSPB_EPS, needed)
     n = max(1, int(round(duration * rate)))
     if n > _MAX_RETIME_SAMPLES:
         raise ValueError(f"retimed IK joint stream sample count {n} exceeds safety cap {_MAX_RETIME_SAMPLES}")
     duration = float(n) / rate
-    u = _sample_grid(n)
-    alpha = _lspb_alpha_for_duration(path_len, v_lim, a_lim, duration)
-    s = _lspb_displacement(u, path_len, alpha)
+    u = sample_grid(n)
+    alpha = lspb_alpha_for_duration(path_len, v_lim, a_lim, duration)
+    s = lspb_displacement(u, path_len, alpha)
 
     q_out = np.empty((n, keys.shape[1]), dtype=np.float64)
     for i, si in enumerate(s):
         j = int(np.searchsorted(cum, si, side="right") - 1)
         j = min(max(j, 0), seg_lens.size - 1)
-        if seg_lens[j] < _EPS:
+        if seg_lens[j] < LSPB_EPS:
             q_out[i] = keys[j + 1]
         else:
             t = (float(si) - float(cum[j])) / float(seg_lens[j])
@@ -341,7 +341,7 @@ def _solve_base_xyz(
     )
 
 
-def _ik_damping_for_context(ctx) -> float:
+def ik_damping_for_context(ctx) -> float:
     robot_key = str(getattr(ctx, "robot_key", "")).strip().lower()
     if robot_key == "uf850":
         return _UF850_IK_DAMPING

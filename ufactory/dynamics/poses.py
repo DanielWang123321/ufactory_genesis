@@ -158,8 +158,8 @@ def stress_configs_for_robot(
     return tuple((str(base + j), tuple(float(v) for v in q)) for j, q in enumerate(stress))
 
 
-_XARM6_RUNTIME = get_robot_runtime_profile("xarm6")
-JOINT_NAMES = _XARM6_RUNTIME.arm.joint_names
+XARM6_RUNTIME = get_robot_runtime_profile("xarm6")
+JOINT_NAMES = XARM6_RUNTIME.arm.joint_names
 
 
 def merge_test_configs(

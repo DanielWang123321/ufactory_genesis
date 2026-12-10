@@ -257,11 +257,13 @@ def array_or_nan(size: int = 6) -> np.ndarray:
     return np.full(size, np.nan, dtype=np.float64)
 
 
-def _effort_limits(runtime: RobotRuntimeProfile) -> np.ndarray:
+def effort_limits_for_runtime(runtime: RobotRuntimeProfile) -> np.ndarray:
+    """Return joint effort limits array for a resolved runtime profile."""
     return np.asarray(runtime.arm.effort_limits, dtype=np.float64)
 
 
-def _abs_err_limits(runtime: RobotRuntimeProfile) -> np.ndarray:
+def abs_err_limits_for_runtime(runtime: RobotRuntimeProfile) -> np.ndarray:
+    """Return per-joint absolute torque error threshold array for a runtime profile."""
     return np.asarray(runtime.dynamics.abs_err_limits, dtype=np.float64)
 
 

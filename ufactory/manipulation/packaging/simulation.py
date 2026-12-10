@@ -19,6 +19,7 @@ from dataclasses import dataclass, replace
 import math
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -499,7 +500,7 @@ def _speed_config(robot_key: str, speed: float, config_path: Path | None = None,
     return replace(scaled, sha256=config_sha256(runtime_config_dict(scaled, include_provenance=False)))
 
 
-def _trajectory_context(
+def trajectory_context(
     scene,
     robot,
     block,
@@ -576,6 +577,31 @@ def _trajectory_context(
     )
 
 
+def build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = False) -> TrajSceneContext:
+    """Build a Genesis packaging showcase scene + trajectory context for real-mode mirroring."""
+    scene, robot, block, display_layout = build_packaging_scene(
+        sim_dt=1.0 / float(config.simulation.rate_hz),
+        show_viewer=show_viewer,
+        robot_urdf_path=str(urdf),
+        runtime_config=config,
+    )
+    showcase_ctx = init_showcase_robot(
+        robot,
+        display_layout,
+        scene,
+        runtime_config=config,
+        calibrated_g2=False,
+    )
+    return trajectory_context(
+        scene,
+        robot,
+        block,
+        display_layout,
+        showcase_ctx,
+        config,
+    )
+
+
 def run_pick_place_cycle(
     scene,
     robot,
@@ -610,7 +636,7 @@ def run_pick_place_cycle(
 
     config = _speed_config(selected_robot, speed, config_path, base_config=runtime_config)
     task_layout = packaging_layout(config)
-    traj_ctx = _trajectory_context(scene, robot, block, layout, ctx, config)
+    traj_ctx = trajectory_context(scene, robot, block, layout, ctx, config)
     if executor == "servo_j":
         q_home = traj_ctx.home_qpos[traj_ctx.arm_dof_idx]
         source = build_packaging_program(config, q_home=q_home)

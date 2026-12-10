@@ -33,12 +33,12 @@ from ufactory.dynamics.report import (
     DynamicsSample,
     UrdfDynamicsIssue,
     ValidationStatus,
-    _abs_err_limits,
-    _effort_limits,
+    abs_err_limits_for_runtime,
+    effort_limits_for_runtime,
 )
 from ufactory.dynamics.poses import (
     SafePose,
-    _XARM6_RUNTIME,
+    XARM6_RUNTIME,
 )
 
 if TYPE_CHECKING:
@@ -593,9 +593,9 @@ def compare_torques(
     l2_limit: float = L2_ERR_LIMIT,
     rel_limit: float = REL_ERR_LIMIT,
 ) -> tuple[np.ndarray, np.ndarray, float, bool]:
-    runtime = runtime_profile or _XARM6_RUNTIME
-    limits = effort_limits if effort_limits is not None else _effort_limits(runtime)
-    abs_lims = abs_limits if abs_limits is not None else _abs_err_limits(runtime)
+    runtime = runtime_profile or XARM6_RUNTIME
+    limits = effort_limits if effort_limits is not None else effort_limits_for_runtime(runtime)
+    abs_lims = abs_limits if abs_limits is not None else abs_err_limits_for_runtime(runtime)
 
     tau_g = np.asarray(tau_genesis, dtype=np.float64).reshape(-1)
     tau_r = np.asarray(tau_real, dtype=np.float64).reshape(-1)
@@ -628,8 +628,8 @@ def classify_torque_result(
     if abs_err is None or rel_err is None or l2_err is None:
         return ValidationStatus.INSUFFICIENT_DATA
 
-    runtime = runtime_profile or _XARM6_RUNTIME
-    limits = abs_limits if abs_limits is not None else _abs_err_limits(runtime)
+    runtime = runtime_profile or XARM6_RUNTIME
+    limits = abs_limits if abs_limits is not None else abs_err_limits_for_runtime(runtime)
     if bool((abs_err <= limits).all() and (rel_err <= rel_limit).all() and l2_err <= l2_limit):
         return ValidationStatus.PASS
     failed = np.where(abs_err > limits)[0]
@@ -684,7 +684,7 @@ def build_dynamics_sample(
     skip_reason: str = "",
     notes: list[str] | None = None,
 ) -> DynamicsSample:
-    runtime = runtime_profile or _XARM6_RUNTIME
+    runtime = runtime_profile or XARM6_RUNTIME
     abs_err = rel_err = signed_err = None
     l2_err: float | None = None
     if tau_real is not None and np.isfinite(np.asarray(tau_real, dtype=np.float64)).all():

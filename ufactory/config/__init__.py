@@ -13,6 +13,7 @@ from ufactory.config.loader import (
     load_runtime_config,
     runtime_config_dict,
 )
+from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
 from ufactory.config.models import (
     ArmControlProfile,
     ArmDynamicsSpec,
@@ -43,6 +44,7 @@ __all__ = [
     "AssetLayoutError",
     "AssetStore",
     "CarrierProfile",
+    "CollisionExemption",
     "ConfigError",
     "DYNAMICS_PROFILE_COMPENSATED",
     "DYNAMICS_PROFILE_RAW",
@@ -58,6 +60,7 @@ __all__ = [
     "ResolvedRuntimeConfig",
     "RobotSpec",
     "RobotiqSimulationConfig",
+    "SafetyPolicy",
     "SimulationConfig",
     "TaskProfile",
     "VALID_DYNAMICS_PROFILES",

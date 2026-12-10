@@ -73,37 +73,6 @@ from ufactory.trajectory.execution import execute_real
 from ufactory.trajectory.preflight import create_safety_gate
 
 
-def _build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = False) -> Any:
-    from ufactory.manipulation.packaging.scene import build_packaging_scene
-    from ufactory.manipulation.packaging.simulation import (
-        _trajectory_context,
-        init_showcase_robot,
-    )
-
-    scene, robot, block, display_layout = build_packaging_scene(
-        sim_dt=1.0 / float(config.simulation.rate_hz),
-        show_viewer=show_viewer,
-        robot_urdf_path=str(urdf),
-        runtime_config=config,
-    )
-    showcase_ctx = init_showcase_robot(
-        robot,
-        display_layout,
-        scene,
-        runtime_config=config,
-        calibrated_g2=False,
-    )
-    traj_ctx = _trajectory_context(
-        scene,
-        robot,
-        block,
-        display_layout,
-        showcase_ctx,
-        config,
-    )
-    return traj_ctx
-
-
 def _run_sim(args: argparse.Namespace, config: Any) -> int:
     from ufactory.manipulation.packaging.simulation import PackagingSimulationOptions, run_packaging_simulation
 

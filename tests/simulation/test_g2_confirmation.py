@@ -427,7 +427,7 @@ def test_confirmation_controls_next_tick_and_timeout_saves_failure(fault, monkey
         return row
 
     monkeypatch.setattr(replay, "_record", record)
-    monkeypatch.setattr("ufactory.trajectory.sim_executor._assert_finite_replay_state", lambda *_a, **_kw: None)
+    monkeypatch.setattr("ufactory.trajectory.sim_executor.assert_finite_replay_state", lambda *_a, **_kw: None)
     segments = [
         Segment("gripper", 2, 0, 0, label="grip", gap_start=0.084, gap_end=0),
         Segment("movej", 0.02, 1, 1, label="lift", q_start=np.zeros(1), q_end=np.zeros(1)),

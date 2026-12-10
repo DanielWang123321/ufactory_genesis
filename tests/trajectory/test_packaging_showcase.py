@@ -537,9 +537,9 @@ def test_packaging_g2_cycle_requires_transport_acceptance(transport_passed: bool
 def test_packaging_physics_grasp_and_drop_regression() -> None:
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
-        _trajectory_context,
         init_showcase_robot,
         prepare_packaging_cycle,
+        trajectory_context,
     )
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
@@ -551,7 +551,7 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         scene, robot, block, display_layout = build_packaging_scene(show_viewer=False)
         showcase_ctx = init_showcase_robot(robot, display_layout, scene)
         prepare_packaging_cycle(scene, robot, block, display_layout, showcase_ctx)
-        traj_ctx = _trajectory_context(scene, robot, block, display_layout, showcase_ctx, config)
+        traj_ctx = trajectory_context(scene, robot, block, display_layout, showcase_ctx, config)
         source = build_packaging_program(
             config,
             q_home=traj_ctx.home_qpos[traj_ctx.arm_dof_idx],
