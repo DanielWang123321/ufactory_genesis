@@ -347,6 +347,7 @@ class ProjectCheck:
                 "ufactory/trajectory/preflight.py",
                 "ufactory/trajectory/bio_g2_frames.py",
                 "ufactory/trajectory/g2_confirmation.py",
+                "ufactory/simulation/gripper_protocol.py",
             ),
         )
         self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples", "scripts"))

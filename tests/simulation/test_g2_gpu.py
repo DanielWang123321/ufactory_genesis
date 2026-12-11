@@ -220,30 +220,38 @@ def test_rl_batch_control_and_independent_reset(num_envs):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("robot", ["standalone", "xarm6"])
-def test_dynamic_demo_opens_and_closes_without_teleport(robot, tmp_path):
+def test_dynamic_demo_opens_and_closes_without_teleport(robot, monkeypatch, tmp_path):
     import genesis as gs
 
     from ufactory.robots.paths import robot_visual_glb_urdf
     from ufactory.robots.registry import get_robot_profile
+    from ufactory.simulation import GenesisRuntimeManager
     from ufactory.visualization.robot_viewer import run_glb_viewer
     from ufactory.visualization.standalone_gripper import run_standalone_tool
 
-    try:
-        if robot == "standalone":
-            result = run_standalone_tool("gripper_g2", headless=True)
-        else:
-            result = run_glb_viewer(
-                get_robot_profile(robot),
-                robot_visual_glb_urdf(robot, with_gripper_g2=True),
-                headless=True,
-                gripper_demo=True,
-            )
-        assert str(gs.device).startswith("cuda")
-        directory = tmp_path / "viewers"
-        directory.mkdir(parents=True, exist_ok=True)
-        (directory / f"{robot}.json").write_text(json.dumps(result, indent=2) + "\n")
-        assert result["min_gap_mm"] <= 1
-        assert result["max_gap_mm"] >= 83
-        assert abs(result["final_gap_mm"] - 84) <= 1
-    finally:
-        gs.destroy()
+    devices: list[str] = []
+    orig_enter = GenesisRuntimeManager.__enter__
+
+    def spy_enter(self):
+        entered = orig_enter(self)
+        devices.append(str(gs.device))
+        return entered
+
+    monkeypatch.setattr(GenesisRuntimeManager, "__enter__", spy_enter)
+    if robot == "standalone":
+        result = run_standalone_tool("gripper_g2", headless=True)
+    else:
+        result = run_glb_viewer(
+            get_robot_profile(robot),
+            robot_visual_glb_urdf(robot, with_gripper_g2=True),
+            headless=True,
+            gripper_demo=True,
+        )
+    assert devices and all(dev.startswith("cuda") for dev in devices)
+    assert not GenesisRuntimeManager.is_active()
+    directory = tmp_path / "viewers"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"{robot}.json").write_text(json.dumps(result, indent=2) + "\n")
+    assert result["min_gap_mm"] <= 1
+    assert result["max_gap_mm"] >= 83
+    assert abs(result["final_gap_mm"] - 84) <= 1

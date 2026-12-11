@@ -40,6 +40,15 @@ from ufactory.simulation.runtime import (
 # Torch-dependent exports are loaded on first access so that importing this
 # package (e.g. for ``physics`` or ``runtime``) works without the ``sim`` extra.
 _LAZY_EXPORTS = {
+    "BinaryGripperCommand": "ufactory.simulation.gripper_protocol",
+    "ContinuousGripperCommand": "ufactory.simulation.gripper_protocol",
+    "GripperActuationKind": "ufactory.simulation.gripper_protocol",
+    "GripperSimCapabilities": "ufactory.simulation.gripper_protocol",
+    "GripperSimCommand": "ufactory.simulation.gripper_protocol",
+    "GripperSimSample": "ufactory.simulation.gripper_protocol",
+    "SimGripperProtocol": "ufactory.simulation.gripper_protocol",
+    "SuctionCommand": "ufactory.simulation.gripper_protocol",
+    "sim_capabilities_for": "ufactory.simulation.gripper_protocol",
     "BioG2ControlOutput": "ufactory.simulation.bio_g2_controller",
     "BioGripperG2Controller": "ufactory.simulation.bio_g2_controller",
     "BioG2GenesisAdapter": "ufactory.simulation.bio_g2_adapter",
@@ -85,6 +94,17 @@ if TYPE_CHECKING:
         validate_g2_contact_substeps,
     )
     from ufactory.simulation.g2_controller import ControlOutput, G2Controller
+    from ufactory.simulation.gripper_protocol import (
+        BinaryGripperCommand,
+        ContinuousGripperCommand,
+        GripperActuationKind,
+        GripperSimCapabilities,
+        GripperSimCommand,
+        GripperSimSample,
+        SimGripperProtocol,
+        SuctionCommand,
+        sim_capabilities_for,
+    )
     from ufactory.simulation.joint_servo import (
         JOINT_SERVO_LAG_PRESETS,
         JointServoConfig,
@@ -122,6 +142,15 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "BinaryGripperCommand",
+    "ContinuousGripperCommand",
+    "GripperActuationKind",
+    "GripperSimCapabilities",
+    "GripperSimCommand",
+    "GripperSimSample",
+    "SimGripperProtocol",
+    "SuctionCommand",
+    "sim_capabilities_for",
     "BACKEND_INIT_HINT",
     "SIMULATION_CACHE_ENV_VARS",
     "BIO_G2_CONTACT_SOL_PARAMS",

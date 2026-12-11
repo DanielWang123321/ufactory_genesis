@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -36,6 +37,15 @@ def _format_or_list(items: tuple[str, ...]) -> str:
     if len(items) <= 1:
         return items[0] if items else ""
     return f"{', '.join(items[:-1])} or {items[-1]}"
+
+
+class GripperActuationKind(str, Enum):
+    """Physical end-effector actuation families modeled in simulation."""
+
+    LINKAGE_SERVO = "linkage_servo"
+    LEAD_SCREW_PARALLEL = "lead_screw_parallel"
+    PNEUMATIC_BINARY = "pneumatic_binary"
+    PNEUMATIC_SUCTION = "pneumatic_suction"
 
 
 @dataclass(frozen=True)
@@ -110,6 +120,7 @@ class EndEffectorCapability:
     hardware_gate_label: str = ""
     hardware_gate_note: str = ""
     real_packaging_robots: frozenset[str] = frozenset()
+    actuation_kind: GripperActuationKind = GripperActuationKind.LINKAGE_SERVO
 
 
 @dataclass(frozen=True)
@@ -136,6 +147,7 @@ _G2_CAPABILITY = EndEffectorCapability(
     aliases=("g2",),
     legacy_visual_flag="with_gripper_g2",
     is_base_default_adapter=True,
+    actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
     sim_section="g2",
     calibrated_adaptive=True,
@@ -179,6 +191,7 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     aliases=("bio_g2",),
     legacy_visual_flag="with_bio_gripper_g2",
     overlay_yaml="assets/configs/runtime/grippers/bio_gripper_g2.yaml",
+    actuation_kind=GripperActuationKind.LEAD_SCREW_PARALLEL,
     uses_dedicated_sim_pipeline=True,
     default_sim_executor="servo_cartesian",
     mirror_disable_carry=True,
@@ -223,6 +236,7 @@ _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
     adapter_key="robotiq_2f_85",
     legacy_visual_flag="with_robotiq_2f_85",
     overlay_yaml="assets/configs/runtime/grippers/robotiq_2f_85.yaml",
+    actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
     sim_section="robotiq",
     calibrated_adaptive=True,
@@ -261,6 +275,7 @@ _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
     adapter_key="robotiq_2f_140",
     legacy_visual_flag="with_robotiq_2f_140",
     overlay_yaml="assets/configs/runtime/grippers/robotiq_2f_140.yaml",
+    actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
     sim_section="robotiq",
     calibrated_adaptive=True,
@@ -299,6 +314,7 @@ _VACUUM_CAPABILITY = EndEffectorCapability(
     adapter_key="vacuum_gripper",
     legacy_visual_flag="with_vacuum_gripper",
     overlay_yaml="assets/configs/runtime/grippers/vacuum_gripper.yaml",
+    actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,
     zero_dof=True,
     mirror_disable_carry=True,
     tasks=frozenset({"pick_place"}),
@@ -330,6 +346,7 @@ _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
     aliases=("lite6",),
     legacy_visual_flag="with_lite6_gripper",
     is_base_default_adapter=True,
+    actuation_kind=GripperActuationKind.PNEUMATIC_BINARY,
     supports_viewer_demo=True,
     tasks=frozenset({"pick_place", "packaging_showcase"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
@@ -359,6 +376,7 @@ _LITE6_VACUUM_CAPABILITY = EndEffectorCapability(
     display_name="Lite6 Vacuum Gripper",
     adapter_key="lite6_vacuum_gripper",
     legacy_visual_flag="with_lite6_vacuum_gripper",
+    actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,
     zero_dof=True,
     control=GripperControlSpec(
         family="lite6_vacuum_gripper",
