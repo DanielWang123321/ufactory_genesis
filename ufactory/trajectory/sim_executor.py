@@ -18,7 +18,15 @@ import numpy as np
 import torch
 
 from ufactory.grippers.lite6 import LITE6_GRIPPER_HOLD_BIAS_GAP_M
+from ufactory.robots.capabilities import GripperActuationKind
 from ufactory.simulation import reset_arm_servo, step_arm_servo
+from ufactory.simulation.gripper_protocol import SuctionCommand
+from ufactory.simulation.pneumatic_gripper import (
+    Lite6PneumaticSimGripper,
+    VacuumSuctionSimGripper,
+    biased_hold_drive,
+    object_finger_contact_link_ids,
+)
 from ufactory.trajectory.mirror_executor import resolve_tick_arm_q, resolve_tick_grip_drive
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
@@ -140,23 +148,14 @@ def replay_sim(
     ``on_tick`` runs after each commanded physics step and is intended for
     diagnostics that need to observe intra-segment ordering.
     """
+    sim_gripper = getattr(ctx, "sim_gripper", None)
+    caps = getattr(sim_gripper, "capabilities", None)
+    actuation_kind = None if caps is None else caps.actuation_kind
     family = getattr(ctx.gripper, "family", "")
-    if family == "g2":
-        from ufactory.trajectory.g2_replay import replay_g2
+    if actuation_kind is GripperActuationKind.LINKAGE_SERVO or family in {"g2", "robotiq_2f_85", "robotiq_2f_140"}:
+        from ufactory.trajectory.g2_replay import replay_linkage
 
-        return replay_g2(
-            program,
-            ctx,
-            final_metric_settle_s=final_metric_settle_s,
-            on_phase=on_phase,
-            on_tick=on_tick,
-            csv_path=csv_path,
-            sim_report_path=sim_report_path,
-        )
-    if family in {"robotiq_2f_85", "robotiq_2f_140"}:
-        from ufactory.trajectory.g2_replay import replay_robotiq
-
-        return replay_robotiq(
+        return replay_linkage(
             program,
             ctx,
             final_metric_settle_s=final_metric_settle_s,
@@ -183,7 +182,11 @@ def replay_sim(
         opening_grip_control_idx = grip_control_idx
     initial_opening_grip_control_idx = list(getattr(ctx, "gripper_initial_open_dof_idx", ()))
     initial_opening_clearance_m = float(getattr(ctx, "gripper_initial_open_clearance_m", 0.0))
-    binary_gripper_commands = bool(getattr(ctx, "gripper_binary_commands", False))
+    pneumatic_gripper = sim_gripper if isinstance(sim_gripper, Lite6PneumaticSimGripper) else None
+    suction_gripper = sim_gripper if isinstance(sim_gripper, VacuumSuctionSimGripper) else None
+    binary_gripper_commands = bool(
+        getattr(ctx, "gripper_binary_commands", False) or (actuation_kind is GripperActuationKind.PNEUMATIC_BINARY)
+    )
     all_opening_grip_control_idx = list(dict.fromkeys([*initial_opening_grip_control_idx, *opening_grip_control_idx]))
     gripper_buffer_width = max(len(grip_control_idx), len(all_opening_grip_control_idx))
     opening_only_grip_idx = [idx for idx in all_opening_grip_control_idx if idx not in grip_control_idx]
@@ -198,11 +201,16 @@ def replay_sim(
 
     gripper = ctx.gripper
     if gripper_hold_bias_gap_m is None:
-        gripper_hold_bias_gap_m = (
-            LITE6_GRIPPER_CONTACT_HOLD_BIAS_GAP_M
-            if getattr(gripper, "family", "") == "lite6"
-            else DEFAULT_GRIPPER_HOLD_BIAS_GAP_M
-        )
+        if pneumatic_gripper is not None:
+            gripper_hold_bias_gap_m = pneumatic_gripper.hold_bias_gap_m
+        elif actuation_kind is GripperActuationKind.PNEUMATIC_BINARY or getattr(gripper, "family", "") == "lite6":
+            gripper_hold_bias_gap_m = LITE6_GRIPPER_CONTACT_HOLD_BIAS_GAP_M
+        else:
+            gripper_hold_bias_gap_m = DEFAULT_GRIPPER_HOLD_BIAS_GAP_M
+    if pneumatic_gripper is not None:
+        pneumatic_gripper.reset()
+    elif suction_gripper is not None:
+        suction_gripper.reset()
     current_grip_drive = drive_for_gap_m(gripper.open_gap_m, gripper)
     last_q_arm = ctx.home_qpos[arm_idx].astype(np.float64).copy() if len(ctx.home_qpos) else None
     prev_q_arm = None if last_q_arm is None else last_q_arm.copy()
@@ -261,10 +269,18 @@ def replay_sim(
                 grasp_welded = False
             contact_hold_drive: float | None = None
             final_target_drive = resolve_tick_grip_drive(samples, n - 1, gripper)
+            if suction_gripper is not None:
+                midpoint_gap_m = 0.5 * (float(gripper.open_gap_m) + float(getattr(gripper, "closed_gap_m", 0.0)))
+                suction_target = float(seg.gap_end) <= midpoint_gap_m if seg.gap_end is not None else is_closing
+                suction_gripper.send_command(SuctionCommand(suction_on=suction_target))
+            elif pneumatic_gripper is not None and (is_closing or is_opening):
+                pneumatic_gripper.command_from_gap_m(
+                    float(seg.gap_end if seg.gap_end is not None else (gripper.open_gap_m if is_opening else 0.0))
+                )
             opening_start_targets: dict[int, float] | None = None
             opening_start_finger_span_m: float | None = None
             nominal_opening_start_drive: float | None = None
-            if is_opening:
+            if is_opening and all_opening_grip_control_idx:
                 opening_positions = (
                     robot.get_dofs_position(all_opening_grip_control_idx)[0].detach().cpu().numpy().astype(np.float64)
                 )
@@ -275,7 +291,7 @@ def replay_sim(
             for t in range(n):
                 planned_grip_drive = resolve_tick_grip_drive(samples, t, gripper)
                 grip_targets: np.ndarray | None = None
-                if is_opening:
+                if is_opening and all_opening_grip_control_idx:
                     assert opening_start_targets is not None
                     assert nominal_opening_start_drive is not None
                     denominator = final_target_drive - nominal_opening_start_drive
@@ -319,13 +335,14 @@ def replay_sim(
                     arm_feedforward=arm_feedforward,
                     sim_dt=sim_dt,
                     target_qd=zero_arm_qd,
+                    suction_gripper=suction_gripper,
                 )
                 assert_finite_replay_state(ctx, phase=status.label, tick=t)
                 if on_tick is not None:
                     on_tick(seg, t)
                 if (
                     is_closing
-                    and _latches_contact_during_close(gripper)
+                    and _latches_contact_during_close(gripper, sim_gripper=sim_gripper)
                     and contact_hold_drive is None
                     and _has_bilateral_finger_object_contact(ctx)
                 ):
@@ -339,15 +356,16 @@ def replay_sim(
             if is_closing:
                 # The normalized closing fraction has the same direction for
                 # G2 and Lite6 despite their opposite joint directions.
-                if contact_hold_drive is not None:
-                    current_grip_drive = contact_hold_drive
-                else:
-                    current_grip_drive = _biased_gripper_hold_drive(
-                        _current_drive(robot, grip_idx),
-                        current_grip_drive,
-                        gripper,
-                        gripper_hold_bias_gap_m,
-                    )
+                if grip_idx:
+                    if contact_hold_drive is not None:
+                        current_grip_drive = contact_hold_drive
+                    else:
+                        current_grip_drive = _biased_gripper_hold_drive(
+                            _current_drive(robot, grip_idx),
+                            current_grip_drive,
+                            gripper,
+                            gripper_hold_bias_gap_m,
+                        )
                 if stabilize_grasp_weld and _should_weld_grasp(ctx, float(grasp_weld_attach_dist_m)):
                     _add_grasp_weld(ctx)
                     grasp_welded = True
@@ -382,6 +400,7 @@ def replay_sim(
                     arm_feedforward=arm_feedforward,
                     sim_dt=sim_dt,
                     target_qd=target_qd,
+                    suction_gripper=suction_gripper,
                 )
                 assert_finite_replay_state(ctx, phase=status.label, tick=t)
                 if on_tick is not None:
@@ -497,6 +516,7 @@ def _step(
     arm_feedforward: bool = False,
     sim_dt: float | None = None,
     target_qd: np.ndarray | None = None,
+    suction_gripper: VacuumSuctionSimGripper | None = None,
 ):
     """Send one control tick and step the scene."""
     if arm_servo is None and q_arm_target is not None:
@@ -504,14 +524,15 @@ def _step(
         np.copyto(buffers.arm_numpy[0], np.asarray(q_arm_target, dtype=buffers.arm_numpy.dtype))
         buffers.arm.copy_(buffers.arm_cpu, non_blocking=True)
         robot.control_dofs_position(buffers.arm, arm_idx)
-    if grip_targets is None:
-        buffers.gripper.fill_(float(grip_drive))
-    else:
-        assert buffers.gripper_numpy is not None
-        width = len(grip_control_idx)
-        np.copyto(buffers.gripper_numpy[0, :width], np.asarray(grip_targets, dtype=buffers.gripper_numpy.dtype))
-        buffers.gripper.copy_(buffers.gripper_cpu, non_blocking=True)
-    robot.control_dofs_position(buffers.gripper[:, : len(grip_control_idx)], grip_control_idx)
+    if grip_control_idx:
+        if grip_targets is None:
+            buffers.gripper.fill_(float(grip_drive))
+        else:
+            assert buffers.gripper_numpy is not None
+            width = len(grip_control_idx)
+            np.copyto(buffers.gripper_numpy[0, :width], np.asarray(grip_targets, dtype=buffers.gripper_numpy.dtype))
+            buffers.gripper.copy_(buffers.gripper_cpu, non_blocking=True)
+        robot.control_dofs_position(buffers.gripper[:, : len(grip_control_idx)], grip_control_idx)
     step_dt = float(sim_dt) if sim_dt is not None else 0.02
     for _ in range(int(physics_steps)):
         if arm_servo is not None and q_arm_target is not None:
@@ -525,6 +546,8 @@ def _step(
                 arm_controller=arm_controller,
                 enable_feedforward=arm_feedforward,
             )
+        if suction_gripper is not None:
+            suction_gripper.apply(step_dt)
         scene.step()
 
 
@@ -533,31 +556,24 @@ def _current_drive(robot, grip_idx) -> float:
     return float(q.reshape(-1)[0].item())
 
 
-def _latches_contact_during_close(gripper) -> bool:
+def _latches_contact_during_close(gripper, *, sim_gripper: object | None = None) -> bool:
     """Return true for grippers whose sim close should stop at first bilateral contact."""
+    caps = getattr(sim_gripper, "capabilities", None)
+    if caps is not None:
+        return caps.actuation_kind is GripperActuationKind.PNEUMATIC_BINARY
     return getattr(gripper, "family", "") == "lite6"
 
 
 def _biased_gripper_hold_drive(actual_drive: float, target_drive: float, gripper, bias_gap_m: float) -> float:
-    actual_closedness = _closedness_fraction(actual_drive, gripper)
-    target_closedness = _closedness_fraction(target_drive, gripper)
-    gap_span = float(gripper.open_gap_m) - float(getattr(gripper, "closed_gap_m", 0.0))
-    bias_closedness = float(bias_gap_m) / max(gap_span, 1e-9)
-    hold_closedness = min(target_closedness, actual_closedness + bias_closedness)
-    return gripper.open_pos + hold_closedness * (gripper.close_pos - gripper.open_pos)
-
-
-def _closedness_fraction(drive: float, gripper) -> float:
-    """Map a drive-DOF value to a closedness fraction in [0, 1] (0=open, 1=closed).
-
-    Sign-convention-agnostic: works whether ``open_pos < close_pos`` (Gripper
-    G2) or ``close_pos < open_pos`` (Lite6).
-    """
-    span = gripper.close_pos - gripper.open_pos
-    if span == 0:
-        return 0.0
-    frac = (float(drive) - gripper.open_pos) / span
-    return max(0.0, min(1.0, frac))
+    return biased_hold_drive(
+        actual_drive,
+        target_drive,
+        open_pos=gripper.open_pos,
+        close_pos=gripper.close_pos,
+        open_gap_m=gripper.open_gap_m,
+        closed_gap_m=getattr(gripper, "closed_gap_m", 0.0),
+        bias_gap_m=bias_gap_m,
+    )
 
 
 def _finger_span_m(ctx: TrajSceneContext) -> float:
@@ -596,67 +612,7 @@ def _object_finger_contact_links(
     *,
     min_force_n: float,
 ) -> set[int]:
-    try:
-        contacts = ctx.obj.get_contacts(with_entity=ctx.robot, exclude_self_contact=True)
-    except Exception:
-        return set()
-    if not contacts or contacts.get("link_a") is None or contacts.get("link_b") is None:
-        return set()
-    link_a = _contact_to_numpy(contacts["link_a"])
-    link_b = _contact_to_numpy(contacts["link_b"])
-    if link_a.size == 0 or link_b.size == 0:
-        return set()
-    raw_valid = contacts.get("valid_mask")
-    valid = (
-        np.ones(link_a.shape, dtype=bool)
-        if raw_valid is None
-        else _contact_to_numpy(raw_valid).astype(bool).reshape(-1)
-    )
-    link_a = link_a.reshape(-1)
-    link_b = link_b.reshape(-1)
-    if valid.size != link_a.size:
-        valid = np.ones(link_a.shape, dtype=bool)
-    force_a = _contact_force_array(contacts, "force_a", link_a.size)
-    force_b = _contact_force_array(contacts, "force_b", link_a.size)
-
-    out: set[int] = set()
-    for a_raw, b_raw, force_vec_a, force_vec_b, is_valid in zip(link_a, link_b, force_a, force_b, valid, strict=True):
-        if not bool(is_valid):
-            continue
-        a = int(a_raw)
-        b = int(b_raw)
-        touched = a if a in finger_idx else b if b in finger_idx else None
-        if touched is None:
-            continue
-        force_norm = max(
-            float(np.linalg.norm(np.asarray(force_vec_a, dtype=np.float64))),
-            float(np.linalg.norm(np.asarray(force_vec_b, dtype=np.float64))),
-        )
-        if force_norm < float(min_force_n):
-            continue
-        out.add(touched)
-    return out
-
-
-def _contact_force_array(contacts: dict, name: str, rows: int) -> np.ndarray:
-    raw = contacts.get(name)
-    if raw is None:
-        return np.zeros((rows, 3), dtype=np.float64)
-    force = _contact_to_numpy(raw)
-    if force.size == 0:
-        return np.zeros((rows, 3), dtype=np.float64)
-    force = force.reshape((-1, force.shape[-1]))
-    if force.shape[0] != rows:
-        return np.zeros((rows, 3), dtype=np.float64)
-    return force
-
-
-def _contact_to_numpy(value) -> np.ndarray:
-    if hasattr(value, "detach"):
-        value = value.detach().cpu().numpy()
-    elif hasattr(value, "cpu"):
-        value = value.cpu().numpy()
-    return np.asarray(value)
+    return object_finger_contact_link_ids(ctx.obj, ctx.robot, finger_idx, min_force_n=min_force_n)
 
 
 def _add_grasp_weld(ctx: TrajSceneContext) -> None:

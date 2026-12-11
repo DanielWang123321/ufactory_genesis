@@ -86,6 +86,7 @@ class ShowcaseRobotCtx:
     gripper_initial_open_dof_idx: list[int] | None = None
     gripper_initial_open_clearance_m: float = 0.0
     home_settle_steps: int = SETTLE_STEPS
+    sim_gripper: object | None = None
     g2_controller: object | None = None
     robotiq_controller: object | None = None
     sim_dt: float = SIM_DT
@@ -276,7 +277,11 @@ def init_showcase_robot(
         calibrated_g2=calibrated_g2,
         dynamics_profile=dynamics_profile,
     )
+    from ufactory.robots.capabilities import GripperActuationKind
+    from ufactory.simulation.g2_adapter import G2GenesisController
     from ufactory.simulation.g2_model import G2Model
+    from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper
+    from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
     from ufactory.simulation.robotiq_model import RobotiqModel
 
     cap = find_end_effector_capability(gripper.adapter)
@@ -321,8 +326,6 @@ def init_showcase_robot(
     scene.step()
     finger_z_offset = _measure_finger_offset(ik_link, left_finger, right_finger)
     grasp_drive = create_gripper_adapter(gripper).gap_to_drive(task_layout.grasp_gap_m)
-    from ufactory.simulation.g2_adapter import G2GenesisController
-    from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
 
     adapter = G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link) if is_g2 else None
     robotiq_adapter = (
@@ -330,6 +333,19 @@ def init_showcase_robot(
         if is_robotiq
         else None
     )
+    sim_gripper: object | None = adapter or robotiq_adapter
+    if sim_gripper is None and cap is not None and cap.actuation_kind is GripperActuationKind.PNEUMATIC_BINARY:
+        sim_gripper = Lite6PneumaticSimGripper(
+            robot,
+            gripper_dof_idx,
+            all_gripper_dof_idx,
+            left_finger=left_finger,
+            right_finger=right_finger,
+            open_pos=float(gripper.open_drive),
+            close_pos=float(gripper.closed_drive),
+            open_gap_m=float(gripper.open_gap_m),
+            closed_gap_m=float(gripper.closed_gap_m),
+        )
     arm_servo = JointServoDrive.from_runtime_profile(
         config,
         enable_delay=bool(arm_servo_delay),
@@ -355,6 +371,7 @@ def init_showcase_robot(
         gripper_open_dof_idx=list(gripper_dof_idx),
         gripper_initial_open_dof_idx=[],
         gripper_initial_open_clearance_m=0.0,
+        sim_gripper=sim_gripper,
         g2_controller=adapter,
         robotiq_controller=robotiq_adapter,
         home_settle_steps=max(1, int(round(task_layout.simulation_home_settle_s * config.simulation.rate_hz))),
@@ -373,6 +390,10 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
     arm_controller = getattr(ctx, "arm_controller", None)
     arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
     zero_qd = np.zeros(len(ctx.arm_dof_idx), dtype=np.float64)
+    from ufactory.simulation.gripper_protocol import ContinuousGripperCommand
+    from ufactory.simulation.linkage_gripper import LinkageGenesisController
+
+    sim_gripper = getattr(ctx, "sim_gripper", None) or ctx.g2_controller or ctx.robotiq_controller
     for _ in range(steps):
         step_arm_servo(
             robot,
@@ -384,12 +405,9 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
             arm_controller=arm_controller,
             enable_feedforward=arm_feedforward,
         )
-        if ctx.g2_controller is not None:
-            ctx.g2_controller.command(84)
-            ctx.g2_controller.apply(step_dt)
-        elif ctx.robotiq_controller is not None:
-            ctx.robotiq_controller.command(ctx.robotiq_controller.model.spec.open_gap_mm)
-            ctx.robotiq_controller.apply(step_dt)
+        if isinstance(sim_gripper, LinkageGenesisController):
+            sim_gripper.send_command(ContinuousGripperCommand(gap_mm=sim_gripper.open_gap_mm))
+            sim_gripper.apply(step_dt)
         else:
             robot.control_dofs_position(gripper_open, ctx.gripper_dof_idx)
         scene.step()
@@ -423,10 +441,13 @@ def prepare_packaging_cycle(
         torch.zeros((1, len(release_only_dof_idx)), device=gs.device, dtype=gs.tc_float),
         release_only_dof_idx,
     )
-    if getattr(ctx, "g2_controller", None) is not None:
-        ctx.g2_controller.reset(84)
-    elif getattr(ctx, "robotiq_controller", None) is not None:
-        ctx.robotiq_controller.reset(ctx.robotiq_controller.model.spec.open_gap_mm)
+    sim_gripper = (
+        getattr(ctx, "sim_gripper", None)
+        or getattr(ctx, "g2_controller", None)
+        or getattr(ctx, "robotiq_controller", None)
+    )
+    if sim_gripper is not None:
+        sim_gripper.reset()
     arm_servo = getattr(ctx, "arm_servo", None)
     if arm_servo is not None:
         reset_arm_servo(
@@ -556,6 +577,7 @@ def trajectory_context(
         place_pos_base=task_layout.target_position_m,
         robot_urdf_path=getattr(robot, "_ufactory_model_path", ""),
         g2_settings=config.simulation.g2,
+        sim_gripper=getattr(ctx, "sim_gripper", None),
         g2_controller=ctx.g2_controller,
         robotiq_settings=config.simulation.robotiq,
         robotiq_controller=ctx.robotiq_controller,
@@ -649,16 +671,15 @@ def run_pick_place_cycle(
         )
     else:
         raise ValueError(f"unknown packaging executor: {executor}")
-    cap = find_end_effector_capability(config.gripper.adapter)
-    backend_kind = cap.contact_collision_backend if cap is not None else None
-    if backend_kind == "g2":
-        from ufactory.trajectory.g2_confirmation import prepare_g2_program
+    if is_calibrated_adaptive_gripper(config.gripper.adapter):
+        from ufactory.trajectory.g2_confirmation import prepare_linkage_program
 
-        program = prepare_g2_program(program, config.simulation.g2)
-    elif backend_kind == "robotiq":
-        from ufactory.trajectory.g2_confirmation import prepare_robotiq_program
-
-        program = prepare_robotiq_program(program, config.simulation.robotiq, config.gripper.adapter)
+        sim_section = simulation_section_for_gripper(config.gripper.adapter)
+        program = prepare_linkage_program(
+            program,
+            getattr(config.simulation, sim_section),
+            family=config.gripper.adapter,
+        )
     else:
         program = _with_sim_release_timing(program, speed=speed, task_layout=task_layout)
 

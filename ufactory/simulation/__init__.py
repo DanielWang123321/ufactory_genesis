@@ -67,6 +67,8 @@ _LAZY_EXPORTS = {
     "JointServoDrive": "ufactory.simulation.joint_servo",
     "JointServoLagSpec": "ufactory.simulation.joint_servo",
     "JointServoOutput": "ufactory.simulation.joint_servo",
+    "Lite6PneumaticSimGripper": "ufactory.simulation.pneumatic_gripper",
+    "VacuumSuctionSimGripper": "ufactory.simulation.pneumatic_gripper",
     "reset_arm_servo": "ufactory.simulation.joint_servo",
     "step_arm_servo": "ufactory.simulation.joint_servo",
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
@@ -114,6 +116,7 @@ if TYPE_CHECKING:
         reset_arm_servo,
         step_arm_servo,
     )
+    from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
@@ -179,6 +182,8 @@ __all__ = [
     "JointServoDrive",
     "JointServoLagSpec",
     "JointServoOutput",
+    "Lite6PneumaticSimGripper",
+    "VacuumSuctionSimGripper",
     "reset_arm_servo",
     "step_arm_servo",
     "GenesisRuntimeError",

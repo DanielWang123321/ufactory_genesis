@@ -13,15 +13,14 @@ from types import SimpleNamespace
 import numpy as np
 
 from ufactory.config.models import G2_PHYSICS_PROFILE, G2SimulationConfig, RobotiqSimulationConfig
-from ufactory.grippers.robotiq import get_robotiq_spec
 from ufactory.simulation.g2_adapter import (
     G2GenesisController,
     object_finger_contact_forces_n,
-    pad_centers,
     pad_normal,
 )
-from ufactory.simulation.g2_model import g2_physics_summary, sdk_position_counts
-from ufactory.simulation.robotiq_adapter import RobotiqGenesisController, robotiq_pad_centers
+from ufactory.simulation.g2_model import g2_physics_summary
+from ufactory.simulation.gripper_protocol import ContinuousGripperCommand
+from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
 from ufactory.simulation.robotiq_model import robotiq_physics_summary
 from ufactory.trajectory.g2_confirmation import (
     G2Telemetry,
@@ -90,7 +89,6 @@ def _record(ctx, adapter, output, phase: str, time_s: float, previous_gap: float
     from genesis.utils.geom import transform_by_quat
 
     c, model = adapter.controller, adapter.model
-    variant: str | None = getattr(adapter, "variant", None)
     lookup = c.force_lookup()
     position_mm = _scalar(c.position_mm)
     gap = adapter.gap_mm()
@@ -104,19 +102,13 @@ def _record(ctx, adapter, output, phase: str, time_s: float, previous_gap: float
         right_normal=pad_normal(ctx.right_finger),
     )
     left, right = _scalar(left), _scalar(right)
-    if variant is None:
-        raw_counts = sdk_position_counts(position_mm)
-        motor_rpm = int(_scalar(c.requested_speed_rpm))
-        cal_rpm = lookup.calibration_rpm
-        outside_cal = lookup.outside_calibration
-        static_force = model.static_force_n(lookup, max(0, min(84, gap)))
-    else:
-        spec = get_robotiq_spec(variant)
-        raw_counts = spec.gap_m_to_register(position_mm / 1000.0)
-        motor_rpm = 0
-        cal_rpm = 0.0
-        outside_cal = lookup.outside_calibration
-        static_force = model.static_force_n(lookup, max(0.0, min(spec.open_gap_mm, gap)))
+    raw_counts = int(adapter.sdk_position_counts(position_mm))
+    requested_rpm = getattr(c, "requested_speed_rpm", None)
+    motor_rpm = 0 if requested_rpm is None else int(_scalar(requested_rpm))
+    cal_rpm = float(getattr(lookup, "calibration_rpm", 0.0))
+    outside_cal = bool(lookup.outside_calibration)
+    open_gap_mm = float(adapter.open_gap_mm)
+    static_force = model.static_force_n(lookup, max(0.0, min(open_gap_mm, gap)))
     row = {
         "time_s": time_s,
         "phase": phase,
@@ -149,10 +141,7 @@ def _record(ctx, adapter, output, phase: str, time_s: float, previous_gap: float
     inverse = ctx.ik_link.get_quat().clone()
     inverse[..., 1:] *= -1
     relative = transform_by_quat(position - tool, inverse).detach().cpu().numpy().reshape(3)
-    if variant is None:
-        a, b = pad_centers(model, ctx.left_finger, ctx.right_finger)
-    else:
-        a, b = robotiq_pad_centers(model, ctx.left_finger, ctx.right_finger)
+    a, b = adapter.pad_centers()
     center = (a + b) / 2
     lq, rq = ctx.left_finger.get_quat(), ctx.right_finger.get_quat()
     sign = ((lq * rq).sum(dim=-1, keepdim=True) >= 0).to(lq.dtype) * 2 - 1
@@ -191,7 +180,6 @@ def _replay_calibrated(
     physics_summary: dict,
     grip_deadline_fn,
     release_deadline_fn,
-    variant: str | None = None,
     failure_subdir: str = "g2",
     final_metric_settle_s: float = 0.04,
     on_phase=None,
@@ -213,7 +201,16 @@ def _replay_calibrated(
     if not math.isfinite(final_metric_settle_s) or final_metric_settle_s < 0:
         raise ValueError("final_metric_settle_s must be finite and non-negative")
     adapter.reset(max(0.0, min(open_mm, adapter.gap_mm())))
-    adapter.command(open_mm, settings.speed_percent, settings.force_percent)
+    if hasattr(adapter, "send_command"):
+        adapter.send_command(
+            ContinuousGripperCommand(
+                gap_mm=open_mm,
+                speed_percent=settings.speed_percent,
+                force_percent=settings.force_percent,
+            )
+        )
+    else:
+        adapter.command(open_mm, settings.speed_percent, settings.force_percent)
     report = SimReport(physics_profile=physics_profile, physics_parameters=physics_summary)
     report.physics_parameters["command"] = asdict(settings)
     report.physics_parameters.update(getattr(ctx, "simulation_parameters", {}))
@@ -299,7 +296,16 @@ def _replay_calibrated(
                 # The approved duration is the maximum reference stroke deadline.
                 # Reversal can only reduce the remaining reference travel.
                 count = int(math.ceil(min(deadline, segment.duration) * rate - 1e-9))
-                adapter.command(target, settings.speed_percent, settings.force_percent)
+                if hasattr(adapter, "send_command"):
+                    adapter.send_command(
+                        ContinuousGripperCommand(
+                            gap_mm=target,
+                            speed_percent=settings.speed_percent,
+                            force_percent=settings.force_percent,
+                        )
+                    )
+                else:
+                    adapter.command(target, settings.speed_percent, settings.force_percent)
             for t in range(count):
                 if segment.kind != "gripper":
                     started = time.perf_counter_ns()
@@ -390,17 +396,54 @@ def _replay_calibrated(
     return report
 
 
+def replay_linkage(
+    program,
+    ctx,
+    *,
+    final_metric_settle_s=0.04,
+    on_phase=None,
+    on_tick=None,
+    csv_path=None,
+    sim_report_path=None,
+):
+    """Unified calibrated linkage replay for G2 and Robotiq 2F-85 / 2F-140."""
+    family = getattr(ctx.gripper, "family", None)
+    if family in (None, "g2", "gripper_g2"):
+        return replay_g2(
+            program,
+            ctx,
+            final_metric_settle_s=final_metric_settle_s,
+            on_phase=on_phase,
+            on_tick=on_tick,
+            csv_path=csv_path,
+            sim_report_path=sim_report_path,
+        )
+    if family in {"robotiq_2f_85", "robotiq_2f_140"}:
+        return replay_robotiq(
+            program,
+            ctx,
+            final_metric_settle_s=final_metric_settle_s,
+            on_phase=on_phase,
+            on_tick=on_tick,
+            csv_path=csv_path,
+            sim_report_path=sim_report_path,
+        )
+    raise ValueError(f"unsupported linkage gripper family: {family!r}")
+
+
 def replay_g2(
     program, ctx, *, final_metric_settle_s=0.04, on_phase=None, on_tick=None, csv_path=None, sim_report_path=None
 ):
     settings = ctx.g2_settings or G2SimulationConfig()
     if settings.speed_percent <= 0:
         raise ValueError("automatic G2 manipulation requires speed_percent > 0")
-    adapter = ctx.g2_controller
+    adapter = getattr(ctx, "g2_controller", None) or getattr(ctx, "sim_gripper", None)
     if adapter is None:
         adapter = ctx.g2_controller = G2GenesisController(
             ctx.robot, ctx.left_finger, ctx.right_finger, axis_link=ctx.ik_link
         )
+    if hasattr(ctx, "sim_gripper") and getattr(ctx, "sim_gripper", None) is None:
+        ctx.sim_gripper = adapter
     return _replay_calibrated(
         program,
         ctx,
@@ -411,7 +454,6 @@ def replay_g2(
         physics_summary=g2_physics_summary(),
         grip_deadline_fn=grip_timeout_s,
         release_deadline_fn=release_timeout_s,
-        variant=None,
         failure_subdir="g2",
         final_metric_settle_s=final_metric_settle_s,
         on_phase=on_phase,
@@ -428,11 +470,13 @@ def replay_robotiq(
     settings = getattr(ctx, "robotiq_settings", None) or RobotiqSimulationConfig()
     if settings.speed_percent <= 0:
         raise ValueError("automatic Robotiq manipulation requires speed_percent > 0")
-    adapter = getattr(ctx, "robotiq_controller", None)
+    adapter = getattr(ctx, "robotiq_controller", None) or getattr(ctx, "sim_gripper", None)
     if adapter is None:
         adapter = ctx.robotiq_controller = RobotiqGenesisController(
             ctx.robot, ctx.left_finger, ctx.right_finger, variant=variant, axis_link=ctx.ik_link
         )
+    if hasattr(ctx, "sim_gripper") and getattr(ctx, "sim_gripper", None) is None:
+        ctx.sim_gripper = adapter
     summary = robotiq_physics_summary(variant)
     return _replay_calibrated(
         program,
@@ -444,7 +488,6 @@ def replay_robotiq(
         physics_summary=summary,
         grip_deadline_fn=lambda ref, pos, spd: robotiq_grip_timeout_s(variant, ref, pos, spd),
         release_deadline_fn=lambda ref, spd: robotiq_release_timeout_s(variant, ref, spd),
-        variant=variant,
         failure_subdir="robotiq",
         final_metric_settle_s=final_metric_settle_s,
         on_phase=on_phase,

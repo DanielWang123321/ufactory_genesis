@@ -651,7 +651,7 @@ def _start_real_mirror(
 def _run_sim(args: argparse.Namespace, config: Any) -> int:
     """Run Genesis physics pick-place simulation with safety preflight."""
 
-    from ufactory.trajectory.g2_confirmation import prepare_g2_program, prepare_robotiq_program
+    from ufactory.trajectory.g2_confirmation import prepare_linkage_program
     from ufactory.trajectory.sim_executor import replay_sim
 
     _print_summary(config)
@@ -674,12 +674,13 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
         ik_ctx.arm_controller = kinematics
         q_home = _arm_q_from_scene(ik_ctx)
         program = _build_program(config, q_home=q_home)
-        cfg_cap = find_end_effector_capability(config.gripper.adapter)
-        backend_kind = cfg_cap.contact_collision_backend if cfg_cap is not None else None
-        if backend_kind == "g2":
-            program = prepare_g2_program(program, config.simulation.g2)
-        elif backend_kind == "robotiq":
-            program = prepare_robotiq_program(program, config.simulation.robotiq, config.gripper.adapter)
+        if config.gripper is not None and is_calibrated_adaptive_gripper(config.gripper.adapter):
+            sim_sec = simulation_section_for_gripper(config.gripper.adapter)
+            program = prepare_linkage_program(
+                program,
+                getattr(config.simulation, sim_sec),
+                family=config.gripper.adapter,
+            )
         if args.executor == "servo_j":
             program = compile_cartesian_program_to_joint_stream(program, ik_ctx)
 

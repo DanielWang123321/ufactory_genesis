@@ -46,11 +46,26 @@ CONTACT_THRESHOLD_N = 0.2
 FORCE_RELATIVE_TOLERANCE = 0.05
 
 
+def _linkage_timeout_s(
+    *,
+    open_gap_mm: float,
+    speed_mm: float,
+    reference_gap_mm: float,
+    position_mm: float,
+) -> float:
+    reference = checked(reference_gap_mm, 0.0, open_gap_mm, "reference_gap_mm")
+    position = checked(position_mm, 0.0, open_gap_mm, "position_mm")
+    return max(2.0, abs(reference - position) / speed_mm + 1.0)
+
+
 def grip_timeout_s(reference_gap_mm: float, position_mm: float, speed_percent: float) -> float:
-    reference = checked(reference_gap_mm, 0, 84, "reference_gap_mm")
-    position = checked(position_mm, 0, 84, "position_mm")
     speed = speed_mm_s(checked(speed_percent, 1e-9, 100, "speed_percent"))
-    return max(2.0, abs(reference - position) / speed + 1.0)
+    return _linkage_timeout_s(
+        open_gap_mm=OPEN_POSITION_MM,
+        speed_mm=speed,
+        reference_gap_mm=reference_gap_mm,
+        position_mm=position_mm,
+    )
 
 
 def force_at_target(row: dict[str, Any]) -> bool:
@@ -80,10 +95,13 @@ def release_timeout_s(reference_gap_mm: float, speed_percent: float) -> float:
 
 def robotiq_grip_timeout_s(variant: str, reference_gap_mm: float, position_mm: float, speed_percent: float) -> float:
     spec = get_robotiq_spec(variant)
-    reference = checked(reference_gap_mm, 0, spec.open_gap_mm, "reference_gap_mm")
-    position = checked(position_mm, 0, spec.open_gap_mm, "position_mm")
     speed = robotiq_speed_mm_s(spec, checked(speed_percent, 1e-9, 100, "speed_percent"))
-    return max(2.0, abs(reference - position) / speed + 1.0)
+    return _linkage_timeout_s(
+        open_gap_mm=spec.open_gap_mm,
+        speed_mm=speed,
+        reference_gap_mm=reference_gap_mm,
+        position_mm=position_mm,
+    )
 
 
 def robotiq_release_timeout_s(variant: str, reference_gap_mm: float, speed_percent: float) -> float:
@@ -142,6 +160,15 @@ def _prepare_confirmed_program(
         _, count = segment.samples(program.rate)
         segments.append(replace(segment, samples_count=count))
     return replace(program, segments=segments)
+
+
+def prepare_linkage_program(program: Any, settings: Any, *, family: str = "g2") -> Any:
+    """Keep the arm path; linkage gripper durations become state-confirmed deadlines."""
+    if family in {"g2", "gripper_g2"}:
+        return prepare_g2_program(program, settings)
+    if family in {"robotiq_2f_85", "robotiq_2f_140"}:
+        return prepare_robotiq_program(program, settings, variant=family)
+    raise ValueError(f"unsupported calibrated linkage gripper family: {family!r}")
 
 
 def prepare_g2_program(program: Any, settings: Any) -> Any:
