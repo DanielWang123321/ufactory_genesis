@@ -40,9 +40,10 @@ class Segment:
     # ``joint_lspb_samples``: row 0 is the first target after ``q_start`` and
     # the final row equals ``q_end``.
     q_samples: FloatArray | None = None
-    # MoveL (link6 base-frame xyz, m; orientation fixed gripper-down)
+    # MoveL (link6 base-frame xyz, m; optional explicit N x 3 or N x 7 [xyz + xyzw] samples)
     pose_start: FloatArray | None = None
     pose_end: FloatArray | None = None
+    pose_samples: FloatArray | None = None
     # Gripper (physical two-finger gap, m)
     gap_start: float | None = None
     gap_end: float | None = None
@@ -85,6 +86,13 @@ class Segment:
             )
             return q, n
         if self.kind == "movel":
+            if self.pose_samples is not None:
+                p = np.asarray(self.pose_samples, dtype=np.float64)
+                if p.ndim != 2 or p.shape[0] < 1 or p.shape[1] not in (3, 7) or not np.all(np.isfinite(p)):
+                    raise ValueError(
+                        f"MoveL segment {self.label!r} pose_samples must be a finite non-empty (N, 3) or (N, 7) array"
+                    )
+                return p.copy(), int(p.shape[0])
             assert self.pose_start is not None and self.pose_end is not None
             p, n, _ = P.linear_cartesian_samples(
                 self.pose_start,

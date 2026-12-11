@@ -347,6 +347,7 @@ class ProjectCheck:
                 "ufactory/trajectory/preflight.py",
                 "ufactory/trajectory/bio_g2_frames.py",
                 "ufactory/trajectory/g2_confirmation.py",
+                "ufactory/simulation/bio_g2_workstation.py",
                 "ufactory/simulation/gripper_protocol.py",
             ),
         )

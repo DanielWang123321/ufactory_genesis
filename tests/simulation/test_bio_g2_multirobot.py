@@ -22,8 +22,6 @@ from ufactory.trajectory.bio_g2_frames import (
 
 @pytest.fixture
 def cli_module():
-    pytest.importorskip("torch")
-    pytest.importorskip("genesis")
     from ufactory.cli import pick_place
 
     return pick_place
@@ -99,14 +97,47 @@ def test_slerp_handles_antipodal_and_half_turn_quaternions():
 
 
 @pytest.mark.parametrize("robot", SUPPORTED_ROBOTS)
-def test_bio_cli_accepts_four_robots_and_defaults_to_cartesian(monkeypatch, robot, cli_module):
+@pytest.mark.parametrize("executor", replay.EXECUTORS)
+def test_bio_cli_accepts_four_robots_and_passes_safety_gate(monkeypatch, robot, executor, cli_module, tmp_path):
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
     pick_place = cli_module
     calls = []
     monkeypatch.setattr(
         replay, "run_bio_g2_pick_place", lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}
     )
-    assert pick_place.main(["--robot", robot, "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
+    report_path = tmp_path / f"{robot}_{executor}_preflight.json"
+    assert (
+        pick_place.main(
+            [
+                "--robot",
+                robot,
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sim",
+                "--executor",
+                executor,
+                "--report",
+                str(report_path),
+            ]
+        )
+        == 0
+    )
     assert calls[0]["robot"] == robot
+    assert calls[0]["executor"] == executor
+    assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True
+
+
+def test_bio_cli_defaults_to_servo_cartesian(monkeypatch, cli_module):
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
+    pick_place = cli_module
+    calls = []
+    monkeypatch.setattr(
+        replay, "run_bio_g2_pick_place", lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}
+    )
+    assert pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
     assert calls[0]["executor"] == "servo_cartesian"
 
 

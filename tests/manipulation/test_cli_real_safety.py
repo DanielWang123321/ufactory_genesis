@@ -72,14 +72,83 @@ def test_bio_sim_print_config_prints_resolved_config_without_running(monkeypatch
 
 
 def _fake_replay(monkeypatch) -> list[dict]:
+    from types import SimpleNamespace
+
+    from ufactory.safety.approved import issue_approved_program
+    from ufactory.safety.gate import program_sha256
+    from ufactory.safety.models import PreflightReport
+    from ufactory.simulation import bio_g2_collision
+    from ufactory.trajectory.segments import Program
+
     calls: list[dict] = []
     fake = ModuleType("ufactory.trajectory.bio_g2_replay")
     fake.DEFAULT_PICK_PLACE_SPEED_MM_S = 200.0  # type: ignore[attr-defined]
     fake.DEFAULT_TRANSPORT_SPEED_MM_S = 250.0  # type: ignore[attr-defined]
     fake.DEFAULT_SUBSTEPS = 8  # type: ignore[attr-defined]
+    fake.BioG2SimContext = lambda **kw: SimpleNamespace(**kw)  # type: ignore[attr-defined]
+    fake.default_phases = lambda *_args, **_kw: ()  # type: ignore[attr-defined]
+    fake.bio_g2_safety_config = lambda cfg, **_kw: cfg  # type: ignore[attr-defined]
+    fake.build_bio_g2_program = (  # type: ignore[attr-defined]
+        lambda frames, *_a, **kw: Program(
+            rate=50.0,
+            robot_key=frames.runtime.model.key,
+            metadata={"task": "bio_g2_microplate", "robot_name": frames.runtime.model.robot_name, **kw},
+        )
+    )
     fake.run_bio_g2_pick_place = lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}  # type: ignore[attr-defined]
+
+    def _replay_bio_g2(program, ctx, *, csv_path=None, sim_report_path=None):
+        summary = fake.run_bio_g2_pick_place(
+            backend=ctx.backend,
+            robot=program.metadata.get("robot_name", "xarm6"),
+            headless=ctx.headless,
+            executor=program.metadata.get("executor", "servo_cartesian"),
+            speed_mm_s=program.metadata.get("speed_mm_s", 200.0),
+            transport_speed_mm_s=program.metadata.get("transport_speed_mm_s", 250.0),
+            substeps=program.metadata.get("substeps", 8),
+            force_percent=program.metadata.get("force_percent", 50.0),
+            csv_path=csv_path,
+            summary_path=sim_report_path,
+        )
+        return SimpleNamespace(completed=bool(summary.get("passed")), acceptance=summary)
+
+    fake.replay_bio_g2 = _replay_bio_g2  # type: ignore[attr-defined]
+    fake_exec = ModuleType("ufactory.trajectory.sim_executor")
+    fake_exec.replay_sim = _replay_bio_g2  # type: ignore[attr-defined]
+
+    class _FakeGate:
+        def __init__(self, config, **_kw) -> None:
+            self.config = config
+
+        def preflight(self, program, *, executor: str) -> PreflightReport:
+            return PreflightReport(
+                schema_version=1,
+                passed=True,
+                program_sha256=program_sha256(program),
+                robot_key=self.config.robot.key,
+                executor=executor,
+                config_sha256=self.config.sha256,
+                urdf_sha256="",
+                calibration_sha256="",
+                scene_sha256="",
+                checks=(),
+                violations=(),
+            )
+
+        def approve_simulation(self, program, report) -> object:
+            return issue_approved_program(
+                program,
+                report,
+                expected_serial_number=f"SIMULATED-{self.config.robot.key}",
+            )
+
+    monkeypatch.setattr(bio_g2_collision, "BioG2WorkstationCollisionBackend", lambda _frames: object())
+    monkeypatch.setattr(pick_place, "build_arm_controller", lambda *_a, **_kw: object())
+    monkeypatch.setattr(pick_place, "create_safety_gate", lambda cfg, **_kw: _FakeGate(cfg))
+    monkeypatch.setitem(sys.modules, "ufactory.trajectory.sim_executor", fake_exec)
     monkeypatch.setitem(sys.modules, "ufactory.trajectory.bio_g2_replay", fake)
     monkeypatch.setattr(trajectory_pkg, "bio_g2_replay", fake, raising=False)
+    monkeypatch.setattr(trajectory_pkg, "sim_executor", fake_exec, raising=False)
     return calls
 
 

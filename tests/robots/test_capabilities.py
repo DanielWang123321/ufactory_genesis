@@ -87,7 +87,9 @@ def test_registry_syncs_with_yaml_overlays_runtime_params_and_standalone_specs()
         assert name in STANDALONE_TOOL_SPECS
         spec = STANDALONE_TOOL_SPECS[name]
         assert spec.calibrated_g2 is bool(cap.calibrated_adaptive and cap.sim_section == "g2")
-        assert spec.calibrated_bio_g2 is cap.uses_dedicated_sim_pipeline
+        from ufactory.robots.capabilities import GripperActuationKind
+
+        assert spec.calibrated_bio_g2 is (cap.actuation_kind is GripperActuationKind.LEAD_SCREW_PARALLEL)
         assert spec.calibrated_robotiq == (
             cap.name if cap.calibrated_adaptive and cap.sim_section == "robotiq" else None
         )

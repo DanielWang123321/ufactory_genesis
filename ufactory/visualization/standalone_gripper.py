@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import count
 
 from ufactory.robots.assembly import get_mounting_plate
-from ufactory.robots.capabilities import get_end_effector_capability
+from ufactory.robots.capabilities import GripperActuationKind, get_end_effector_capability
 from ufactory.robots.paths import (
     bio_gripper_g2_movable_visual_urdf,
     ft_sensor_ai1500_urdf,
@@ -139,7 +139,7 @@ def _ee_tool_spec(
         base_pos=base_pos,
         controller=controller,
         calibrated_g2=bool(cap.calibrated_adaptive and cap.sim_section == "g2"),
-        calibrated_bio_g2=cap.uses_dedicated_sim_pipeline,
+        calibrated_bio_g2=cap.actuation_kind is GripperActuationKind.LEAD_SCREW_PARALLEL,
         calibrated_robotiq=cap.name if cap.calibrated_adaptive and cap.sim_section == "robotiq" else None,
     )
 

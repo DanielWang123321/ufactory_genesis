@@ -49,8 +49,6 @@ KNOWN_LAYERING_VIOLATIONS: frozenset[tuple[str, str, str, str]] = frozenset(
         ("ufactory/robots/runtime.py", "robots", "dynamics", "ufactory.dynamics.poses"),
         ("ufactory/safety/approved.py", "safety", "trajectory", "ufactory.trajectory.segments"),
         ("ufactory/safety/gate.py", "safety", "trajectory", "ufactory.trajectory.segments"),
-        ("ufactory/simulation/bio_g2_collision.py", "simulation", "trajectory", "ufactory.trajectory.bio_g2_frames"),
-        ("ufactory/simulation/bio_g2_collision.py", "simulation", "trajectory", "ufactory.trajectory.bio_g2_replay"),
         ("ufactory/trajectory/mirror_process.py", "trajectory", "manipulation", "ufactory.manipulation.packaging"),
         (
             "ufactory/trajectory/mirror_process.py",

@@ -12,6 +12,7 @@ import math
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
 
 import genesis as gs
 import numpy as np
@@ -30,6 +31,9 @@ from ufactory.simulation.pneumatic_gripper import (
 from ufactory.trajectory.mirror_executor import resolve_tick_arm_q, resolve_tick_grip_drive
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
+
+if TYPE_CHECKING:
+    from ufactory.trajectory.bio_g2_replay import BioG2SimContext
 
 # Legacy hold bias in physical gap units, normalized by each gripper's travel.
 DEFAULT_GRIPPER_HOLD_BIAS_GAP_M = 0.0069
@@ -122,7 +126,7 @@ def resolve_sim_rate_hz(ctx: TrajSceneContext, default_rate_hz: float) -> float:
 
 def replay_sim(
     program: Program,
-    ctx: TrajSceneContext,
+    ctx: TrajSceneContext | BioG2SimContext | Any,
     *,
     gripper_holds_after_grasp: bool = True,
     gripper_hold_bias_gap_m: float | None = None,
@@ -148,6 +152,15 @@ def replay_sim(
     ``on_tick`` runs after each commanded physics step and is intended for
     diagnostics that need to observe intra-segment ordering.
     """
+    if program.metadata.get("task") == "bio_g2_microplate":
+        from ufactory.trajectory.bio_g2_replay import replay_bio_g2
+
+        return replay_bio_g2(
+            program,
+            ctx,
+            csv_path=csv_path,
+            sim_report_path=sim_report_path,
+        )
     sim_gripper = getattr(ctx, "sim_gripper", None)
     caps = getattr(sim_gripper, "capabilities", None)
     actuation_kind = None if caps is None else caps.actuation_kind

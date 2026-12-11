@@ -373,3 +373,92 @@ def test_vacuum_suction_adapter_protocol_and_sim_executor_zero_dof_path(monkeypa
     assert report.completed
     assert robot2._solver.added == [(15, 25)]
     assert robot2._solver.deleted == [(15, 25)]
+
+
+def test_bio_g2_controller_implements_lead_screw_parallel_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
+    import numpy as np
+
+    from ufactory.simulation.bio_g2_adapter import BioG2GenesisController
+    from ufactory.simulation.bio_g2_model import LEFT_JOINT, RIGHT_JOINT
+
+    class _FakeJoint:
+        def __init__(self, idx: int) -> None:
+            self.dofs_idx_local = [idx]
+
+    class _FakeRobot:
+        def __init__(self) -> None:
+            self._joints = {RIGHT_JOINT: _FakeJoint(6), LEFT_JOINT: _FakeJoint(7)}
+            self._q = np.array([0.0395, -0.0395], dtype=np.float64)
+            self._v = np.zeros(2, dtype=np.float64)
+            self.force_ranges: list[tuple[list[float], list[float]]] = []
+            self.servos: list[tuple[list[float], list[float]]] = []
+
+        def get_joint(self, name: str) -> _FakeJoint:
+            return self._joints[name]
+
+        def set_dofs_kp(self, *_args) -> None:
+            pass
+
+        def set_dofs_kv(self, *_args) -> None:
+            pass
+
+        def set_dofs_damping(self, *_args) -> None:
+            pass
+
+        def set_dofs_frictionloss(self, *_args) -> None:
+            pass
+
+        def get_dofs_position(self, _idx: list[int]) -> np.ndarray:
+            return self._q
+
+        def get_dofs_velocity(self, _idx: list[int]) -> np.ndarray:
+            return self._v
+
+        def set_dofs_position(self, values, _idx: list[int]) -> None:
+            self._q = np.asarray(values, dtype=np.float64)
+
+        def set_dofs_velocity(self, values, _idx: list[int]) -> None:
+            self._v = np.asarray(values, dtype=np.float64)
+
+        def set_dofs_force_range(self, lo, hi, _idx: list[int]) -> None:
+            self.force_ranges.append((list(lo), list(hi)))
+
+        def control_dofs_position_velocity(self, pos, vel, _idx: list[int]) -> None:
+            self.servos.append((list(pos), list(vel)))
+
+    ctrl = BioG2GenesisController(_FakeRobot(), initial_position_mm=150.0)
+    assert isinstance(ctrl, SimGripperProtocol)
+    assert ctrl.capabilities.actuation_kind is GripperActuationKind.LEAD_SCREW_PARALLEL
+    assert ctrl.capabilities.controls_gap and ctrl.capabilities.controls_speed and ctrl.capabilities.controls_force
+    assert ctrl.capabilities.gap_range_mm == pytest.approx((71.0, 150.0))
+
+    seen: list[tuple[float, dict[str, Any]]] = []
+    orig_cmd = ctrl.command
+
+    def spy(pos: float, *args, **kwargs) -> None:
+        seen.append((pos, kwargs))
+        orig_cmd(pos, *args, **kwargs)
+
+    monkeypatch.setattr(ctrl, "command", spy)
+    ctrl.send_command(ContinuousGripperCommand(gap_mm=85.0, speed_mm_s=150.0, force_percent=60.0))
+    assert seen[-1][0] == pytest.approx(85.0)
+    assert seen[-1][1]["speed_mm_s"] == pytest.approx(150.0)
+    assert seen[-1][1]["force_percent"] == pytest.approx(60.0)
+
+    with pytest.raises(TypeError, match="ContinuousGripperCommand"):
+        ctrl.send_command(BinaryGripperCommand(open=True))
+    with pytest.raises(TypeError, match="ContinuousGripperCommand"):
+        ctrl.send_command(SuctionCommand(suction_on=False))
+
+    ctrl.apply(0.02)
+    sample = ctrl.sample_state()
+    assert sample.actuation_kind is GripperActuationKind.LEAD_SCREW_PARALLEL
+    assert sample.gap_mm == pytest.approx(150.0)
+    assert "reference_gap_mm" in sample.extra
+
+    ctrl.reset(ContinuousGripperCommand(gap_mm=100.0))
+    assert ctrl.gap_mm() == pytest.approx(100.0)
+    ctrl.reset()
+    assert ctrl.gap_mm() == pytest.approx(150.0)
+    with pytest.raises(TypeError, match="BioG2GenesisController.reset"):
+        ctrl.reset(BinaryGripperCommand(open=False))

@@ -593,8 +593,13 @@ def test_transport_cli_rejects_invalid_speed(value):
     assert exc.value.code == 2
 
 
-def test_substeps_cli_default_and_allowed_values(monkeypatch):
+def test_substeps_cli_default_and_allowed_values(monkeypatch, tmp_path):
     from ufactory.cli import pick_place as pick_place_cli
+
+    with pytest.raises(SystemExit):
+        pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "16"])
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
 
     seen = []
     monkeypatch.setattr(
@@ -602,15 +607,35 @@ def test_substeps_cli_default_and_allowed_values(monkeypatch):
         "run_bio_g2_pick_place",
         lambda **kwargs: seen.append(kwargs) or {"passed": True, "metrics": {}},
     )
-    assert pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
+    report_path = tmp_path / "preflight.json"
+    sim_report_path = tmp_path / "sim.json"
+    assert (
+        pick_place_cli.main(
+            [
+                "--robot",
+                "xarm6",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sim",
+                "--report",
+                str(report_path),
+                "--sim-report",
+                str(sim_report_path),
+            ]
+        )
+        == 0
+    )
     assert (seen[-1]["substeps"], seen[-1]["transport_speed_mm_s"]) == (8, 250)
+    assert seen[-1]["summary_path"] == sim_report_path
+    import json
+
+    assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True
     assert (
         pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "32"])
         == 0
     )
     assert seen[-1]["substeps"] == 32
-    with pytest.raises(SystemExit):
-        pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "16"])
 
 
 @pytest.mark.parametrize(

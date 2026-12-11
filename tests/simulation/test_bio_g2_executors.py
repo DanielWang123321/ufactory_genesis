@@ -35,15 +35,17 @@ def ik_sim():
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
-    pytest.importorskip("torch")
-    pytest.importorskip("genesis")
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
     from ufactory.cli import pick_place
 
     calls = []
+    report_path = tmp_path / "preflight.json"
+    sim_report_path = tmp_path / "sim_report.json"
 
     def run(**kwargs):
         calls.append(kwargs)
-        return {"passed": True, "metrics": {}}
+        return {"passed": True, "metrics": {"place_xy_error_mm": 0.4, "home_return_error_mm": 0.1}}
 
     monkeypatch.setattr(replay, "run_bio_g2_pick_place", run)
     assert (
@@ -62,6 +64,10 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
                 "--visual",
                 "--csv",
                 str(tmp_path / "samples.csv"),
+                "--report",
+                str(report_path),
+                "--sim-report",
+                str(sim_report_path),
             ]
         )
         == 0
@@ -69,6 +75,83 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
     assert calls[0]["executor"] == executor
     assert calls[0]["substeps"] == 32
     assert calls[0]["headless"] is False
+    assert calls[0]["summary_path"] == sim_report_path
+    preflight = json.loads(report_path.read_text(encoding="utf-8"))
+    assert preflight["passed"] is True
+    sim_summary = json.loads(sim_report_path.read_text(encoding="utf-8"))
+    assert sim_summary["preflight_program_sha256"] == preflight["program_sha256"]
+
+
+@pytest.mark.parametrize("executor", replay.EXECUTORS)
+def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(monkeypatch, executor, tmp_path):
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
+    from ufactory.cli import pick_place
+
+    orig_sample = replay.sample_cartesian_trajectory
+
+    def unreachable(*args, **kwargs):
+        ticks = orig_sample(*args, **kwargs)
+        ticks[20]["target_grasp_xyz"] = np.array([10.0, 0.0, 1.0])
+        return ticks
+
+    monkeypatch.setattr(replay, "sample_cartesian_trajectory", unreachable)
+    monkeypatch.setattr(
+        replay,
+        "run_bio_g2_pick_place",
+        lambda **_kw: pytest.fail("SafetyGate must reject unsafe Bio G2 trajectory before execution"),
+    )
+    report_path = tmp_path / "rejected_preflight.json"
+    sim_report_path = tmp_path / "must_not_exist.json"
+    rc = pick_place.main(
+        [
+            "--robot",
+            "xarm6",
+            "--gripper",
+            "bio_gripper_g2",
+            "--mode",
+            "sim",
+            "--executor",
+            executor,
+            "--report",
+            str(report_path),
+            "--sim-report",
+            str(sim_report_path),
+        ]
+    )
+    assert rc == 1
+    assert not sim_report_path.exists()
+    preflight = json.loads(report_path.read_text(encoding="utf-8"))
+    assert preflight["passed"] is False
+    assert preflight["violations"]
+
+    def table_collision(*args, **kwargs):
+        ticks = orig_sample(*args, **kwargs)
+        ticks[20]["target_grasp_xyz"] = np.array([0.38, 0.0, 0.405])
+        return ticks
+
+    monkeypatch.setattr(replay, "sample_cartesian_trajectory", table_collision)
+    collision_report = tmp_path / "collision_preflight.json"
+    rc2 = pick_place.main(
+        [
+            "--robot",
+            "xarm6",
+            "--gripper",
+            "bio_gripper_g2",
+            "--mode",
+            "sim",
+            "--executor",
+            executor,
+            "--report",
+            str(collision_report),
+        ]
+    )
+    assert rc2 == 1
+    col_preflight = json.loads(collision_report.read_text(encoding="utf-8"))
+    assert col_preflight["passed"] is False
+    assert any(v["type"] in {"environment_collision", "z_min", "clearance"} for v in col_preflight["violations"]), (
+        col_preflight["violations"]
+    )
 
 
 def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
@@ -80,8 +163,14 @@ def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
         assert inspect.signature(entry).parameters["executor"].default == "servo_cartesian"
         assert inspect.signature(entry).parameters["robot"].default == "xarm6"
 
+    with pytest.raises(SystemExit):
+        pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--executor", "unknown"])
+    with pytest.raises(ValueError, match="executor"):
+        replay.run_bio_g2_pick_place(executor="unknown")
+
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
     seen: list[str] = []
-    orig_run_bio_g2_pick_place = replay.run_bio_g2_pick_place
     monkeypatch.setattr(
         replay,
         "run_bio_g2_pick_place",
@@ -104,10 +193,6 @@ def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
         == 0
     )
     assert seen == ["servo_cartesian", "servo_cartesian"]
-    with pytest.raises(SystemExit):
-        pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--executor", "unknown"])
-    with pytest.raises(ValueError, match="executor"):
-        orig_run_bio_g2_pick_place(executor="unknown")
 
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)

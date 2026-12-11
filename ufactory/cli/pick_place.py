@@ -94,6 +94,7 @@ from ufactory.manipulation.workflow import (
 )
 from ufactory.robots.assembly import supports_end_effector
 from ufactory.robots.capabilities import (
+    GripperActuationKind,
     find_end_effector_capability,
     gripper_mode_error,
     is_calibrated_adaptive_gripper,
@@ -522,33 +523,89 @@ def _bio_sim_options(parser: argparse.ArgumentParser, args: argparse.Namespace) 
 
 
 def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any]) -> int:
-    """Run the Bio G2 replay on the backend of the resolved runtime config (``--config``/``--backend``)."""
+    """Run Bio G2 simulation through the SafetyGate preflight and approved sim pipeline."""
 
+    from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
+    from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
     from ufactory.trajectory import bio_g2_replay as replay
 
     def _or_default(value: Any, default: Any) -> Any:
         return default if value is None else value
 
-    summary = replay.run_bio_g2_pick_place(
-        robot=config.robot.robot_name,
+    executor = str(args.executor or "servo_cartesian")
+    speed_mm_s = float(_or_default(options["speed_mm_s"], replay.DEFAULT_PICK_PLACE_SPEED_MM_S))
+    transport_speed_mm_s = float(_or_default(options["transport_speed_mm_s"], replay.DEFAULT_TRANSPORT_SPEED_MM_S))
+    substeps = int(_or_default(options["substeps"], replay.DEFAULT_SUBSTEPS))
+    force_percent = float(options["force_percent"])
+
+    frames = BioG2TaskFrames.load(config.robot.robot_name)
+    phases = replay.default_phases(transport_speed_mm_s)
+    safety_config = replay.bio_g2_safety_config(config, transport_speed_mm_s=transport_speed_mm_s)
+    kinematics = build_arm_controller(safety_config, frames.urdf_path)
+    collision = BioG2WorkstationCollisionBackend(frames)
+    program = replay.build_bio_g2_program(
+        frames,
+        phases,
+        executor=executor,
+        transport_speed_mm_s=transport_speed_mm_s,
+        speed_mm_s=speed_mm_s,
+        force_percent=force_percent,
+        kinematics=kinematics,
+        substeps=substeps,
+    )
+    scene_hash = _json_sha256(
+        {
+            "task": "bio_g2_microplate",
+            "transport_speed_mm_s": transport_speed_mm_s,
+            "speed_mm_s": speed_mm_s,
+            "force_percent": force_percent,
+            "substeps": substeps,
+        }
+    )
+    gate = create_safety_gate(
+        safety_config,
+        kinematics=kinematics,
+        collision=collision,
+        calibration_sha256="",
+        scene_sha256=scene_hash,
+        urdf_path=frames.urdf_path,
+    )
+    _print_summary(safety_config)
+    _print_preflight_start(program, safety_config)
+    preflight = gate.preflight(program, executor=executor)
+    _write_json(args.report, preflight.to_dict())
+    print(f"program_sha256={preflight.program_sha256}")
+    print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
+    _print_preflight_complete(preflight)
+    if not preflight.passed:
+        _print_preflight_violation_summary(preflight, args.report)
+        return 1
+
+    approved = gate.approve_simulation(program, preflight)
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    sim_ctx = replay.BioG2SimContext(
         backend=config.simulation.backend,
         headless=not (bool(args.visual) or bool(config.simulation.show_viewer)),
-        executor=args.executor or "servo_cartesian",
-        speed_mm_s=_or_default(options["speed_mm_s"], replay.DEFAULT_PICK_PLACE_SPEED_MM_S),
-        transport_speed_mm_s=_or_default(options["transport_speed_mm_s"], replay.DEFAULT_TRANSPORT_SPEED_MM_S),
-        substeps=_or_default(options["substeps"], replay.DEFAULT_SUBSTEPS),
-        force_percent=options["force_percent"],
-        csv_path=args.csv,
-        summary_path=args.sim_report or args.report,
+        preflight_sha256=preflight.program_sha256,
     )
-    metrics = summary["metrics"]
+    sim_report = execute_sim(
+        approved,
+        lambda checked: replay_sim(
+            checked,
+            sim_ctx,
+            csv_path=args.csv,
+            sim_report_path=args.sim_report,
+        ),
+    )
+    metrics = sim_report.acceptance.get("metrics", {})
     if "place_xy_error_mm" in metrics and "home_return_error_mm" in metrics:
         print(
             f"place_error_mm={metrics['place_xy_error_mm']:.3f} "
             f"home_drift_mm={metrics['home_return_error_mm']:.3f} "
-            f"completed={summary['passed']}"
+            f"completed={sim_report.completed}"
         )
-    return 0 if summary["passed"] else 1
+    return 0 if sim_report.completed else 1
 
 
 class _PickPlaceMirrorSession:
@@ -865,7 +922,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     bio_sim_options: dict[str, Any] | None = None
     selected_cap = find_end_effector_capability(args.gripper)
-    if selected_cap is not None and selected_cap.uses_dedicated_sim_pipeline:
+    if selected_cap is not None and selected_cap.actuation_kind is GripperActuationKind.LEAD_SCREW_PARALLEL:
         if not supports_end_effector(robot_name, selected_cap.name):
             supported_robots = supported_robot_names_for_end_effector(selected_cap.name)
             robot_list = (

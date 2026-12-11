@@ -106,7 +106,6 @@ class EndEffectorCapability:
     sim_section: str = "g2"
     calibrated_adaptive: bool = False
     contact_collision_backend: str | None = None
-    uses_dedicated_sim_pipeline: bool = False
     default_sim_executor: str = "servo_j"
     zero_dof: bool = False
     mirror_disable_carry: bool = False
@@ -192,7 +191,6 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     legacy_visual_flag="with_bio_gripper_g2",
     overlay_yaml="assets/configs/runtime/grippers/bio_gripper_g2.yaml",
     actuation_kind=GripperActuationKind.LEAD_SCREW_PARALLEL,
-    uses_dedicated_sim_pipeline=True,
     default_sim_executor="servo_cartesian",
     mirror_disable_carry=True,
     supports_viewer_demo=True,
