@@ -5,13 +5,17 @@ from __future__ import annotations
 import numpy as np
 
 from ufactory.grippers.robotiq import RobotiqSpec, get_robotiq_spec
+from ufactory.visualization.gripper_demo_cycle import (
+    ArrivalHoldDemoCycle,
+    is_servo_controller_at_target,
+)
 
 ROBOTIQ_HOLD_STEPS = 200
 ROBOTIQ_DEMO_HOLD_S = 0.5
 ROBOTIQ_ARRIVAL_TOL_MM = 1.0
 
 
-class RobotiqDemoCycle:
+class RobotiqDemoCycle(ArrivalHoldDemoCycle):
     """State machine that switches between closed and open after holding at target for ``hold_s``."""
 
     def __init__(
@@ -24,58 +28,23 @@ class RobotiqDemoCycle:
     ) -> None:
         self.spec: RobotiqSpec = get_robotiq_spec(variant)
         self.variant = self.spec.adapter
-        self.dt = float(dt)
-        self.hold_s = float(hold_s)
         self.arrival_tol_mm = float(arrival_tol_mm)
-        self.hold_steps_required = max(1, int(round(self.hold_s / self.dt)))
-        self.phase: str = "closed"
-        self.hold_steps: int = 0
-        self.completed_cycles: int = 0
-        self._pending_observation: bool = False
-
-    @property
-    def target_drive(self) -> float:
-        return self.spec.linkage.drive_upper_rad if self.phase == "closed" else self.spec.linkage.drive_lower_rad
-
-    def step_command(self, robot) -> tuple[float, str]:
-        if self._pending_observation:
-            self.on_step_completed(robot)
-        self._pending_observation = True
-        return self.target_drive, self.phase
-
-    def on_step_completed(self, robot) -> None:
-        if not self._pending_observation:
-            return
-        self._pending_observation = False
-        if self._is_at_target(robot):
-            self.hold_steps += 1
-            if self.hold_steps >= self.hold_steps_required:
-                self.hold_steps = 0
-                if self.phase == "open":
-                    self.completed_cycles += 1
-                    self.phase = "closed"
-                else:
-                    self.phase = "open"
-        else:
-            self.hold_steps = 0
+        super().__init__(
+            closed_drive=self.spec.linkage.drive_upper_rad,
+            open_drive=self.spec.linkage.drive_lower_rad,
+            dt=dt,
+            hold_s=hold_s,
+        )
 
     def _is_at_target(self, robot) -> bool:
-        settings = getattr(robot, "_ufactory_robotiq_demo_settings", (0.0, 50.0, 50.0))
-        closed_gap_mm = float(settings[0])
-        speed_percent = float(settings[1])
-        if speed_percent <= 0.0:
-            return False
-        target_gap_mm = closed_gap_mm if self.phase == "closed" else self.spec.open_gap_mm
-        adapter = getattr(robot, "_ufactory_robotiq_controller", None)
-        if adapter is None or not callable(getattr(adapter, "gap_mm", None)):
-            return True
-        measured_gap_mm = float(adapter.gap_mm())
-        inner = getattr(adapter, "controller", None)
-        if inner is not None and hasattr(inner, "reference_gap_mm"):
-            ref_gap_mm = float(np.asarray(inner.reference_gap_mm).reshape(-1)[0])
-            if abs(ref_gap_mm - target_gap_mm) > 1e-4:
-                return False
-        return abs(measured_gap_mm - target_gap_mm) <= self.arrival_tol_mm
+        return is_servo_controller_at_target(
+            robot,
+            phase=self.phase,
+            settings_attr="_ufactory_robotiq_demo_settings",
+            controller_attr="_ufactory_robotiq_controller",
+            open_gap_mm=self.spec.open_gap_mm,
+            arrival_tol_mm=self.arrival_tol_mm,
+        )
 
 
 def detect_robotiq_variant(robot) -> str | None:

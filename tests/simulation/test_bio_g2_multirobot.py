@@ -143,12 +143,14 @@ def test_bio_cli_defaults_to_servo_cartesian(monkeypatch, cli_module):
 
 def test_other_grippers_default_to_servo_j_and_lite6_rejects_bio(cli_module):
     pick_place = cli_module
-    assert pick_place.main(["--robot", "xarm6", "--mode", "dry-run"]) == 0
     with pytest.raises(SystemExit) as exc:
         pick_place.main(["--robot", "lite6", "--mode", "sim", "--gripper", "bio_gripper_g2"])
     assert exc.value.code == 2
     with pytest.raises(ValueError, match="robot"):
         BioG2TaskFrames.load("lite6")
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
+    assert pick_place.main(["--robot", "xarm6", "--mode", "dry-run"]) == 0
 
 
 @pytest.mark.parametrize("position,rotation", [(0.5001, 0), (0, 0.001001)])

@@ -74,9 +74,9 @@ def _gripper_g2_controller(robot: object) -> Callable[[int], None]:
 
 def _bio_gripper_g2_controller(robot: object) -> Callable[[int], None]:
     from ufactory.grippers.bio_g2 import BioGripperG2
+    from ufactory.visualization.gripper_demo_cycle import setup_bio_g2_pd
 
-    gripper = BioGripperG2(robot)
-    gripper.setup_pd()
+    gripper = setup_bio_g2_pd(robot, BioGripperG2(robot))
     return lambda _step: gripper.control_pose(gripper.step_demo_target()[0])
 
 

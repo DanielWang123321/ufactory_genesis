@@ -10,6 +10,7 @@ from ufactory.grippers.lite6 import (
     configure_lite6_gripper_drive,
     lite6_gripper_demo_drive,
 )
+from ufactory.visualization.gripper_demo_cycle import ArrivalHoldDemoCycle
 
 # Lite6 ships with the reversed parallel gripper in this project: drive 0.0 is
 # the 20 mm physical closed endpoint, while 0.0089 m is the 38 mm open endpoint.
@@ -25,7 +26,7 @@ LITE6_GRIPPER_JOINTS = (
 )
 
 
-class Lite6GripperDemoCycle:
+class Lite6GripperDemoCycle(ArrivalHoldDemoCycle):
     """State machine that switches between closed and open after holding at target for ``hold_s``."""
 
     def __init__(
@@ -37,40 +38,13 @@ class Lite6GripperDemoCycle:
         arrival_tol_m: float = LITE6_GRIPPER_ARRIVAL_TOL_M,
     ) -> None:
         self.drive_dof_idx = list(drive_dof_idx or [])
-        self.dt = float(dt)
-        self.hold_s = float(hold_s)
         self.arrival_tol_m = float(arrival_tol_m)
-        self.hold_steps_required = max(1, int(round(self.hold_s / self.dt)))
-        self.phase: str = "closed"
-        self.hold_steps: int = 0
-        self.completed_cycles: int = 0
-        self._pending_observation: bool = False
-
-    @property
-    def target_drive(self) -> float:
-        return LITE6_GRIPPER_CLOSE if self.phase == "closed" else LITE6_GRIPPER_OPEN
-
-    def step_command(self, robot) -> tuple[float, str]:
-        if self._pending_observation:
-            self.on_step_completed(robot)
-        self._pending_observation = True
-        return self.target_drive, self.phase
-
-    def on_step_completed(self, robot) -> None:
-        if not self._pending_observation:
-            return
-        self._pending_observation = False
-        if self._is_at_target(robot):
-            self.hold_steps += 1
-            if self.hold_steps >= self.hold_steps_required:
-                self.hold_steps = 0
-                if self.phase == "open":
-                    self.completed_cycles += 1
-                    self.phase = "closed"
-                else:
-                    self.phase = "open"
-        else:
-            self.hold_steps = 0
+        super().__init__(
+            closed_drive=LITE6_GRIPPER_CLOSE,
+            open_drive=LITE6_GRIPPER_OPEN,
+            dt=dt,
+            hold_s=hold_s,
+        )
 
     def _is_at_target(self, robot) -> bool:
         if not self.drive_dof_idx or not callable(getattr(robot, "get_dofs_position", None)):

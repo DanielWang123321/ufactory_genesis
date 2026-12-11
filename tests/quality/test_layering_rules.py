@@ -39,7 +39,6 @@ LAYER_RANK: dict[str, int] = {
 KNOWN_LAYERING_VIOLATIONS: frozenset[tuple[str, str, str, str]] = frozenset(
     {
         ("ufactory/dynamics/probe.py", "dynamics", "simulation", "ufactory.simulation"),
-        ("ufactory/grippers/bio_g2.py", "grippers", "simulation", "ufactory.simulation.bio_g2_adapter"),
         ("ufactory/kinematics/genesis.py", "kinematics", "simulation", "ufactory.simulation.compat"),
         ("ufactory/kinematics/genesis.py", "kinematics", "trajectory", "ufactory.trajectory.ik"),
         ("ufactory/kinematics/validation.py", "kinematics", "hardware", "ufactory.hardware.xarm"),

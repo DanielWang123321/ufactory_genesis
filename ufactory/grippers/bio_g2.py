@@ -9,6 +9,8 @@ identical across all combo URDFs.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from ufactory.robots.capabilities import END_EFFECTOR_CAPABILITIES, gripper_mode_error
@@ -206,18 +208,15 @@ class BioGripperG2:
 
     # -- PD & calibrated servo control --------------------------------------
 
-    def setup_pd(self) -> None:
-        """Configure calibrated Bio Gripper G2 mimic constraints and servo controller."""
+    def setup_pd(self, *, controller: Any | None = None) -> None:
+        """Bind a Bio Gripper G2 servo controller (if provided) and initialize at open pose."""
         if not self.found:
             return
-        from ufactory.simulation.bio_g2_adapter import (
-            BioG2GenesisController,
-            configure_bio_g2_mimic_constraints,
-        )
-
-        configure_bio_g2_mimic_constraints(self._robot)
-        self._controller = BioG2GenesisController(self._robot, initial_position_mm=BIO_GRIPPER_G2_OPEN_GAP_MM)
-        self._robot._ufactory_bio_g2_controller = self._controller
+        if controller is None:
+            controller = getattr(self._robot, "_ufactory_bio_g2_controller", None)
+        if controller is not None:
+            self._controller = controller
+            self._robot._ufactory_bio_g2_controller = controller
         self._robot._ufactory_bio_g2_demo_cycle = self
         self.set_pose(OPEN_POS)
 

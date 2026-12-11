@@ -26,6 +26,7 @@ from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation.collision import configure_lite6_collision_filters
 from ufactory.visualization.demo_settings import check_demo_settings, default_demo_position_mm
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+from ufactory.visualization.gripper_demo_cycle import setup_bio_g2_pd
 from ufactory.visualization.gripper_g2_viewer import (
     GRIPPER_OPEN,
     control_gripper_pose,
@@ -627,7 +628,7 @@ def _run_glb_viewer_in_session(
             force_percent,
             speed_mm_s,
         )
-        bio_gripper.setup_pd()
+        setup_bio_g2_pd(robot, bio_gripper)
         bio_gripper.set_pose(BioGripperG2.OPEN_POS)
 
     warmup_steps = 3 if arm_kinematic_hold or calibrated_dynamic else 100
