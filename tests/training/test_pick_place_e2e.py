@@ -705,15 +705,16 @@ def test_c10_gpu_flange_limits_and_finite_horizon_timeout() -> None:
         left, right = pad_centers(env.g2_model, env.left_finger_link, env.right_finger_link)
         flange_to_pad_z = float((env.ee_link.get_pos()[:, 2] - (left[:, 2] + right[:, 2]) / 2).mean())
         env.episode_length_buf[:] = env.max_episode_length - 1
-        _, _, timeout_dones, timeout_info = env.step(torch.zeros(4, 4, device=gs.device))
+        _, _, terminated, truncated, timeout_info = env.step(torch.zeros(4, 4, device=gs.device))
         print(
             json.dumps(
                 {
                     "pre_lift_flange_floor_z": env.pre_lift_flange_floor_z,
                     "touchdown_ref_ee_z": env.touchdown_ref_ee_z,
                     "flange_to_pad_z": flange_to_pad_z,
-                    "timeout_dones": timeout_dones.bool().tolist(),
-                    "time_outs": timeout_info["time_outs"].bool().tolist(),
+                    "terminated": terminated.bool().tolist(),
+                    "truncated": truncated.bool().tolist(),
+                    "terminal_obs_count": len(timeout_info["terminal_observations"]),
                 }
             )
         )
@@ -733,8 +734,9 @@ def test_c10_gpu_flange_limits_and_finite_horizon_timeout() -> None:
     assert data["touchdown_ref_ee_z"] == pytest.approx(
         data["pre_lift_flange_floor_z"] + TOUCHDOWN_REF_MARGIN_Z, abs=1e-9
     )
-    assert data["timeout_dones"] == [True, True, True, True]
-    assert data["time_outs"] == [False, False, False, False]
+    assert data["terminated"] == [True, True, True, True]
+    assert data["truncated"] == [False, False, False, False]
+    assert data["terminal_obs_count"] == 4
 
 
 def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypatch):

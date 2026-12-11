@@ -48,6 +48,19 @@ python -m examples.rl.pick_place.train \
 
 `-B` 是并行环境数，显存不足时可减小。`--max-iterations` 是训练轮数上限；`--eval-start-iteration` 可推迟周期性严格评估起始轮次；`--early-stop-evaluations 0` 可关闭提前停止。已有实验目录不会被覆盖，单独训练可通过 `-e` 指定新目录。
 
+### Stable-Baselines3 训练与评估（可选）
+
+```bash
+python -m examples.rl.pick_place.train \
+  --framework sb3 -e pick_place_sb3_s1 --seed 1 -B 2048 --max-iterations 2000
+
+python -m examples.rl.pick_place.evaluate \
+  --checkpoint outputs/rl/pick_place/pick_place_sb3_s1/model_best.zip \
+  -B 32 --episodes 64 --seed 18001 --min-success-rate 0.98 --max-press-mm 1.0 --quiet-episodes
+```
+
+`run_seeds.py` 同样支持 `--framework {rsl_rl,sb3}`（默认 `rsl_rl`）；`evaluate.py` 与 `visualize.py` 会从检查点清单或 `.pt` / `.zip` 后缀自动识别框架（亦可通过 `--framework` 显式指定）。
+
 ## 基准与预训练结果
 
 在 `v0.3.13`（`JointServoDrive`、Genesis `1.5.0`）的 10 种子 `C10` 基准（`seeds 1..10`，`-B 2048`，上限 `1200` 轮）中，**8/10 (80.0%)** 个种子通过独立盲测（`seed = 18000 + s`，64 回合成功率 ≥98%、最大下压 ≤1.0 mm）与单环境 `GLB` 回放，通过种子合计盲测成功率 **`511/512 (99.80%)`**，全种子 `ik_rejects = 0.00`（其中 7 个种子 `64/64 = 100.0%`，1 个种子 `63/64 = 98.44%`；在简化后的 14 凸包 `gripper_g2` URDF 上全 8/8 种子零样本复测仍达 `511/512`）。

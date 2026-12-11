@@ -22,12 +22,12 @@ from pathlib import Path
 import genesis as gs
 import numpy as np
 import torch
-from tensordict import TensorDict
 
 from ufactory.control.dynamics_chain import ArmDynamicsChain
 from ufactory.dynamics.poses import parse_joint_limits
 from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation import JointServoDrive, make_rigid_options
+from ufactory.training.env_protocol import TERMINAL_OBS_ENV_IDS_KEY, TERMINAL_OBSERVATIONS_KEY
 from ufactory.training.logic import action_penalty, reach_action_delta_torch, reach_observation, reward_reach_position
 from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M
 
@@ -69,6 +69,8 @@ class ReachEnv:
         self.max_episode_length = math.ceil(float(env_cfg["episode_length_s"]) / self.ctrl_dt)
         self.action_scale = float(env_cfg["action_scale"])
         self.action_clip = float(env_cfg["action_clip"])
+        self.action_bounds = (-self.action_clip, self.action_clip)
+        self.render_mode = None
         self.max_joint_delta_rad = float(env_cfg["max_joint_delta_rad"])
         self.success_distance_m = float(env_cfg["success_distance_m"])
         if self.success_distance_m != REACH_SUCCESS_DISTANCE_M:
@@ -178,9 +180,13 @@ class ReachEnv:
         self.metric_steps = torch.zeros(self.num_envs, device=self.device, dtype=gs.tc_int)
         self.extras: dict = {"observations": {}}
 
-    def reset(self) -> tuple[TensorDict, dict]:
+    def reset(self) -> tuple[torch.Tensor, dict]:
         self.reset_idx(torch.arange(self.num_envs, device=self.device))
+        self.extras = {}
         return self.get_observations(), self.extras
+
+    def close(self) -> None:
+        pass
 
     @torch.inference_mode(False)
     @torch.no_grad()
@@ -260,8 +266,8 @@ class ReachEnv:
         if active is not None:
             success = success & active
             timeout = timeout & active
-        dones = success | timeout
-        self.extras["time_outs"] = (timeout & ~success).to(dtype=gs.tc_float)
+        terminated = success
+        truncated = timeout & ~success
         reward = torch.zeros(self.num_envs, device=self.device, dtype=gs.tc_float)
         for name, reward_func in self.reward_functions.items():
             raw = success.float() if name == "success" else reward_func()
@@ -270,7 +276,7 @@ class ReachEnv:
                 term = term * active
             reward += term
             self.episode_sums[name] += term
-        return reward, dones, distance_m, success, timeout
+        return reward, terminated, truncated, distance_m, success
 
     def _record_completed(self, dones: torch.Tensor, distance_m: torch.Tensor, success: torch.Tensor) -> torch.Tensor:
         self.extras["episode"] = {}
@@ -301,23 +307,28 @@ class ReachEnv:
                 self.extras.pop("reach_done_" + name, None)
         return done_idx
 
-    def step(self, actions: torch.Tensor) -> tuple[TensorDict, torch.Tensor, torch.Tensor, dict]:
+    def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict]:
         self._advance(actions)
-        reward, dones, distance_m, success, _timeout = self._outcome()
+        reward, terminated, truncated, distance_m, success = self._outcome()
+        dones = terminated | truncated
         done_idx = self._record_completed(dones, distance_m, success)
         if len(done_idx):
+            self.extras[TERMINAL_OBSERVATIONS_KEY] = self.get_observations()[done_idx].detach().clone()
+            self.extras[TERMINAL_OBS_ENV_IDS_KEY] = done_idx.detach().clone()
             self.reset_idx(done_idx)
-        return self.get_observations(), reward, dones, self.extras
+        else:
+            self.extras.pop(TERMINAL_OBSERVATIONS_KEY, None)
+            self.extras.pop(TERMINAL_OBS_ENV_IDS_KEY, None)
+        return self.get_observations(), reward, terminated, truncated, self.extras
 
-    def get_observations(self) -> TensorDict:
+    def get_observations(self) -> torch.Tensor:
         joint_pos = self.robot.get_dofs_position(self.dof_idx)
         joint_vel = self.robot.get_dofs_velocity(self.dof_idx)
         ee_pos = self.ee_link.get_pos()
         observation = reach_observation(joint_pos, joint_vel, ee_pos, self.target_pos, self.position_command)
         if observation.shape[-1] != self.num_obs:
             raise RuntimeError(f"Observation shape {observation.shape[-1]} does not match num_obs={self.num_obs}")
-        self.extras["observations"] = {"policy": observation}
-        return TensorDict({"policy": observation}, batch_size=[self.num_envs])
+        return observation
 
     def get_privileged_observations(self) -> None:
         return None

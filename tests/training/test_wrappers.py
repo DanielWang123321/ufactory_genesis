@@ -1,0 +1,375 @@
+"""Framework adapter tests for RSL-RL and Stable-Baselines3 over pure-Tensor batched envs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+torch = pytest.importorskip("torch")
+
+from ufactory.training import (
+    TERMINAL_OBS_ENV_IDS_KEY,
+    TERMINAL_OBSERVATIONS_KEY,
+    ArtifactError,
+    BatchedEnvProtocol,
+    load_training_config,
+    validate_and_load_rsl_checkpoint,
+    wrap_vec_env,
+    write_training_config,
+)
+
+
+class _SyntheticBatchedEnv:
+    """Pure PyTorch batched environment implementing ``BatchedEnvProtocol`` without Genesis."""
+
+    def __init__(
+        self,
+        *,
+        num_envs: int = 4,
+        obs_dim: int = 6,
+        action_dim: int = 3,
+        max_steps: int = 4,
+        dict_obs: bool = False,
+        privileged_obs: bool = False,
+        finite_horizon_timeout: bool = False,
+        action_bounds: tuple[Any, Any] = (-1.0, 1.0),
+    ) -> None:
+        self.num_envs = num_envs
+        self.num_obs = obs_dim
+        self.num_actions = action_dim
+        self.max_episode_length = max_steps
+        self.episode_length_buf = torch.zeros(num_envs, dtype=torch.int64)
+        self.device = torch.device("cpu")
+        self.cfg: dict[str, Any] = {"num_envs": num_envs}
+        self.action_bounds = action_bounds
+        self.render_mode = None
+        self._dict_obs = dict_obs
+        self._privileged_obs = privileged_obs
+        self._finite_horizon_timeout = finite_horizon_timeout
+        self.num_privileged_obs = obs_dim + 2 if privileged_obs else None
+        self._state = torch.zeros(num_envs, obs_dim, dtype=torch.float32)
+        self._target = torch.full((num_envs, obs_dim), 0.5, dtype=torch.float32)
+        self.extras: dict[str, Any] = {}
+        self.closed = False
+
+    def _format_obs(self, state: torch.Tensor) -> torch.Tensor | dict[str, torch.Tensor]:
+        if not self._dict_obs:
+            return state
+        return {
+            "policy": state,
+            "aux": state[:, :2],
+        }
+
+    def get_observations(self) -> torch.Tensor | dict[str, torch.Tensor]:
+        return self._format_obs(self._state.clone())
+
+    def get_privileged_observations(self) -> torch.Tensor | None:
+        if not self._privileged_obs:
+            return None
+        return torch.cat([self._state, torch.ones(self.num_envs, 2)], dim=-1)
+
+    def reset(self) -> tuple[Any, dict[str, Any]]:
+        self._state.zero_()
+        self.episode_length_buf.zero_()
+        self.extras = {}
+        return self.get_observations(), self.extras
+
+    def step(self, actions: torch.Tensor) -> tuple[Any, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+        self.episode_length_buf += 1
+        self._state[:, : self.num_actions] += 0.25 * actions.clamp(-1.0, 1.0)
+        dist = torch.linalg.norm(self._state - self._target, dim=-1)
+        rewards = -dist
+        success = dist < 0.15
+        timeout = self.episode_length_buf >= self.max_episode_length
+        if self._finite_horizon_timeout:
+            terminated = success | timeout
+            truncated = torch.zeros_like(timeout, dtype=torch.bool)
+        else:
+            terminated = success
+            truncated = timeout & ~success
+
+        dones = terminated | truncated
+        extras: dict[str, Any] = {"episode": {}}
+        if dones.any():
+            done_idx = dones.nonzero(as_tuple=False).flatten()
+            pre_reset_obs = self.get_observations()
+            if isinstance(pre_reset_obs, dict):
+                extras[TERMINAL_OBSERVATIONS_KEY] = {k: v[done_idx].detach().clone() for k, v in pre_reset_obs.items()}
+            else:
+                extras[TERMINAL_OBSERVATIONS_KEY] = pre_reset_obs[done_idx].detach().clone()
+            extras[TERMINAL_OBS_ENV_IDS_KEY] = done_idx.detach().clone()
+            extras["episode"] = {
+                "success_rate": success[done_idx].float(),
+                "collision_failed": torch.zeros(len(done_idx)),
+                "press_failed": torch.zeros(len(done_idx)),
+            }
+            self._state[done_idx] = 0.0
+            self.episode_length_buf[done_idx] = 0
+        self.extras = extras
+        return self.get_observations(), rewards, terminated, truncated, extras
+
+    def training_state_dict(self) -> dict[str, Any]:
+        return {"episode_length_buf": self.episode_length_buf.clone()}
+
+    def load_training_state_dict(self, state: dict[str, Any]) -> None:
+        self.episode_length_buf.copy_(state["episode_length_buf"])
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _training_config(tmp_path: Path, *, obs_dim: int = 6, action_dim: int = 3) -> dict[str, Any]:
+    cfg_path = tmp_path / "config.yaml"
+    write_training_config(
+        cfg_path,
+        task="reach",
+        robot_key="xarm6_1305",
+        env={
+            "task_name": "reach",
+            "env_version": 3,
+            "num_obs": obs_dim,
+            "num_actions": action_dim,
+            "success_distance_m": 0.005,
+        },
+        reward={},
+        robot={"joint_names": [f"joint{i}" for i in range(1, action_dim + 1)]},
+        train={"framework": "sb3", "algorithm": "PPO", "seed": 1},
+    )
+    return load_training_config(cfg_path)
+
+
+def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
+    pytest.importorskip("rsl_rl")
+    from rsl_rl.env import VecEnv as RslVecEnv
+    from rsl_rl.runners import OnPolicyRunner
+
+    from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
+
+    env = _SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3, max_steps=2, privileged_obs=True)
+    assert isinstance(env, BatchedEnvProtocol)
+    wrapped = wrap_vec_env(env, "rsl_rl")
+    assert isinstance(wrapped, RslRlVecEnvWrapper)
+    assert isinstance(wrapped, RslVecEnv)
+    assert wrapped.unwrapped is env
+
+    obs_td = wrapped.get_observations()
+    assert set(obs_td.keys()) == {"policy", "critic"}
+    assert obs_td["policy"].shape == (4, 6)
+    assert obs_td["critic"].shape == (4, 8)
+
+    wrapped.episode_length_buf = torch.tensor([1, 0, 1, 0])
+    assert env.episode_length_buf.tolist() == [1, 0, 1, 0]
+
+    _obs, _rew, dones, extras = wrapped.step(torch.zeros(4, 3))
+    assert dones.tolist() == [True, False, True, False]
+    assert extras["time_outs"].tolist() == [1.0, 0.0, 1.0, 0.0]
+
+    finite_env = _SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3, max_steps=1, finite_horizon_timeout=True)
+    finite_wrapped = RslRlVecEnvWrapper(finite_env)
+    _obs2, _rew2, dones2, extras2 = finite_wrapped.step(torch.zeros(4, 3))
+    assert dones2.tolist() == [True] * 4
+    assert extras2["time_outs"].tolist() == [0.0] * 4
+
+    train_cfg = {
+        "seed": 1,
+        "num_steps_per_env": 4,
+        "save_interval": 1,
+        "logger": "tensorboard",
+        "obs_groups": {"actor": ["policy"], "critic": ["policy"]},
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": [16],
+            "activation": "elu",
+            "obs_normalization": True,
+            "distribution_cfg": {
+                "class_name": "GaussianDistribution",
+                "init_std": 0.5,
+                "std_type": "scalar",
+            },
+        },
+        "critic": {"class_name": "MLPModel", "hidden_dims": [16], "activation": "elu", "obs_normalization": True},
+        "algorithm": {
+            "class_name": "PPO",
+            "clip_param": 0.2,
+            "desired_kl": 0.01,
+            "entropy_coef": 0.0,
+            "gamma": 0.99,
+            "lam": 0.95,
+            "learning_rate": 1e-3,
+            "max_grad_norm": 1.0,
+            "num_learning_epochs": 1,
+            "num_mini_batches": 2,
+            "schedule": "fixed",
+            "use_clipped_value_loss": True,
+            "value_loss_coef": 1.0,
+            "rnd_cfg": None,
+            "symmetry_cfg": None,
+        },
+        "runner": {
+            "experiment_name": "test",
+            "max_iterations": 2,
+            "log_interval": 1,
+            "resume": False,
+            "resume_path": None,
+            "run_name": "",
+        },
+    }
+    runner = OnPolicyRunner(wrapped, train_cfg, log_dir=str(tmp_path / "rsl_run"), device="cpu")
+    runner.learn(num_learning_iterations=2, init_at_random_ep_len=True)
+    actor = rsl_rl_inference_policy(runner.get_inference_policy(device="cpu"))
+    act = actor(env.get_observations())
+    assert act.shape == (4, 3)
+
+
+def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("stable_baselines3")
+    from gymnasium import spaces
+    from stable_baselines3 import PPO, SAC
+    from stable_baselines3.common.vec_env import VecEnv, VecMonitor, VecNormalize
+
+    from ufactory.training.sb3 import (
+        ArtifactCheckpointCallback,
+        Sb3VecEnvWrapper,
+        apply_vec_normalize_stats,
+        load_vec_normalize_stats,
+        save_sb3_checkpoint,
+        sb3_inference_policy,
+        validate_and_load_sb3_checkpoint,
+    )
+
+    env = _SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3, max_steps=2, finite_horizon_timeout=False)
+    sb3_env = wrap_vec_env(env, "sb3", randomize_initial_episode_length=True)
+    assert isinstance(sb3_env, Sb3VecEnvWrapper)
+    assert isinstance(sb3_env, VecEnv)
+    assert isinstance(sb3_env.observation_space, spaces.Box)
+    assert isinstance(sb3_env.action_space, spaces.Box)
+    assert np.all(sb3_env.action_space.low == -1.0)
+    assert np.all(sb3_env.action_space.high == 1.0)
+
+    first_reset = sb3_env.reset()
+    assert first_reset.shape == (4, 6)
+    assert not sb3_env._randomize_initial_ep_len_pending
+    sb3_env.reset()
+    assert env.episode_length_buf.tolist() == [0, 0, 0, 0]
+
+    env.episode_length_buf[:] = torch.tensor([1, 0, 1, 0])
+    obs, _rewards, dones, infos = sb3_env.step(np.ones((4, 3), dtype=np.float32))
+    assert dones.tolist() == [True, False, True, False]
+    assert infos[0]["TimeLimit.truncated"] is True
+    assert "terminal_observation" in infos[0]
+    assert not np.allclose(infos[0]["terminal_observation"], obs[0])
+    assert infos[0]["episode"]["l"] == 1
+    assert infos[1] == {}
+
+    # Dict observations and obs_key projection
+    dict_env = _SyntheticBatchedEnv(num_envs=2, obs_dim=6, action_dim=3, dict_obs=True)
+    dict_sb3 = Sb3VecEnvWrapper(dict_env)
+    assert isinstance(dict_sb3.observation_space, spaces.Dict)
+    dict_obs = dict_sb3.reset()
+    assert set(dict_obs) == {"policy", "aux"}
+    keyed_sb3 = Sb3VecEnvWrapper(dict_env, obs_key="policy")
+    assert isinstance(keyed_sb3.observation_space, spaces.Box)
+
+    # Real SB3 PPO + VecNormalize + VecMonitor + ArtifactCheckpointCallback + JSON stats
+    training_cfg = _training_config(tmp_path)
+    vec_norm = VecNormalize(VecMonitor(sb3_env), norm_obs=True, norm_reward=False, clip_obs=10.0)
+    model = PPO(
+        "MlpPolicy",
+        vec_norm,
+        n_steps=4,
+        batch_size=8,
+        n_epochs=1,
+        policy_kwargs={"net_arch": [16]},
+        device="cpu",
+        seed=1,
+        verbose=0,
+    )
+    run_dir = tmp_path / "sb3_ppo"
+    cb = ArtifactCheckpointCallback(
+        log_dir=run_dir,
+        training_config=training_cfg,
+        executor_action_contract="normalized_joint_position_delta",
+        save_interval=1,
+        vec_normalize=vec_norm,
+        algorithm="PPO",
+    )
+    model.learn(total_timesteps=32, callback=cb)
+    assert (run_dir / "training_metrics.jsonl").is_file()
+    ckpt_zip = save_sb3_checkpoint(
+        model,
+        run_dir / "model_final.zip",
+        training_config=training_cfg,
+        executor_action_contract="normalized_joint_position_delta",
+        vec_normalize=vec_norm,
+        algorithm="PPO",
+    )
+    vec_json = ckpt_zip.with_suffix(".vec_normalize.json")
+    assert vec_json.is_file()
+    loaded_stats = load_vec_normalize_stats(vec_json)
+    assert loaded_stats["schema_version"] == 1
+
+    # Read-only inference must not mutate obs_rms.count
+    count_before = float(vec_norm.obs_rms.count)
+    policy = sb3_inference_policy(model, device="cpu", vec_normalize=vec_norm, deterministic=True)
+    action = policy(env.get_observations())
+    assert action.shape == (4, 3)
+    assert float(vec_norm.obs_rms.count) == count_before
+
+    # Reload via manifest + JSON VecNormalize
+    restored_env = VecNormalize(
+        Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3)), norm_obs=True, norm_reward=False
+    )
+    restored_model, restored_stats, _cfg, manifest = validate_and_load_sb3_checkpoint(
+        ckpt_zip,
+        tmp_path / "config.yaml",
+        env=restored_env,
+        device="cpu",
+        expected_task="reach",
+        expected_robot_key="xarm6_1305",
+    )
+    assert manifest.framework == "sb3"
+    assert restored_stats is not None
+    apply_vec_normalize_stats(restored_env, restored_stats)
+    assert float(restored_env.obs_rms.count) == pytest.approx(count_before)
+    assert restored_model.predict(np.zeros((4, 6), dtype=np.float32), deterministic=True)[0].shape == (4, 3)
+
+    # Tamper checks: PPO.load must never be called on unverified zip/vec_normalize
+    def _forbidden_load(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("PPO.load called before artifact integrity verification")
+
+    monkeypatch.setattr(PPO, "load", _forbidden_load)
+    with pytest.raises(ArtifactError, match="framework"):
+        validate_and_load_rsl_checkpoint(ckpt_zip, tmp_path / "config.yaml")
+
+    vec_json.write_text(vec_json.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    with pytest.raises(ArtifactError, match="vec_normalize hash"):
+        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config.yaml")
+
+    with ckpt_zip.open("ab") as stream:
+        stream.write(b"tamper")
+    with pytest.raises(ArtifactError, match="checkpoint hash"):
+        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config.yaml")
+
+    # Off-policy SAC training over finite-horizon environment (truncated=False)
+    sac_base = Sb3VecEnvWrapper(
+        _SyntheticBatchedEnv(num_envs=2, obs_dim=6, action_dim=3, max_steps=3, finite_horizon_timeout=True)
+    )
+    sac_model = SAC(
+        "MlpPolicy",
+        sac_base,
+        learning_starts=2,
+        batch_size=4,
+        buffer_size=64,
+        train_freq=1,
+        gradient_steps=1,
+        policy_kwargs={"net_arch": [16]},
+        device="cpu",
+        seed=2,
+        verbose=0,
+    )
+    sac_model.learn(total_timesteps=8)
+    sb3_env.close()
+    assert env.closed is True

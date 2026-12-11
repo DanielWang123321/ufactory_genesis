@@ -48,6 +48,19 @@ python -m examples.rl.pick_place.train \
 
 `-B` is the number of parallel environments; reduce it if VRAM is insufficient. `--max-iterations` caps the training iterations; `--eval-start-iteration` defers periodic strict evaluations until that iteration; `--early-stop-evaluations 0` disables early stopping. Existing experiment directories are not overwritten; pass `-e` to use a new directory for standalone runs.
 
+### Stable-Baselines3 training and evaluation (optional)
+
+```bash
+python -m examples.rl.pick_place.train \
+  --framework sb3 -e pick_place_sb3_s1 --seed 1 -B 2048 --max-iterations 2000
+
+python -m examples.rl.pick_place.evaluate \
+  --checkpoint outputs/rl/pick_place/pick_place_sb3_s1/model_best.zip \
+  -B 32 --episodes 64 --seed 18001 --min-success-rate 0.98 --max-press-mm 1.0 --quiet-episodes
+```
+
+`run_seeds.py` also accepts `--framework {rsl_rl,sb3}` (default `rsl_rl`). `evaluate.py` and `visualize.py` auto-detect the framework from the checkpoint manifest or `.pt` / `.zip` extension (or accept `--framework` explicitly).
+
 ## Benchmark
 
 Across a 10-seed `C10` benchmark (`seeds 1..10`, `-B 2048`, up to `1200` iterations, `v0.3.13` with `JointServoDrive` on Genesis `1.5.0`), **8/10 (80.0%)** seeds passed strict blind evaluation (`seed = 18000 + s`, 64 episodes, ≥98% success rate, ≤1.0 mm max pressing) and single-environment `GLB` replay, achieving **`511/512 (99.80%)`** combined blind success across passing seeds with **`0.00`** IK rejects (seven seeds at `64/64 = 100.0%`, one at `63/64 = 98.44%`; all 8 passing seeds also passed zero-shot re-evaluation at `511/512` on the simplified 14-hull `gripper_g2` URDF).

@@ -20,7 +20,7 @@ cd ufactory_genesis
 pip install -e ".[sim]"
 
 # Optional:
-#   pip install -e ".[sim,rl]"        # Linux/NVIDIA reach and pick-place (rsl-rl-lib>=5.4.2,<6)
+#   pip install -e ".[sim,rl]"        # Linux/NVIDIA reach and pick-place (rsl-rl-lib>=5.4.2,<6, stable-baselines3>=2.4,<3)
 #   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3; pick-place and packaging need it in every mode
 #   pip install -e ".[sim,dynamics]"  # dynamics reference checks (Pinocchio 4.0.0 / Coal 3.0.3)
 ```

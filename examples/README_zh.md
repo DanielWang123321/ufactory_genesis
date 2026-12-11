@@ -20,7 +20,7 @@ cd ufactory_genesis
 pip install -e ".[sim]"
 
 # 可选：
-#   pip install -e ".[sim,rl]"        # Linux/NVIDIA 到达与抓放（rsl-rl-lib>=5.4.2,<6）
+#   pip install -e ".[sim,rl]"        # Linux/NVIDIA 到达与抓放（rsl-rl-lib>=5.4.2,<6、stable-baselines3>=2.4,<3）
 #   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3；抓放、装箱所有模式都需要
 #   pip install -e ".[sim,dynamics]"  # 动力学参考检查（Pinocchio 4.0.0 / Coal 3.0.3）
 ```

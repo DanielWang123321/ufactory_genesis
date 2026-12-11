@@ -7,22 +7,24 @@ import json
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from .runtime import (
     DEFAULT_RECIPE,
     OUTPUT_ROOT,
     REACH_BACKENDS,
+    REACH_FRAMEWORKS,
     configure_runtime,
     reach_backend_constant,
     require_backend,
     require_checkpoint,
     require_rsl_runtime,
+    require_sb3_runtime,
     resolve_reach_backend,
     resolve_reach_robot,
 )
 
 configure_runtime()
-require_rsl_runtime()
 
 import genesis as gs
 
@@ -31,20 +33,29 @@ from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (
     REACH_RL_ROBOTS,
     build_reach_task_configs,
+    build_sb3_train_config,
     build_train_config,
+    detect_checkpoint_framework,
     load_training_config,
     load_training_recipe,
     validate_and_load_rsl_checkpoint,
+    validate_checkpoint_artifacts,
     write_artifact_inventory,
     write_run_provenance,
     write_training_config,
 )
-from ufactory.training.runner import ArtifactOnPolicyRunner
 from ufactory.training.runtime import prepare_log_dir
 
 from .env import ReachEnv
 
 EXECUTOR_ACTION_CONTRACT = "normalized_joint_position_delta"
+
+
+def _checkpoint_iteration(path: Path) -> int:
+    stem = path.stem
+    if stem.startswith("model_") and stem[6:].isdigit():
+        return int(stem[6:])
+    return -1
 
 
 def main() -> None:
@@ -65,6 +76,12 @@ def main() -> None:
         default=None,
         help="Genesis backend: cpu, gpu, cuda, amdgpu, or metal (default: runtime config simulation.backend, normally gpu)",
     )
+    parser.add_argument(
+        "--framework",
+        choices=REACH_FRAMEWORKS,
+        default=None,
+        help="RL framework: rsl_rl or sb3 (default: infer from --resume checkpoint, otherwise rsl_rl)",
+    )
     parser.add_argument("--resume", type=Path, default=None)
     args = parser.parse_args()
     if args.num_envs is not None and args.num_envs < 1:
@@ -72,9 +89,26 @@ def main() -> None:
     if args.max_iterations is not None and args.max_iterations < 1:
         parser.error("--max-iterations must be positive")
 
+    resume_path: Path | None = None
+    if args.resume is not None:
+        resume_path = require_checkpoint(args.resume)
+        detected_framework = detect_checkpoint_framework(resume_path, resume_path.parent / "config.yaml")
+        if args.framework is not None and args.framework != detected_framework:
+            parser.error(
+                f"--framework {args.framework} does not match resume checkpoint framework {detected_framework}"
+            )
+        framework = detected_framework
+    else:
+        framework = args.framework or "rsl_rl"
+
+    if framework == "rsl_rl":
+        require_rsl_runtime()
+    else:
+        require_sb3_runtime()
+
     robot = resolve_reach_robot(
         args.robot,
-        None if args.resume is None else args.resume.parent / "config.yaml",
+        None if resume_path is None else resume_path.parent / "config.yaml",
     )
 
     recipe = load_training_recipe(args.recipe)
@@ -95,27 +129,48 @@ def main() -> None:
     randomize_initial_episode_length = bool(recipe["environment"].get("randomize_initial_episode_length", False))
     env_cfg["genesis_performance_mode"] = performance_mode
     env_cfg["randomize_initial_episode_length"] = randomize_initial_episode_length
-    train_cfg = build_train_config(
-        args.recipe,
-        experiment_name=exp_name,
-        max_iterations=max_iterations,
-    )
-    if args.seed is not None:
-        train_cfg["seed"] = int(args.seed)
-    train_cfg["runner"]["resume"] = args.resume is not None
-    train_cfg["runner"]["resume_path"] = None if args.resume is None else str(args.resume)
+    if framework == "rsl_rl":
+        train_cfg = build_train_config(
+            args.recipe,
+            experiment_name=exp_name,
+            max_iterations=max_iterations,
+        )
+        if args.seed is not None:
+            train_cfg["seed"] = int(args.seed)
+        train_cfg["runner"]["resume"] = resume_path is not None
+        train_cfg["runner"]["resume_path"] = None if resume_path is None else str(resume_path)
+    else:
+        train_cfg = build_sb3_train_config(
+            args.recipe,
+            experiment_name=exp_name,
+            max_iterations=max_iterations,
+            num_envs=num_envs,
+            seed=args.seed,
+        )
+        train_cfg["resume"] = resume_path is not None
+        train_cfg["resume_path"] = None if resume_path is None else str(resume_path)
 
     resume_state = None
-    if args.resume is not None:
-        args.resume = require_checkpoint(args.resume)
-        resume_state, resume_config, _resume_manifest = validate_and_load_rsl_checkpoint(
-            args.resume,
-            args.resume.parent / "config.yaml",
-            map_location="cpu",
-            expected_task="reach",
-            expected_robot_key=runtime_config.robot.key,
-            expected_runtime_env=env_cfg,
-        )
+    if resume_path is not None:
+        args.resume = resume_path
+        if framework == "rsl_rl":
+            resume_state, resume_config, _resume_manifest = validate_and_load_rsl_checkpoint(
+                args.resume,
+                args.resume.parent / "config.yaml",
+                map_location="cpu",
+                expected_task="reach",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_env=env_cfg,
+            )
+        else:
+            resume_config, _resume_manifest = validate_checkpoint_artifacts(
+                args.resume,
+                args.resume.parent / "config.yaml",
+                expected_task="reach",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_env=env_cfg,
+                expected_framework="sb3",
+            )
 
         if int(resume_config["env"]["num_envs"]) != num_envs:
             parser.error("resume requires the original --num-envs; the checkpoint restores every environment state")
@@ -145,6 +200,10 @@ def main() -> None:
         repo_root / "ufactory/training/logic/reach.py",
         repo_root / "ufactory/training/tasks.py",
         repo_root / "ufactory/training/artifacts.py",
+        repo_root / "ufactory/training/env_protocol.py",
+        repo_root / "ufactory/training/wrappers.py",
+        repo_root / "ufactory/training/rsl_rl.py",
+        repo_root / "ufactory/training/sb3.py",
         repo_root / "ufactory/training/runner.py",
         repo_root / "ufactory/training/runtime.py",
         repo_root / "ufactory/training/reach_evaluation.py",
@@ -181,33 +240,129 @@ def main() -> None:
     try:
         require_backend(gs, backend)
         env = ReachEnv(env_cfg=env_cfg, reward_cfg=reward_cfg, robot_cfg=robot_cfg, show_viewer=args.vis)
-        runner = ArtifactOnPolicyRunner(
-            env, train_cfg, log_dir=str(log_dir), device=gs.device, executor_action_contract=EXECUTOR_ACTION_CONTRACT
-        )
-        runner.checkpoint_training_config = artifact
-        runner.checkpoint_env = env
-        if resume_state is not None:
-            print(f"Resuming full training state from {args.resume}")
-            load_iteration = runner.alg.load(resume_state, None, strict=True)
-            if load_iteration:
-                runner.current_learning_iteration = int(resume_state["iter"])
-            resume_infos = resume_state.get("infos")
-            if isinstance(resume_infos, dict) and "ufactory_env_state" in resume_infos:
-                env.load_training_state_dict(resume_infos["ufactory_env_state"])
-            runner.current_learning_iteration = int(runner.current_learning_iteration) + 1
         status = {
             "started_at_utc": datetime.now(timezone.utc).isoformat(),
             "stop_reason": "running",
+            "framework": framework,
             "backend": backend,
             "device": str(gs.device),
         }
         status_path = log_dir / "training_status.json"
         status_path.write_text(json.dumps(status, indent=2) + "\n")
+        last_iteration = 0
         try:
-            runner.learn(
-                num_learning_iterations=max_iterations,
-                init_at_random_ep_len=randomize_initial_episode_length and resume_state is None,
-            )
+            if framework == "rsl_rl":
+                from ufactory.training.rsl_rl import RslRlVecEnvWrapper
+                from ufactory.training.runner import ArtifactOnPolicyRunner
+
+                rsl_env = RslRlVecEnvWrapper(env)
+                runner = ArtifactOnPolicyRunner(
+                    rsl_env,
+                    train_cfg,
+                    log_dir=str(log_dir),
+                    device=gs.device,
+                    executor_action_contract=EXECUTOR_ACTION_CONTRACT,
+                )
+                runner.checkpoint_training_config = artifact
+                runner.checkpoint_env = env
+                if resume_state is not None:
+                    print(f"Resuming full training state from {args.resume}")
+                    load_iteration = runner.alg.load(resume_state, None, strict=True)
+                    if load_iteration:
+                        runner.current_learning_iteration = int(resume_state["iter"])
+                    resume_infos = resume_state.get("infos")
+                    if isinstance(resume_infos, dict) and "ufactory_env_state" in resume_infos:
+                        env.load_training_state_dict(resume_infos["ufactory_env_state"])
+                    runner.current_learning_iteration = int(runner.current_learning_iteration) + 1
+                try:
+                    runner.learn(
+                        num_learning_iterations=max_iterations,
+                        init_at_random_ep_len=randomize_initial_episode_length and resume_state is None,
+                    )
+                finally:
+                    last_iteration = int(runner.current_learning_iteration)
+            else:
+                from stable_baselines3 import PPO
+                from stable_baselines3.common.vec_env import VecNormalize
+
+                from ufactory.training.sb3 import (
+                    ArtifactCheckpointCallback,
+                    Sb3VecEnvWrapper,
+                    apply_vec_normalize_stats,
+                    build_sb3_ppo_kwargs,
+                    save_sb3_checkpoint,
+                    validate_and_load_sb3_checkpoint,
+                )
+
+                sb3_env = Sb3VecEnvWrapper(
+                    env,
+                    randomize_initial_episode_length=(randomize_initial_episode_length and resume_path is None),
+                )
+                vec_norm_cfg = train_cfg["vec_normalize"]
+                vec_norm: VecNormalize | None = None
+                if bool(vec_norm_cfg.get("norm_obs", False)):
+                    vec_norm = VecNormalize(
+                        sb3_env,
+                        norm_obs=True,
+                        norm_reward=bool(vec_norm_cfg.get("norm_reward", False)),
+                        clip_obs=float(vec_norm_cfg.get("clip_obs", 10.0)),
+                        gamma=float(train_cfg["ppo"]["gamma"]),
+                    )
+                    vec_env: Any = vec_norm
+                else:
+                    vec_env = sb3_env
+
+                if resume_path is not None:
+                    print(f"Resuming SB3 training state from {resume_path}")
+                    model, vec_stats, _resume_cfg, _manifest = validate_and_load_sb3_checkpoint(
+                        resume_path,
+                        resume_path.parent / "config.yaml",
+                        env=vec_env,
+                        device=gs.device,
+                        expected_task="reach",
+                        expected_robot_key=runtime_config.robot.key,
+                        expected_runtime_env=env_cfg,
+                    )
+                    if vec_norm is not None and vec_stats is not None:
+                        apply_vec_normalize_stats(vec_norm, vec_stats)
+                    model.tensorboard_log = str(log_dir)
+                    prev_iter = _checkpoint_iteration(resume_path)
+                    start_iteration = prev_iter + 1 if prev_iter >= 0 else 0
+                else:
+                    ppo_kwargs = build_sb3_ppo_kwargs(
+                        train_cfg,
+                        num_envs=num_envs,
+                        device=gs.device,
+                        tensorboard_log=str(log_dir),
+                    )
+                    model = PPO(env=vec_env, **ppo_kwargs)
+                    start_iteration = 0
+
+                callback = ArtifactCheckpointCallback(
+                    log_dir=log_dir,
+                    training_config=artifact,
+                    executor_action_contract=EXECUTOR_ACTION_CONTRACT,
+                    save_interval=int(train_cfg["save_interval"]),
+                    start_iteration=start_iteration,
+                    vec_normalize=vec_norm,
+                    algorithm=str(train_cfg["algorithm"]),
+                )
+                try:
+                    model.learn(
+                        total_timesteps=int(train_cfg["total_timesteps"]),
+                        reset_num_timesteps=(resume_path is None),
+                        callback=callback,
+                    )
+                finally:
+                    last_iteration = max(start_iteration, callback.current_iteration - 1)
+                save_sb3_checkpoint(
+                    model,
+                    log_dir / f"model_{last_iteration}.zip",
+                    training_config=artifact,
+                    executor_action_contract=EXECUTOR_ACTION_CONTRACT,
+                    vec_normalize=vec_norm,
+                    algorithm=str(train_cfg["algorithm"]),
+                )
             status["stop_reason"] = "completed_iterations"
         except BaseException as exc:
             status["stop_reason"] = type(exc).__name__
@@ -215,14 +370,15 @@ def main() -> None:
             raise
         finally:
             status["finished_at_utc"] = datetime.now(timezone.utc).isoformat()
-            status["last_iteration"] = int(runner.current_learning_iteration)
+            status["last_iteration"] = last_iteration
             status_path.write_text(json.dumps(status, indent=2) + "\n")
     finally:
         gs.destroy()
+    ckpt_pattern = "model_*.zip" if framework == "sb3" else "model_*.pt"
     write_artifact_inventory(
         log_dir / "artifacts.yaml",
         training_config=artifact,
-        checkpoints=sorted(log_dir.glob("model_*.pt")),
+        checkpoints=sorted(log_dir.glob(ckpt_pattern), key=_checkpoint_iteration),
     )
     print(f"Training artifacts written to {log_dir}")
 

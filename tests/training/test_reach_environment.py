@@ -72,11 +72,11 @@ def make_env(count=2):
 def test_command_accumulates_despite_tracking_lag_and_clamps_then_resets():
     env = make_env()
     for _ in range(120):
-        observation, _, done, _ = env.step(torch.ones(2, 6))
-        assert not done.any()
+        observation, _, terminated, truncated, _ = env.step(torch.ones(2, 6))
+        assert not (terminated | truncated).any()
     assert torch.equal(env.position_command, torch.ones(2, 6))
     assert torch.equal(env.robot.q, torch.zeros(2, 6))
-    assert torch.equal(observation["policy"][:, 18:], torch.ones(2, 6))
+    assert torch.equal(observation[:, 18:], torch.ones(2, 6))
     env.reset_idx(torch.tensor([0]))
     assert torch.equal(env.position_command[0], env.default_qpos)
     assert torch.equal(env.robot.command[0], env.default_qpos)
@@ -87,21 +87,25 @@ def test_success_bonus_and_timeout_precedence_and_one_bonus_per_episode():
     env = make_env()
     env.target_pos[0] = 0
     env.episode_length_buf[:] = 249
-    _, reward, done, info = env.step(torch.zeros(2, 6))
+    _, reward, terminated, truncated, info = env.step(torch.zeros(2, 6))
+    done = terminated | truncated
     assert done.tolist() == [True, True]
     assert reward[0].item() == pytest.approx(2.02)
-    assert info["time_outs"].tolist() == [0, 1]
+    assert terminated.tolist() == [True, False]
+    assert truncated.tolist() == [False, True]
+    assert info["terminal_observations"].shape == (2, 24)
+    assert info["terminal_obs_env_ids"].tolist() == [0, 1]
     assert info["episode"]["success_rate"].tolist() == [1, 0]
     assert info["episode"]["reward/success"].tolist() == [2, 0]
     assert info["reach_done_steps"].tolist() == [250, 250]
-    _, reward, _, _ = env.step(torch.zeros(2, 6))
+    _, reward, _, _, _ = env.step(torch.zeros(2, 6))
     assert torch.all(reward < 0.02)
 
 
 def test_velocity_penalty_is_scaled_by_control_period():
     env = make_env()
     env.robot.v[:] = 2
-    _, reward, _, _ = env.step(torch.zeros(2, 6))
+    _, reward, _, _, _ = env.step(torch.zeros(2, 6))
     expected = 0.02 * (torch.exp(-10 * torch.sqrt(torch.tensor(3.0))) - 0.001 * 24)
     assert torch.allclose(reward, expected.expand(2))
 
@@ -166,7 +170,8 @@ def test_success_without_hold_resets_on_the_arrival_step():
     env.position_command[:] = 0.4
     env.robot.q[:] = 0.4
     calls = _record_scene_steps(env)
-    _, reward, done, info = env.step(torch.zeros(1, 6))
+    _, reward, terminated, truncated, info = env.step(torch.zeros(1, 6))
+    done = terminated | truncated
     assert done.tolist() == [True]
     assert len(calls) == 1
     assert info["reach_done_steps"].tolist() == [1]
@@ -178,8 +183,8 @@ def test_training_success_is_strictly_below_5mm():
     env = make_env(count=3)
     env.success_distance_m = 0.005
     env.target_pos[:] = torch.tensor([[0.0049, 0, 0], [0.005, 0, 0], [0.0051, 0, 0]])
-    _, _, done, _ = env.step(torch.zeros(3, 6))
-    assert done.tolist() == [True, False, False]
+    _, _, terminated, truncated, _ = env.step(torch.zeros(3, 6))
+    assert (terminated | truncated).tolist() == [True, False, False]
 
 
 @pytest.mark.parametrize(("dof", "obs"), [(5, 21), (6, 24), (7, 27)])

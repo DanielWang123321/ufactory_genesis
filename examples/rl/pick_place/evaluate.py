@@ -13,23 +13,31 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from .runtime import DEFAULT_RECIPE, configure_runtime, require_backend, require_checkpoint, require_rsl_runtime
+from .runtime import (
+    DEFAULT_RECIPE,
+    PICK_PLACE_FRAMEWORKS,
+    configure_runtime,
+    require_backend,
+    require_checkpoint,
+    require_rsl_runtime,
+    require_sb3_runtime,
+)
 
 configure_runtime()
-require_rsl_runtime()
 
 import genesis as gs
 import numpy as np
 import torch
-from rsl_rl.runners import OnPolicyRunner
 
 from ufactory.robots.paths import robot_urdf
 from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (
     PICK_PLACE_RL_ROBOTS,
     build_pick_place_task_configs,
+    detect_checkpoint_framework,
     load_pick_place_rl_runtime_config,
     validate_and_load_rsl_checkpoint,
+    validate_checkpoint_artifacts,
 )
 from ufactory.training.pick_place_config import PICK_PLACE_ROBOT, PICK_PLACE_URDF
 
@@ -134,7 +142,8 @@ def evaluate(
     with torch.inference_mode():
         while len(records) < episodes:
             actions = policy(obs)
-            obs, _, done, info = env.step(actions)
+            obs, _, terminated, truncated, info = env.step(actions)
+            done = terminated | truncated
             idx = done.nonzero(as_tuple=False).squeeze(-1)
             if len(idx):
                 terminal = {k: v[idx].cpu().tolist() for k, v in info["terminal"].items()}
@@ -180,7 +189,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expert", action="store_true", help="Run the independent scripted physics baseline")
     parser.add_argument("--zero-policy", action="store_true", help="Run an all-zero policy baseline")
-    parser.add_argument("--checkpoint", "--ckpt", dest="checkpoint", type=Path, help="Path to trained model_*.pt")
+    parser.add_argument("--checkpoint", "--ckpt", dest="checkpoint", type=Path, help="Path to trained checkpoint")
+    parser.add_argument(
+        "--framework",
+        choices=PICK_PLACE_FRAMEWORKS,
+        default=None,
+        help="RL framework: rsl_rl or sb3 (default: auto-detect from checkpoint)",
+    )
     parser.add_argument("--robot", default="xarm6", choices=PICK_PLACE_RL_ROBOTS)
     parser.add_argument("--recipe", type=Path, default=DEFAULT_RECIPE)
     parser.add_argument("--runtime-config", type=Path)
@@ -215,24 +230,43 @@ def main() -> None:
     )
 
     loaded_state = None
+    checkpoint: Path | None = None
+    framework: str | None = None
     extra_meta: dict[str, Any] = {}
     if args.checkpoint is not None:
         checkpoint = require_checkpoint(args.checkpoint)
         config_path = checkpoint.parent / "config.yaml"
-        loaded_state, artifact, manifest = validate_and_load_rsl_checkpoint(
-            checkpoint,
-            config_path,
-            map_location="cpu",
-            expected_task="pick_place",
-            expected_robot_key=runtime_config.robot.key,
-            expected_runtime_config_sha256=runtime_config.sha256,
-            expected_runtime_env=expected_env,
-        )
+        framework = detect_checkpoint_framework(checkpoint, config_path)
+        if args.framework is not None and args.framework != framework:
+            parser.error(f"--framework {args.framework} does not match checkpoint framework {framework}")
+        if framework == "rsl_rl":
+            require_rsl_runtime()
+            loaded_state, artifact, manifest = validate_and_load_rsl_checkpoint(
+                checkpoint,
+                config_path,
+                map_location="cpu",
+                expected_task="pick_place",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_config_sha256=runtime_config.sha256,
+                expected_runtime_env=expected_env,
+            )
+        else:
+            require_sb3_runtime()
+            artifact, manifest = validate_checkpoint_artifacts(
+                checkpoint,
+                config_path,
+                expected_task="pick_place",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_config_sha256=runtime_config.sha256,
+                expected_runtime_env=expected_env,
+                expected_framework="sb3",
+            )
         env_cfg = deepcopy(artifact["env"])
         reward_cfg = deepcopy(artifact["reward"])
         robot_cfg = deepcopy(artifact["robot"])
         train_cfg = deepcopy(artifact["train"])
         extra_meta = {
+            "framework": framework,
             "checkpoint": str(checkpoint),
             "checkpoint_sha256": manifest.checkpoint_sha256,
             "config_sha256": artifact["config_sha256"],
@@ -272,19 +306,34 @@ def main() -> None:
         policy = _zero_policy
     elif args.expert:
         policy = None
-    else:
+    elif framework == "rsl_rl":
+        from rsl_rl.runners import OnPolicyRunner
+
+        from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
+
         assert train_cfg is not None and loaded_state is not None
         train_cfg["seed"] = int(args.seed)
         train_cfg["runner"]["max_iterations"] = 0
         train_cfg["runner"]["resume"] = False
-        runner = OnPolicyRunner(env, train_cfg, log_dir=None, device=gs.device)
+        runner = OnPolicyRunner(RslRlVecEnvWrapper(env), train_cfg, log_dir=None, device=gs.device)
         runner.alg.load(loaded_state, None, strict=True)
         actor = runner.get_inference_policy(device=gs.device)
+        policy = rsl_rl_inference_policy(actor, stochastic_output=False)
+    else:
+        from ufactory.training.sb3 import sb3_inference_policy, validate_and_load_sb3_checkpoint
 
-        def _det_policy(obs: Any) -> torch.Tensor:
-            return actor(obs, stochastic_output=False)
-
-        policy = _det_policy
+        assert checkpoint is not None
+        model, vec_stats, _cfg, _manifest = validate_and_load_sb3_checkpoint(
+            checkpoint,
+            checkpoint.parent / "config.yaml",
+            env=None,
+            device=gs.device,
+            expected_task="pick_place",
+            expected_robot_key=runtime_config.robot.key,
+            expected_runtime_config_sha256=runtime_config.sha256,
+            expected_runtime_env=expected_env,
+        )
+        policy = sb3_inference_policy(model, device=gs.device, vec_normalize=vec_stats, deterministic=True)
 
     summary, rows = evaluate(env, policy, episodes=args.episodes, seed=args.seed)
     gs.destroy()

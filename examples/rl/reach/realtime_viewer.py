@@ -115,7 +115,7 @@ def warmup(env, policy, *, steps: int = 3) -> None:
         env.scene.reset(scene_state)
         env.load_training_state_dict(episode_state)
         env.hold_steps_left.copy_(holds)
-        env.extras = {"observations": {}}
+        env.extras = {}
         random.setstate(rng[0])
         np.random.set_state(rng[1])
         torch.set_rng_state(rng[2])

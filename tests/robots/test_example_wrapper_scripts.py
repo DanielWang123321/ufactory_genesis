@@ -22,7 +22,20 @@ ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 XARM_FAMILY = ("xarm5", "xarm6", "xarm7", "uf850")
 # Top-level modules of the sim / real / rl / dynamics extras (and Genesis' own dependencies).
-NOT_IN_DEV = ("torch", "genesis", "trimesh", "pinocchio", "coal", "xarm", "matplotlib", "rsl_rl", "tensordict", "scipy")
+NOT_IN_DEV = (
+    "torch",
+    "genesis",
+    "trimesh",
+    "pinocchio",
+    "coal",
+    "xarm",
+    "matplotlib",
+    "rsl_rl",
+    "tensordict",
+    "stable_baselines3",
+    "gymnasium",
+    "scipy",
+)
 RUNNER = (
     "import importlib.abc, runpy, sys\n"
     "class _NotInstalled(importlib.abc.MetaPathFinder):\n"

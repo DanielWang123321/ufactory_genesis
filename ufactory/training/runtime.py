@@ -60,6 +60,24 @@ def require_rsl_runtime(policy: str) -> None:
     raise ImportError(f"Please uninstall 'rsl_rl' and install 'rsl-rl-lib>=5.4.2' for the {policy} policy.")
 
 
+def require_sb3_runtime(policy: str) -> None:
+    from packaging.version import Version
+
+    try:
+        sb3_ver = Version(metadata.version("stable-baselines3"))
+        gym_ver = Version(metadata.version("gymnasium"))
+    except metadata.PackageNotFoundError as exc:
+        raise ImportError(
+            f"Please install 'stable-baselines3>=2.4,<3' and 'gymnasium>=1.0,<2' "
+            f'(e.g. `pip install -e ".[sim,rl]"`) for the {policy} policy.'
+        ) from exc
+    if sb3_ver < Version("2.4.0") or gym_ver < Version("1.0.0"):
+        raise ImportError(
+            f"Requires stable-baselines3>=2.4 and gymnasium>=1.0 for {policy}; "
+            f"found stable-baselines3={sb3_ver}, gymnasium={gym_ver}."
+        )
+
+
 def require_checkpoint(path: Path, *, train_command: str, output_root: str) -> Path:
     checkpoint = path.expanduser().resolve()
     if not checkpoint.is_file():

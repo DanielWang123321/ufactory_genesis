@@ -33,12 +33,17 @@ def test_defaults_and_three_seed_extension(tmp_path):
         ["--robot", "lite6", "--backend", "cpu", "--seeds", "1", "7", "17", "-B", "64", "--max-iterations", "2"]
     )
     assert args.robot == "lite6"
+    assert args.framework == "rsl_rl"
     assert args.backend == "cpu"
     assert args.seeds == [1, 7, 17]
     assert args.num_envs == 64 and args.max_iterations == 2
     options = experiments.common_options(args)
     assert options[:2] == ["--robot", "lite6"]
     assert ["--backend", "cpu"] == options[-2:]
+    assert "--framework" not in options
+    sb3_args = experiments.parse_args(["--robot", "xarm6", "--framework", "sb3", "--backend", "cpu"])
+    assert sb3_args.framework == "sb3"
+    assert "--framework" in experiments.common_options(sb3_args)
     experiments.record_source_hashes(tmp_path, args)
     recorded = json.loads((tmp_path / "source-sha256.json").read_text())
     assert recorded["robot"] == "lite6"
@@ -276,6 +281,39 @@ def test_select_checkpoint_batches_all_checkpoints_in_one_process(tmp_path, monk
         "model_0.pt",
         "model_25.pt",
     ]
+
+
+def test_select_checkpoint_uses_zip_extension_for_sb3(tmp_path, monkeypatch):
+    directory = tmp_path / "seed-7"
+    directory.mkdir()
+    for step in (0, 25):
+        (directory / f"model_{step}.zip").touch()
+    calls = []
+
+    def fake_run(output, name, arguments):
+        calls.append((name, list(arguments)))
+        report_idx = arguments.index("--summary-json") + 1
+        reports = [Path(path) for path in arguments[report_idx:]]
+        for idx, report in enumerate(reports):
+            report.write_text(
+                json.dumps(
+                    {
+                        "summary": {
+                            "success_rate": 1.0 if idx == 1 else 0.5,
+                            "mean_m": 0.004 if idx == 1 else 0.02,
+                            "mean_success_elapsed_s": 0.9,
+                        }
+                    }
+                )
+            )
+        return 0
+
+    monkeypatch.setattr(experiments, "run", fake_run)
+    args = experiments.parse_args(["--output", str(tmp_path), "--framework", "sb3"])
+    selected = experiments.select_checkpoint(tmp_path, directory, 7, args)
+    assert selected == directory / "model_25.zip"
+    assert "--framework" in calls[0][1]
+    assert "sb3" in calls[0][1]
 
 
 def test_subprocess_error_has_nonzero_exit_and_preserves_log(tmp_path):
