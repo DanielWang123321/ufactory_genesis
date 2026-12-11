@@ -45,7 +45,7 @@ pip install "ufactory-genesis[sim]"
 ## 文档
 
 - [真机操作与硬件校验](examples/README_zh.md#真机操作与硬件校验)
-- [动力学校验](ufactory/dynamics/README.md)
+- [动力学校验](ufactory/dynamics/README_zh.md)
 - [贡献与项目检查](CONTRIBUTING.md)
 - [当前入口](ROADMAP.md#current-entry-points) · [路线图](ROADMAP.md) · [变更记录](CHANGELOG.md)
 
