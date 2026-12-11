@@ -1,4 +1,4 @@
-# Contributing to genesis-ufactory
+# Contributing to ufactory-genesis
 
 Thanks for your interest in contributing! This guide explains how to set up your development environment and contribute changes.
 
@@ -30,7 +30,7 @@ pip install -e ".[real]"
 pip install -e ".[sim,rl]"   # public Reach + Pick-and-Place RL examples + ufactory.training
 ```
 
-The `[sim]` extra requires `genesis-world>=1.4.2` (no upper version cap) and does not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.5.0 and Quadrants 1.4.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), and `[real]` / `[dynamics]` pin `pin==4.0.0` and `coal==3.0.3`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.5.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` while Genesis carries the SupportField azimuth index underflow (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
+The `[sim]` extra requires `genesis-world>=1.4.2` (no upper version cap) and does not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.5.0 and Quadrants 1.4.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` / `[dynamics]` pin `pin==4.0.0` and `coal==3.0.3`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.5.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` while Genesis carries the SupportField azimuth index underflow (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
 
 The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.5.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
 
@@ -54,7 +54,8 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 | **sim** (pre-release GPU) | `project-check sim` | `fast` + `-m "gpu and not slow"`; minutes |
 | **sdk-sim** | `project-check sdk-sim --inventory <yaml>` | Five-robot cabinet evidence |
 | **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
-| **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep`) + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
+| **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
+| **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + packaging verification + PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep`) + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
 | **deep** (release evidence) | `project-check deep` | Heavy markers only: `gpu or integration or display or slow`, including the example-script smokes (run `fast` first). Target ≤15–20 min |
 | **evidence-summary** | `project-check evidence-summary <reports...> -o <out>` | Build a sanitized GitHub Release attachment from local reports |
 
@@ -129,9 +130,14 @@ Do not commit RL policy weights or checkpoints to Git. Pretrained checkpoints ar
 
 The public release contains final URDF, STL meshes, and GLB visual meshes needed by users and tests. Registered arm URDFs use selective convex-hull STL meshes under `meshes/<variant>/collision/<robot>_<link>_col_<nn>.stl` for link collision (not OBJ; public `collision/**/*.obj` is forbidden). Unused per-arm collision shells and Lite6 finger GLBs have been removed; historical assets remain available in Git. Raw/source GLBs, relocalize metrics, and vendor generation scripts are internal maintenance material and are ignored from the public source tree.
 
-Arm + end-effector URDFs are not committed. `ufactory.robots.assembly` composes them at runtime from the arm URDF, the end-effector part URDF, and the mount table in `assets/urdf/assembly.yaml`, writing deterministic files to the Git-ignored `.cache/ufactory/urdf/composed/` (relative mesh paths, content-addressed names). Runtime configurations reference them as `urdf: "assembly:<end_effector>[:<visual>]"`. To support a new accessory or mount, add a part URDF and an `assembly.yaml` entry instead of a combined URDF.
+Arm + end-effector URDFs are not committed. `ufactory.robots.assembly` composes them at runtime from the arm URDF, the end-effector part URDF, and the mount table in `assets/urdf/assembly.yaml`, writing deterministic files to the per-user cache directory `~/.cache/ufactory_genesis/urdf/composed/` (`default_urdf_cache_dir("composed")`, honoring `UFACTORY_CACHE_DIR` / `XDG_CACHE_HOME` / `LOCALAPPDATA`, with resolved POSIX mesh paths and content-addressed names). Runtime configurations reference them as `urdf: "assembly:<end_effector>[:<visual>]"`. To support a new accessory or mount, add a part URDF and an `assembly.yaml` entry instead of a combined URDF.
 
 Before release, run the fast tier plus the asset integrity tests. They verify every public URDF mesh reference resolves and prevent raw/source GLB intermediates from returning to the public file set.
+
+## Packaging & Publishing
+
+- Local verification (requires `build` and `twine`): `project-check packaging` builds the sdist and wheel, runs `twine check --strict`, inspects bundle contents (`py.typed`, licenses, size cap, and vendor CAD exclusions), and executes clean-venv installation smoke tests for both artifacts outside the repository root.
+- PyPI / TestPyPI releases run through `.github/workflows/publish.yml` using GitHub Actions OIDC Trusted Publishing (`workflow_dispatch` targets `testpypi` or `pypi`; published GitHub Releases `vX.Y.Z` verify tag/version parity and publish to PyPI).
 
 ## Project Structure
 

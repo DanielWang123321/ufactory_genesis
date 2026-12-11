@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import io
 import json
+import re
 import subprocess
 import sys
+import tarfile
 import tomllib
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+from ufactory.quality.packaging import (
+    REQUIRED_LICENSE_FILES,
+    REQUIRED_SDIST_SUFFIXES,
+    REQUIRED_WHEEL_ENTRIES,
+    find_built_artifacts,
+    inspect_sdist,
+    inspect_wheel,
+)
 from ufactory.robots.asset_root import WHEEL_EXCLUDED_CAMERAS, default_urdf_cache_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -74,6 +86,9 @@ import ufactory.dynamics.poses
 import ufactory.kinematics.calibration
 import ufactory.robots
 import ufactory.simulation.bio_g2_microplate
+import ufactory.training
+import ufactory.training.env_protocol
+import ufactory.training.wrappers
 import ufactory.trajectory.bio_g2_replay
 
 assert ufactory.dynamics.poses.JOINT_NAMES == ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
@@ -160,16 +175,134 @@ def test_save_sim_report_writes_failure_artifacts_to_user_cache(
 def test_packaging_metadata_and_vendor_cad_exclusions() -> None:
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = pyproject["project"]
+    assert project["name"] == "ufactory-genesis"
+    assert project["readme"] == "README.md"
+    assert "Changelog" in project["urls"]
+    assert "Documentation" in project["urls"]
     assert isinstance(project["license"], str)
     assert "BSD-3-Clause" in project["license"]
     assert "assets/**/LICENSE*" in project["license-files"]
     assert (ROOT / "assets" / "urdf" / "robots" / "LICENSE").is_file()
+    assert (ROOT / "ufactory" / "py.typed").is_file()
+    assert "py.typed" in pyproject["tool"]["setuptools"]["package-data"]["ufactory"]
 
     manifest = json.loads((ROOT / "assets" / "manifest.json").read_text(encoding="utf-8"))
     manifest_text = json.dumps(manifest)
     setup_text = (ROOT / "setup.py").read_text(encoding="utf-8")
     manifest_in_text = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+    assert "ufactory/py.typed" in manifest_in_text
     for camera in WHEEL_EXCLUDED_CAMERAS:
         assert camera not in manifest_text
         assert camera in setup_text
         assert camera in manifest_in_text
+
+    # PyPI renders README.md outside the Git repository, so cross-file links must be absolute URLs.
+    fenced = False
+    relative_links: list[str] = []
+    for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith(("```", "~~~")):
+            fenced = not fenced
+            continue
+        if fenced:
+            continue
+        for target in re.findall(r"!?\[[^\]]*\]\(([^)\s]+)", line):
+            if not target.startswith(("#", "http://", "https://")):
+                relative_links.append(target)
+    assert relative_links == []
+
+
+def _write_synthetic_wheel(
+    path: Path,
+    *,
+    entries: tuple[str, ...] = REQUIRED_WHEEL_ENTRIES,
+    license_expr: str = "MIT",
+    description_body: str = "Example package README.\n",
+    extra_entries: tuple[str, ...] = (),
+) -> Path:
+    dist_info = "ufactory_genesis-0.3.13.dist-info"
+    with zipfile.ZipFile(path, "w") as zf:
+        for entry in (*entries, *extra_entries):
+            zf.writestr(entry, b"placeholder\n")
+        for lic in REQUIRED_LICENSE_FILES:
+            zf.writestr(f"{dist_info}/licenses/{lic}", b"license\n")
+        metadata = (
+            "Metadata-Version: 2.4\n"
+            "Name: ufactory-genesis\n"
+            "Version: 0.3.13\n"
+            f"License-Expression: {license_expr}\n\n"
+            f"{description_body}"
+        )
+        zf.writestr(f"{dist_info}/METADATA", metadata.encode("utf-8"))
+    return path
+
+
+def _write_synthetic_sdist(
+    path: Path,
+    *,
+    entries: tuple[str, ...] = REQUIRED_SDIST_SUFFIXES,
+    extra_entries: tuple[str, ...] = (),
+) -> Path:
+    root = "ufactory_genesis-0.3.13"
+    with tarfile.open(path, "w:gz") as tf:
+        for entry in (*entries, *extra_entries):
+            data = b"placeholder\n"
+            info = tarfile.TarInfo(f"{root}/{entry}")
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    return path
+
+
+def test_packaging_inspect_wheel_sdist_and_artifact_discovery(tmp_path: Path) -> None:
+    wheel_path = _write_synthetic_wheel(tmp_path / "ufactory_genesis-0.3.13-py3-none-any.whl")
+    sdist_path = _write_synthetic_sdist(tmp_path / "ufactory_genesis-0.3.13.tar.gz")
+
+    sdist, wheel = find_built_artifacts(tmp_path, expected_name="ufactory-genesis", expected_version="0.3.13")
+    assert sdist == sdist_path
+    assert wheel == wheel_path
+
+    wheel_info = inspect_wheel(wheel_path, expected_license="MIT")
+    assert wheel_info["file"] == wheel_path.name
+    assert set(REQUIRED_LICENSE_FILES).issubset(wheel_info["license_files"])
+    sdist_info = inspect_sdist(sdist_path)
+    assert sdist_info["file"] == sdist_path.name
+
+    with pytest.raises(ValueError, match="missing required entries"):
+        inspect_wheel(
+            _write_synthetic_wheel(
+                tmp_path / "missing_py_typed.whl",
+                entries=tuple(e for e in REQUIRED_WHEEL_ENTRIES if e != "ufactory/py.typed"),
+            )
+        )
+    with pytest.raises(ValueError, match="forbidden entries"):
+        inspect_wheel(
+            _write_synthetic_wheel(
+                tmp_path / "forbidden_cam.whl",
+                extra_entries=("ufactory/_bundled/assets/urdf/cameras/gemini_305/cam.urdf",),
+            )
+        )
+    with pytest.raises(ValueError, match="empty project description"):
+        inspect_wheel(_write_synthetic_wheel(tmp_path / "empty_desc.whl", description_body=""))
+    with pytest.raises(ValueError, match="exceeds size limit"):
+        inspect_wheel(wheel_path, max_bytes=16)
+
+    with pytest.raises(ValueError, match="missing required entries"):
+        inspect_sdist(
+            _write_synthetic_sdist(
+                tmp_path / "missing_sdist_py_typed.tar.gz",
+                entries=tuple(e for e in REQUIRED_SDIST_SUFFIXES if e != "ufactory/py.typed"),
+            )
+        )
+    with pytest.raises(ValueError, match="forbidden entries"):
+        inspect_sdist(
+            _write_synthetic_sdist(
+                tmp_path / "forbidden_sdist.tar.gz",
+                extra_entries=("assets/urdf/cameras/gemini_305/cam.urdf",),
+            )
+        )
+    with pytest.raises(ValueError, match="exceeds size limit"):
+        inspect_sdist(sdist_path, max_bytes=16)
+
+    empty_dir = tmp_path / "empty_dir"
+    empty_dir.mkdir()
+    with pytest.raises(FileNotFoundError, match="expected sdist"):
+        find_built_artifacts(empty_dir, expected_name="ufactory-genesis", expected_version="0.3.13")

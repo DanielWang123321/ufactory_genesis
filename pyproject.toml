@@ -3,9 +3,10 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "genesis-ufactory"
+name = "ufactory-genesis"
 version = "0.3.13"
 description = "UFACTORY robot models and Genesis simulation utilities"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT AND BSD-3-Clause AND Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "assets/**/LICENSE*"]
@@ -17,9 +18,9 @@ maintainers = [
 ]
 keywords = ["ufactory", "xarm", "genesis", "simulation", "robotics", "urdf", "robot-learning"]
 dependencies = [
-    "numpy",
+    "numpy>=1.26",
     "packaging>=24",
-    "pyyaml",
+    "pyyaml>=6.0",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -35,6 +36,8 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/xArm-Developer/ufactory_genesis"
 Repository = "https://github.com/xArm-Developer/ufactory_genesis"
+Documentation = "https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md"
+Changelog = "https://github.com/xArm-Developer/ufactory_genesis/blob/main/CHANGELOG.md"
 Issues = "https://github.com/xArm-Developer/ufactory_genesis/issues"
 
 [project.optional-dependencies]
@@ -176,6 +179,9 @@ ignore_missing_imports = true
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ufactory*"]
+
+[tool.setuptools.package-data]
+ufactory = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

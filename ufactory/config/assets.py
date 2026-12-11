@@ -111,7 +111,7 @@ class PackageAssetStore:
             return bundled
         raise AssetLayoutError(
             "UFACTORY bundled package assets were not found under `ufactory/_bundled/assets`. "
-            "Reinstall `genesis-ufactory` or run from a complete source checkout."
+            "Reinstall `ufactory-genesis` or run from a complete source checkout."
         )
 
     @classmethod
@@ -129,7 +129,7 @@ class PackageAssetStore:
         if not path.is_file():
             raise AssetLayoutError(
                 f"required packaged asset is missing: {relative}. "
-                "Reinstall `genesis-ufactory` or restore the full source repository."
+                "Reinstall `ufactory-genesis` or restore the full source repository."
             )
         return path
 
@@ -147,5 +147,5 @@ def discover_asset_store(start: Path | None = None) -> AssetStore:
         if bundled is not None:
             return bundled
     raise AssetLayoutError(
-        "UFACTORY runtime assets were not found in a source checkout or installed wheel (`genesis-ufactory`)."
+        "UFACTORY runtime assets were not found in a source checkout or installed wheel (`ufactory-genesis`)."
     )

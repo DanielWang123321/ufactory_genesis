@@ -8,12 +8,18 @@ from unittest.mock import patch
 import pytest
 
 from ufactory.quality.project_check import (
+    PACKAGING_CHECK_NAMES,
     _fast_report_complete,
+    _packaging_report_complete,
     _path_allowed_for_evidence_carry,
+    build_parser,
     build_pip_audit_command,
     compare_lock_to_installed,
     filter_uv_export_lines,
     package_version,
+)
+from ufactory.quality.project_check import (
+    main as project_check_main,
 )
 
 
@@ -142,6 +148,7 @@ def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypat
     check.commit, check.dirty = "abc123", False
     monkeypatch.setattr(check, "snapshot_fast", lambda record=False: [])
     monkeypatch.setattr(check, "_export_and_audit", lambda: [])
+    monkeypatch.setattr(check, "_check_packaging", lambda: [])
 
     check.release("1.2.3")
 
@@ -217,3 +224,70 @@ def test_release_rejects_dirty_and_legacy_reports_and_reuses_clean_docs_descenda
     )
     selector.commit = "head2"
     assert selector._collect_evidence("deep") == [str(clean_ancestor_deep)]
+
+
+def test_packaging_report_complete_and_release_reuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    import os
+
+    from ufactory.quality.project_check import ProjectCheck
+
+    checks = [{"name": name, "status": "PASS"} for name in PACKAGING_CHECK_NAMES]
+    assert _packaging_report_complete({"mode": "packaging", "passed": True, "checks": checks}) is True
+    assert _packaging_report_complete({"mode": "packaging", "passed": True, "checks": checks[:-1]}) is False
+    assert _packaging_report_complete({"mode": "fast", "passed": True, "checks": checks}) is False
+
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    clean_pkg = evidence / "20261211_010000_packaging.json"
+    dirty_pkg = evidence / "20261211_020000_packaging.json"
+    ancestor_pkg = evidence / "20261211_030000_packaging.json"
+    clean_pkg.write_text(
+        json.dumps({"mode": "packaging", "passed": True, "git": {"commit": "head1", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+    dirty_pkg.write_text(
+        json.dumps({"mode": "packaging", "passed": True, "git": {"commit": "head1", "dirty": True}, "checks": checks}),
+        encoding="utf-8",
+    )
+    ancestor_pkg.write_text(
+        json.dumps({"mode": "packaging", "passed": True, "git": {"commit": "base", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+    os.utime(clean_pkg, (1000, 1000))
+    os.utime(dirty_pkg, (2000, 2000))
+    os.utime(ancestor_pkg, (3000, 3000))
+
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.commits_differ_only_by_docs",
+        lambda _root, base, head: base == "base" and head == "head1",
+    )
+
+    selector = ProjectCheck(tmp_path, "release")
+    selector.commit = "head1"
+    reused = selector._find_reusable_packaging_report()
+    assert reused is not None
+    assert reused["_reused_from"] == str(clean_pkg)
+
+    pkg_results = selector._check_packaging()
+    assert len(pkg_results) == 1
+    assert pkg_results[0].name == "packaging"
+    assert pkg_results[0].status == "PASS"
+
+    clean_pkg.unlink()
+    assert selector._find_reusable_packaging_report() is None
+
+
+def test_project_check_packaging_cli_parser_and_flag_validation(tmp_path: Path) -> None:
+    parsed = build_parser().parse_args(["packaging", "--dist-dir", "dist", "--no-isolation"])
+    assert parsed.mode == "packaging"
+    assert parsed.dist_dir == Path("dist")
+    assert parsed.no_isolation is True
+
+    with pytest.raises(SystemExit) as exc_fast:
+        project_check_main(["fast", "--dist-dir", str(tmp_path)])
+    assert exc_fast.value.code == 2
+
+    with pytest.raises(SystemExit) as exc_summary:
+        project_check_main(["evidence-summary", "a.json", "-o", str(tmp_path / "out.json"), "--no-isolation"])
+    assert exc_summary.value.code == 2

@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to genesis-ufactory will be documented in this file.
+All notable changes to ufactory-genesis will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Packaging verification module `ufactory.quality.packaging` (`load_project_metadata`, `find_built_artifacts`, `inspect_wheel`, `inspect_sdist`, `run_clean_venv_smoke`), `project-check packaging` mode (`--dist-dir`, `--no-isolation`), automatic packaging checks in `project-check release`, a CI `packaging` job in `.github/workflows/ci.yml`, and `.github/workflows/publish.yml` for OIDC Trusted Publishing to TestPyPI and PyPI.
 - Framework-agnostic RL environment protocol and dual-framework thin wrappers (`ufactory.training`):
   - `ufactory.training.env_protocol` (`BatchedEnvProtocol`, `SUPPORTED_FRAMEWORKS`, `SB3_ALGORITHMS`, `TERMINAL_OBSERVATIONS_KEY`, `TERMINAL_OBS_ENV_IDS_KEY`, `env_action_bounds`, `normalize_framework_name`, `validate_batched_env`) and lazy dispatcher `ufactory.training.wrappers.wrap_vec_env`.
   - `ufactory.training.rsl_rl` (`RslRlVecEnvWrapper`, `rsl_rl_inference_policy`) providing zero-copy GPU `TensorDict` adaptation for native `rsl_rl.runners.OnPolicyRunner`.
@@ -29,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Completed PyPI packaging Stage A readiness: added `readme = "README.md"`, `Documentation` / `Changelog` URLs, `numpy>=1.26` / `pyyaml>=6.0` bounds, and `[tool.setuptools.package-data]` (`ufactory/py.typed`, also included in `MANIFEST.in`) in `pyproject.toml`; converted cross-file links in `README.md` to absolute GitHub URLs with PyPI installation sections in `README.md` / `README_zh.md`; updated `examples/README*.md`, `CONTRIBUTING.md`, `assets/urdf/assembly.yaml`, and `assets/urdf/end_effectors/gripper_g2/README.md` to drop stale source-only / `.cache/ufactory/` references and note wheel-excluded vendor camera meshes (`gemini_305`, `zed_x_nano`).
+- Renamed the distribution package name in `pyproject.toml` from `genesis-ufactory` to `ufactory-genesis` prior to the first PyPI release (import package remains `ufactory`).
 - **Breaking (RL Environments):** Decoupled `examples/rl/reach/env.py` (`ReachEnv`), `examples/rl/reach/realtime_env.py` (`RealtimeReachEnv`), and `examples/rl/pick_place/env.py` (`XArm6PickPlaceEnv`) from `tensordict`: `get_observations()` now returns a pure `torch.Tensor` and `step()` returns a standard 5-tuple `(obs, rewards, terminated, truncated, extras)` capturing pre-reset `terminal_observations` before auto-reset (preserving `truncated=False` finite-horizon semantics for `pick_place`). Direct callers passing these environments to `rsl_rl.runners.OnPolicyRunner` should wrap them with `RslRlVecEnvWrapper(env)`.
 - Merged `stable-baselines3>=2.4,<3` and `gymnasium>=1.0,<2` into `[project.optional-dependencies] rl` (with lazy module imports so pure `.[dev]` installs and non-RL tools remain unaffected), synced `uv.lock`, and updated `ufactory/quality/project_check.py` `mypy-domain` and `tests/robots/test_example_wrapper_scripts.py`.
 - Prepared the codebase for PyPI wheel/sdist distribution (`#18`):

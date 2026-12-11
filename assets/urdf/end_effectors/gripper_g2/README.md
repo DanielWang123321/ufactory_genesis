@@ -39,7 +39,7 @@ urdf = compose_robot_urdf("xarm6_1305", "gripper_g2")  # per-link GLBs
 urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", visual="stl")  # STL visuals
 ```
 
-Composed URDFs are written to `.cache/ufactory/urdf/composed/`. Runtime configurations reference this assembly as `urdf: "assembly:gripper_g2"`.
+Composed URDFs are written to `~/.cache/ufactory_genesis/urdf/composed/` (`UFACTORY_CACHE_DIR` override supported). Runtime configurations reference this assembly as `urdf: "assembly:gripper_g2"`.
 
 ```bash
 python examples/visualization/view_tool.py --tool gripper_g2    # standalone (flange up, fingertips down)

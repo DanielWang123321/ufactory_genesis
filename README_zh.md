@@ -1,10 +1,22 @@
 # ufactory_genesis
 
-![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue) ![License](https://img.shields.io/badge/license-MIT-green) ![Version](https://img.shields.io/badge/version-0.3.13-orange) ![Genesis](https://img.shields.io/badge/genesis-%3E%3D1.4.2%20(1.5.0)-lightgrey) ![CI](https://github.com/xArm-Developer/ufactory_genesis/actions/workflows/ci.yml/badge.svg)
+![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue) ![License](https://img.shields.io/badge/license-MIT%20%2F%20BSD--3--Clause%20%2F%20Apache--2.0-green) ![Version](https://img.shields.io/badge/version-0.3.13-orange) ![Genesis](https://img.shields.io/badge/genesis-%3E%3D1.4.2%20(1.5.0)-lightgrey) ![CI](https://github.com/xArm-Developer/ufactory_genesis/actions/workflows/ci.yml/badge.svg)
 
 基于 Genesis 的 UFACTORY 机械臂仿真与强化学习示例。
 
-[English](README.md) | [仿真](#仿真) | [强化学习](#强化学习)
+[English](README.md) | [安装](#安装) | [仿真](#仿真) | [强化学习](#强化学习)
+
+## 安装
+
+```bash
+# 先按平台预装 PyTorch >= 2.8（Python 3.14 需 >= 2.9；Apple Metal 需 >= 2.12）
+pip install torch
+
+# 安装库、内置 URDF/网格资产与 Genesis 仿真支持
+pip install "ufactory-genesis[sim]"
+```
+
+如需无 Genesis/Torch 环境的运动学、动力学、安全预检与内置资产，可仅执行 `pip install ufactory-genesis`。按需附加 `[sim,rl]`、`[sim,real]`、`[sim,dynamics]`；未带开源再分发许可的相机 CAD 网格（`gemini_305`、`zed_x_nano`）及 `examples/` 示例脚本需克隆仓库并以 editable 模式安装（`pip install -e ".[sim]"`）。完整安装说明与平台注意事项见[示例指南](examples/README_zh.md)。
 
 ## 仿真
 
@@ -43,4 +55,4 @@
 
 代码采用 MIT 许可；机器人 URDF 和网格资产包含上游材料，其独立归属说明见 [NOTICE](NOTICE)。
 
-研究使用时请引用：“genesis-ufactory: UFACTORY Robot Models for Genesis Simulation”，UFACTORY，2026，`https://github.com/xArm-Developer/ufactory_genesis`。
+研究使用时请引用：“ufactory-genesis: UFACTORY Robot Models for Genesis Simulation”，UFACTORY，2026，`https://github.com/xArm-Developer/ufactory_genesis`。

@@ -6,8 +6,10 @@
 
 Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.5.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
+The `ufactory` library, bundled URDF/mesh assets, and console scripts can be installed directly from a PyPI wheel/sdist (`pip install "ufactory-genesis[sim]"` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). To run the `examples/` scripts below or use excluded vendor CAD camera meshes (`gemini_305`, `zed_x_nano`), clone this repository and install from source:
+
 1. Clone this repository and run commands from the repository root.
-2. Pre-install `torch>=2.8` matching your platform (Python 3.14 requires `>=2.9`; Apple Metal requires `>=2.12`; validated baseline `torch==2.15.0`), then run an editable install (source-only; wheels/sdists are unsupported):
+2. Pre-install `torch>=2.8` matching your platform (Python 3.14 requires `>=2.9`; Apple Metal requires `>=2.12`; validated baseline `torch==2.15.0`), then install in editable mode:
 
 ```bash
 git clone https://github.com/xArm-Developer/ufactory_genesis.git
@@ -80,8 +82,8 @@ All robots accept the [camera stand](../assets/urdf/mounts/camera_stand/README.m
 | `camera_stand` | [Camera Stand](../assets/urdf/mounts/camera_stand/README.md) | 3 mm aluminium stand (48 g) |
 | `d405` | [Intel RealSense D405](../assets/urdf/cameras/d405/README.md) | Stand + D405 short-range stereo depth camera (58 g) |
 | `d435` | [Intel RealSense D435](../assets/urdf/cameras/d435/README.md) | Stand + D435 stereo depth camera (75 g) |
-| `gemini_305` | [Orbbec Gemini 305](../assets/urdf/cameras/gemini_305/README.md) | Stand + Gemini 305 stereo depth camera (68 g) |
-| `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | Stand + ZED X Nano stereo camera (75 g) |
+| `gemini_305` | [Orbbec Gemini 305](../assets/urdf/cameras/gemini_305/README.md) | Stand + Gemini 305 stereo depth camera (68 g; source checkout only, excluded from PyPI wheels) |
+| `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | Stand + ZED X Nano stereo camera (75 g; source checkout only, excluded from PyPI wheels) |
 
 - Configuration URDF references: `assembly:gripper_g2+d435`, `assembly:gripper_g2+ft_sensor_ai1500+d435`, `assembly:lite6_gripper+d435`, `assembly:bare+ft_sensor_ai1500`, `assembly:bare+camera_stand`, `assembly:bare+mounting_plate`, or `assembly:gripper_g2+d435+mounting_plate`.
 - Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; see the [pick-place RL guide](rl/pick_place/README.md) for training and the current v3 checkpoint contract.
@@ -163,7 +165,7 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 |------|---------|
 | `--robot` | Profile key or variant (`default: xarm6`) |
 | `--gripper` | Optional end-effector combo: `gripper_g2` / `bio_gripper_g2` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` / `lite6_gripper` / `lite6_vacuum_gripper` (bare arm when omitted) |
-| `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (all robots; bare arm or any end effector except `--gripper bio_gripper_g2`) |
+| `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (`gemini_305` / `zed_x_nano` require a source checkout; all robots; bare arm or any end effector except `--gripper bio_gripper_g2`) |
 | `--ft-sensor` | Mount `ft_sensor_ai1500` on the tool flange (`xarm5`, `xarm6`, `xarm7`, `uf850`; optional value defaults to `ft_sensor_ai1500`) |
 | `--mounting-plate` | Mount the robot's official aluminium mounting plate below `link_base` |
 | `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`) |

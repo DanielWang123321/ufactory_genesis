@@ -940,74 +940,6 @@ wheels = [
 ]
 
 [[package]]
-name = "genesis-ufactory"
-version = "0.3.13"
-source = { editable = "." }
-dependencies = [
-    { name = "numpy" },
-    { name = "packaging" },
-    { name = "pyyaml" },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "mypy" },
-    { name = "pip-audit" },
-    { name = "pytest" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "types-pyyaml" },
-]
-dynamics = [
-    { name = "coal" },
-    { name = "matplotlib" },
-    { name = "pin" },
-]
-real = [
-    { name = "coal" },
-    { name = "pin" },
-    { name = "xarm-python-sdk" },
-]
-rl = [
-    { name = "gymnasium" },
-    { name = "rsl-rl-lib" },
-    { name = "stable-baselines3" },
-    { name = "tensorboard" },
-    { name = "tensordict" },
-]
-sim = [
-    { name = "genesis-world" },
-    { name = "trimesh" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "coal", marker = "extra == 'dynamics'", specifier = "==3.0.3" },
-    { name = "coal", marker = "extra == 'real'", specifier = "==3.0.3" },
-    { name = "genesis-world", marker = "extra == 'sim'", specifier = ">=1.4.2" },
-    { name = "gymnasium", marker = "extra == 'rl'", specifier = ">=1.0,<2" },
-    { name = "matplotlib", marker = "extra == 'dynamics'", specifier = ">=3.8" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.16" },
-    { name = "numpy" },
-    { name = "packaging", specifier = ">=24" },
-    { name = "pin", marker = "extra == 'dynamics'", specifier = "==4.0.0" },
-    { name = "pin", marker = "extra == 'real'", specifier = "==4.0.0" },
-    { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.9" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
-    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0" },
-    { name = "pyyaml" },
-    { name = "rsl-rl-lib", marker = "extra == 'rl'", specifier = ">=5.4.2,<6" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.1" },
-    { name = "stable-baselines3", marker = "extra == 'rl'", specifier = ">=2.4,<3" },
-    { name = "tensorboard", marker = "extra == 'rl'" },
-    { name = "tensordict", marker = "extra == 'rl'", specifier = ">=0.7.0" },
-    { name = "trimesh", marker = "extra == 'sim'", specifier = ">=4.8.2" },
-    { name = "types-pyyaml", marker = "extra == 'dev'" },
-    { name = "xarm-python-sdk", marker = "extra == 'real'" },
-]
-provides-extras = ["dev", "dynamics", "real", "sim", "rl"]
-
-[[package]]
 name = "genesis-world"
 version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3502,6 +3434,74 @@ sdist = { url = "https://files.pythonhosted.org/packages/55/e3/70399cb7dd41c10ac
 wheels = [
     { url = "https://files.pythonhosted.org/packages/dc/9b/47798a6c91d8bdb567fe2698fe81e0c6b7cb7ef4d13da4114b41d239f65d/typing_inspection-0.4.2-py3-none-any.whl", hash = "sha256:4ed1cacbdc298c220f1bd249ed5287caa16f34d44ef4e9c3d0cbad5b521545e7", size = 14611, upload-time = "2025-10-01T02:14:40.154Z" },
 ]
+
+[[package]]
+name = "ufactory-genesis"
+version = "0.3.13"
+source = { editable = "." }
+dependencies = [
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pip-audit" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "types-pyyaml" },
+]
+dynamics = [
+    { name = "coal" },
+    { name = "matplotlib" },
+    { name = "pin" },
+]
+real = [
+    { name = "coal" },
+    { name = "pin" },
+    { name = "xarm-python-sdk" },
+]
+rl = [
+    { name = "gymnasium" },
+    { name = "rsl-rl-lib" },
+    { name = "stable-baselines3" },
+    { name = "tensorboard" },
+    { name = "tensordict" },
+]
+sim = [
+    { name = "genesis-world" },
+    { name = "trimesh" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "coal", marker = "extra == 'dynamics'", specifier = "==3.0.3" },
+    { name = "coal", marker = "extra == 'real'", specifier = "==3.0.3" },
+    { name = "genesis-world", marker = "extra == 'sim'", specifier = ">=1.4.2" },
+    { name = "gymnasium", marker = "extra == 'rl'", specifier = ">=1.0,<2" },
+    { name = "matplotlib", marker = "extra == 'dynamics'", specifier = ">=3.8" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.16" },
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "packaging", specifier = ">=24" },
+    { name = "pin", marker = "extra == 'dynamics'", specifier = "==4.0.0" },
+    { name = "pin", marker = "extra == 'real'", specifier = "==4.0.0" },
+    { name = "pip-audit", marker = "extra == 'dev'", specifier = ">=2.9" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+    { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "rsl-rl-lib", marker = "extra == 'rl'", specifier = ">=5.4.2,<6" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.1" },
+    { name = "stable-baselines3", marker = "extra == 'rl'", specifier = ">=2.4,<3" },
+    { name = "tensorboard", marker = "extra == 'rl'" },
+    { name = "tensordict", marker = "extra == 'rl'", specifier = ">=0.7.0" },
+    { name = "trimesh", marker = "extra == 'sim'", specifier = ">=4.8.2" },
+    { name = "types-pyyaml", marker = "extra == 'dev'" },
+    { name = "xarm-python-sdk", marker = "extra == 'real'" },
+]
+provides-extras = ["dev", "dynamics", "real", "sim", "rl"]
 
 [[package]]
 name = "urllib3"

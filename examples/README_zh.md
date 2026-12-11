@@ -6,8 +6,10 @@
 
 已验证 Python 3.12/3.13/3.14、Genesis World 1.5.0（参考基线），Genesis 最低版本为 1.4.2。除 1.5.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
 
+`ufactory` 库、内置 URDF/网格资产与命令行入口可直接通过 PyPI wheel/sdist 安装（先预装 `torch>=2.8`，再执行 `pip install "ufactory-genesis[sim]"`；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。如需运行下述 `examples/` 脚本或使用未打包进轮子的第三方相机 CAD 网格（`gemini_305`、`zed_x_nano`），请克隆本仓库并以源码安装：
+
 1. 克隆本仓库，并在**仓库根目录**运行命令。
-2. 先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`，Apple Metal 需 `>=2.12`；已验证基线 `torch==2.15.0`），再执行 editable install（仅支持源码树；不支持 wheel/sdist）：
+2. 先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`，Apple Metal 需 `>=2.12`；已验证基线 `torch==2.15.0`），再执行 editable install：
 
 ```bash
 git clone https://github.com/xArm-Developer/ufactory_genesis.git
@@ -79,8 +81,8 @@ python examples/visualization/view_robot.py --robot xarm6
 | `camera_stand` | [相机支架](../assets/urdf/mounts/camera_stand/README.md) | 3 mm 铝合金支架（48 g） |
 | `d405` | [Intel RealSense D405](../assets/urdf/cameras/d405/README.md) | 支架 + D405 短距双目深度相机（58 g） |
 | `d435` | [Intel RealSense D435](../assets/urdf/cameras/d435/README.md) | 支架 + D435 双目深度相机（75 g） |
-| `gemini_305` | [奥比中光 Gemini 305](../assets/urdf/cameras/gemini_305/README.md) | 支架 + Gemini 305 双目深度相机（68 g） |
-| `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | 支架 + ZED X Nano 双目相机（75 g） |
+| `gemini_305` | [奥比中光 Gemini 305](../assets/urdf/cameras/gemini_305/README.md) | 支架 + Gemini 305 双目深度相机（68 g；仅源码仓库可用，PyPI 轮子不含） |
+| `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | 支架 + ZED X Nano 双目相机（75 g；仅源码仓库可用，PyPI 轮子不含） |
 
 - 配置中的 URDF 引用示例：`assembly:gripper_g2+d435`、`assembly:gripper_g2+ft_sensor_ai1500+d435`、`assembly:lite6_gripper+d435`、`assembly:bare+ft_sensor_ai1500`、`assembly:bare+camera_stand`、`assembly:bare+mounting_plate` 或 `assembly:gripper_g2+d435+mounting_plate`。
 - 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，策略训练与当前 v3 检查点契约见[抓放 RL 指南](rl/pick_place/README_zh.md)。
@@ -162,7 +164,7 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 | ---------------------------------------------------------------------------------- | ------------------------------------- |
 | `--robot`                                                                          | 机型 key 或别名（默认 `xarm6`）                 |
 | `--gripper`                                                                        | 可选末端组合：`gripper_g2` / `bio_gripper_g2` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` / `lite6_gripper` / `lite6_vacuum_gripper`（省略为裸臂） |
-| `--camera`                                                                         | `camera_stand`、`d405`、`d435`、`gemini_305` 或 `zed_x_nano`：加装相机支架，可单独装支架，也可再装对应相机（适配所有机型，支持裸臂及除 `--gripper bio_gripper_g2` 外的末端） |
+| `--camera`                                                                         | `camera_stand`、`d405`、`d435`、`gemini_305` 或 `zed_x_nano`：加装相机支架，可单独装支架，也可再装对应相机（`gemini_305` / `zed_x_nano` 仅源码仓库可用；适配所有机型，支持裸臂及除 `--gripper bio_gripper_g2` 外的末端） |
 | `--ft-sensor`                                                                      | 在末端法兰加装六维力矩传感器（适配 `xarm5`/`xarm6`/`xarm7`/`uf850`；不填值时默认 `ft_sensor_ai1500`） |
 | `--mounting-plate`                                                                 | 在 `link_base` 下方加装对应铝合金安装底板             |
 | `--gripper-demo` | 循环开合，到位后保持 0.5 s 切换（需配合 `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`） |
