@@ -7,6 +7,7 @@ import json
 from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -18,7 +19,11 @@ from ufactory.cli.args import (
     add_robot_arg,
     resolve_ip,
 )
-from ufactory.dynamics.poses import dynamics_default_configs
+from ufactory.dynamics.poses import (
+    check_joint_limit_path,
+    dynamics_default_configs,
+    parse_joint_limits,
+)
 from ufactory.dynamics.reference import load_reference_backend
 from ufactory.dynamics.report import now_stamp
 from ufactory.hardware.observe import (
@@ -30,7 +35,13 @@ from ufactory.hardware.observe import (
     select_pose_q,
     write_timeseries_rows_csv,
 )
-from ufactory.hardware.session import HoldTimeSeriesSample, RealRobotSession, controller_tool_z_issues
+from ufactory.hardware.session import (
+    MOVE_STRATEGY_DIRECT,
+    HoldTimeSeriesSample,
+    RealRobotSession,
+    build_motion_waypoints,
+    controller_tool_z_issues,
+)
 from ufactory.kinematics.calibration import (
     get_robot_sn,
     log_kinematics_sn_status,
@@ -79,6 +90,82 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--summary-json", type=str, default=None, help="JSON summary path (auto if omitted)")
     add_confirm_real_arg(parser, help="Required: moves the physical robot through dynamics poses (bare flange)")
     return parser
+
+
+def _read_session_q_for_path(session: Any, dof: int) -> np.ndarray | None:
+    raw = session.get_joint_states()
+    if not isinstance(raw, tuple) or len(raw) != 3:
+        return None
+    q = np.asarray(raw[0], dtype=np.float64).reshape(-1)
+    if q.shape != (dof,) or not np.all(np.isfinite(q)):
+        return None
+    return q
+
+
+def _sdk_path_z_reasons_observe(
+    session: Any,
+    start_q: np.ndarray,
+    target_q: np.ndarray,
+    *,
+    z_min_mm: float,
+    steps: int = 10,
+) -> list[str]:
+    reasons: list[str] = []
+    for i in range(steps + 1):
+        alpha = i / steps
+        q = (1.0 - alpha) * start_q + alpha * target_q
+        fk_raw = session.arm.get_forward_kinematics(
+            angles=q.tolist(),
+            input_is_radian=True,
+            return_is_radian=True,
+        )
+        if not isinstance(fk_raw, tuple) or len(fk_raw) != 2 or not isinstance(fk_raw[0], (int, np.integer)):
+            return []
+        code, sdk_pose = int(fk_raw[0]), fk_raw[1]
+        if code != 0:
+            reasons.append(f"SDK FK failed at path step {i}: code={code}")
+            break
+        z_mm = float(sdk_pose[2])
+        if z_mm < z_min_mm:
+            reasons.append(f"SDK path step {i}: EE z {z_mm:.2f} mm < z_min {z_min_mm:.2f} mm")
+            break
+    return reasons
+
+
+def _check_observe_segment_path(
+    session: Any,
+    start_q: np.ndarray,
+    target_q: np.ndarray,
+    *,
+    phase: str,
+    from_pose: str,
+    to_pose: str,
+    joint_lower: np.ndarray,
+    joint_upper: np.ndarray,
+    z_min_mm: float,
+) -> dict[str, Any]:
+    waypoints = build_motion_waypoints(start_q, target_q, strategy=MOVE_STRATEGY_DIRECT)
+    reasons: list[str] = []
+    segment_start = np.asarray(start_q, dtype=np.float64)
+    for i, waypoint in enumerate(waypoints, start=1):
+        seg_reasons = check_joint_limit_path(segment_start, waypoint, joint_lower, joint_upper)
+        seg_reasons.extend(_sdk_path_z_reasons_observe(session, segment_start, waypoint, z_min_mm=z_min_mm))
+        if seg_reasons:
+            reasons.extend(
+                f"waypoint {i}/{len(waypoints)} [{MOVE_STRATEGY_DIRECT}]: {reason}" for reason in seg_reasons
+            )
+            break
+        segment_start = waypoint
+    return {
+        "phase": phase,
+        "from_pose": from_pose,
+        "to_pose": to_pose,
+        "move_strategy": MOVE_STRATEGY_DIRECT,
+        "start_q": np.asarray(start_q, dtype=np.float64).tolist(),
+        "target_q": np.asarray(target_q, dtype=np.float64).tolist(),
+        "passed": not reasons,
+        "reasons": reasons,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -132,14 +219,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         if "chain" in contexts:
             targets.extend(chain_poses_up_to(configs, args.chain_stop_at or pose_name))
 
+    urdf_for_limits = urdf_path_str if Path(urdf_path_str).is_file() else str(robot_urdf(runtime.model.key))
+    joint_lower, joint_upper = parse_joint_limits(urdf_for_limits, runtime.arm.joint_names)
+    z_min_mm = float(runtime.dynamics.default_z_min_mm)
+
     session = RealRobotSession(
         ip,
         robot_key=runtime.model.key,
         home_qpos=runtime.arm.home_qpos,
     )
     motion_started = False
+    path_failed = False
+    path_checks: list[dict[str, Any]] = []
     summaries: list[HoldObserveSummary] = []
     all_rows: list[tuple[str, str, list[HoldTimeSeriesSample]]] = []
+    last_pose_name = "measured_initial"
     try:
         tool_issues = controller_tool_z_issues(session.arm, targets)
         if tool_issues:
@@ -169,6 +263,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"observe: robot={runtime.model.key} duration={args.duration}s poll={args.poll}s joint=J{args.joint}")
 
         for pose_name in pose_names:
+            if path_failed:
+                break
             target_q = select_pose_q(configs, pose_name)
             chain_stop = args.chain_stop_at or pose_name
             chain = chain_poses_up_to(configs, chain_stop)
@@ -177,6 +273,34 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pin_g_j = float(reference.gravity(target_q)[joint_idx])
 
             for context in contexts:
+                q_cursor = _read_session_q_for_path(session, runtime.model.dof)
+                if q_cursor is not None:
+                    planned_steps = [(pose_name, target_q)] if context == "direct" else list(chain)
+                    from_name = last_pose_name
+                    for step_idx, (step_name, step_q) in enumerate(planned_steps):
+                        check_entry = _check_observe_segment_path(
+                            session,
+                            q_cursor,
+                            step_q,
+                            phase="ingress" if (not motion_started and step_idx == 0) else "transition",
+                            from_pose=from_name,
+                            to_pose=step_name,
+                            joint_lower=joint_lower,
+                            joint_upper=joint_upper,
+                            z_min_mm=z_min_mm,
+                        )
+                        path_checks.append(check_entry)
+                        if not check_entry["passed"]:
+                            path_failed = True
+                            print(
+                                f"\n[FAIL] {check_entry['phase']} path check failed ({from_name} -> {step_name}): "
+                                + "; ".join(check_entry["reasons"][:3])
+                            )
+                            break
+                        q_cursor = np.asarray(step_q, dtype=np.float64)
+                        from_name = step_name
+                if path_failed:
+                    break
                 motion_started = True
                 samples = run_hold_context(
                     session,
@@ -189,6 +313,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     duration_s=args.duration,
                     poll_s=args.poll,
                 )
+                last_pose_name = pose_name
                 all_rows.append((context, pose_name, samples))
                 summary = analyze_hold_timeseries(
                     samples,
@@ -202,12 +327,35 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 summaries.append(summary)
                 print_summary(summary)
-    finally:
-        try:
-            if motion_started:
+
+        if motion_started and not path_failed:
+            q_now = _read_session_q_for_path(session, runtime.model.dof)
+            if q_now is not None:
+                home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
+                home_check = _check_observe_segment_path(
+                    session,
+                    q_now,
+                    home_q,
+                    phase="return_home",
+                    from_pose=last_pose_name,
+                    to_pose="home",
+                    joint_lower=joint_lower,
+                    joint_upper=joint_upper,
+                    z_min_mm=z_min_mm,
+                )
+                path_checks.append(home_check)
+                if not home_check["passed"]:
+                    path_failed = True
+                    print(
+                        "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
+                        + "; ".join(home_check["reasons"][:3])
+                    )
+                else:
+                    session.return_home(speed_rad_s=speed_rad_s)
+            else:
                 session.return_home(speed_rad_s=speed_rad_s)
-        finally:
-            session.disconnect()
+    finally:
+        session.disconnect()
 
     write_timeseries_rows_csv(csv_path, all_rows)
 
@@ -218,10 +366,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "duration_s": args.duration,
         "poll_s": args.poll,
         "joint": args.joint,
+        "passed": not path_failed,
+        "path_checks": path_checks,
         "csv": str(csv_path),
         "summaries": [asdict(s) for s in summaries],
     }
     json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     print(f"\nWrote CSV   : {csv_path}")
     print(f"Wrote JSON  : {json_path}")
-    return 0
+    return 1 if path_failed else 0

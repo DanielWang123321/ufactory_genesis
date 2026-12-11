@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -13,6 +15,19 @@ import numpy as np
 
 from ufactory.config import discover_asset_store
 from ufactory.control import ArmController
+from ufactory.control.kinematics_chain import (
+    quat_xyzw_to_rotation,
+    rotation_to_quat_xyzw,
+    slerp_rotation,
+    so3_log,
+)
+from ufactory.control.lspb import (
+    LSPB_EPS,
+    lspb_alpha_for_duration,
+    lspb_displacement,
+    lspb_duration,
+    sample_grid,
+)
 from ufactory.grippers import create_gripper_adapter
 from ufactory.hardware import XArmTransport
 from ufactory.hardware.xarm import (
@@ -23,7 +38,7 @@ from ufactory.hardware.xarm import (
     verify_stationary_ready,
 )
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
-from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
+from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability
@@ -31,6 +46,8 @@ from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBack
 from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
 from ufactory.safety.gate import sha256_file
 from ufactory.trajectory.mirror_process import paced_start_hold as paced_start_hold
+from ufactory.trajectory.segments import JointLimits, Program, Segment, make_movej
+from ufactory.types import FloatArray
 
 
 def build_arm_controller(
@@ -184,8 +201,10 @@ def print_real_execution_summary(execution: Any) -> None:
     if execution.fault is not None:
         print(
             f"fault={execution.fault.fault_class}: {execution.fault.message} "
-            f"sample_index={execution.fault.sample_index}"
+            f"sample_index={execution.fault.sample_index} state_confirmed={bool(execution.fault.state_confirmed)}"
         )
+    for warning in getattr(execution, "warnings", ()):
+        print(f"warning={warning}")
     print(
         f"timing_minor_misses={execution.minor_lateness_count} "
         f"timing_max_lateness_ms={execution.max_lateness_ns / 1_000_000.0:.3f}"
@@ -312,6 +331,7 @@ def ensure_cartesian_program_start(
     speed_mm_s: float = 100.0,
     mvacc_mm_s2: float = 500.0,
     tolerance_mm: float = 2.0,
+    orient_tolerance_rad: float = 0.05,
 ) -> None:
     """Require the arm at Cartesian home (gripper-down); optionally preposition with set_position.
 
@@ -323,15 +343,19 @@ def ensure_cartesian_program_start(
     target = np.asarray(xyz_m, dtype=np.float64).reshape(3)
     if int(code) != 0:
         raise RuntimeError(f"invalid Cartesian feedback before program start (SDK code={code})")
-    expected_tcp = np.asarray(transport.flange_to_command_pose(target)[:3], dtype=np.float64)
+    expected_tcp = np.asarray(transport.flange_to_command_pose(target), dtype=np.float64)
     reported_arr = np.asarray(reported, dtype=np.float64).reshape(-1)
-    xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp))
-    if xyz_err <= tolerance_mm:
-        print(f"  [preposition] already at Cartesian home xyz_err={xyz_err:.2f}mm")
+    if reported_arr.size < 6 or not np.all(np.isfinite(reported_arr[:6])):
+        raise RuntimeError("invalid Cartesian feedback before program start")
+    xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
+    rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
+    if xyz_err <= tolerance_mm and rpy_err <= orient_tolerance_rad:
+        print(f"  [preposition] already at Cartesian home xyz_err={xyz_err:.2f}mm rpy_err={rpy_err:.4f}rad")
         return
     if not allow_preposition:
         raise RuntimeError(
-            f"arm is {xyz_err:.2f} mm from Cartesian home (limit {tolerance_mm:.2f} mm); "
+            f"arm is {xyz_err:.2f} mm / {rpy_err:.4f} rad from Cartesian home "
+            f"(limits {tolerance_mm:.2f} mm / {orient_tolerance_rad:.4f} rad); "
             "move there manually or pass --confirm-real to allow MODE_POSITION set_position preposition"
         )
     xyz_err, rpy_err = transport.preposition_cartesian(
@@ -339,8 +363,197 @@ def ensure_cartesian_program_start(
         speed_mm_s=speed_mm_s,
         mvacc_mm_s2=mvacc_mm_s2,
         tolerance_mm=tolerance_mm,
+        orient_tolerance_rad=orient_tolerance_rad,
     )
     print(f"  [preposition] mode=0 Cartesian home reached xyz_err={xyz_err:.2f}mm rpy_err={rpy_err:.4f}rad")
+
+
+@dataclass(frozen=True)
+class IngressPlan:
+    """Checked ingress motion plan constructed from the arm's measured start pose."""
+
+    required: bool
+    measured_q: FloatArray
+    expected_start_q: FloatArray
+    program: Program | None = None
+    target_q: FloatArray | None = None
+    target_flange_xyz_m: FloatArray | None = None
+
+
+def plan_ingress_program(
+    transport: XArmTransport,
+    *,
+    config: Any,
+    kinematics: Any,
+    main_program: Program,
+    executor: str,
+    q_home: FloatArray | None,
+    home_xyz_m: Sequence[float] | FloatArray,
+    joint_speed_rad_s: float = 0.35,
+    joint_mvacc_rad_s2: float = 2.0,
+    joint_tolerance_rad: float = 0.02,
+    cartesian_speed_mm_s: float = 100.0,
+    cartesian_mvacc_mm_s2: float = 500.0,
+    cartesian_tolerance_mm: float = 2.0,
+    orient_tolerance_rad: float = 0.05,
+) -> IngressPlan:
+    """Build a preflightable ingress Program from the arm's measured pose without moving hardware."""
+
+    dof = int(config.robot.dof)
+    raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
+    if raw_q.size < dof or not np.all(np.isfinite(raw_q[:dof])):
+        raise RuntimeError("invalid joint feedback before program start")
+    measured_q: FloatArray = raw_q[:dof].copy()
+    motion_cfg = getattr(config, "motion", None)
+    rate_hz = float(getattr(main_program, "rate", getattr(motion_cfg, "rate_hz", 50.0)))
+
+    if executor == "servo_j":
+        if q_home is None:
+            raise RuntimeError("servo_j real workflow requires q_home from compiled program")
+        target_q = np.asarray(q_home, dtype=np.float64).reshape(-1)
+        if target_q.shape != (dof,) or not np.all(np.isfinite(target_q)):
+            raise RuntimeError("servo_j q_home shape or finiteness is invalid")
+        if float(np.max(np.abs(measured_q - target_q))) <= float(joint_tolerance_rad):
+            return IngressPlan(
+                required=False,
+                measured_q=measured_q,
+                expected_start_q=measured_q.copy(),
+                target_q=target_q.copy(),
+            )
+        v_j = min(float(joint_speed_rad_s), float(getattr(motion_cfg, "joint_speed_rad_s", joint_speed_rad_s)))
+        a_j = min(
+            float(joint_mvacc_rad_s2), float(getattr(motion_cfg, "joint_acceleration_rad_s2", joint_mvacc_rad_s2))
+        )
+        seg = make_movej(
+            measured_q,
+            target_q,
+            rate=rate_hz,
+            limits=JointLimits.from_speed_mvacc(v_j, a_j),
+            label="preposition",
+        )
+        prog = Program(
+            segments=[seg],
+            rate=rate_hz,
+            robot_key=config.robot.key,
+            metadata={"task": "ingress_preposition", "executor": "servo_j"},
+        )
+        return IngressPlan(
+            required=True,
+            measured_q=measured_q,
+            expected_start_q=target_q.copy(),
+            program=prog,
+            target_q=target_q.copy(),
+        )
+
+    target_xyz: FloatArray = np.asarray(home_xyz_m, dtype=np.float64).reshape(3)
+    if not hasattr(transport, "arm") or not callable(getattr(kinematics, "forward", None)):
+        return IngressPlan(
+            required=False,
+            measured_q=measured_q,
+            expected_start_q=measured_q.copy(),
+            target_flange_xyz_m=target_xyz.copy(),
+        )
+
+    code, reported = transport.arm.get_position(is_radian=True)
+    if int(code) != 0:
+        raise RuntimeError(f"invalid Cartesian feedback before program start (SDK code={code})")
+    expected_tcp = np.asarray(transport.flange_to_command_pose(target_xyz), dtype=np.float64)
+    reported_arr = np.asarray(reported, dtype=np.float64).reshape(-1)
+    if reported_arr.size < 6 or not np.all(np.isfinite(reported_arr[:6])):
+        raise RuntimeError("invalid Cartesian feedback before program start")
+    xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
+    rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
+    if xyz_err <= float(cartesian_tolerance_mm) and rpy_err <= float(orient_tolerance_rad):
+        return IngressPlan(
+            required=False,
+            measured_q=measured_q,
+            expected_start_q=measured_q.copy(),
+            target_flange_xyz_m=target_xyz.copy(),
+        )
+
+    fk = np.asarray(kinematics.forward(measured_q), dtype=np.float64).reshape(-1)
+    if fk.size < 7 or not np.all(np.isfinite(fk[:7])):
+        raise RuntimeError("invalid kinematics forward pose for measured ingress start")
+    start_xyz: FloatArray = fk[:3].copy()
+    q_norm = float(np.linalg.norm(fk[3:7]))
+    if q_norm < 1e-12:
+        raise RuntimeError("invalid quaternion norm for measured ingress start")
+    start_quat: FloatArray = (fk[3:7] / q_norm).astype(np.float64)
+    end_quat: FloatArray = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
+
+    rot_a = quat_xyzw_to_rotation(start_quat)
+    rot_b = quat_xyzw_to_rotation(end_quat)
+    rot_angle = float(np.linalg.norm(so3_log(rot_a.T @ rot_b)))
+    vec = target_xyz - start_xyz
+    length = float(np.linalg.norm(vec))
+
+    v_lin = min(float(cartesian_speed_mm_s) / 1000.0, float(getattr(motion_cfg, "cartesian_speed_m_s", 0.10)))
+    a_lin = min(
+        float(cartesian_mvacc_mm_s2) / 1000.0,
+        float(getattr(motion_cfg, "cartesian_acceleration_m_s2", 0.50)),
+    )
+    rot_v_max = min(0.35, float(getattr(motion_cfg, "joint_speed_rad_s", 0.35)) * 0.8)
+    rot_a_max = min(1.5, float(getattr(motion_cfg, "joint_acceleration_rad_s2", 1.5)) * 0.8)
+    pos_dur = lspb_duration(length, v_lin, a_lin) if length >= LSPB_EPS else 0.0
+    rot_dur = lspb_duration(rot_angle, rot_v_max, rot_a_max) if rot_angle >= LSPB_EPS else 0.0
+    duration_raw = max(pos_dur, rot_dur)
+    n = max(1, int(math.ceil(duration_raw * rate_hz - LSPB_EPS))) if duration_raw > LSPB_EPS else 1
+    duration = float(n) / rate_hz
+    u = sample_grid(n)
+
+    if length >= LSPB_EPS:
+        alpha_pos = lspb_alpha_for_duration(length, v_lin, a_lin, duration)
+        disp = lspb_displacement(u, length, alpha_pos)
+        pts = start_xyz + disp[:, None] * (vec / length)[None, :]
+    else:
+        pts = np.repeat(target_xyz[None, :], n, axis=0)
+
+    if rot_angle >= LSPB_EPS:
+        alpha_rot = lspb_alpha_for_duration(rot_angle, rot_v_max, rot_a_max, duration)
+        rot_fracs = lspb_displacement(u, rot_angle, alpha_rot) / rot_angle
+        quats = np.stack([rotation_to_quat_xyzw(slerp_rotation(rot_a, rot_b, float(frac))) for frac in rot_fracs])
+        for idx in range(1, len(quats)):
+            if float(np.dot(quats[idx], quats[idx - 1])) < 0.0:
+                quats[idx] = -quats[idx]
+    else:
+        quats = np.repeat(end_quat[None, :], n, axis=0)
+
+    pose_samples = np.concatenate((pts, quats), axis=1)
+    seed_seg = Segment(
+        kind="movej",
+        duration=0.0,
+        v_max=0.0,
+        a_max=0.0,
+        label="preposition_seed",
+        q_start=measured_q.copy(),
+        q_end=measured_q.copy(),
+        q_samples=measured_q[None, :].copy(),
+        samples_count=1,
+    )
+    movel_seg = Segment(
+        kind="movel",
+        duration=duration,
+        v_max=v_lin,
+        a_max=a_lin,
+        label="preposition",
+        pose_start=start_xyz.copy(),
+        pose_end=target_xyz.copy(),
+        pose_samples=pose_samples,
+        samples_count=n,
+    )
+    prog = Program(
+        segments=[seed_seg, movel_seg],
+        rate=rate_hz,
+        robot_key=config.robot.key,
+        metadata={"task": "ingress_preposition", "executor": "servo_cartesian"},
+    )
+    return IngressPlan(
+        required=True,
+        measured_q=measured_q,
+        expected_start_q=measured_q.copy(),
+        program=prog,
+        target_flange_xyz_m=target_xyz.copy(),
+    )
 
 
 def sdk_sim_feedback(

@@ -47,6 +47,7 @@ class Segment:
     # Gripper (physical two-finger gap, m)
     gap_start: float | None = None
     gap_end: float | None = None
+    gap_samples: FloatArray | None = None
     samples_count: int = 0
 
     def length(self) -> str:
@@ -103,6 +104,15 @@ class Segment:
             )
             return p, n
         if self.kind == "gripper":
+            if self.gap_samples is not None:
+                g = np.asarray(self.gap_samples, dtype=np.float64)
+                if g.ndim == 1:
+                    g = g.reshape(-1, 1)
+                if g.ndim != 2 or g.shape[0] < 1 or g.shape[1] != 1 or not np.all(np.isfinite(g)):
+                    raise ValueError(
+                        f"Gripper segment {self.label!r} gap_samples must be a finite non-empty (N, 1) array"
+                    )
+                return g.copy(), int(g.shape[0])
             assert self.gap_start is not None and self.gap_end is not None
             g, n, _ = P.gap_lspb_samples(
                 self.gap_start,

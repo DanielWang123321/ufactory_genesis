@@ -786,3 +786,332 @@ def test_dynamics_sim_and_hardware_forward_backend_visual_speed_and_xarm_ip(monk
     assert rc_hw == 1
     assert ip_lookups == ["192.0.2.55"]
     assert session_ips == ["192.0.2.55"]
+
+
+def _patch_dynamics_offline_env(monkeypatch, tmp_path):
+    from ufactory.cli import dynamics as dyn_cli
+
+    monkeypatch.setattr(
+        "ufactory.kinematics.calibration.resolve_kinematics_suffix_from_ip",
+        lambda *_a, **_kw: (None, "XI130505L56A01"),
+    )
+    monkeypatch.setattr(
+        "ufactory.kinematics.calibration.prepare_robot_model_for_verification",
+        lambda *_a, **_kw: (xarm6_1305_urdf(), None),
+    )
+    monkeypatch.setattr(dyn_cli, "validate_urdf_dynamics", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        dyn_cli,
+        "genesis_dynamics_scene",
+        lambda *_a, **_kw: nullcontext(("scene", "robot", "ee", [0, 1, 2, 3, 4, 5])),
+    )
+    monkeypatch.setattr(dyn_cli, "compute_ee_z_table_from_sim", lambda *_a, **_kw: {"0": 200.0})
+    monkeypatch.setattr(dyn_cli, "load_reference_backend", lambda *_a, **_kw: None)
+    fake_sample = GenesisDynamicsSample(
+        q_actual=np.zeros(6, dtype=np.float64),
+        qvel=np.zeros(6, dtype=np.float64),
+        pd_hold_tau=np.ones(6, dtype=np.float64),
+        actual_dof_force=np.ones(6, dtype=np.float64),
+        mass_matrix=np.eye(6, dtype=np.float64),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+        armature=np.zeros(6, dtype=np.float64),
+    )
+    monkeypatch.setattr(dyn_cli, "_run_genesis_samples", lambda *_a, **_kw: {"0": fake_sample})
+    monkeypatch.setattr(dyn_cli, "read_joint_armature", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(dyn_cli, "read_joint_damping", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(dyn_cli, "read_joint_frictionloss", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(
+        dyn_cli,
+        "evaluate_pd_hold_gate",
+        lambda *_a, **_kw: MagicMock(block_hardware=False, reason="ok"),
+    )
+    monkeypatch.setattr(dyn_cli, "genesis_sample_for_torque_compare", lambda s, _g: s)
+    return dyn_cli
+
+
+def test_dynamics_hardware_check_mode_conflict_and_dry_run_zero_sessions(monkeypatch, capsys):
+    from ufactory.cli import dynamics as dyn_cli
+
+    sessions: list[object] = []
+    ip_lookups: list[str] = []
+    monkeypatch.setattr(
+        "ufactory.hardware.session.RealRobotSession",
+        lambda *a, **kw: sessions.append((a, kw)) or MagicMock(),
+    )
+    monkeypatch.setattr(
+        "ufactory.kinematics.calibration.resolve_kinematics_suffix_from_ip",
+        lambda ip, *_a, **_kw: ip_lookups.append(ip) or (None, None),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        dyn_cli.main_hardware_check(["--dry-run", "--hold-current-only", "--ip", "192.0.2.1"])
+    assert exc.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+    assert sessions == []
+    assert ip_lookups == []
+
+    # Even with explicit --ip and XARM_IP, --dry-run creates zero controller sessions.
+    monkeypatch.setenv("XARM_IP", "192.0.2.99")
+    monkeypatch.setattr(
+        "ufactory.kinematics.calibration.prepare_robot_model_for_verification",
+        lambda *_a, **_kw: (xarm6_1305_urdf(), None),
+    )
+    monkeypatch.setattr(dyn_cli, "validate_urdf_dynamics", lambda *_a, **_kw: [])
+    monkeypatch.setattr(
+        dyn_cli,
+        "genesis_dynamics_scene",
+        lambda *_a, **_kw: nullcontext(("scene", "robot", "ee", [0, 1, 2, 3, 4, 5])),
+    )
+    monkeypatch.setattr(dyn_cli, "compute_ee_z_table_from_sim", lambda *_a, **_kw: {"0": 200.0})
+    monkeypatch.setattr(dyn_cli, "load_reference_backend", lambda *_a, **_kw: None)
+    fake_sample = GenesisDynamicsSample(
+        q_actual=np.zeros(6, dtype=np.float64),
+        qvel=np.zeros(6, dtype=np.float64),
+        pd_hold_tau=np.zeros(6, dtype=np.float64),
+        actual_dof_force=np.zeros(6, dtype=np.float64),
+        mass_matrix=np.eye(6, dtype=np.float64),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+        armature=np.zeros(6, dtype=np.float64),
+    )
+    monkeypatch.setattr(dyn_cli, "_run_genesis_samples", lambda *_a, **_kw: {"0": fake_sample})
+    monkeypatch.setattr(dyn_cli, "read_joint_armature", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(dyn_cli, "read_joint_damping", lambda *_a: np.zeros(6))
+    monkeypatch.setattr(dyn_cli, "read_joint_frictionloss", lambda *_a: np.zeros(6))
+    rc = dyn_cli.main_hardware_check(["--dry-run", "--ip", "192.0.2.1", "--poses", "0", "--backend", "cpu"])
+    assert rc == 0
+    assert sessions == []
+    assert ip_lookups == []
+
+
+def test_dynamics_hold_current_only_is_strictly_read_only(monkeypatch, capsys):
+    import sys
+    from types import ModuleType
+
+    from ufactory.cli import dynamics as dyn_cli
+    from ufactory.hardware.session import read_controller_settings
+
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
+
+    write_calls: list[str] = []
+
+    class _ReadOnlyArm:
+        def __init__(self, _ip: str, is_radian: bool = True) -> None:
+            del is_radian
+            self.connected = True
+            self.axis = 6
+            self.device_type = 6
+            self.error_code = 0
+            self.warn_code = 0
+            self.state = 2
+            self.mode = 0
+            self.version = "2.5.0"
+            self.sn = "XI130505L56A01"
+            self.tcp_offset = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            self.tcp_load = [1.0, [0.0, 0.0, 13.0]]
+            self.gravity_direction = [0.0, 1.0, 0.0]
+            self.currents = [0.5, -1.2, 0.8, 0.1, -0.2, 0.05]
+            self.self_collision_params = [1, 9, [0.0] * 6]
+            self.disconnected = False
+
+        def get_state(self):
+            return 0, self.state
+
+        def get_report_tau_or_i(self):
+            return 0, 1
+
+        def get_joint_states(self, is_radian=True, num=3):
+            del is_radian, num
+            return 0, ([0.1, -0.2, 0.3, 0.0, 0.4, 0.0], [0.0] * 6, [0.2, -3.1, 1.5, 0.1, -0.4, 0.02])
+
+        def get_joints_torque(self):
+            return 0, [0.2, -3.1, 1.5, 0.1, -0.4, 0.02]
+
+        def motion_enable(self, *_a, **_kw):
+            write_calls.append("motion_enable")
+            return 0
+
+        def set_mode(self, *_a, **_kw):
+            write_calls.append("set_mode")
+            return 0
+
+        def set_state(self, *_a, **_kw):
+            write_calls.append("set_state")
+            return 0
+
+        def set_gravity_direction(self, *_a, **_kw):
+            write_calls.append("set_gravity_direction")
+            return 0
+
+        def set_tcp_load(self, *_a, **_kw):
+            write_calls.append("set_tcp_load")
+            return 0
+
+        def set_report_tau_or_i(self, *_a, **_kw):
+            write_calls.append("set_report_tau_or_i")
+            return 0
+
+        def disconnect(self):
+            self.disconnected = True
+
+    created_arms: list[_ReadOnlyArm] = []
+
+    def _make_arm(ip: str, is_radian: bool = True) -> _ReadOnlyArm:
+        arm = _ReadOnlyArm(ip, is_radian=is_radian)
+        created_arms.append(arm)
+        return arm
+
+    xarm_mod = ModuleType("xarm")
+    xarm_wrapper = ModuleType("xarm.wrapper")
+    xarm_wrapper.XArmAPI = _make_arm  # type: ignore[attr-defined]
+    xarm_mod.wrapper = xarm_wrapper  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "xarm", xarm_mod)
+    monkeypatch.setitem(sys.modules, "xarm.wrapper", xarm_wrapper)
+
+    monkeypatch.setattr(
+        dyn_cli,
+        "genesis_dynamics_scene",
+        lambda *_a, **_kw: pytest.fail("--hold-current-only must not build Genesis scene"),
+    )
+
+    rc = dyn_cli.main_hardware_check(
+        ["--robot", "xarm6", "--ip", "192.0.2.10", "--confirm-real", "--hold-current-only"]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert len(created_arms) == 1
+    arm = created_arms[0]
+    assert arm.disconnected is True
+    assert write_calls == []
+    settings_after = read_controller_settings(arm)
+    assert settings_after.tcp_load == (1.0, 0.0, 0.0, 13.0)
+    assert settings_after.gravity_direction == (0.0, 1.0, 0.0)
+    assert settings_after.report_tau_or_i == 1
+    assert "Current q" in out
+    assert "joint_states effort" in out
+
+
+def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeypatch, tmp_path: Path):
+    import json
+
+    from ufactory.hardware.session import RealRobotSample, RobotMotionError
+
+    dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
+
+    def _make_fake_session():
+        fake = MagicMock()
+        fake.arm.error_code = 0
+        fake.arm.tcp_offset = [0.0] * 6
+        fake.arm.version = "2.5.0"
+        fake.arm.sn = "XI130505L56A01"
+        fake.arm.get_robot_sn.return_value = (0, "XI130505L56A01")
+        fake.arm.tcp_load = [0.0, [0.0, 0.0, 0.0]]
+        fake.arm.gravity_direction = [0.0, 0.0, -1.0]
+        fake.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
+        return fake
+
+    # 1. Ingress path failure -> 0 displacement calls, 0 return_home calls.
+    ingress_session = _make_fake_session()
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: ingress_session)
+    monkeypatch.setattr(dyn_cli, "_check_controller_tcp_offset_z", lambda *_a: [])
+    monkeypatch.setattr(
+        dyn_cli,
+        "_hardware_path_reasons_by_waypoint",
+        lambda **_kw: ["waypoint 1/1 [direct]: EE z -10.00 mm < z_min 50.00 mm"],
+    )
+    rc_ingress_fail = dyn_cli.main_hardware_check(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--poses",
+            "0",
+            "--report",
+            str(tmp_path / "ing_fail.csv"),
+            "--jsonl-report",
+            str(tmp_path / "ing_fail.jsonl"),
+        ]
+    )
+    assert rc_ingress_fail == 1
+    ingress_session.sample_at_hold.assert_not_called()
+    ingress_session.return_home.assert_not_called()
+    ingress_session.disconnect.assert_called_once()
+
+    # 2. RobotMotionError & KeyboardInterrupt mid-sampling -> 0 return_home calls.
+    monkeypatch.setattr(dyn_cli, "_hardware_path_reasons_by_waypoint", lambda **_kw: [])
+    for exc in (
+        RobotMotionError(
+            "motion fail",
+            code=9,
+            waypoint_index=1,
+            waypoint_count=1,
+            target_q=np.zeros(6),
+            waypoint_q=np.zeros(6),
+        ),
+        KeyboardInterrupt(),
+    ):
+        abort_session = _make_fake_session()
+        abort_session.sample_at_hold.side_effect = exc
+        monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, _s=abort_session, **_kw: _s)
+        if isinstance(exc, KeyboardInterrupt):
+            with pytest.raises(KeyboardInterrupt):
+                dyn_cli.main_hardware_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--confirm-real", "--poses", "0"])
+        else:
+            rc_err = dyn_cli.main_hardware_check(
+                [
+                    "--robot",
+                    "xarm6",
+                    "--ip",
+                    "192.0.2.1",
+                    "--confirm-real",
+                    "--poses",
+                    "0",
+                    "--report",
+                    str(tmp_path / "abort.csv"),
+                    "--jsonl-report",
+                    str(tmp_path / "abort.jsonl"),
+                ]
+            )
+            assert rc_err == 1
+        abort_session.return_home.assert_not_called()
+        abort_session.disconnect.assert_called_once()
+
+    # 3. Normal completion -> checked return_home recorded in JSONL run_config.path_checks.
+    ok_session = _make_fake_session()
+    ok_session.sample_at_hold.return_value = RealRobotSample(
+        q=np.zeros(6),
+        qvel=np.zeros(6),
+        tau=np.ones(6),
+        settled=True,
+        n_samples=5,
+    )
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: ok_session)
+    ok_jsonl = tmp_path / "ok.jsonl"
+    rc_ok = dyn_cli.main_hardware_check(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--poses",
+            "0",
+            "--report",
+            str(tmp_path / "ok.csv"),
+            "--jsonl-report",
+            str(ok_jsonl),
+        ]
+    )
+    assert rc_ok == 0
+    ok_session.return_home.assert_called_once()
+    first_record = json.loads(ok_jsonl.read_text(encoding="utf-8").splitlines()[0])
+    phases = [entry["phase"] for entry in first_record["data"]["path_checks"]]
+    assert phases == ["ingress", "return_home"]

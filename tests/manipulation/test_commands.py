@@ -438,3 +438,22 @@ def test_validate_robot_identity_accepts_matching_model():
     arm = SimpleNamespace(axis=6, device_type=9, error_code=0)
 
     _validate_robot_identity(arm, config, "LI1006XXXXXXXX")
+
+
+def test_ensure_cartesian_program_start_checks_orientation_error_too():
+    arm = _FakeArm(np.zeros(6), xyz_mm=np.asarray([300.0, 0.0, 126.5]))
+    arm.rpy_rad = np.asarray([np.pi, 0.25, 0.0], dtype=np.float64)
+    transport = XArmTransport(
+        arm,
+        robot_key="xarm6_1305",
+        serial_number="XI130506XXXXXX",
+        tcp_offset=G2_TCP_OFFSET,
+    )
+    target = np.asarray([0.30, 0.00, 0.30])
+    with pytest.raises(RuntimeError, match="--confirm-real"):
+        _ensure_cartesian_program_start(transport, target, allow_preposition=False)
+    assert not any(call[0] == "set_position" for call in arm.calls)
+
+    _ensure_cartesian_program_start(transport, target, allow_preposition=True)
+    assert any(call[0] == "set_position" for call in arm.calls)
+    assert np.allclose(arm.rpy_rad, [np.pi, 0.0, 0.0])

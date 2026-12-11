@@ -136,7 +136,7 @@ def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypat
     evidence = tmp_path / "reports" / "project-check"
     evidence.mkdir(parents=True)
     for mode in ("sim", "sdk-sim", "hardware"):
-        report = {"passed": True, "git": {"commit": "abc123"}}
+        report = {"passed": True, "git": {"commit": "abc123", "dirty": False}}
         (evidence / f"20261209_000000_{mode}.json").write_text(json.dumps(report), encoding="utf-8")
     check = ProjectCheck(tmp_path, "release")
     check.commit, check.dirty = "abc123", False
@@ -152,8 +152,68 @@ def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypat
     assert check.report()["passed"] is False
 
     (evidence / "20261209_000000_deep.json").write_text(
-        json.dumps({"passed": True, "git": {"commit": "abc123"}}), encoding="utf-8"
+        json.dumps({"passed": True, "git": {"commit": "abc123", "dirty": False}}), encoding="utf-8"
     )
     check.results = []
     check.release("1.2.3")
     assert {result.name: result.status for result in check.results}["evidence-deep"] == "PASS"
+
+
+def test_release_rejects_dirty_and_legacy_reports_and_reuses_clean_docs_descendant(tmp_path: Path, monkeypatch) -> None:
+    import json
+    import os
+
+    from ufactory.quality.project_check import FAST_CHECK_NAMES, ProjectCheck
+
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    checks = [{"name": name, "status": "PASS"} for name in FAST_CHECK_NAMES]
+
+    clean_fast = evidence / "20261210_010000_fast.json"
+    dirty_fast = evidence / "20261210_020000_fast.json"
+    legacy_fast = evidence / "20261210_030000_fast.json"
+    clean_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+    dirty_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1", "dirty": True}, "checks": checks}),
+        encoding="utf-8",
+    )
+    legacy_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1"}, "checks": checks}),
+        encoding="utf-8",
+    )
+    os.utime(clean_fast, (1000, 1000))
+    os.utime(dirty_fast, (2000, 2000))
+    os.utime(legacy_fast, (3000, 3000))
+
+    selector = ProjectCheck(tmp_path, "release")
+    selector.commit = "head1"
+    reused = selector._find_reusable_fast_report()
+    assert reused is not None
+    assert reused["_reused_from"] == str(clean_fast)
+
+    clean_fast.unlink()
+    assert selector._find_reusable_fast_report() is None
+
+    # Evidence selection rejects dirty/missing-dirty reports and allows docs-only carry only from clean reports.
+    dirty_deep = evidence / "20261210_010000_deep.json"
+    legacy_deep = evidence / "20261210_020000_deep.json"
+    clean_ancestor_deep = evidence / "20261210_030000_deep.json"
+    dirty_ancestor_deep = evidence / "20261210_040000_deep.json"
+    dirty_deep.write_text(json.dumps({"passed": True, "git": {"commit": "head2", "dirty": True}}), encoding="utf-8")
+    legacy_deep.write_text(json.dumps({"passed": True, "git": {"commit": "head2"}}), encoding="utf-8")
+    clean_ancestor_deep.write_text(
+        json.dumps({"passed": True, "git": {"commit": "docs_base", "dirty": False}}), encoding="utf-8"
+    )
+    dirty_ancestor_deep.write_text(
+        json.dumps({"passed": True, "git": {"commit": "docs_base", "dirty": True}}), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.commits_differ_only_by_docs",
+        lambda _root, base, head: base == "docs_base" and head == "head2",
+    )
+    selector.commit = "head2"
+    assert selector._collect_evidence("deep") == [str(clean_ancestor_deep)]

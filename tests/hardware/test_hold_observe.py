@@ -152,3 +152,106 @@ def test_observe_hold_current_defaults_to_xarm6_uses_xarm_ip_and_joint_speed(mon
     assert recorded_sessions == [("192.0.2.88", "xarm6_1305")]
     assert recorded_speeds == [0.25, 0.25] or recorded_speeds == [0.25]
     assert csv_out.is_file()
+
+
+def test_observe_hold_current_blocks_unsafe_ingress_and_skips_return_home_on_interrupt(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setattr(observe_cli, "prepare_robot_model_for_verification", lambda *_a, **_kw: ("robot.urdf", None))
+    monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
+    monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
+
+    # 1. Unsafe ingress path -> 0 moves, 0 return_home calls, path_checks written to summary JSON.
+    unsafe_session = MagicMock()
+    unsafe_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
+    unsafe_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 10.0, 3.14, 0.0, 0.0])
+    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: unsafe_session)
+    move_calls: list[object] = []
+    monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: move_calls.append(_kw) or [])
+    summary_json = tmp_path / "unsafe.summary.json"
+    rc = observe_cli.main(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--context",
+            "direct",
+            "--pose",
+            "0",
+            "--output",
+            str(tmp_path / "unsafe.csv"),
+            "--summary-json",
+            str(summary_json),
+        ]
+    )
+    assert rc == 1
+    assert move_calls == []
+    unsafe_session.return_home.assert_not_called()
+    unsafe_session.disconnect.assert_called_once()
+    payload = json.loads(summary_json.read_text(encoding="utf-8"))
+    assert payload["passed"] is False
+    assert payload["path_checks"][0]["phase"] == "ingress"
+    assert payload["path_checks"][0]["passed"] is False
+
+    # 2. KeyboardInterrupt during observation -> 0 return_home calls, 1 disconnect.
+    interrupt_session = MagicMock()
+    interrupt_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
+    interrupt_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
+    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: interrupt_session)
+    monkeypatch.setattr(
+        observe_cli,
+        "run_hold_context",
+        lambda *_a, **_kw: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+    with pytest.raises(KeyboardInterrupt):
+        observe_cli.main(
+            [
+                "--robot",
+                "xarm6",
+                "--ip",
+                "192.0.2.1",
+                "--confirm-real",
+                "--context",
+                "direct",
+                "--pose",
+                "0",
+            ]
+        )
+    interrupt_session.return_home.assert_not_called()
+    interrupt_session.disconnect.assert_called_once()
+
+    # 3. Normal completion -> checked ingress and return_home recorded in summary JSON.
+    ok_session = MagicMock()
+    ok_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
+    ok_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
+    sample = HoldTimeSeriesSample(t_s=0.1, q=np.zeros(6), qvel=np.zeros(6), tau=np.ones(6), current=np.ones(6))
+    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: ok_session)
+    monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: [sample])
+    ok_summary = tmp_path / "ok.summary.json"
+    rc_ok = observe_cli.main(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--context",
+            "direct",
+            "--pose",
+            "0",
+            "--output",
+            str(tmp_path / "ok.csv"),
+            "--summary-json",
+            str(ok_summary),
+        ]
+    )
+    assert rc_ok == 0
+    ok_session.return_home.assert_called_once()
+    ok_payload = json.loads(ok_summary.read_text(encoding="utf-8"))
+    assert ok_payload["passed"] is True
+    assert [entry["phase"] for entry in ok_payload["path_checks"]] == ["ingress", "return_home"]

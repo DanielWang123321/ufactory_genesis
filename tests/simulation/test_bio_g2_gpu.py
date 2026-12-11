@@ -71,6 +71,9 @@ def test_microplate_executor_physics_and_substep_agreement(robot, executor, tmp_
         if executor == "servo_cartesian":
             assert report["preparation_ik_calls"] == 1
             assert report["runtime_ik_calls"] > 100
+        elif report.get("executed_program_sha256") is not None:
+            assert report["preparation_ik_calls"] == 0
+            assert report["runtime_ik_calls"] == 0
         else:
             assert report["preparation_ik_calls"] > 100
             assert report["runtime_ik_calls"] == 0

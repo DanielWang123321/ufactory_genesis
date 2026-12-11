@@ -104,6 +104,7 @@ class DynamicsRunConfig:
     joint_damping: list[float] | None = None
     # Joint-frictionloss actually applied during this run (per joint, Nm).
     joint_frictionloss: list[float] | None = None
+    path_checks: list[dict[str, Any]] | None = None
     git_sha: str | None = None
     version: str = REPORT_SCHEMA_VERSION
     timestamp_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())

@@ -12,7 +12,7 @@ import csv
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import numpy.typing as npt
@@ -389,9 +389,14 @@ def build_hardware_check_parser() -> argparse.ArgumentParser:
     )
     add_robot_arg(parser, default="xarm6")
     add_ip_arg(parser, help="xArm IP or XARM_IP (required unless --dry-run)")
-    parser.add_argument("--dry-run", action="store_true", help="Genesis torques + safe poses only")
+    mode_group = parser.add_mutually_exclusive_group()
+    mode_group.add_argument("--dry-run", action="store_true", help="Genesis torques + safe poses only")
     add_confirm_real_arg(parser, help="Required before any controller operation")
-    parser.add_argument("--hold-current-only", action="store_true", help="Read real torque at current pose")
+    mode_group.add_argument(
+        "--hold-current-only",
+        action="store_true",
+        help="Read current controller settings, joint torque, and current without changing configuration",
+    )
     add_kinematics_calibration_args(
         parser,
         include_dir=True,
@@ -449,6 +454,54 @@ def build_hardware_check_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_hardware_check_mode(args: argparse.Namespace) -> Literal["dry-run", "hold-current-only", "hardware"]:
+    if bool(getattr(args, "dry_run", False)):
+        return "dry-run"
+    if bool(getattr(args, "hold_current_only", False)):
+        return "hold-current-only"
+    return "hardware"
+
+
+def _run_hold_current_only(*, ip: str, runtime: Any) -> int:
+    from ufactory.hardware.session import (
+        RealRobotSession,
+        controller_settings_changes,
+        read_controller_settings,
+    )
+
+    session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+    try:
+        before = read_controller_settings(session.arm)
+        session.print_config()
+        q, qvel, tau = session.get_joint_states()
+        tau_direct = session.get_joints_torque()
+        current = session.get_joint_currents_optional()
+        if before.report_tau_or_i == 0:
+            effort_note = "controller model G at steady hold, report_tau_or_i=0"
+        elif before.report_tau_or_i == 1:
+            effort_note = "motor current, report_tau_or_i=1"
+        else:
+            effort_note = "controller joint_states effort"
+        print(f"\nCurrent q          : {format_torque_row(q)}")
+        print(f"Current dq         : {format_torque_row(qvel)}")
+        print(f"joint_states effort: {format_torque_row(tau)}  ({effort_note})")
+        if tau_direct is not None:
+            print(f"get_joints_torque  : {format_torque_row(tau_direct)}")
+        if current is not None:
+            print(f"actual_current [A] : {format_torque_row(current)}")
+            tau_cur = motor_current_to_torque(current, runtime)
+            if tau_cur is not None:
+                print(f"Kt * current  [Nm] : {format_torque_row(tau_cur)}  (physical motor torque in G +/- friction)")
+        changes = controller_settings_changes(before, read_controller_settings(session.arm))
+        if changes:
+            raise RuntimeError(
+                "read-only hold-current query unexpectedly altered controller settings: " + "; ".join(changes)
+            )
+        return 0
+    finally:
+        session.disconnect()
+
+
 def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     from ufactory.hardware.session import RealRobotSession, RobotMotionError
     from ufactory.kinematics.calibration import (
@@ -460,16 +513,23 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
     parser = build_hardware_check_parser()
     args = parser.parse_args(argv)
-    if not args.dry_run and not args.confirm_real:
+    mode = _resolve_hardware_check_mode(args)
+    if mode != "dry-run" and not args.confirm_real:
         parser.error("v0.2.5 requires --confirm-real before dynamics controller access")
-    ip = resolve_ip(
-        args.ip,
-        parser=parser,
-        required=not args.dry_run,
-        allow_env=not args.dry_run,
-        message="--ip or XARM_IP is required unless --dry-run",
-    )
+    ip: str | None = None
+    if mode != "dry-run":
+        ip = resolve_ip(
+            args.ip,
+            parser=parser,
+            required=True,
+            allow_env=True,
+            message="--ip or XARM_IP is required unless --dry-run",
+        )
     runtime = get_robot_runtime_profile(args.robot)
+    if mode == "hold-current-only":
+        assert ip is not None
+        return _run_hold_current_only(ip=ip, runtime=runtime)
+
     strict_layers = parse_strict_static_layers(args.strict_static_layers) if args.strict_static else frozenset()
     if args.z_min_mm is None:
         args.z_min_mm = runtime.dynamics.default_z_min_mm
@@ -477,7 +537,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         runtime.dynamics.default_move_speed_rad_s if args.joint_speed_rad_s is None else args.joint_speed_rad_s
     )
 
-    if not args.dry_run and not args.hold_current_only and not runtime.dynamics.supports_hardware_validation:
+    if mode == "hardware" and not runtime.dynamics.supports_hardware_validation:
         parser.error(f"{runtime.model.key} has no hardware dynamics validation pose profile yet")
 
     if args.z_min_mm < 50.0:
@@ -578,39 +638,20 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
         session: RealRobotSession | None = None
         motion_started = False
+        hardware_abort = False
+        home_return_unsafe = False
+        path_checks: list[dict[str, Any]] = []
         results: list[DynamicsSample] = []
         run_config = make_run_config(
             robot_key=runtime.model.key,
             urdf_path=urdf_path_str,
             kinematics_yaml_path=kinematics_yaml_path,
-            mode="dry-run" if args.dry_run else "hardware",
+            mode="dry-run" if mode == "dry-run" else "hardware",
         )
         run_config.robot_sn = resolved_sn or run_config.robot_sn
 
         try:
-            if args.hold_current_only:
-                assert ip is not None
-                session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
-                session.configure_for_dynamics()
-                session.print_config()
-                q, qvel, tau = session.get_joint_states()
-                tau_direct = session.get_joints_torque()
-                current = session.get_joint_currents_optional()
-                print(f"\nCurrent q          : {format_torque_row(q)}")
-                print(f"Current dq         : {format_torque_row(qvel)}")
-                print(f"joint_states effort: {format_torque_row(tau)}  (controller model G at steady hold)")
-                if tau_direct is not None:
-                    print(f"get_joints_torque  : {format_torque_row(tau_direct)}")
-                if current is not None:
-                    print(f"actual_current [A] : {format_torque_row(current)}")
-                    tau_cur = motor_current_to_torque(current, runtime)
-                    if tau_cur is not None:
-                        print(
-                            f"Kt * current  [Nm] : {format_torque_row(tau_cur)}  (physical motor torque in G +/- friction)"
-                        )
-                return 0
-
-            if args.dry_run:
+            if mode == "dry-run":
                 for pose in safe_poses:
                     ref_g = reference.gravity(genesis_data[pose.name].q_actual) if reference is not None else None
                     results.append(
@@ -671,7 +712,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
                 joint_lower, joint_upper = parse_joint_limits(urdf_path_str, runtime.arm.joint_names)
                 print("\n--- Hardware sampling ---")
-                hardware_abort = False
+                last_pose_name = "measured_initial"
                 for pose in safe_poses:
                     if hardware_abort:
                         break
@@ -689,6 +730,19 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             joint_upper=joint_upper,
                             z_min_mm=args.z_min_mm,
                             move_strategy=args.move_strategy,
+                        )
+                        path_checks.append(
+                            {
+                                "phase": "ingress" if not motion_started else "transition",
+                                "from_pose": last_pose_name,
+                                "to_pose": pose.name,
+                                "repeat": repeat_i + 1,
+                                "move_strategy": args.move_strategy,
+                                "start_q": np.asarray(q_now, dtype=np.float64).tolist(),
+                                "target_q": np.asarray(pose.q, dtype=np.float64).tolist(),
+                                "passed": not unsafe,
+                                "reasons": list(unsafe),
+                            }
                         )
                         genesis_sample = genesis_data[pose.name]
                         if unsafe:
@@ -783,6 +837,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             )
                             hardware_abort = True
                             break
+                        last_pose_name = pose.name
                         ref_g = reference.gravity(real.q) if reference is not None else None
                         sample = build_dynamics_sample(
                             pose,
@@ -814,16 +869,52 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             )
                         results.append(sample)
 
-        finally:
-            if session is not None and not args.hold_current_only and motion_started:
-                try:
-                    print("\n--- Returning to home ---")
-                    session.return_home(
-                        speed_rad_s=speed_rad_s,
+                if motion_started and not hardware_abort:
+                    q_now, _, _ = session.get_joint_states()
+                    home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
+                    home_unsafe = _hardware_path_reasons_by_waypoint(
+                        session=session,
+                        robot=robot,
+                        scene=scene,
+                        ee_link=ee_link,
+                        dof_idx=dof_idx,
+                        start_q=q_now,
+                        target_q=home_q,
+                        joint_lower=joint_lower,
+                        joint_upper=joint_upper,
+                        z_min_mm=args.z_min_mm,
                         move_strategy=args.move_strategy,
                     )
-                except Exception as exc:
-                    print(f"[WARN] return_home failed: {exc}")
+                    path_checks.append(
+                        {
+                            "phase": "return_home",
+                            "from_pose": last_pose_name,
+                            "to_pose": "home",
+                            "repeat": None,
+                            "move_strategy": args.move_strategy,
+                            "start_q": np.asarray(q_now, dtype=np.float64).tolist(),
+                            "target_q": home_q.tolist(),
+                            "passed": not home_unsafe,
+                            "reasons": list(home_unsafe),
+                        }
+                    )
+                    if home_unsafe:
+                        home_return_unsafe = True
+                        print(
+                            "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
+                            + "; ".join(home_unsafe[:3])
+                        )
+                    else:
+                        try:
+                            print("\n--- Returning to home ---")
+                            session.return_home(
+                                speed_rad_s=speed_rad_s,
+                                move_strategy=args.move_strategy,
+                            )
+                        except Exception as exc:
+                            print(f"[WARN] return_home failed: {exc}")
+
+        finally:
             if session is not None:
                 session.disconnect()
 
@@ -844,6 +935,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     run_config.dynamics_profile = args.dynamics_profile
     run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
     run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
+    run_config.path_checks = path_checks or None
     write_csv_report(results, csv_path, runtime_profile=runtime)
     write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=urdf_issues, runtime_profile=runtime)
     plot_written = write_torque_plot(results, plot_path, runtime_profile=runtime)
@@ -854,7 +946,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     else:
         print("Torque plot : skipped (no SDK torque data)")
 
-    if args.dry_run:
+    if mode == "dry-run":
         print("\n[OK] Dry-run complete (Genesis quantities only)")
         if strict_static_fail:
             print("[FAIL] --strict-static: one or more L2/L3 layers exceeded thresholds")
@@ -874,11 +966,13 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     print(f"SUMMARY: {n_pass}/{n_total} evaluated poses passed")
     if n_unsafe:
         print(f"UNSAFE: {n_unsafe} poses skipped/aborted")
-    print(f"Overall: {'PASS' if all_passed and not strict_static_fail else 'FAIL'}")
+    print(f"Overall: {'PASS' if all_passed and not strict_static_fail and not home_return_unsafe else 'FAIL'}")
     if strict_static_fail:
         print("STATIC: FAIL (--strict-static L2/L3 thresholds exceeded)")
+    if home_return_unsafe:
+        print("RETURN_HOME: FAIL (unsafe return path; left stationary)")
     print("=" * 78)
-    return 0 if all_passed and not strict_static_fail else 1
+    return 0 if all_passed and not strict_static_fail and not home_return_unsafe else 1
 
 
 def build_sim_check_parser() -> argparse.ArgumentParser:

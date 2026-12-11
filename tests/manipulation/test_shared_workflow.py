@@ -1115,3 +1115,149 @@ def test_cli_execute_real_exception_shuts_down_gripper_closes_mirror_and_disconn
     assert events.index("cli.execute_real") < events.index("cli.shutdown_real_gripper")
     assert events.index("cli.shutdown_real_gripper") < events.index("mirror.close")
     assert events.index("mirror.close") < events.index("arm.disconnect")
+
+
+@pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
+@pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
+def test_cli_ingress_preflight_failure_records_zero_displacements(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli_name: str,
+    executor: str,
+) -> None:
+    import json
+
+    events: list[str] = []
+    module, fake_arm, _probe, _ = _prepare_cli_env(
+        monkeypatch,
+        cli_name=cli_name,
+        robot="xarm6",
+        events=events,
+    )
+    physical_moves: list[str] = []
+    for method in ("set_servo_angle", "set_position", "set_servo_angle_j", "set_servo_cartesian"):
+        orig = getattr(fake_arm, method)
+
+        def _track(fn: Any = orig, name: str = method) -> Any:
+            def _wrapped(*args: Any, **kwargs: Any) -> Any:
+                if not fake_arm.is_simulation_robot:
+                    physical_moves.append(name)
+                return fn(*args, **kwargs)
+
+            return _wrapped
+
+        monkeypatch.setattr(fake_arm, method, _track())
+
+    class _IngressCollision(_StubCollision):
+        def check(self, q_rad: np.ndarray, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
+            if stage == "preposition":
+                return CollisionResult(
+                    colliding=True,
+                    min_distance_m=-0.01,
+                    link_a="link4",
+                    link_b="table",
+                    environment=True,
+                )
+            return super().check(q_rad, stage=stage, gripper_drive=gripper_drive)
+
+        def check_all(
+            self, q_rad: np.ndarray, *, stage: str, gripper_drive: float | None = None
+        ) -> tuple[CollisionResult, ...]:
+            return (self.check(q_rad, stage=stage, gripper_drive=gripper_drive),)
+
+    monkeypatch.setattr(
+        module,
+        "_backends",
+        lambda cfg, path, **_kw: (build_arm_controller(cfg, path), _IngressCollision()),
+    )
+
+    report_path = tmp_path / f"{cli_name}_{executor}_ingress_fail.json"
+    rc = module.main(
+        [
+            "--robot",
+            "xarm6",
+            "--mode",
+            "real",
+            "--executor",
+            executor,
+            "--ip",
+            "192.0.2.10",
+            "--calibration",
+            "calib.yaml",
+            "--report",
+            str(report_path),
+            "--confirm-real",
+        ]
+    )
+
+    assert rc == 1
+    assert physical_moves == []
+    assert "cli.sdk_sim_feedback" not in events
+    assert "cli.gate.approve" not in events
+    assert "cli.execute_real" not in events
+    assert not fake_arm.connected
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["passed"] is False
+    assert report["ingress"]["required"] is True
+    assert report["ingress"]["passed"] is False
+    assert report["ingress"]["program_sha256"]
+
+
+@pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
+def test_cli_servo_cartesian_sdk_sim_failure_leaves_zero_physical_displacements(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cli_name: str,
+) -> None:
+    events: list[str] = []
+    module, fake_arm, _probe, _ = _prepare_cli_env(
+        monkeypatch,
+        cli_name=cli_name,
+        robot="xarm6",
+        events=events,
+    )
+    physical_moves: list[str] = []
+    for method in ("set_servo_angle", "set_position", "set_servo_angle_j", "set_servo_cartesian"):
+        orig = getattr(fake_arm, method)
+
+        def _track(fn: Any = orig, name: str = method) -> Any:
+            def _wrapped(*args: Any, **kwargs: Any) -> Any:
+                if not fake_arm.is_simulation_robot:
+                    physical_moves.append(name)
+                return fn(*args, **kwargs)
+
+            return _wrapped
+
+        monkeypatch.setattr(fake_arm, method, _track())
+
+    orig_validate = module.validate_sdk_simulation
+    monkeypatch.setattr(
+        module,
+        "validate_sdk_simulation",
+        lambda **kw: replace(orig_validate(**kw), passed=False, failures=("injected sdk-sim failure",)),
+    )
+
+    rc = module.main(
+        [
+            "--robot",
+            "xarm6",
+            "--mode",
+            "real",
+            "--executor",
+            "servo_cartesian",
+            "--ip",
+            "192.0.2.10",
+            "--calibration",
+            "calib.yaml",
+            "--report",
+            str(tmp_path / f"{cli_name}_sdk_sim_fail.json"),
+            "--confirm-real",
+        ]
+    )
+
+    assert rc == 1
+    assert physical_moves == []
+    assert "cli.sdk_sim_feedback" in events
+    assert "cli.gate.approve" not in events
+    assert "cli.execute_real" not in events
+    assert not fake_arm.connected

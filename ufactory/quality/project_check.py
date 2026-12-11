@@ -22,9 +22,11 @@ from typing import Any, Sequence
 import yaml
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.quality.evidence_summary import write_evidence_summary
 from ufactory.safety.gate import sha256_file
 
 MODES = ("fast", "sim", "sdk-sim", "hardware", "release", "deep")
+CLI_MODES = (*MODES, "evidence-summary")
 ROBOT_KEYS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850", "lite6")
 
 # Evidence from an earlier commit may be reused when HEAD only touches these paths.
@@ -122,6 +124,17 @@ def _fast_report_complete(report: dict[str, Any]) -> bool:
         return False
     names = {item.get("name") for item in report.get("checks", []) if isinstance(item, dict)}
     return set(FAST_CHECK_NAMES).issubset(names)
+
+
+def _report_from_clean_worktree(report: dict[str, Any]) -> bool:
+    """Return True iff the report records a valid commit from a clean git worktree."""
+    git = report.get("git")
+    if not isinstance(git, dict):
+        return False
+    commit = git.get("commit")
+    if not isinstance(commit, str) or not commit or commit == "unknown":
+        return False
+    return git.get("dirty") is False
 
 
 def filter_uv_export_lines(text: str) -> list[str]:
@@ -351,7 +364,7 @@ class ProjectCheck:
                 "ufactory/simulation/gripper_protocol.py",
             ),
         )
-        self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples", "scripts"))
+        self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples"))
         self.command(
             "pytest-fast",
             (
@@ -531,7 +544,9 @@ class ProjectCheck:
                 report = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if report.get("git", {}).get("commit") != self.commit:
+            if not _report_from_clean_worktree(report):
+                continue
+            if report["git"]["commit"] != self.commit:
                 continue
             if not _fast_report_complete(report):
                 continue
@@ -615,9 +630,9 @@ class ProjectCheck:
                 continue
             if report.get("passed") is not True:
                 continue
-            evidence_commit = report.get("git", {}).get("commit")
-            if not isinstance(evidence_commit, str) or not evidence_commit:
+            if not _report_from_clean_worktree(report):
                 continue
+            evidence_commit = report["git"]["commit"]
             if evidence_commit == self.commit or commits_differ_only_by_docs(self.root, evidence_commit, self.commit):
                 matches.append(str(path))
         return matches
@@ -748,17 +763,41 @@ class ProjectCheck:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="project-check")
-    parser.add_argument("mode", choices=MODES)
+    parser.add_argument("mode", choices=CLI_MODES)
+    parser.add_argument(
+        "reports",
+        nargs="*",
+        type=Path,
+        help="project-check JSON reports (evidence-summary mode)",
+    )
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--confirm-real", action="store_true")
     parser.add_argument("--version")
     parser.add_argument("--report", type=Path)
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="sanitized summary JSON output path (evidence-summary mode)",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.mode == "evidence-summary":
+        if not args.reports:
+            parser.error("evidence-summary requires one or more report paths")
+        if args.output is None:
+            parser.error("evidence-summary requires -o/--output")
+        if args.inventory is not None or args.confirm_real or args.version is not None or args.report is not None:
+            parser.error("evidence-summary only accepts report paths and -o/--output")
+        document = write_evidence_summary(list(args.reports), args.output)
+        print(f"wrote {args.output} (all_passed={document['all_passed']}, reports={len(document['reports'])})")
+        return 0 if document["all_passed"] else 1
+    if args.reports or args.output is not None:
+        parser.error("report paths and -o/--output are only valid with evidence-summary")
     root = RepositoryAssetStore.discover().root
     check = ProjectCheck(root, args.mode)
     if args.mode == "fast":

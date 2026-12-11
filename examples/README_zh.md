@@ -4,7 +4,7 @@
 
 ## 前置条件
 
-已验证 Python 3.12/3.13/3.14、Genesis World 1.5.0（参考基线）；Genesis 最低版本为 1.4.2，不再限制最高版本。除 1.5.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
+已验证 Python 3.12/3.13/3.14、Genesis World 1.5.0（参考基线），Genesis 最低版本为 1.4.2。除 1.5.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
 
 1. 克隆本仓库，并在**仓库根目录**运行命令。
 2. 先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`，Apple Metal 需 `>=2.12`；已验证基线 `torch==2.15.0`），再执行 editable install（仅支持源码树；不支持 wheel/sdist）：
@@ -239,7 +239,7 @@ Linux/NVIDIA 上的仿真示例按以下顺序运行：
 
 
 
-逐台标定文件（`--calibration`）：`ufactory-gen-kinematics-params --ip <ip>` 通过控制器 FK 辨识该台运动学（只读查询），写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [ROADMAP.md](../ROADMAP.md#current-entry-points) 与 [scripts/README.md](../scripts/README.md)。
+逐台标定文件（`--calibration`）：`ufactory-gen-kinematics-params --ip <ip>` 通过控制器 FK 辨识该台运动学（只读查询），写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [ROADMAP.md](../ROADMAP.md#current-entry-points)。
 
 ### 1. 检查类指令（真实关节不动作）
 

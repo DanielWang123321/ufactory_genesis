@@ -151,7 +151,5 @@ def test_non_rl_examples_are_thin_cli_wrappers() -> None:
     ]
 
 
-def test_scripts_directory_holds_maintainer_tools_only() -> None:
-    assert _python_sources(PROJECT_ROOT / "scripts") == [
-        PROJECT_ROOT / "scripts" / "export_release_evidence_summary.py",
-    ]
+def test_legacy_scripts_directory_is_removed() -> None:
+    assert not (PROJECT_ROOT / "scripts").exists()

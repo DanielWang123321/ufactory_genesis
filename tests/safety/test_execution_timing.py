@@ -285,3 +285,77 @@ def test_state_5_deceleration_stop_triggers_not_ready_stop_fault():
     assert result.fault.fault_class is FaultClass.STOP
     assert "ready=False" in result.fault.message
     assert transport.stop_calls == 1
+
+
+def test_send_exception_stops_and_preserves_cause():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+
+    class SendFailTransport(FakeTransport):
+        def send_joint_target(self, q_rad: np.ndarray) -> int:
+            super().send_joint_target(q_rad)
+            if len(self.send_times) == 2:
+                raise TimeoutError("servo write timed out")
+            return 0
+
+    transport = SendFailTransport(clock)
+    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    assert not result.completed
+    assert result.sent_samples == 1
+    assert len(transport.send_times) == 2
+    assert transport.stop_calls == 1
+    assert transport.pause_calls == 0
+    assert result.fault is not None
+    assert result.fault.fault_class is FaultClass.STOP
+    assert result.fault.sample_index == 1
+    assert result.fault.state_confirmed is True
+    assert isinstance(result.fault.cause, TimeoutError)
+
+
+def test_feedback_read_exception_triggers_stop_and_reports_fault():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+
+    class FeedbackTimeoutTransport(FakeTransport):
+        def read_state(self) -> ArmState:
+            if self.send_times and not (self.stop_calls or self.pause_calls):
+                raise TimeoutError("feedback sample unavailable")
+            return super().read_state()
+
+    transport = FeedbackTimeoutTransport(clock)
+    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    assert not result.completed
+    assert result.sent_samples == 1
+    assert len(transport.send_times) == 1
+    assert transport.stop_calls == 1
+    assert transport.pause_calls == 0
+    assert result.fault is not None
+    assert result.fault.fault_class is FaultClass.STOP
+    assert result.fault.sample_index == 0
+    assert result.fault.state_confirmed is True
+    assert isinstance(result.fault.cause, TimeoutError)
+
+
+def test_stop_confirmation_failure_marks_state_unconfirmed_and_warns():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+
+    class UnconfirmedStopTransport(FakeTransport):
+        def read_state(self) -> ArmState:
+            if self.send_times:
+                raise OSError("controller link lost")
+            return super().read_state()
+
+        def stop(self) -> int:
+            self.stop_calls += 1
+            raise OSError("stop rpc failed")
+
+    transport = UnconfirmedStopTransport(clock)
+    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    assert not result.completed
+    assert result.fault is not None
+    assert result.fault.state_confirmed is False
+    assert isinstance(result.fault.cause, OSError)
+    assert transport.stop_calls == 1
+    assert transport.disconnect_calls == 1
+    assert any("unconfirmed" in warning.lower() for warning in result.warnings)

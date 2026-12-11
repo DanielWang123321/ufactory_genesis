@@ -2,6 +2,7 @@
 
 from ufactory.manipulation.workflow import (
     CompiledManipulationProgram,
+    IngressPlan,
     ManipulationWorkflowHooks,
     ManipulationWorkflowRequest,
     RealMirrorSession,
@@ -11,6 +12,7 @@ from ufactory.manipulation.workflow import (
 
 __all__ = [
     "CompiledManipulationProgram",
+    "IngressPlan",
     "ManipulationWorkflowHooks",
     "ManipulationWorkflowRequest",
     "RealMirrorSession",

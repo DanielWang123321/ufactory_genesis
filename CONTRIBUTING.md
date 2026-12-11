@@ -56,6 +56,7 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 | **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
 | **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep`) + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
 | **deep** (release evidence) | `project-check deep` | Heavy markers only: `gpu or integration or display or slow`, including the example-script smokes (run `fast` first). Target ≤15–20 min |
+| **evidence-summary** | `project-check evidence-summary <reports...> -o <out>` | Build a sanitized GitHub Release attachment from local reports |
 
 ```bash
 # Daily / before push
@@ -139,7 +140,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
 | `ufactory/safety/` | SafetyGate, ApprovedProgram, collision/timing ports |
 | `ufactory/cli/` | Console entry points (`ufactory-pick-place`, packaging) |
-| `ufactory/quality/` | Local `project-check` reports |
+| `ufactory/quality/` | Local `project-check` reports and sanitized release-evidence summaries |
 | `ufactory/robots/` | Robot registry, asset paths, and runtime profiles |
 | `ufactory/kinematics/` | Calibration and Genesis FK/IK validation helpers |
 | `ufactory/dynamics/` | Dynamics simulation, validation, reports, and CLIs |
@@ -153,7 +154,6 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
 | `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries |
 | `examples/rl/` | Linux/NVIDIA Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes |
-| `scripts/` | User helpers and maintainer tools (see `scripts/README.md`) |
 | `tests/` | Contributor pytest suite (not required for library use) |
 
 ## Pull Request Process
