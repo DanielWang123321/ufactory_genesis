@@ -829,6 +829,7 @@ def _patch_dynamics_offline_env(monkeypatch, tmp_path):
         lambda *_a, **_kw: MagicMock(block_hardware=False, reason="ok"),
     )
     monkeypatch.setattr(dyn_cli, "genesis_sample_for_torque_compare", lambda s, _g: s)
+    monkeypatch.setattr(dyn_cli, "write_torque_plot", lambda *_a, **_kw: False)
     return dyn_cli
 
 

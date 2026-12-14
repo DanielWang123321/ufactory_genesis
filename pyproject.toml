@@ -156,6 +156,8 @@ module = [
     "matplotlib",
     "matplotlib.*",
     "pinocchio",
+    "pyglet",
+    "pyglet.*",
     "rsl_rl",
     "rsl_rl.*",
     "stable_baselines3",
