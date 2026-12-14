@@ -3,26 +3,52 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
-from pathlib import Path
+import math
 import sys
 import time
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import numpy as np
 
-from ufactory.config import RepositoryAssetStore
+from ufactory.config import discover_asset_store
 from ufactory.control import ArmController
+from ufactory.control.kinematics_chain import (
+    quat_xyzw_to_rotation,
+    rotation_to_quat_xyzw,
+    slerp_rotation,
+    so3_log,
+)
+from ufactory.control.lspb import (
+    LSPB_EPS,
+    lspb_alpha_for_duration,
+    lspb_displacement,
+    lspb_duration,
+    sample_grid,
+)
 from ufactory.grippers import create_gripper_adapter
 from ufactory.hardware import XArmTransport
-from ufactory.hardware.xarm import verify_controller_robot, wait_for_servo_motion_ready
+from ufactory.hardware.xarm import (
+    MODE_POSITION,
+    MODE_SERVO,
+    prepare_arm_for_motion,
+    verify_controller_robot,
+    verify_stationary_ready,
+)
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
-from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
+from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
+from ufactory.robots.assembly import resolve_robot_urdf
+from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
 from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
 from ufactory.safety.gate import sha256_file
+from ufactory.trajectory.mirror_process import paced_start_hold as paced_start_hold
+from ufactory.trajectory.segments import JointLimits, Program, Segment, make_movej
+from ufactory.types import FloatArray
 
 
 def build_arm_controller(
@@ -68,16 +94,18 @@ def build_manipulation_backends(
             obstacles=tuple(obstacles),
             tool_root_link=config.robot.ee_link,
         ),
-        spawn_center_m=tuple(map(float, spawn_center_m)),
-        place_center_m=tuple(map(float, place_center_m)),
+        spawn_center_m=(float(spawn_center_m[0]), float(spawn_center_m[1]), float(spawn_center_m[2])),
+        place_center_m=(float(place_center_m[0]), float(place_center_m[1]), float(place_center_m[2])),
         relocated_stages=tuple(relocated_stages),
     )
     if calibrated_g2 and config.gripper is not None:
-        if config.gripper.adapter == "g2":
+        cap = find_end_effector_capability(config.gripper.adapter)
+        backend_kind = cap.contact_collision_backend if cap is not None else None
+        if backend_kind == "g2":
             from ufactory.simulation.g2_adapter import G2ContactCollisionBackend
 
             collision = G2ContactCollisionBackend(collision, object_width_m=float(object_width_m))
-        elif config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
+        elif backend_kind == "robotiq":
             from ufactory.simulation.robotiq_adapter import RobotiqContactCollisionBackend
 
             collision = RobotiqContactCollisionBackend(
@@ -108,18 +136,14 @@ def build_packaging_backends(config: Any, urdf: Path, *, calibrated_g2: bool = F
     )
 
 
-def paced_start_hold(mirror: Any, hold_s: float) -> None:
-    if hold_s <= 0.0:
-        return
-    tick_s = 1.0 / float(mirror.rate)
-    steps = max(1, int(round(float(hold_s) / tick_s)))
-    deadline = time.monotonic()
-    for _ in range(steps):
-        mirror.hold_step()
-        deadline += tick_s
-        sleep_s = deadline - time.monotonic()
-        if sleep_s > 0.0:
-            time.sleep(sleep_s)
+def _supports_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return name in sig.parameters or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
+    )
 
 
 def prime_first_movej_sample(
@@ -128,6 +152,7 @@ def prime_first_movej_sample(
     *,
     executor: str,
     missing_message: str = "approved servo_j program has no MoveJ sample to prime MODE_SERVO",
+    stop_on_error: bool = True,
 ) -> None:
     first_joint = None
     for segment in program.segments:
@@ -139,7 +164,10 @@ def prime_first_movej_sample(
         first_joint = np.asarray(samples[0], dtype=np.float64)
         break
     if first_joint is not None:
-        transport.prime_joint_stream(first_joint)
+        if not stop_on_error and _supports_kwarg(transport.prime_joint_stream, "stop_on_error"):
+            transport.prime_joint_stream(first_joint, stop_on_error=False)
+        else:
+            transport.prime_joint_stream(first_joint)
     elif executor == "servo_j":
         raise RuntimeError(missing_message)
 
@@ -153,7 +181,16 @@ def prepare_real_gripper_sender(
 ) -> tuple[list[float], Callable[[float], int] | None]:
     gripper_adapter = create_gripper_adapter(gripper_config, hardware_version=hardware_version)
     if gripper_adapter.capabilities.real_command:
-        prepare_code = gripper_adapter.prepare_real(arm)
+        try:
+            prepare_code = gripper_adapter.prepare_real(arm)
+        except Exception:
+            stop = getattr(transport, "stop", None)
+            if callable(stop):
+                try:
+                    stop()
+                except Exception:
+                    pass
+            raise
         if prepare_code != 0:
             transport.stop()
             raise RuntimeError(f"gripper preparation failed with SDK code {prepare_code}; controller stopped")
@@ -188,8 +225,10 @@ def print_real_execution_summary(execution: Any) -> None:
     if execution.fault is not None:
         print(
             f"fault={execution.fault.fault_class}: {execution.fault.message} "
-            f"sample_index={execution.fault.sample_index}"
+            f"sample_index={execution.fault.sample_index} state_confirmed={bool(execution.fault.state_confirmed)}"
         )
+    for warning in getattr(execution, "warnings", ()):
+        print(f"warning={warning}")
     print(
         f"timing_minor_misses={execution.minor_lateness_count} "
         f"timing_max_lateness_ms={execution.max_lateness_ns / 1_000_000.0:.3f}"
@@ -213,7 +252,7 @@ def print_sdk_sim_failures(evidence: Any, evidence_path: Path | None) -> None:
 
 
 def model_and_hashes(config: Any, calibration_path: Path | None, serial_number: str | None) -> tuple[Path, str, str]:
-    store = RepositoryAssetStore.discover()
+    store = discover_asset_store()
     base = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
     if calibration_path is None:
         calibration_hash = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
@@ -242,6 +281,17 @@ def write_json(path: Path | None, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def sdk_evidence_path(report: Path | None, *, default: Path) -> Path:
+    """Return where SDK-simulation evidence goes without overwriting the ``--report`` preflight file.
+
+    With ``--report out/run.json`` the evidence is ``out/run_sdk_sim.json``; without it, ``default``.
+    """
+
+    if report is None:
+        return default
+    return report.with_name(f"{report.stem}_sdk_sim{report.suffix}")
+
+
 def connect(ip: str) -> Any:
     from xarm.wrapper import XArmAPI
 
@@ -263,6 +313,34 @@ def read_q(arm: Any, dof: int) -> np.ndarray:
     return q
 
 
+def _check_expected_joint_drift(
+    current_q: Sequence[float] | np.ndarray,
+    expected_q: Sequence[float] | np.ndarray,
+    *,
+    expected_dof: int | None = None,
+    max_drift_rad: float,
+) -> np.ndarray:
+    """Verify the physical arm has not drifted since ingress preflight."""
+
+    current = np.asarray(current_q, dtype=np.float64).reshape(-1)
+    expected = np.asarray(expected_q, dtype=np.float64).reshape(-1)
+    if (
+        expected.size == 0
+        or not np.all(np.isfinite(expected))
+        or (expected_dof is not None and expected.shape != (expected_dof,))
+    ):
+        raise RuntimeError("invalid expected joint start before program start")
+    if current.size < expected.size or not np.all(np.isfinite(current[: expected.size])):
+        raise RuntimeError("invalid joint feedback before program start")
+    drift = float(np.max(np.abs(current[: expected.size] - expected)))
+    if drift > float(max_drift_rad):
+        raise RuntimeError(
+            f"arm drifted {drift:.4f} rad after ingress preflight (limit {float(max_drift_rad):.4f} rad); "
+            "refusing unpreflighted preposition"
+        )
+    return current[: expected.size].copy()
+
+
 def ensure_program_start(
     transport: XArmTransport,
     q_start: np.ndarray,
@@ -271,13 +349,22 @@ def ensure_program_start(
     speed_rad_s: float = 0.35,
     mvacc_rad_s2: float = 2.0,
     tolerance_rad: float = 0.02,
+    expected_current_q: np.ndarray | None = None,
+    max_drift_rad: float = 0.01,
 ) -> np.ndarray:
     """Require the arm at the planned joint start; optionally preposition with set_servo_angle."""
 
-    current = transport.read_state().q_rad
+    current = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
     target = np.asarray(q_start, dtype=np.float64).reshape(-1)
     if current.size < target.size or not np.all(np.isfinite(current[: target.size])):
         raise RuntimeError("invalid joint feedback before program start")
+    if expected_current_q is not None:
+        _check_expected_joint_drift(
+            current,
+            expected_current_q,
+            expected_dof=target.size,
+            max_drift_rad=max_drift_rad,
+        )
     err = float(np.max(np.abs(current[: target.size] - target)))
     if err <= tolerance_rad:
         print(f"  [preposition] already at program start max_err={err:.4f}rad")
@@ -305,6 +392,9 @@ def ensure_cartesian_program_start(
     speed_mm_s: float = 100.0,
     mvacc_mm_s2: float = 500.0,
     tolerance_mm: float = 2.0,
+    orient_tolerance_rad: float = 0.05,
+    expected_current_q: np.ndarray | None = None,
+    max_drift_rad: float = 0.01,
 ) -> None:
     """Require the arm at Cartesian home (gripper-down); optionally preposition with set_position.
 
@@ -312,19 +402,29 @@ def ensure_cartesian_program_start(
     feedback after applying ``transport.tcp_offset``.
     """
 
+    if expected_current_q is not None:
+        _check_expected_joint_drift(
+            transport.read_state().q_rad,
+            expected_current_q,
+            max_drift_rad=max_drift_rad,
+        )
     code, reported = transport.arm.get_position(is_radian=True)
     target = np.asarray(xyz_m, dtype=np.float64).reshape(3)
     if int(code) != 0:
         raise RuntimeError(f"invalid Cartesian feedback before program start (SDK code={code})")
-    expected_tcp = np.asarray(transport.flange_to_command_pose(target)[:3], dtype=np.float64)
+    expected_tcp = np.asarray(transport.flange_to_command_pose(target), dtype=np.float64)
     reported_arr = np.asarray(reported, dtype=np.float64).reshape(-1)
-    xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp))
-    if xyz_err <= tolerance_mm:
-        print(f"  [preposition] already at Cartesian home xyz_err={xyz_err:.2f}mm")
+    if reported_arr.size < 6 or not np.all(np.isfinite(reported_arr[:6])):
+        raise RuntimeError("invalid Cartesian feedback before program start")
+    xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
+    rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
+    if xyz_err <= tolerance_mm and rpy_err <= orient_tolerance_rad:
+        print(f"  [preposition] already at Cartesian home xyz_err={xyz_err:.2f}mm rpy_err={rpy_err:.4f}rad")
         return
     if not allow_preposition:
         raise RuntimeError(
-            f"arm is {xyz_err:.2f} mm from Cartesian home (limit {tolerance_mm:.2f} mm); "
+            f"arm is {xyz_err:.2f} mm / {rpy_err:.4f} rad from Cartesian home "
+            f"(limits {tolerance_mm:.2f} mm / {orient_tolerance_rad:.4f} rad); "
             "move there manually or pass --confirm-real to allow MODE_POSITION set_position preposition"
         )
     xyz_err, rpy_err = transport.preposition_cartesian(
@@ -332,8 +432,197 @@ def ensure_cartesian_program_start(
         speed_mm_s=speed_mm_s,
         mvacc_mm_s2=mvacc_mm_s2,
         tolerance_mm=tolerance_mm,
+        orient_tolerance_rad=orient_tolerance_rad,
     )
     print(f"  [preposition] mode=0 Cartesian home reached xyz_err={xyz_err:.2f}mm rpy_err={rpy_err:.4f}rad")
+
+
+@dataclass(frozen=True)
+class IngressPlan:
+    """Checked ingress motion plan constructed from the arm's measured start pose."""
+
+    required: bool
+    measured_q: FloatArray
+    expected_start_q: FloatArray
+    program: Program | None = None
+    target_q: FloatArray | None = None
+    target_flange_xyz_m: FloatArray | None = None
+
+
+def plan_ingress_program(
+    transport: XArmTransport,
+    *,
+    config: Any,
+    kinematics: Any,
+    main_program: Program,
+    executor: str,
+    q_home: FloatArray | None,
+    home_xyz_m: Sequence[float] | FloatArray,
+    joint_speed_rad_s: float = 0.35,
+    joint_mvacc_rad_s2: float = 2.0,
+    joint_tolerance_rad: float = 0.02,
+    cartesian_speed_mm_s: float = 100.0,
+    cartesian_mvacc_mm_s2: float = 500.0,
+    cartesian_tolerance_mm: float = 2.0,
+    orient_tolerance_rad: float = 0.05,
+) -> IngressPlan:
+    """Build a preflightable ingress Program from the arm's measured pose without moving hardware."""
+
+    dof = int(config.robot.dof)
+    raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
+    if raw_q.size < dof or not np.all(np.isfinite(raw_q[:dof])):
+        raise RuntimeError("invalid joint feedback before program start")
+    measured_q: FloatArray = raw_q[:dof].copy()
+    motion_cfg = getattr(config, "motion", None)
+    rate_hz = float(getattr(main_program, "rate", getattr(motion_cfg, "rate_hz", 50.0)))
+
+    if executor == "servo_j":
+        if q_home is None:
+            raise RuntimeError("servo_j real workflow requires q_home from compiled program")
+        target_q = np.asarray(q_home, dtype=np.float64).reshape(-1)
+        if target_q.shape != (dof,) or not np.all(np.isfinite(target_q)):
+            raise RuntimeError("servo_j q_home shape or finiteness is invalid")
+        if float(np.max(np.abs(measured_q - target_q))) <= float(joint_tolerance_rad):
+            return IngressPlan(
+                required=False,
+                measured_q=measured_q,
+                expected_start_q=measured_q.copy(),
+                target_q=target_q.copy(),
+            )
+        v_j = min(float(joint_speed_rad_s), float(getattr(motion_cfg, "joint_speed_rad_s", joint_speed_rad_s)))
+        a_j = min(
+            float(joint_mvacc_rad_s2), float(getattr(motion_cfg, "joint_acceleration_rad_s2", joint_mvacc_rad_s2))
+        )
+        seg = make_movej(
+            measured_q,
+            target_q,
+            rate=rate_hz,
+            limits=JointLimits.from_speed_mvacc(v_j, a_j),
+            label="preposition",
+        )
+        prog = Program(
+            segments=[seg],
+            rate=rate_hz,
+            robot_key=config.robot.key,
+            metadata={"task": "ingress_preposition", "executor": "servo_j"},
+        )
+        return IngressPlan(
+            required=True,
+            measured_q=measured_q,
+            expected_start_q=target_q.copy(),
+            program=prog,
+            target_q=target_q.copy(),
+        )
+
+    target_xyz: FloatArray = np.asarray(home_xyz_m, dtype=np.float64).reshape(3)
+    if not hasattr(transport, "arm") or not callable(getattr(kinematics, "forward", None)):
+        return IngressPlan(
+            required=False,
+            measured_q=measured_q,
+            expected_start_q=measured_q.copy(),
+            target_flange_xyz_m=target_xyz.copy(),
+        )
+
+    code, reported = transport.arm.get_position(is_radian=True)
+    if int(code) != 0:
+        raise RuntimeError(f"invalid Cartesian feedback before program start (SDK code={code})")
+    expected_tcp = np.asarray(transport.flange_to_command_pose(target_xyz), dtype=np.float64)
+    reported_arr = np.asarray(reported, dtype=np.float64).reshape(-1)
+    if reported_arr.size < 6 or not np.all(np.isfinite(reported_arr[:6])):
+        raise RuntimeError("invalid Cartesian feedback before program start")
+    xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
+    rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
+    if xyz_err <= float(cartesian_tolerance_mm) and rpy_err <= float(orient_tolerance_rad):
+        return IngressPlan(
+            required=False,
+            measured_q=measured_q,
+            expected_start_q=measured_q.copy(),
+            target_flange_xyz_m=target_xyz.copy(),
+        )
+
+    fk = np.asarray(kinematics.forward(measured_q), dtype=np.float64).reshape(-1)
+    if fk.size < 7 or not np.all(np.isfinite(fk[:7])):
+        raise RuntimeError("invalid kinematics forward pose for measured ingress start")
+    start_xyz: FloatArray = fk[:3].copy()
+    q_norm = float(np.linalg.norm(fk[3:7]))
+    if q_norm < 1e-12:
+        raise RuntimeError("invalid quaternion norm for measured ingress start")
+    start_quat: FloatArray = (fk[3:7] / q_norm).astype(np.float64)
+    end_quat: FloatArray = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
+
+    rot_a = quat_xyzw_to_rotation(start_quat)
+    rot_b = quat_xyzw_to_rotation(end_quat)
+    rot_angle = float(np.linalg.norm(so3_log(rot_a.T @ rot_b)))
+    vec = target_xyz - start_xyz
+    length = float(np.linalg.norm(vec))
+
+    v_lin = min(float(cartesian_speed_mm_s) / 1000.0, float(getattr(motion_cfg, "cartesian_speed_m_s", 0.10)))
+    a_lin = min(
+        float(cartesian_mvacc_mm_s2) / 1000.0,
+        float(getattr(motion_cfg, "cartesian_acceleration_m_s2", 0.50)),
+    )
+    rot_v_max = min(0.35, float(getattr(motion_cfg, "joint_speed_rad_s", 0.35)) * 0.8)
+    rot_a_max = min(1.5, float(getattr(motion_cfg, "joint_acceleration_rad_s2", 1.5)) * 0.8)
+    pos_dur = lspb_duration(length, v_lin, a_lin) if length >= LSPB_EPS else 0.0
+    rot_dur = lspb_duration(rot_angle, rot_v_max, rot_a_max) if rot_angle >= LSPB_EPS else 0.0
+    duration_raw = max(pos_dur, rot_dur)
+    n = max(1, int(math.ceil(duration_raw * rate_hz - LSPB_EPS))) if duration_raw > LSPB_EPS else 1
+    duration = float(n) / rate_hz
+    u = sample_grid(n)
+
+    if length >= LSPB_EPS:
+        alpha_pos = lspb_alpha_for_duration(length, v_lin, a_lin, duration)
+        disp = lspb_displacement(u, length, alpha_pos)
+        pts = start_xyz + disp[:, None] * (vec / length)[None, :]
+    else:
+        pts = np.repeat(target_xyz[None, :], n, axis=0)
+
+    if rot_angle >= LSPB_EPS:
+        alpha_rot = lspb_alpha_for_duration(rot_angle, rot_v_max, rot_a_max, duration)
+        rot_fracs = lspb_displacement(u, rot_angle, alpha_rot) / rot_angle
+        quats = np.stack([rotation_to_quat_xyzw(slerp_rotation(rot_a, rot_b, float(frac))) for frac in rot_fracs])
+        for idx in range(1, len(quats)):
+            if float(np.dot(quats[idx], quats[idx - 1])) < 0.0:
+                quats[idx] = -quats[idx]
+    else:
+        quats = np.repeat(end_quat[None, :], n, axis=0)
+
+    pose_samples = np.concatenate((pts, quats), axis=1)
+    seed_seg = Segment(
+        kind="movej",
+        duration=0.0,
+        v_max=0.0,
+        a_max=0.0,
+        label="preposition_seed",
+        q_start=measured_q.copy(),
+        q_end=measured_q.copy(),
+        q_samples=measured_q[None, :].copy(),
+        samples_count=1,
+    )
+    movel_seg = Segment(
+        kind="movel",
+        duration=duration,
+        v_max=v_lin,
+        a_max=a_lin,
+        label="preposition",
+        pose_start=start_xyz.copy(),
+        pose_end=target_xyz.copy(),
+        pose_samples=pose_samples,
+        samples_count=n,
+    )
+    prog = Program(
+        segments=[seed_seg, movel_seg],
+        rate=rate_hz,
+        robot_key=config.robot.key,
+        metadata={"task": "ingress_preposition", "executor": "servo_cartesian"},
+    )
+    return IngressPlan(
+        required=True,
+        measured_q=measured_q,
+        expected_start_q=measured_q.copy(),
+        program=prog,
+        target_flange_xyz_m=target_xyz.copy(),
+    )
 
 
 def sdk_sim_feedback(
@@ -388,11 +677,9 @@ def sdk_sim_feedback(
             approx_prev = bool(prev_val)
         if not simulation_requested:
             # The SDK deliberately suppresses motion_enable once its report
-            # stream says simulation mode is active. Prepare readiness first,
-            # then switch modes and wait for that report bit to arrive.
-            require_ok("motion_enable", arm.motion_enable(enable=True))
-            require_ok("set_mode(position)", arm.set_mode(0))
-            require_ok("set_state", arm.set_state(0))
+            # stream says simulation mode is active. Prepare readiness first
+            # (skipping motion_enable if already enabled), then switch modes.
+            prepare_arm_for_motion(arm, mode=MODE_POSITION, dof=config.robot.dof)
             require_ok("enable mode", arm.set_simulation_robot(True))
             simulation_requested = True
         deadline = time.monotonic() + 2.0
@@ -406,6 +693,7 @@ def sdk_sim_feedback(
 
         require_ok("set_mode(position)", arm.set_mode(0))
         require_ok("set_state", arm.set_state(0))
+        verify_stationary_ready(arm)
         require_ok(
             "virtual preposition",
             arm.set_servo_angle(
@@ -422,7 +710,9 @@ def sdk_sim_feedback(
             raise RuntimeError(f"SDK simulation virtual start error {start_error:.4f} rad exceeds 0.0200 rad")
         require_ok("set_mode(servo)", arm.set_mode(1))
         require_ok("set_state", arm.set_state(0))
-        wait_for_servo_motion_ready(arm)
+        verify_stationary_ready(arm)
+        if int(getattr(arm, "mode", MODE_SERVO)) != MODE_SERVO:
+            raise RuntimeError(f"SDK simulation did not enter MODE_SERVO ({MODE_SERVO}) after 0.5 s settle")
         print(f"  [sdk-sim] virtual start reached max_err={start_error:.4f}rad; physical arm was not prepositioned")
         print(f"  [sdk-sim] tcp_offset={offset.tolist()} allow_approx_motion={approx_flag} (flange targets -> TCP)")
         rows = [virtual_start]

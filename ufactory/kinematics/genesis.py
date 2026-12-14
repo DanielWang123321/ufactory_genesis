@@ -8,10 +8,10 @@ matching the pick-place demo.
 
 from __future__ import annotations
 
+import genesis as gs
 import numpy as np
 import torch
 
-import genesis as gs
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 
 
@@ -151,7 +151,7 @@ def solve_link6_ik(
     target_xyz = np.asarray(list(pos_world), dtype=np.float64).reshape(3)
     pos_t = torch.as_tensor([target_xyz.tolist()], device=gs.device, dtype=gs.tc_float)
     if init_qpos is not None:
-        init_qpos = _normalize_init_qpos(robot, init_qpos, arm_dof_idx)
+        init_qpos = normalize_init_qpos(robot, init_qpos, arm_dof_idx)
     ik_kwargs = {}
     if damping is not None:
         ik_kwargs["damping"] = float(damping)
@@ -197,7 +197,7 @@ def _eval_ik_link_pos(robot, qpos, ik_link) -> np.ndarray | None:
     return np.asarray(ee_pos, dtype=np.float64).reshape(3)
 
 
-def _normalize_init_qpos(robot, init_qpos, arm_dof_idx) -> torch.Tensor:
+def normalize_init_qpos(robot, init_qpos, arm_dof_idx) -> torch.Tensor:
     """Accept either full-robot qpos or arm-only qpos as an IK seed."""
     q = torch.as_tensor(init_qpos, device=gs.device, dtype=gs.tc_float)
     if q.ndim == 2 and q.shape[0] == 1:

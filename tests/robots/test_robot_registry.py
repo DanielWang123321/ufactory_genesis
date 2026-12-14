@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -87,7 +87,7 @@ def test_robot_cli_choices_includes_aliases() -> None:
 
 
 def test_lite6_movable_gripper_assembly_matches_standalone_part() -> None:
-    combo_path = Path(robot_visual_glb_urdf("lite6", with_lite6_gripper=True, movable=True))
+    combo_path = Path(robot_visual_glb_urdf("lite6", with_lite6_gripper=True))
     standalone_path = Path(lite6_gripper_movable_visual_urdf())
 
     assert combo_path.name.startswith("lite6__lite6_gripper__glb.")
@@ -149,8 +149,8 @@ def test_vacuum_gripper_urdf_resolution() -> None:
     with pytest.raises(ValueError, match="does not support Vacuum Gripper"):
         robot_visual_glb_urdf("lite6", with_vacuum_gripper=True)
 
-    with pytest.raises(ValueError, match="movable=True requires"):
-        robot_visual_glb_urdf("xarm6", with_vacuum_gripper=True, movable=True)
+    with pytest.raises(TypeError, match="unexpected keyword argument 'movable'"):
+        robot_visual_glb_urdf("xarm6", with_gripper_g2=True, movable=True)  # type: ignore[call-arg]
 
     with pytest.raises(ValueError, match="mutually exclusive"):
         robot_visual_glb_urdf("xarm6", with_gripper_g2=True, with_vacuum_gripper=True)

@@ -8,16 +8,16 @@ Zero runtime dependency on Pinocchio, Genesis, Torch, or xArm SDK.
 
 from __future__ import annotations
 
+import math
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-import math
 from pathlib import Path
 from typing import Any
-import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from ufactory.config.assets import RepositoryAssetStore
+from ufactory.config.assets import AssetStore
 from ufactory.config.loader import load_arm_dynamics_spec
 from ufactory.config.models import DYNAMICS_PROFILE_RAW, VALID_DYNAMICS_PROFILES
 from ufactory.control.kinematics_chain import CalibratedKinematicsChain
@@ -199,7 +199,7 @@ def _resolve_electromechanical_params(
     *,
     dynamics_profile: str,
     dynamics_calibration: Any | None,
-    asset_store: RepositoryAssetStore | None,
+    asset_store: AssetStore | None,
 ) -> tuple[FloatArray, FloatArray, FloatArray]:
     if dynamics_profile not in VALID_DYNAMICS_PROFILES:
         raise ValueError(f"unknown dynamics_profile: {dynamics_profile!r}; expected one of {VALID_DYNAMICS_PROFILES}")
@@ -578,7 +578,7 @@ class ArmDynamicsChain:
         effort_limits: Sequence[float] | FloatArray | None = None,
         tcp_load: TcpLoad | None = None,
         gravity_direction: Sequence[float] | FloatArray = DEFAULT_GRAVITY_DIRECTION,
-        asset_store: RepositoryAssetStore | None = None,
+        asset_store: AssetStore | None = None,
     ) -> ArmDynamicsChain:
         """Build an :class:`ArmDynamicsChain` directly from any URDF and joint name sequence."""
 
@@ -606,7 +606,7 @@ def load_dynamics_chain(
     effort_limits: Sequence[float] | FloatArray | None = None,
     tcp_load: TcpLoad | None = None,
     gravity_direction: Sequence[float] | FloatArray = DEFAULT_GRAVITY_DIRECTION,
-    asset_store: RepositoryAssetStore | None = None,
+    asset_store: AssetStore | None = None,
 ) -> ArmDynamicsChain:
     """Parse URDF inertias and electromechanical parameters onto ``chain``."""
 

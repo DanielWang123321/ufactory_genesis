@@ -22,7 +22,7 @@ A robot arm without an end-effector tool starts from its default joint pose and 
    - Joint position command error `position_command - joint_pos` (`dof`, rad)
 3. **Action** (`dof` dimensions): normalized joint-position increments in `[-1, 1]`, mapped linearly to at most 0.01 rad per step (0.5 rad/s joint speed limit × 20 ms). The accumulated joint position command is clamped to the URDF joint limits.
 4. **Reward**: distance reward `exp(-10 d)` (weight 1.0) and joint velocity penalty `-Σ q̇²` (weight 0.001), both scaled by the control period, plus a one-time success reward of 2.0.
-5. **Training algorithm**: rsl-rl PPO with `[256, 256, 128]` ELU MLPs for both actor and critic and a Beta action distribution. Each iteration collects 24 steps per environment. Defaults: 300 iterations, seed 7, a checkpoint every 25 iterations, ending with `model_299.pt`.
+5. **Training algorithm**: rsl-rl PPO (default, `--framework rsl_rl`) with `[256, 256, 128]` ELU MLPs for both actor and critic and a Beta action distribution, or Stable-Baselines3 PPO (`--framework sb3`) via the thin `Sb3VecEnvWrapper` + JSON `VecNormalize` adapter. Each iteration collects 24 steps per environment. Defaults: 300 iterations, seed 7, a checkpoint every 25 iterations, ending with `model_299.pt` (or `model_299.zip` for SB3).
 
 ## Robots and benchmark
 
@@ -112,6 +112,24 @@ python -m examples.rl.reach.evaluate \
 
 `run_experiments.py` and `visualize.py` also accept `--backend {cpu,gpu,cuda,amdgpu,metal}`.
 
+### Stable-Baselines3 training and evaluation (optional)
+
+```bash
+# Train with Stable-Baselines3 PPO
+python -m examples.rl.reach.train \
+  --robot xarm6 --framework sb3 \
+  --log-dir outputs/rl/reach/xarm6-reach-sb3/seed-7 \
+  --seed 7 -B 4096 --max-iterations 300
+
+# Evaluate an SB3 checkpoint (framework auto-detected via manifest -> config.yaml -> extension)
+python -m examples.rl.reach.evaluate \
+  --checkpoint outputs/rl/reach/xarm6-reach-sb3/seed-7/model_299.zip \
+  -B 128 --episodes 512 --seed 17000 \
+  --min-success-rate 0.95 --max-mean-distance-m 0.010 --quiet-episodes
+```
+
+`run_experiments.py` also supports `--framework {rsl_rl,sb3}`. `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` → file extension (`.pt` / `.zip`)**; formal checkpoint loading still requires manifest verification, and explicit `--framework` checks consistency.
+
 ### Resume training (optional)
 
 ```bash
@@ -172,7 +190,7 @@ python -m examples.rl.reach.visualize \
 ```
 
 - Robots are rendered with GLB visual models. Each arm holds for 1 s after success before starting its next episode. Close the window or press Ctrl+C to exit.
-- Keep the checkpoint, `config.yaml` and its `*.checkpoint_manifest.json` in the same directory (the training output directory already satisfies this).
+- Keep the checkpoint, `config.yaml` and its `*.checkpoint_manifest.json` in the same directory (the training output directory already satisfies this); when the manifest declares normalization stats (default for Reach SB3 runs), the matching `*.vec_normalize.json` must also be kept in that directory and pass SHA-256 verification.
 
 ## Configuration and files
 

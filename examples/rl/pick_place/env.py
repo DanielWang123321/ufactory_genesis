@@ -7,7 +7,6 @@ from typing import Any
 
 import genesis as gs
 import numpy as np
-from tensordict import TensorDict
 import torch
 
 from ufactory.control.dynamics_chain import ArmDynamicsChain
@@ -28,6 +27,7 @@ from ufactory.simulation import (
 from ufactory.simulation.g2_adapter import apply_batch_control, configure_g2_drive, measured_gap_mm, pad_centers
 from ufactory.simulation.g2_controller import G2Controller
 from ufactory.simulation.g2_model import G2Model
+from ufactory.training.env_protocol import TERMINAL_OBS_ENV_IDS_KEY, TERMINAL_OBSERVATIONS_KEY
 from ufactory.training.logic.common import action_penalty as _quadratic_penalty
 from ufactory.training.pick_place_config import (
     HOME_EE_POS,
@@ -133,6 +133,8 @@ class XArm6PickPlaceEnv:
 
         self.action_scale = float(env_cfg.get("action_scale", ACTION_SCALE))
         self.action_clip = float(env_cfg.get("action_clip", 1.0))
+        self.action_bounds = (-self.action_clip, self.action_clip)
+        self.render_mode = None
         self.gap_action_scale = float(env_cfg.get("gap_action_scale", GAP_ACTION_SCALE))
         self.setpoint_leash_m = float(env_cfg.get("setpoint_leash_m", SETPOINT_LEASH_M))
         self.pre_grasp_gap_m = float(env_cfg.get("pre_grasp_gap_m", PRE_GRASP_GAP_M))
@@ -226,7 +228,7 @@ class XArm6PickPlaceEnv:
         )
 
         if self.high_fidelity:
-            urdf_file = robot_visual_glb_urdf(PICK_PLACE_ROBOT, with_gripper_g2=True, movable=True)
+            urdf_file = robot_visual_glb_urdf(PICK_PLACE_ROBOT, with_gripper_g2=True)
             with glb_pbr_surfaces():
                 self.robot = self.scene.add_entity(
                     gs.morphs.URDF(file=urdf_file, fixed=True),
@@ -325,7 +327,7 @@ class XArm6PickPlaceEnv:
         self.target_xy = torch.tensor([[TARGET_X, TARGET_Y]], device=self.device, dtype=gs.tc_float)
         self.fixed_spawns: torch.Tensor | None = None
         self.fixed_cursor = 0
-        self.extras: dict[str, Any] = {"observations": {}}
+        self.extras: dict[str, Any] = {}
         self.arm_servo = JointServoDrive.from_runtime_profile(
             get_robot_runtime_profile(PICK_PLACE_ROBOT),
             enable_delay=True,
@@ -370,11 +372,15 @@ class XArm6PickPlaceEnv:
         """Measured fingertip pad separation in meters via 4-bar linkage geometry."""
         return measured_gap_mm(self.g2_model, self.left_finger_link, self.right_finger_link) / 1000.0
 
-    def reset(self) -> tuple[TensorDict, dict[str, Any]]:
+    def reset(self) -> tuple[torch.Tensor, dict[str, Any]]:
         self.reset_idx(torch.arange(self.num_envs, device=self.device))
+        self.extras = {}
         return self.get_observations(), self.extras
 
-    def set_evaluation_spawns(self, xy: Any) -> tuple[TensorDict, dict[str, Any]]:
+    def close(self) -> None:
+        pass
+
+    def set_evaluation_spawns(self, xy: Any) -> tuple[torch.Tensor, dict[str, Any]]:
         self.fixed_spawns = torch.as_tensor(xy, device=self.device, dtype=gs.tc_float)
         self.fixed_cursor = 0
         return self.reset()
@@ -766,7 +772,9 @@ class XArm6PickPlaceEnv:
 
     @torch.inference_mode(False)
     @torch.no_grad()
-    def step(self, actions: torch.Tensor) -> tuple[TensorDict, torch.Tensor, torch.Tensor, dict[str, Any]]:
+    def step(
+        self, actions: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         if actions.shape != (self.num_envs, self.num_actions) or not torch.isfinite(actions).all():
             raise ValueError("actions must be finite with shape (num_envs, 4)")
         action_penalty = self._action_penalty(actions)
@@ -977,8 +985,10 @@ class XArm6PickPlaceEnv:
             "ik_rejects": self.ik_rejects.clone(),
         }
         # Remaining time is explicitly observed (dim 69), so finite-horizon timeouts
-        # are true terminal states and must not be bootstrapped by RSL-RL.
-        info: dict[str, Any] = {"episode": {}, "terminal": terminal, "time_outs": torch.zeros_like(timeout)}
+        # are true terminal states and must not be bootstrapped by any RL algorithm.
+        terminated = done
+        truncated = torch.zeros_like(timeout, dtype=torch.bool)
+        info: dict[str, Any] = {"episode": {}, "terminal": terminal}
         if done.any():
             idx = done.nonzero(as_tuple=False).squeeze(-1)
             info["episode"] = {
@@ -987,11 +997,13 @@ class XArm6PickPlaceEnv:
                 if v.ndim == 1 and k not in {"episode_id", "scenario_id"}
             }
             info["episode"]["success_rate"] = info["episode"].pop("success")
+            info[TERMINAL_OBSERVATIONS_KEY] = self.get_observations()[idx].detach().clone()
+            info[TERMINAL_OBS_ENV_IDS_KEY] = idx.detach().clone()
             self.reset_idx(idx)
         self.extras = info
-        return self.get_observations(), reward, done, info
+        return self.get_observations(), reward, terminated, truncated, info
 
-    def get_observations(self) -> TensorDict:
+    def get_observations(self) -> torch.Tensor:
         """70 policy inputs: measured state, command error, contacts and history."""
         ee, obj = self.ee_link.get_pos(), self.obj.get_pos()
         left, right = pad_centers(self.g2_model, self.left_finger_link, self.right_finger_link)
@@ -1051,4 +1063,4 @@ class XArm6PickPlaceEnv:
         )
         if obs.shape != (self.num_envs, self.num_obs):
             raise RuntimeError(f"pick-place observation contract mismatch: {tuple(obs.shape)}")
-        return TensorDict({"policy": obs}, batch_size=[self.num_envs])
+        return obs

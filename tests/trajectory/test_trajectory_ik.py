@@ -135,8 +135,8 @@ def test_collapse_joint_keypoints_drops_plateau():
 
 
 def test_retime_ik_joint_stream_bounds_finite_diff_acc():
-    from ufactory.trajectory.ik import retime_ik_joint_stream
     from ufactory.safety.statistics import signed_velocity_and_acceleration
+    from ufactory.trajectory.ik import retime_ik_joint_stream
 
     q0 = np.zeros(6)
     # Leading plateau then a jump — the failure mode seen at 100 Hz.
@@ -152,6 +152,7 @@ def test_retime_ik_joint_stream_bounds_finite_diff_acc():
 
 def test_retime_ik_joint_stream_and_compile_handle_unconstrained_limits_without_oom(monkeypatch):
     import pytest
+
     from ufactory.trajectory.ik import _MAX_RETIME_SAMPLES, retime_ik_joint_stream
 
     rng = np.random.default_rng(0)

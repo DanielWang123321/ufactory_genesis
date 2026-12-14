@@ -12,17 +12,16 @@ Genesis lacks the lower-bound SupportField azimuth wrap near ``-pi`` (see
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from importlib import metadata
 import inspect
 import textwrap
 import threading
+import warnings
+from dataclasses import dataclass
+from importlib import metadata
 from types import ModuleType
 from typing import Any, Callable
-import warnings
 
 from packaging.version import InvalidVersion, Version
-
 
 MIN_GENESIS_VERSION = Version("1.4.2")
 VALIDATED_GENESIS_VERSION = Version("1.5.0")  # reference / verified baseline alias

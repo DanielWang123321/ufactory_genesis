@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
-import xml.etree.ElementTree as ET
 
 import numpy as np
 
@@ -41,7 +41,10 @@ class _PinocchioModel:
         try:
             import pinocchio as pin
         except ImportError as exc:
-            raise RuntimeError("Pinocchio 4 and Coal are required for safety preflight") from exc
+            raise RuntimeError(
+                "Pinocchio 4 and Coal are required for safety preflight; install with "
+                'pip install -e ".[sim,real]" (Linux/macOS wheels; covers every pick-place/packaging mode, including sim)'
+            ) from exc
         self.pin = pin
         self.urdf_path = Path(urdf_path).expanduser().resolve()
         if not self.urdf_path.is_file():
@@ -328,7 +331,10 @@ class PinocchioCollisionBackend(_PinocchioModel):
         try:
             import coal
         except ImportError as exc:
-            raise RuntimeError("Coal/HPP-FCL is required for safety preflight") from exc
+            raise RuntimeError(
+                "Coal/HPP-FCL is required for safety preflight; install with "
+                'pip install -e ".[sim,real]" (Linux/macOS wheels; covers every pick-place/packaging mode, including sim)'
+            ) from exc
         self.coal = coal
         pin = self.pin
         self.geometry_model = pin.buildGeomFromUrdf(

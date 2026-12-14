@@ -9,7 +9,11 @@ identical across all combo URDFs.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
+
+from ufactory.robots.capabilities import END_EFFECTOR_CAPABILITIES, gripper_mode_error
 
 RIGHT_JOINT = "bio_gripper_g2_right_finger_joint"
 LEFT_JOINT = "bio_gripper_g2_left_finger_joint"
@@ -49,21 +53,16 @@ BIO_GRIPPER_G2_ARRIVAL_TOL_MM = 1.0
 # TCP (gripping-ridge centre at bio_gripper_g2_tcp_link) expressed in the xArm flange frame (link6), metres.
 BIO_GRIPPER_G2_TCP_IN_FLANGE_M: tuple[float, float, float] = (0.15764, 0.0, 0.05752)
 
-BIO_G2_BLOCKED_MODES = frozenset(("sdk-sim", "real"))
-BIO_G2_CONTROLLER_VALIDATED = frozenset({("pick_place", "xarm6")})
+_BIO_G2_CAPABILITY = END_EFFECTOR_CAPABILITIES["bio_gripper_g2"]
+BIO_G2_BLOCKED_MODES = _BIO_G2_CAPABILITY.blocked_controller_modes
+BIO_G2_CONTROLLER_VALIDATED = _BIO_G2_CAPABILITY.hardware_validated_tasks
 
 
 def bio_g2_controller_mode_error(task: str, robot: str, gripper: str, mode: str) -> str | None:
     """CLI error for Bio Gripper G2 in a controller mode not yet hardware-validated, else ``None``."""
-    if gripper != "bio_gripper_g2" or mode not in BIO_G2_BLOCKED_MODES:
+    if gripper != "bio_gripper_g2":
         return None
-    if (task, robot) in BIO_G2_CONTROLLER_VALIDATED:
-        return None
-    validated = ", ".join(f"{t} on {r}" for t, r in sorted(BIO_G2_CONTROLLER_VALIDATED))
-    return (
-        f"--gripper bio_gripper_g2 currently requires --mode sim or dry-run for {task} on {robot}: "
-        f"Bio Gripper G2 on a real controller has only been validated on hardware for {validated}"
-    )
+    return gripper_mode_error(task, robot, gripper, mode)
 
 
 def clamp_bio_gripper_g2_gap_m(gap_m: float) -> float:
@@ -209,18 +208,15 @@ class BioGripperG2:
 
     # -- PD & calibrated servo control --------------------------------------
 
-    def setup_pd(self) -> None:
-        """Configure calibrated Bio Gripper G2 mimic constraints and servo controller."""
+    def setup_pd(self, *, controller: Any | None = None) -> None:
+        """Bind a Bio Gripper G2 servo controller (if provided) and initialize at open pose."""
         if not self.found:
             return
-        from ufactory.simulation.bio_g2_adapter import (
-            BioG2GenesisController,
-            configure_bio_g2_mimic_constraints,
-        )
-
-        configure_bio_g2_mimic_constraints(self._robot)
-        self._controller = BioG2GenesisController(self._robot, initial_position_mm=BIO_GRIPPER_G2_OPEN_GAP_MM)
-        self._robot._ufactory_bio_g2_controller = self._controller
+        if controller is None:
+            controller = getattr(self._robot, "_ufactory_bio_g2_controller", None)
+        if controller is not None:
+            self._controller = controller
+            self._robot._ufactory_bio_g2_controller = controller
         self._robot._ufactory_bio_g2_demo_cycle = self
         self.set_pose(OPEN_POS)
 

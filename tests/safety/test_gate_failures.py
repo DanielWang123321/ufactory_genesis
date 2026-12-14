@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import time
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -94,14 +94,17 @@ def program(samples=None, *, rate=50.0, robot="xarm6_1305", label="approach"):
     )
 
 
-def gate(*, kin=Kin(), collision=Collision(), config=None):
+_UNSET = object()
+
+
+def gate(*, kin=_UNSET, collision=_UNSET, config=None):
     cfg = config or load_runtime_config("xarm6")
     return SafetyGate(
         cfg,
         joint_lower_rad=[-3.0] * 6,
         joint_upper_rad=[3.0] * 6,
-        kinematics=kin,
-        collision=collision,
+        kinematics=Kin() if kin is _UNSET else kin,
+        collision=Collision() if collision is _UNSET else collision,
         urdf_sha256="u" * 64,
         calibration_sha256="c" * 64,
         scene_sha256="s" * 64,
@@ -323,9 +326,7 @@ def test_allowed_task_contacts_and_optional_collision_backend():
 @pytest.mark.parametrize("simulation_model", [False, True], ids=["nominal", "simulation-glb"])
 def test_lite6_has_no_link_wide_contact_exemption(simulation_model):
     config = load_runtime_config("lite6")
-    urdf_path = (
-        robot_visual_glb_urdf(config.robot.key, with_lite6_gripper=True, movable=True) if simulation_model else None
-    )
+    urdf_path = robot_visual_glb_urdf(config.robot.key, with_lite6_gripper=True) if simulation_model else None
     lite_gate = create_safety_gate(
         config,
         kinematics=Kin(),
@@ -600,3 +601,100 @@ def test_failed_movel_segment_does_not_shift_subsequent_timeline_sample_index():
     # tail_movej rows occupy timeline indices 2, 3, 4; its 2nd row (offset=1) is at index 3.
     assert ik_fail.sample_index == 5
     assert joint_limit.sample_index == 3
+
+
+def test_movel_pose_samples_6d_preflight_hash_and_validation() -> None:
+    from ufactory.safety.gate import program_sha256
+
+    q0 = np.zeros(6, dtype=np.float64)
+    poses_a = np.array(
+        [
+            [0.36, 0.0, 0.30, 1.0, 0.0, 0.0, 0.0],
+            [0.36, 0.0, 0.29, 1.0, 0.0, 0.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    poses_b = np.array(
+        [
+            [0.36, 0.0, 0.30, 0.0, 1.0, 0.0, 0.0],
+            [0.36, 0.0, 0.29, 0.0, 1.0, 0.0, 0.0],
+        ],
+        dtype=np.float64,
+    )
+    seen_poses: list[np.ndarray] = []
+
+    class CaptureKin(Kin):
+        def inverse(self, pose, seed):
+            del seed
+            seen_poses.append(np.asarray(pose, dtype=np.float64).copy())
+            return q0.copy()
+
+    def _prog(poses: np.ndarray, *, with_pose_start: bool = True) -> Program:
+        start_seg = Segment(
+            "movej",
+            0.0,
+            1.0,
+            1.0,
+            "start",
+            q_start=q0,
+            q_end=q0,
+            q_samples=q0[None, :],
+            samples_count=1,
+        )
+        move_seg = Segment(
+            "movel",
+            0.04,
+            1.0,
+            1.0,
+            "cart-6d",
+            pose_start=poses[0, :3].copy() if with_pose_start else None,
+            pose_end=poses[-1, :3].copy() if with_pose_start else None,
+            pose_samples=poses,
+            samples_count=len(poses),
+        )
+        return Program([start_seg, move_seg], rate=50.0, robot_key="xarm6_1305")
+
+    prog_a = _prog(poses_a, with_pose_start=False)
+    prog_b = _prog(poses_b)
+    assert program_sha256(prog_a) != program_sha256(prog_b)
+
+    report = gate(kin=CaptureKin()).preflight(prog_a, executor="servo_cartesian")
+    assert report.passed, report.violations
+    np.testing.assert_allclose(seen_poses[0][3:7], [1.0, 0.0, 0.0, 0.0])
+
+    zero_quat = np.array([[0.36, 0.0, 0.30, 0.0, 0.0, 0.0, 0.0]], dtype=np.float64)
+    bad_quat_report = gate(kin=CaptureKin()).preflight(_prog(zero_quat), executor="servo_cartesian")
+    assert not bad_quat_report.passed
+    assert any(
+        v.type is ViolationType.INVALID_INPUT and "nonzero norm" in v.message for v in bad_quat_report.violations
+    )
+
+    class BadWidthSeg:
+        kind = "movel"
+        label = "bad-cols"
+        duration = 0.02
+        v_max = 1.0
+        a_max = 1.0
+        q_start = None
+        q_end = None
+        q_samples = None
+        pose_start = None
+        pose_end = None
+        pose_samples = None
+        gap_start = None
+        gap_end = None
+
+        def samples(self, _rate: float) -> tuple[np.ndarray, int]:
+            return np.zeros((2, 5), dtype=np.float64), 2
+
+    bad_cols_prog = Program(
+        [
+            Segment("movej", 0.0, 1.0, 1.0, "start", q_start=q0, q_end=q0, q_samples=q0[None, :], samples_count=1),
+            BadWidthSeg(),  # type: ignore[list-item]
+        ],
+        rate=50.0,
+        robot_key="xarm6_1305",
+    )
+    bad_cols_report = gate(kin=CaptureKin()).preflight(bad_cols_prog, executor="servo_cartesian")
+    assert not bad_cols_report.passed
+    assert any(v.type is ViolationType.INVALID_INPUT and "xyz" in v.message for v in bad_cols_report.violations)

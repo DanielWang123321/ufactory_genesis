@@ -18,16 +18,12 @@ _TORCH_OR_GENESIS_COLLECTION_MODULES = frozenset(
     {
         "test_genesis_home_ik.py",
         "test_pinocchio_pose_ik.py",
-        "test_tcp_offset.py",
         "test_packaging_drop.py",
         "test_reach.py",
         "test_reach_environment.py",
         "test_reach_realtime.py",
         "test_packaging_showcase.py",
-        "test_pick_place_program_defaults.py",
-        "test_pick_place_visual_cli.py",
         "test_sim_executor_gripper.py",
-        "test_trajectory_ik.py",
         "test_trajectory_mirror.py",
     }
 )

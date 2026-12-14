@@ -1,6 +1,8 @@
 schema_version: 1
 # Optional strict overlay used with --config. This example changes only a
 # user-facing task setting; robot, safety, and physical defaults stay central.
+# It doubles the settle time after each release (default 0.5 s). --config is
+# merged last for every robot, so its values also replace per-robot tuning.
 #
 # Without a Genesis-supported GPU, force CPU:
 #   simulation:
@@ -8,4 +10,4 @@ schema_version: 1
 # Or pass --backend cpu on the CLI.
 task:
   parameters:
-    post_release_settle_s: 0.500
+    post_release_settle_s: 1.000

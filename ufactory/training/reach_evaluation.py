@@ -31,7 +31,8 @@ def evaluate_fixed_targets(env: Any, policy: Callable[[Any], torch.Tensor], targ
         for step in range(1, env.max_episode_length + 1):
             actions = policy(observation)
             actions = torch.where(active[:, None], actions, 0.0)
-            observation, _reward, dones, infos = env.step(actions)
+            observation, _reward, terminated, truncated, infos = env.step(actions)
+            dones = terminated | truncated
             done_idx = dones.nonzero(as_tuple=False).flatten()
             if done_idx.numel():
                 keep = active[done_idx]

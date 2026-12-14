@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from functools import lru_cache
-import math
 
 from ufactory.grippers.robotiq import RobotiqLinkageGeometry, RobotiqSpec, get_robotiq_spec
 from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf

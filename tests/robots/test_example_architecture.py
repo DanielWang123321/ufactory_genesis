@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import tomllib
+from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,3 +106,50 @@ def test_public_runtime_has_no_development_imports():
                 assert not (node.module or "").startswith("dev."), path
             elif isinstance(node, ast.Import):
                 assert all(not alias.name.startswith("dev.") for alias in node.names), path
+
+
+def test_non_rl_examples_are_thin_cli_wrappers() -> None:
+    import ast
+
+    examples_root = PROJECT_ROOT / "examples"
+    forbidden_roots = {"argparse", "torch", "genesis", "numpy", "xarm", "yaml"}
+    checked: list[str] = []
+    for path in _python_sources(examples_root):
+        rel = path.relative_to(PROJECT_ROOT).as_posix()
+        if rel == "examples/__init__.py" or rel.startswith("examples/rl/"):
+            continue
+        checked.append(rel)
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        assert len(lines) <= 20, f"{rel} has {len(lines)} lines; expected a thin wrapper (<= 20)"
+        tree = ast.parse(text)
+        cli_imports: list[str] = []
+        for node in ast.walk(tree):
+            assert not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)), (
+                f"{rel} should not define classes or functions"
+            )
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.partition(".")[0] not in forbidden_roots, f"{rel} imports {alias.name}"
+                    assert alias.name == "sys", f"{rel} unexpected import {alias.name}"
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "__future__":
+                    continue
+                assert mod.startswith("ufactory.cli."), f"{rel} must delegate to ufactory.cli.*, got {mod}"
+                cli_imports.append(mod)
+        assert len(cli_imports) == 1, f"{rel} should import one ufactory.cli entry, got {cli_imports}"
+
+    assert sorted(checked) == [
+        "examples/kinematics/verify_fk.py",
+        "examples/kinematics/verify_ik.py",
+        "examples/kinematics/verify_robot.py",
+        "examples/simulation/packaging/run.py",
+        "examples/simulation/pick_place/run.py",
+        "examples/visualization/view_robot.py",
+        "examples/visualization/view_tool.py",
+    ]
+
+
+def test_legacy_scripts_directory_is_removed() -> None:
+    assert not (PROJECT_ROOT / "scripts").exists()

@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
-from importlib import metadata
 import os
-from pathlib import Path
 import shutil
 import sys
+from importlib import metadata
+from pathlib import Path
 
-
+from ufactory.simulation.runtime import configure_cache_environment
 from ufactory.visualization.viewer import patch_pyglet_screen as patch_pyglet_screen
+
+TRAINING_CACHE_ENV_VARS = (
+    ("XDG_CACHE_HOME", "xdg"),
+    ("NUMBA_CACHE_DIR", "numba"),
+    ("GS_CACHE_FILE_PATH", "genesis"),
+    ("QD_OFFLINE_CACHE_FILE_PATH", "quadrants"),
+    ("CUDA_CACHE_PATH", "cuda"),
+    ("__GL_SHADER_DISK_CACHE_PATH", "gl"),
+    ("TORCH_HOME", "torch"),
+    ("MPLCONFIGDIR", "matplotlib"),
+)
 
 
 def configure_runtime(
@@ -19,19 +30,7 @@ def configure_runtime(
     cache_root = Path(cache_root).expanduser().resolve()
     if not cache_root.is_relative_to(project_root.resolve()):
         raise ValueError("training caches must stay inside the project directory")
-    for variable, name in (
-        ("XDG_CACHE_HOME", "xdg"),
-        ("NUMBA_CACHE_DIR", "numba"),
-        ("GS_CACHE_FILE_PATH", "genesis"),
-        ("QD_OFFLINE_CACHE_FILE_PATH", "quadrants"),
-        ("CUDA_CACHE_PATH", "cuda"),
-        ("__GL_SHADER_DISK_CACHE_PATH", "gl"),
-        ("TORCH_HOME", "torch"),
-        ("MPLCONFIGDIR", "matplotlib"),
-    ):
-        path = cache_root / name
-        path.mkdir(parents=True, exist_ok=True)
-        os.environ[variable] = str(path)
+    configure_cache_environment(cache_root, override=True, variables=TRAINING_CACHE_ENV_VARS)
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     if viewer and (viewer_platform == "glx" or os.environ.get("DISPLAY")):
@@ -59,6 +58,24 @@ def require_rsl_runtime(policy: str) -> None:
     except metadata.PackageNotFoundError:
         pass
     raise ImportError(f"Please uninstall 'rsl_rl' and install 'rsl-rl-lib>=5.4.2' for the {policy} policy.")
+
+
+def require_sb3_runtime(policy: str) -> None:
+    from packaging.version import Version
+
+    try:
+        sb3_ver = Version(metadata.version("stable-baselines3"))
+        gym_ver = Version(metadata.version("gymnasium"))
+    except metadata.PackageNotFoundError as exc:
+        raise ImportError(
+            f"Please install 'stable-baselines3>=2.4,<3' and 'gymnasium>=1.0,<2' "
+            f'(e.g. `pip install -e ".[sim,rl]"`) for the {policy} policy.'
+        ) from exc
+    if sb3_ver < Version("2.4.0") or gym_ver < Version("1.0.0"):
+        raise ImportError(
+            f"Requires stable-baselines3>=2.4 and gymnasium>=1.0 for {policy}; "
+            f"found stable-baselines3={sb3_ver}, gymnasium={gym_ver}."
+        )
 
 
 def require_checkpoint(path: Path, *, train_command: str, output_root: str) -> Path:

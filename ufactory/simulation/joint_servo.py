@@ -14,9 +14,9 @@ and GPU-parallel RL (``num_envs=B``).
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-import math
 from typing import Any
 
 import numpy as np

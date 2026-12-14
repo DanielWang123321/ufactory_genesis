@@ -1,13 +1,15 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "genesis-ufactory"
-version = "0.3.13"
+name = "ufactory-genesis"
+version = "0.3.14"
 description = "UFACTORY robot models and Genesis simulation utilities"
+readme = "README.md"
 requires-python = ">=3.12"
-license = {text = "MIT"}
+license = "MIT AND BSD-3-Clause AND Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "assets/**/LICENSE*"]
 authors = [
     {name = "Daniel Wang", email = "daniel.wang@ufactory.cc"},
 ]
@@ -16,14 +18,13 @@ maintainers = [
 ]
 keywords = ["ufactory", "xarm", "genesis", "simulation", "robotics", "urdf", "robot-learning"]
 dependencies = [
-    "numpy",
+    "numpy>=1.26",
     "packaging>=24",
-    "pyyaml",
+    "pyyaml>=6.0",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
@@ -35,12 +36,15 @@ classifiers = [
 [project.urls]
 Homepage = "https://github.com/xArm-Developer/ufactory_genesis"
 Repository = "https://github.com/xArm-Developer/ufactory_genesis"
+Documentation = "https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md"
+Changelog = "https://github.com/xArm-Developer/ufactory_genesis/blob/main/CHANGELOG.md"
 Issues = "https://github.com/xArm-Developer/ufactory_genesis/issues"
 
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=6.0",
+    "pytest-xdist>=3.6",
     "ruff==0.17.1",
     "mypy>=1.16",
     "pip-audit>=2.9",
@@ -64,14 +68,18 @@ sim = [
 rl = [
     "rsl-rl-lib>=5.4.2,<6",
     "tensordict>=0.7.0",
+    "stable-baselines3>=2.4,<3",
+    "gymnasium>=1.0,<2",
     "tensorboard",
 ]
 [project.scripts]
-dynamics-sim-check = "ufactory.dynamics.cli:cli_sim_check"
-dynamics-sim-collision-check = "ufactory.dynamics.cli:cli_sim_collision_check"
-dynamics-hardware-check = "ufactory.dynamics.cli:cli_hardware_check"
-dynamics-report-compare = "ufactory.dynamics.cli:cli_report_compare"
-observe-hold-current = "ufactory.hardware.observe:cli_observe_hold_current"
+dynamics-sim-check = "ufactory.cli.dynamics:main_sim_check"
+dynamics-sim-collision-check = "ufactory.cli.dynamics:main_sim_collision_check"
+dynamics-hardware-check = "ufactory.cli.dynamics:main_hardware_check"
+dynamics-report-compare = "ufactory.cli.dynamics:main_report_compare"
+observe-hold-current = "ufactory.cli.observe:main"
+ufactory-ft-sensor-check = "ufactory.cli.ft_sensor:main"
+ufactory-gen-kinematics-params = "ufactory.cli.kinematics_export:main"
 ufactory-pick-place = "ufactory.cli.pick_place:main"
 ufactory-packaging-showcase = "ufactory.cli.packaging:main"
 project-check = "ufactory.quality.project_check:main"
@@ -84,11 +92,9 @@ relative_files = true
 # source checkout. Optional backend adapters are covered by their owning
 # sim/sdk-sim/hardware layers instead of being imported by fast tests.
 omit = [
-    "ufactory/cli/*",
     "ufactory/quality/*",
     "ufactory/safety/adapters/*",
     "ufactory/simulation/*",
-    "ufactory/dynamics/cli.py",
     "ufactory/dynamics/plot.py",
     "ufactory/dynamics/probe.py",
     "ufactory/dynamics/reference.py",
@@ -99,8 +105,6 @@ omit = [
     "ufactory/manipulation/packaging/drop.py",
     "ufactory/manipulation/packaging/scene.py",
     "ufactory/manipulation/packaging/simulation.py",
-    "ufactory/robots/paths.py",
-    "ufactory/robots/runtime.py",
     "ufactory/trajectory/bio_g2_replay.py",
     "ufactory/trajectory/g2_replay.py",
     "ufactory/trajectory/ik.py",
@@ -109,7 +113,9 @@ omit = [
     "ufactory/trajectory/sim_executor.py",
     "ufactory/trajectory/mirror_process.py",
     "ufactory/training/logic/*",
+    "ufactory/training/rsl_rl.py",
     "ufactory/training/runner.py",
+    "ufactory/training/sb3.py",
     "ufactory/visualization/gripper_g2_viewer.py",
     "ufactory/visualization/lite6_gripper_viewer.py",
     "ufactory/visualization/robot_viewer.py",
@@ -127,7 +133,7 @@ target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E4", "E7", "E9", "F", "B", "I"]
 ignore = ["E402", "E741"]
 
 [tool.ruff.lint.per-file-ignores]
@@ -140,13 +146,45 @@ disallow_untyped_defs = true
 no_implicit_optional = true
 check_untyped_defs = true
 
-# Source delivery policy: only a cloned repository plus ``pip install -e .``
-# is supported. Wheels, sdists, and remote asset downloads are not supported.
-# discover_asset_store fails closed outside a source checkout.
+[[tool.mypy.overrides]]
+module = [
+    "coal",
+    "genesis",
+    "genesis.*",
+    "gymnasium",
+    "gymnasium.*",
+    "matplotlib",
+    "matplotlib.*",
+    "pinocchio",
+    "pyglet",
+    "pyglet.*",
+    "rsl_rl",
+    "rsl_rl.*",
+    "stable_baselines3",
+    "stable_baselines3.*",
+    "tensordict",
+    "tensordict.*",
+    "torch",
+    "torch.*",
+    "trimesh",
+    "trimesh.*",
+    "xarm.*",
+]
+ignore_missing_imports = true
+
+# Asset delivery policy:
+# - Source checkouts (`pip install -e .`) read tracked files directly from `assets/`.
+# - Built wheels/sdists bundle redistributable assets under `ufactory/_bundled/assets/`
+#   via `setup.py` / `MANIFEST.in`, excluding vendor CAD camera meshes (`gemini_305`,
+#   `zed_x_nano`) that lack open-source redistribution terms.
+# - Runtime-generated URDFs and artifacts write to the per-user cache directory.
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["ufactory*"]
+
+[tool.setuptools.package-data]
+ufactory = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

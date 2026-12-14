@@ -10,6 +10,10 @@ from ufactory.robots.assembly import (
     compose_standalone_mounting_plate_urdf,
     parse_assembly_ref,
 )
+from ufactory.robots.capabilities import (
+    END_EFFECTOR_CAPABILITIES,
+    validate_carrier_combination,
+)
 from ufactory.robots.registry import PROJECT_ROOT, URDF_ROOT, get_robot_profile
 
 DYNAMICS_VALIDATION_POSES_YAML = PROJECT_ROOT / "assets" / "configs" / "dynamics_validation_pose.yaml"
@@ -71,18 +75,13 @@ def robot_urdf(robot_key: str, name: str | None = None) -> str:
             accessory=ref.accessory,
             mounting_plate=ref.mounting_plate,
             ft_sensor=ref.ft_sensor,
+            carrier=ref.carrier,
         )
     return _urdf_path(profile.assets_dir, urdf_name)
 
 
-_ACCESSORY_FLAGS = (
-    ("with_bio_gripper_g2", "bio_gripper_g2", "Bio Gripper G2"),
-    ("with_gripper_g2", "gripper_g2", "Gripper G2"),
-    ("with_robotiq_2f_85", "robotiq_2f_85", "Robotiq 2F-85"),
-    ("with_robotiq_2f_140", "robotiq_2f_140", "Robotiq 2F-140"),
-    ("with_vacuum_gripper", "vacuum_gripper", "Vacuum Gripper"),
-    ("with_lite6_gripper", "lite6_gripper", "Lite6 Gripper"),
-    ("with_lite6_vacuum_gripper", "lite6_vacuum_gripper", "Lite6 Vacuum Gripper"),
+_ACCESSORY_FLAGS = tuple(
+    (cap.legacy_visual_flag, cap.name, cap.display_name) for cap in END_EFFECTOR_CAPABILITIES.values()
 )
 
 
@@ -96,16 +95,16 @@ def robot_visual_glb_urdf(
     with_vacuum_gripper: bool = False,
     with_lite6_gripper: bool = False,
     with_lite6_vacuum_gripper: bool = False,
-    movable: bool = False,
     accessory: str | None = None,
     mounting_plate: bool = False,
     ft_sensor: str | None = None,
+    carrier: str | None = None,
 ) -> str:
     """GLB-visual URDF of an arm, optionally composed with an F/T sensor, end effector, accessory, and/or mounting plate.
 
     Without parts this is the arm's ``*_visual.glb.urdf``. With any, the arm and parts are assembled at runtime using
-    per-link visuals; ``movable`` is kept for compatibility (grippers always use per-link movable visuals).
-    ``accessory`` is ``camera_stand`` or a camera on it (``d405``, ``d435``, ``gemini_305``, ``zed_x_nano``). New code
+    per-link movable visuals. ``accessory`` is ``camera_stand`` or a camera on it
+    (``d405``, ``d435``, ``gemini_305``, ``zed_x_nano``). New code
     should call :func:`ufactory.robots.assembly.compose_robot_urdf` directly.
     """
     profile = get_robot_profile(robot_key)
@@ -120,21 +119,13 @@ def robot_visual_glb_urdf(
     }
     selected = [(name, label) for flag, name, label in _ACCESSORY_FLAGS if flags[flag]]
     if len(selected) > 1:
-        raise ValueError(
-            "with_bio_gripper_g2, with_gripper_g2, with_robotiq_2f_85, with_robotiq_2f_140, "
-            "with_vacuum_gripper, with_lite6_gripper, and with_lite6_vacuum_gripper are mutually exclusive"
-        )
-    if movable and not (
-        with_gripper_g2 or with_robotiq_2f_85 or with_robotiq_2f_140 or with_lite6_gripper or with_bio_gripper_g2
-    ):
-        raise ValueError(
-            "movable=True requires with_gripper_g2=True, with_robotiq_2f_85=True, "
-            "with_robotiq_2f_140=True, with_lite6_gripper=True, or with_bio_gripper_g2=True"
-        )
+        raise ValueError(", ".join(flag for flag, _, _ in _ACCESSORY_FLAGS) + " are mutually exclusive")
+    if carrier is not None:
+        validate_carrier_combination(profile.key, carrier, mounting_plate=mounting_plate)
     if ft_sensor is not None and not profile.supports_ft_sensor(ft_sensor):
         raise ValueError(f"Robot {robot_key} does not support F/T sensor {ft_sensor}")
     if not selected:
-        if accessory is None and not mounting_plate and ft_sensor is None:
+        if accessory is None and not mounting_plate and ft_sensor is None and carrier is None:
             return _urdf_path(profile.assets_dir, profile.visual_glb_urdf)
         if accessory is not None and not profile.supports_accessory(accessory):
             raise ValueError(f"Robot {robot_key} does not support {accessory}")
@@ -145,6 +136,7 @@ def robot_visual_glb_urdf(
             accessory=accessory,
             mounting_plate=mounting_plate,
             ft_sensor=ft_sensor,
+            carrier=carrier,
         )
     end_effector, label = selected[0]
     if not profile.supports(end_effector):
@@ -158,6 +150,7 @@ def robot_visual_glb_urdf(
         accessory=accessory,
         mounting_plate=mounting_plate,
         ft_sensor=ft_sensor,
+        carrier=carrier,
     )
 
 

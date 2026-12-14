@@ -1,4 +1,4 @@
-# Contributing to genesis-ufactory
+# Contributing to ufactory-genesis
 
 Thanks for your interest in contributing! This guide explains how to set up your development environment and contribute changes.
 
@@ -30,7 +30,7 @@ pip install -e ".[real]"
 pip install -e ".[sim,rl]"   # public Reach + Pick-and-Place RL examples + ufactory.training
 ```
 
-The `[sim]` extra requires `genesis-world>=1.4.2` (no upper version cap) and does not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.5.0 and Quadrants 1.4.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), and `[real]` / `[dynamics]` pin `pin==4.0.0` and `coal==3.0.3`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.5.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` while Genesis carries the SupportField azimuth index underflow (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
+The `[sim]` extra requires `genesis-world>=1.4.2` (no upper version cap) and does not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.5.0 and Quadrants 1.4.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` / `[dynamics]` pin `pin==4.0.0` and `coal==3.0.3`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.5.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` while Genesis carries the SupportField azimuth index underflow (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
 
 The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.5.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
 
@@ -50,12 +50,14 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 
 | Tier | Command | When |
 |------|---------|------|
-| **fast** (default for PRs / daily) | `project-check fast` | Seconds to ~1 min; no GPU |
-| **sim** (pre-release GPU) | `project-check sim` | `fast` + `-m "gpu and not slow"`; minutes |
+| **fast** (default for PRs / daily) | `project-check fast` | Seconds to ~1 min; parallelized via `pytest-xdist` on CPU |
+| **sim** (pre-release GPU) | `project-check sim` | Reuses clean same-commit `fast` (or runs `fast`) + `-m "gpu and not slow and not integration and not display and not hardware"`; minutes |
 | **sdk-sim** | `project-check sdk-sim --inventory <yaml>` | Five-robot cabinet evidence |
 | **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
-| **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + evidence + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
-| **deep** (optional maintainer) | `project-check deep` | Heavy markers only: `gpu or integration or display or slow` (run `fast` first). Target ≤15–20 min |
+| **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
+| **release** | `project-check release --version X.Y.Z` | Requires a clean worktree (`git.dirty == false`). Reuses or runs clean same-commit `fast` + `packaging`, verifies clean PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep` — exact commit or earlier commit differing only in `EVIDENCE_CARRY_PATH_PREFIXES`), and runs lock `pip-audit` (`--no-deps`, parallel with snapshot) |
+| **deep** (release evidence) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |
+| **evidence-summary** | `project-check evidence-summary <reports...> -o <out>` | Build a sanitized GitHub Release attachment from local reports |
 
 ```bash
 # Daily / before push
@@ -64,20 +66,27 @@ project-check fast
 # Pre-release GPU (excludes @pytest.mark.slow)
 project-check sim
 
-# Optional deep regression (not the default release check; run fast first)
+# Deep regression; release requires a clean worktree and clean PASS evidence (`fast` and `packaging` must match the release commit; `sim`/`sdk-sim`/`hardware`/`deep` may reuse an earlier commit when only `EVIDENCE_CARRY_PATH_PREFIXES` docs changed)
 project-check deep
-# equivalent: pytest -m "gpu or integration or display or slow"
+# equivalent: pytest -m "(slow or integration or display) and not hardware"
 
 # Hardware via inventory (preferred) or ad-hoc marker
-# project-check hardware --inventory dev/hardware/hardware_inventory.yaml --confirm-real
+# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real  (template: assets/configs/quality/hardware_inventory.example.yaml)
 # The ad-hoc marker reads the robot model from the controller; add XARM_ROBOT=<xarm5|xarm6|xarm7|lite6|uf850>
 # only when the controller model cannot be read.
+#
+# Read-only controller FK/IK checks only (no motor enable or controller setting writes):
+XARM_IP=192.168.1.xx pytest -m hardware -k "test_fk_verify or test_ik_verify"
+
+# WARNING — PHYSICAL ROBOT MOTION: the full `hardware` marker also runs `test_dynamics_verify_real`,
+# which passes `--confirm-real` internally, physically moves the robot (bare flange required), and modifies
+# controller gravity direction, TCP load, and torque report mode without restoring them on disconnect.
 XARM_IP=192.168.1.xx pytest -m hardware
 ```
 
 Every real-robot entry point (`dynamics-hardware-check`, `dynamics-sim-collision-check`, `observe-hold-current`, FK/IK verification, pick-place and packaging `sdk-sim`/`real`) compares the controller-reported model with `--robot` before sending any command and refuses a mismatch.
 
-**Parallelism boundary:** `sdk-sim` / `hardware` inventory runs **one worker per robot IP** (cabinet evidence). In-process `@gpu` multi-robot matrices stay **serial** on a single GPU (Genesis one owner per process; 8GB VRAM). Five-robot CLI smoke is **not** re-run in `deep`; use `sdk-sim`.
+**Parallelism boundary:** `sdk-sim` / `hardware` inventory runs **one worker per `robot_key`** (commands within each robot run serially; the scheduler does not parse or deduplicate IP addresses, so maintainers must verify that distinct robot entries in the inventory point to distinct controller IPs). In-process `@gpu` multi-robot matrices stay **serial** on a single GPU (Genesis one owner per process; 8GB VRAM). Five-robot CLI smoke is **not** re-run in `deep`; use `sdk-sim`.
 
 Online real-policy deployment, random-action real modes, and the `ufactory.deploy` package were removed in v0.2.7; see [SECURITY.md](SECURITY.md).
 
@@ -85,7 +94,7 @@ Online real-policy deployment, random-action real modes, and the `ufactory.deplo
 
 | Marker | Meaning |
 |--------|---------|
-| `hardware` | Real UFACTORY robot + xArm SDK (`XARM_IP`) |
+| `hardware` | Real UFACTORY robot + xArm SDK (`XARM_IP`); includes read-only FK/IK checks AND `test_dynamics_verify_real`, which passes `--confirm-real` internally and drives physical motion |
 | `gpu` | In-process Genesis GPU simulation |
 | `integration` | Subprocess smoke tests (`examples/` public entries); xArm6 representative + cheap `--print-config` |
 | `display` | Visual subprocess dry-run (`DISPLAY` required) |
@@ -110,6 +119,9 @@ Tests are grouped under `tests/` by `ufactory` module:
 
 - Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
+- `tests/robots/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
+- `tests/robots/test_baseline_snapshot.py` — byte-level baseline of every runtime configuration and composed URDF (`tests/robots/fixtures/baseline_snapshot.json`). Refactors keep it unchanged; for an intended change, regenerate with `UFACTORY_UPDATE_BASELINE=1 pytest tests/robots/test_baseline_snapshot.py` and review the diff
+- `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, `ROADMAP.md` root exports
 - `tests/dynamics/test_dynamics_*.py` — dynamics validation helpers and regressions
 
 ## Code Style
@@ -125,9 +137,14 @@ Do not commit RL policy weights or checkpoints to Git. Pretrained checkpoints ar
 
 The public release contains final URDF, STL meshes, and GLB visual meshes needed by users and tests. Registered arm URDFs use selective convex-hull STL meshes under `meshes/<variant>/collision/<robot>_<link>_col_<nn>.stl` for link collision (not OBJ; public `collision/**/*.obj` is forbidden). Unused per-arm collision shells and Lite6 finger GLBs have been removed; historical assets remain available in Git. Raw/source GLBs, relocalize metrics, and vendor generation scripts are internal maintenance material and are ignored from the public source tree.
 
-Arm + end-effector URDFs are not committed. `ufactory.robots.assembly` composes them at runtime from the arm URDF, the end-effector part URDF, and the mount table in `assets/urdf/assembly.yaml`, writing deterministic files to the Git-ignored `.cache/ufactory/urdf/composed/` (relative mesh paths, content-addressed names). Runtime configurations reference them as `urdf: "assembly:<end_effector>[:<visual>]"`. To support a new accessory or mount, add a part URDF and an `assembly.yaml` entry instead of a combined URDF.
+Arm + end-effector URDFs are not committed. `ufactory.robots.assembly` composes them at runtime from the arm URDF, the end-effector part URDF, and the mount table in `assets/urdf/assembly.yaml`, writing deterministic files to the per-user cache directory `~/.cache/ufactory_genesis/urdf/composed/` (`default_urdf_cache_dir("composed")`, honoring `UFACTORY_CACHE_DIR` / `XDG_CACHE_HOME` / `LOCALAPPDATA`, with resolved POSIX mesh paths and content-addressed names). Runtime configurations reference them as `urdf: "assembly:<end_effector>[:<visual>]"`. To support a new accessory or mount, add a part URDF and an `assembly.yaml` entry instead of a combined URDF.
 
 Before release, run the fast tier plus the asset integrity tests. They verify every public URDF mesh reference resolves and prevent raw/source GLB intermediates from returning to the public file set.
+
+## Packaging & Publishing
+
+- Local verification (requires `build` and `twine`): `project-check packaging` builds the sdist and wheel, runs `twine check --strict`, inspects bundle contents (`py.typed`, licenses, size cap, and vendor CAD exclusions), and executes clean-venv installation smoke tests for both artifacts outside the repository root.
+- PyPI / TestPyPI releases run through `.github/workflows/publish.yml` using GitHub Actions OIDC Trusted Publishing (`workflow_dispatch` targets `testpypi` or `pypi`; published GitHub Releases `vX.Y.Z` verify tag/version parity and publish to PyPI).
 
 ## Project Structure
 
@@ -136,7 +153,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
 | `ufactory/safety/` | SafetyGate, ApprovedProgram, collision/timing ports |
 | `ufactory/cli/` | Console entry points (`ufactory-pick-place`, packaging) |
-| `ufactory/quality/` | Local `project-check` reports |
+| `ufactory/quality/` | Local `project-check` reports and sanitized release-evidence summaries |
 | `ufactory/robots/` | Robot registry, asset paths, and runtime profiles |
 | `ufactory/kinematics/` | Calibration and Genesis FK/IK validation helpers |
 | `ufactory/dynamics/` | Dynamics simulation, validation, reports, and CLIs |
@@ -149,8 +166,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
 | `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries |
-| `examples/rl/` | Linux/NVIDIA Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes |
-| `scripts/` | User helpers and maintainer tools (see `scripts/README.md`) |
+| `examples/rl/` | Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes (validated on Linux/NVIDIA; `--backend cpu` supported) |
 | `tests/` | Contributor pytest suite (not required for library use) |
 
 ## Pull Request Process

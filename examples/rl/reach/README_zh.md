@@ -22,7 +22,7 @@
    - 关节位置指令与实测角度之差 `position_command - joint_pos`（`dof` 维，rad）
 3. **动作**（`dof` 维）：`[-1, 1]` 归一化关节位置增量，线性映射到每步最大 0.01 rad（关节速度上限 0.5 rad/s × 20 ms）。累加后的关节位置指令限制在 URDF 关节限位内。
 4. **奖励**：距离奖励 `exp(-10 d)`（权重 1.0）与关节速度惩罚 `-Σ q̇²`（权重 0.001），两项按控制周期缩放；成功时一次性奖励 2.0。
-5. **训练算法**：rsl-rl PPO，Actor 与 Critic 均为 `[256, 256, 128]` ELU MLP，动作采用 Beta 分布。每轮每个环境采样 24 步，默认训练 300 轮、种子 7，每 25 轮保存一次检查点，最后为 `model_299.pt`。
+5. **训练算法**：默认采用 rsl-rl PPO（`--framework rsl_rl`），Actor 与 Critic 均为 `[256, 256, 128]` ELU MLP、动作采用 Beta 分布；亦支持通过 `--framework sb3` 调用 Stable-Baselines3 PPO（经 `Sb3VecEnvWrapper` 与零 pickle JSON `VecNormalize` 薄封装）。每轮每个环境采样 24 步，默认训练 300 轮、种子 7，每 25 轮保存一次检查点，最后为 `model_299.pt`（SB3 为 `model_299.zip`）。
 
 ## 机型与实测数据
 
@@ -112,6 +112,24 @@ python -m examples.rl.reach.evaluate \
 
 `run_experiments.py` 与 `visualize.py` 同样支持 `--backend {cpu,gpu,cuda,amdgpu,metal}`。
 
+### Stable-Baselines3 训练与评估（可选）
+
+```bash
+# 使用 Stable-Baselines3 PPO 训练
+python -m examples.rl.reach.train \
+  --robot xarm6 --framework sb3 \
+  --log-dir outputs/rl/reach/xarm6-reach-sb3/seed-7 \
+  --seed 7 -B 4096 --max-iterations 300
+
+# 评估 SB3 检查点（默认按清单 → config.yaml → 扩展名顺序自动识别框架）
+python -m examples.rl.reach.evaluate \
+  --checkpoint outputs/rl/reach/xarm6-reach-sb3/seed-7/model_299.zip \
+  -B 128 --episodes 512 --seed 17000 \
+  --min-success-rate 0.95 --max-mean-distance-m 0.010 --quiet-episodes
+```
+
+`run_experiments.py` 同样支持 `--framework {rsl_rl,sb3}`，`evaluate.py`、`visualize.py` 与 `train.py --resume` 按 **检查点清单（`*.checkpoint_manifest.json`）→ 同目录 `config.yaml` → 文件扩展名（`.pt` / `.zip`）** 顺序自动识别框架；正式加载仍须通过清单校验，显式传入 `--framework` 用于一致性校验。
+
 ### 续训（可选）
 
 ```bash
@@ -172,7 +190,7 @@ python -m examples.rl.reach.visualize \
 ```
 
 - 使用 GLB 外观模型显示；每台机械臂成功后独立保持 1 s 再开始下一回合。关闭窗口或按 Ctrl+C 退出。
-- 检查点、`config.yaml` 和对应的 `*.checkpoint_manifest.json` 须在同一目录（训练输出目录默认满足）。
+- 检查点、`config.yaml` 和对应的 `*.checkpoint_manifest.json` 须在同一目录（训练输出目录默认满足）；若清单声明了归一化统计文件（Reach 的 SB3 训练默认开启观测归一化），须同时提供同目录对应的 `*.vec_normalize.json` 并通过 SHA-256 哈希校验。
 
 ## 配置与文件
 

@@ -11,13 +11,17 @@ rather than GS tensors.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import math
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ufactory.dynamics.calibration import DynamicsCalibration, apply_arm_joint_dynamics
+from ufactory.dynamics.poses import xarm6_runtime
 from ufactory.dynamics.report import (
     POS_ERR_TOL,
     SATURATION_MARGIN,
@@ -26,11 +30,9 @@ from ufactory.dynamics.report import (
     SIM_SUBSTEPS,
     VEL_TOL,
     GenesisDynamicsSample,
-    _effort_limits,
+    effort_limits_for_runtime,
 )
-from ufactory.dynamics.poses import _XARM6_RUNTIME
-from ufactory.simulation import make_rigid_options
-from ufactory.simulation.compat import require_genesis_runtime
+from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
 if TYPE_CHECKING:
     from ufactory.robots.runtime import RobotRuntimeProfile
@@ -65,7 +67,7 @@ def build_genesis_scene(
     dynamics_profile: str | None = None,
     dynamics_calibration: DynamicsCalibration | None = None,
 ):
-    """Create a minimal fixed-base Genesis scene for dynamics checks.
+    """Create a minimal fixed-base Genesis scene for dynamics checks under caller's runtime.
 
     Joint ``armature``, ``damping`` and ``frictionloss`` are applied from the
     model-level ``dynamics_profile`` (``compensated`` by default, or ``raw``)
@@ -73,11 +75,11 @@ def build_genesis_scene(
     ``dynamics_calibration``. Pass an explicit scalar ``default_armature``
     only for diagnostic overrides.
     """
-    gs = require_genesis_runtime()
+    del backend
+    GenesisRuntimeManager.active()
+    import genesis as gs
 
-    runtime = runtime_profile or _XARM6_RUNTIME
-    gs_backend = gs.gpu if backend == "gpu" else gs.cpu
-    gs.init(backend=gs_backend)
+    runtime = runtime_profile or xarm6_runtime()
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
@@ -119,6 +121,36 @@ def build_genesis_scene(
     if default_armature is not None and hasattr(robot, "set_dofs_armature"):
         robot.set_dofs_armature(np.full(len(dof_idx), float(default_armature), dtype=np.float32), dof_idx)
     return scene, robot, ee_link, dof_idx
+
+
+@contextmanager
+def genesis_dynamics_scene(
+    urdf_path: str,
+    *,
+    runtime_profile: RobotRuntimeProfile | None = None,
+    show_viewer: bool = False,
+    sim_dt: float = SIM_DT,
+    sim_substeps: int = SIM_SUBSTEPS,
+    backend: str = "gpu",
+    zero_joint_frictionloss: bool = False,
+    default_armature: float | None = None,
+    dynamics_profile: str | None = None,
+    dynamics_calibration: DynamicsCalibration | None = None,
+) -> Iterator[tuple[Any, Any, Any, list[int]]]:
+    """Own ``GenesisRuntimeManager`` for the lifetime of a dynamics scene."""
+    with GenesisRuntimeManager.for_backend(backend, show_viewer=show_viewer):
+        yield build_genesis_scene(
+            urdf_path,
+            runtime_profile=runtime_profile,
+            show_viewer=show_viewer,
+            sim_dt=sim_dt,
+            sim_substeps=sim_substeps,
+            backend=backend,
+            zero_joint_frictionloss=zero_joint_frictionloss,
+            default_armature=default_armature,
+            dynamics_profile=dynamics_profile,
+            dynamics_calibration=dynamics_calibration,
+        )
 
 
 def read_joint_armature(robot, dof_idx: Sequence[int]) -> np.ndarray:
@@ -183,7 +215,7 @@ def set_pd_gains(
     runtime_profile: RobotRuntimeProfile | None = None,
 ) -> None:
     """Apply profile-specific arm PD gains and force limits."""
-    runtime = runtime_profile or _XARM6_RUNTIME
+    runtime = runtime_profile or xarm6_runtime()
     robot.set_dofs_kp(np.asarray(runtime.arm.kp, dtype=np.float32), dof_idx)
     robot.set_dofs_kv(np.asarray(runtime.arm.kv, dtype=np.float32), dof_idx)
     robot.set_dofs_force_range(
@@ -218,7 +250,7 @@ def genesis_pd_hold_torque_at_q(
     an extra backend call and is only needed for diagnosing simulation-side torque
     anomalies (not part of L1/L2/L3 validation layers).
     """
-    runtime = runtime_profile or _XARM6_RUNTIME
+    runtime = runtime_profile or xarm6_runtime()
     set_pd_gains(robot, dof_idx, runtime)
     target = np.asarray(target_q, dtype=np.float32)
     if snap_home_first:
@@ -253,7 +285,7 @@ def genesis_pd_hold_torque_at_q(
     pos_err = float(np.abs(qpos - target).max())
     vel_mag = float(np.abs(qvel).max())
     settled = pos_err <= pos_tol and vel_mag <= vel_tol
-    limits = effort_limits if effort_limits is not None else _effort_limits(runtime)
+    limits = effort_limits if effort_limits is not None else effort_limits_for_runtime(runtime)
     saturated = bool(np.any(np.abs(pd_hold_tau) >= np.asarray(limits, dtype=np.float64) * SATURATION_MARGIN))
     self_contacts = capture_self_contacts(robot) if capture_contacts else None
     return GenesisDynamicsSample(
@@ -311,24 +343,34 @@ def compute_ee_z_table_from_sim(
 
 
 def check_genesis_path_z(
-    robot,
-    scene,
-    ee_link,
-    dof_idx,
-    start_q: Sequence[float],
-    target_q: Sequence[float],
+    robot: Any,
+    scene: Any,
+    ee_link: Any,
+    dof_idx: Any,
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
     *,
     z_min_mm: float,
     steps: int = 25,
 ) -> list[str]:
-    start = np.asarray(start_q, dtype=np.float64)
-    target = np.asarray(target_q, dtype=np.float64)
+    start = np.asarray(start_q, dtype=np.float64).reshape(-1)
+    target = np.asarray(target_q, dtype=np.float64).reshape(-1)
+    if (
+        start.shape != target.shape
+        or start.size == 0
+        or not bool(np.all(np.isfinite(start)))
+        or not bool(np.all(np.isfinite(target)))
+    ):
+        return ["path endpoint invalid or contains NaN or infinity"]
     reasons: list[str] = []
     for i in range(steps + 1):
         alpha = i / steps
         q = (1.0 - alpha) * start + alpha * target
         z = genesis_ee_z_mm_at_q(robot, scene, ee_link, dof_idx, q, settle_steps=1)
-        if z < z_min_mm:
+        if not math.isfinite(z):
+            reasons.append(f"Genesis path step {i}: non-finite EE z")
+            break
+        if not (z >= z_min_mm):
             reasons.append(f"Genesis path step {i}: EE z {z:.2f} mm < z_min {z_min_mm:.2f} mm")
             break
     return reasons

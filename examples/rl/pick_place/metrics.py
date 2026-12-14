@@ -8,15 +8,19 @@ from typing import Any
 import torch
 
 from ufactory.training.pick_place_config import (
+    CUBE_REST_Z,
+    CUBE_SIZE,
+    SAFE_LIFT_Z,
     SPAWN_X,
     SPAWN_Y,
-    SPAWN_XY_LOWER as SPAWN_XY_LOWER,
-    SPAWN_XY_UPPER as SPAWN_XY_UPPER,
     TARGET_X,
     TARGET_Y,
-    CUBE_SIZE,
-    CUBE_REST_Z,
-    SAFE_LIFT_Z,
+)
+from ufactory.training.pick_place_config import (
+    SPAWN_XY_LOWER as SPAWN_XY_LOWER,
+)
+from ufactory.training.pick_place_config import (
+    SPAWN_XY_UPPER as SPAWN_XY_UPPER,
 )
 
 TARGET_TOL_M = 0.020

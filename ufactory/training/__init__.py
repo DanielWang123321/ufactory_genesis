@@ -3,6 +3,7 @@
 from ufactory.training.artifacts import (
     ArtifactError,
     CheckpointManifest,
+    detect_checkpoint_framework,
     load_checkpoint_manifest,
     load_training_config,
     runtime_env_contract,
@@ -13,6 +14,16 @@ from ufactory.training.artifacts import (
     write_run_provenance,
     write_training_config,
 )
+from ufactory.training.env_protocol import (
+    SB3_ALGORITHMS,
+    SUPPORTED_FRAMEWORKS,
+    TERMINAL_OBS_ENV_IDS_KEY,
+    TERMINAL_OBSERVATIONS_KEY,
+    BatchedEnvProtocol,
+    env_action_bounds,
+    normalize_framework_name,
+    validate_batched_env,
+)
 from ufactory.training.recipe import load_training_recipe
 from ufactory.training.tasks import (
     PICK_PLACE_RL_NOSLIP_ITERATIONS,
@@ -20,26 +31,39 @@ from ufactory.training.tasks import (
     REACH_RL_ROBOTS,
     build_pick_place_task_configs,
     build_reach_task_configs,
+    build_sb3_train_config,
     build_train_config,
     load_pick_place_rl_runtime_config,
 )
+from ufactory.training.wrappers import wrap_vec_env
 
 __all__ = [
     "ArtifactError",
+    "BatchedEnvProtocol",
     "CheckpointManifest",
+    "SB3_ALGORITHMS",
+    "SUPPORTED_FRAMEWORKS",
+    "TERMINAL_OBSERVATIONS_KEY",
+    "TERMINAL_OBS_ENV_IDS_KEY",
+    "detect_checkpoint_framework",
+    "env_action_bounds",
     "load_checkpoint_manifest",
     "load_pick_place_rl_runtime_config",
     "load_training_config",
     "load_training_recipe",
+    "normalize_framework_name",
     "runtime_env_contract",
     "PICK_PLACE_RL_NOSLIP_ITERATIONS",
     "PICK_PLACE_RL_ROBOTS",
     "REACH_RL_ROBOTS",
     "build_pick_place_task_configs",
     "build_reach_task_configs",
+    "build_sb3_train_config",
     "build_train_config",
     "validate_and_load_rsl_checkpoint",
+    "validate_batched_env",
     "validate_checkpoint_artifacts",
+    "wrap_vec_env",
     "write_artifact_inventory",
     "write_checkpoint_manifest",
     "write_run_provenance",

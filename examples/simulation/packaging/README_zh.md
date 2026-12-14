@@ -13,15 +13,19 @@
 | 参数                                         | 取值 / 说明                            |
 | ------------------------------------------ | ---------------------------------- |
 | `--robot`                                  | 默认 `xarm6`；五机型均支持 sim / dry-run    |
-| `--gripper`                                | 可选：`default` / `g2` / `lite6` / `robotiq_2f_85` / `robotiq_2f_140`（`robotiq_2f_*` 仅支持 `sim` / `dry-run`；Robotiq 连接真实控制器目前只验证了 `xarm6` + `robotiq_2f_85` 的抓放） |
-| `--mode`                                   | 仿真必选：`sim`（默认）、`dry-run`（离线预检）     |
+| `--gripper`                                | 可选：`default` / `gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140`（`robotiq_2f_*` 仅支持 `sim` / `dry-run`；Robotiq 连接真实控制器目前只验证了 `xarm6` + `robotiq_2f_85` 的抓放） |
+| `--mode`                                   | `sim`（默认，Genesis 物理仿真）、`dry-run`（离线预检）、`sdk-sim` / `real`（见[真机](#真机)） |
 | `--executor`                               | 默认 `servo_j`；也可选 `servo_cartesian` |
 | `--backend`                                | 可选：`cpu` / `gpu`；含义与[抓放](../pick_place/README_zh.md#参数)相同 |
 | `--cycles N`                               | 精确仿真轮数（默认 1）                       |
-| `--speed`                                  | 仿真播放倍率（`>1` 更快）                    |
+| `--playback-speed`                         | 仿真播放倍率（`>1` 更快）                    |
 | `--table-height`                           | 仅覆盖仿真展示高度，不改变基座系几何                 |
 | `--visual`                                 | 可选：保持最终查看器画面                       |
-| `--config` / `--print-config` / `--report` | 含义与[抓放](../pick_place/README_zh.md#参数)相同 |
+| `--config` / `--print-config` / `--report` | 含义与[抓放](../pick_place/README_zh.md#参数)相同；SDK 证据默认 `reports/sdk_sim_<robot>_packaging.json` |
+| `--csv` / `--sim-report` | 仅 `sim`：逐步执行采样（CSV）/ 执行报告（JSON） |
+| `--position-mm` / `--speed-percent` / `--force-percent` | 仅 `sim`：Gripper G2 / Robotiq 指令（目标开口 mm，默认 0；速度与力 %，默认 50），覆盖 `simulation.g2.*` / `simulation.robotiq.*` |
+| `--allow-approx-motion` / `--sim-rate-hz` / `--arm-servo-delay` / `--arm-feedforward` | 含义与[抓放](../pick_place/README_zh.md#参数)相同 |
+| `--ip` / `--calibration` / `--confirm-real` | `sdk-sim` / `real` 使用；见[真机](#真机) |
 
 ## 运行指令
 

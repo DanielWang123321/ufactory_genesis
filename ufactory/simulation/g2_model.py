@@ -5,14 +5,13 @@ This module has no Genesis or hardware connection. Simulations load the project 
 
 from __future__ import annotations
 
+import math
 from bisect import bisect_right
 from dataclasses import asdict, dataclass
 from functools import lru_cache
-import math
 
 from ufactory.grippers.g2 import G2LinkageGeometry
 from ufactory.robots.paths import gripper_g2_movable_visual_urdf
-
 
 G2_KP, G2_KV, G2_KI = 40.0, 5.0, 40.0
 G2_ARMATURE = 0.01

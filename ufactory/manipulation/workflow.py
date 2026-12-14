@@ -1,0 +1,612 @@
+"""Shared controller workflow for pick-place and packaging manipulation CLIs."""
+
+from __future__ import annotations
+
+import inspect
+import time
+from collections.abc import Callable
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import numpy as np
+
+from ufactory.hardware import XArmTransport
+from ufactory.kinematics import get_robot_sn, read_tcp_offset
+from ufactory.manipulation.commands import (
+    IngressPlan,
+    connect,
+    ensure_cartesian_program_start,
+    ensure_program_start,
+    model_and_hashes,
+    plan_ingress_program,
+    prepare_real_gripper_sender,
+    prime_first_movej_sample,
+    print_preflight_complete,
+    print_preflight_start,
+    print_preflight_violation_summary,
+    print_real_execution_summary,
+    print_sdk_sim_failures,
+    print_summary,
+    read_q,
+    sdk_evidence_path,
+    sdk_sim_feedback,
+    shutdown_real_gripper,
+    validate_robot_identity,
+    write_json,
+)
+from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
+from ufactory.safety import validate_sdk_simulation
+from ufactory.safety.gate import program_sha256
+from ufactory.trajectory.execution import ExecutionBindings, execute_real, stop_with_fault_report
+from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.types import FloatArray
+
+_WORKFLOW_MODES = frozenset({"dry-run", "sdk-sim", "real"})
+
+
+def real_gripper_error(config: Any, *, task_label: str) -> str | None:
+    """Return an operator-facing error when a profile has no real gripper enabled."""
+
+    if config.gripper is None or not config.gripper.real_command:
+        return f"{config.robot.key} has no enabled real gripper; full real {task_label} is unsupported for this profile"
+    return None
+
+
+def _default_sdk_evidence_path(report: Path | None, default: Path) -> Path:
+    return Path(sdk_evidence_path(report, default=default))
+
+
+class RealMirrorSession(Protocol):
+    """Lifecycle handle for optional ``--visual`` kinematic mirror during real runs."""
+
+    @property
+    def on_tick(self) -> Callable[..., Any] | None: ...
+
+    def after_prime(self, program: Any) -> None: ...
+
+    def hold_after_execution(self) -> None: ...
+
+    def close(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class CompiledManipulationProgram:
+    """Task-specific compiled program and optional joint-space start target."""
+
+    program: Any
+    q_home: FloatArray | None = None
+
+
+@dataclass(frozen=True)
+class ManipulationWorkflowRequest:
+    """Parameters governing a ``dry-run``, ``sdk-sim``, or ``real`` workflow run."""
+
+    config: Any
+    task_label: str
+    mode: str
+    executor: str
+    ip: str | None
+    calibration: Path | None
+    report: Path | None
+    default_sdk_evidence_path: Path
+    confirm_real: bool = False
+    visual: bool = False
+    vacuum_hardware_version: int = 1
+    missing_movej_message: str = "approved servo_j program has no MoveJ sample to prime MODE_SERVO"
+    sdk_sim_post_sleep_s: float = 0.2
+    max_start_drift_rad: float = 0.01
+
+
+@dataclass(frozen=True)
+class ManipulationWorkflowHooks:
+    """Task builders and injectable controller operations for shared safety execution."""
+
+    build_backends: Callable[[Any, Path], tuple[Any, Any]]
+    compile_program: Callable[[Any, Any, Path, str | None], CompiledManipulationProgram]
+    scene_sha256: Callable[[Any], str]
+    home_xyz_m: Callable[[Any], FloatArray]
+    start_mirror: Callable[[Any, Any, Path], RealMirrorSession] | None = None
+    print_summary: Callable[[Any], None] = print_summary
+    connect: Callable[[str], Any] = connect
+    get_robot_sn: Callable[[Any], str] = get_robot_sn
+    validate_robot_identity: Callable[[Any, Any, str], None] = validate_robot_identity
+    model_and_hashes: Callable[[Any, Path | None, str | None], tuple[Path, str, str]] = model_and_hashes
+    create_safety_gate: Callable[..., Any] = create_safety_gate
+    print_preflight_start: Callable[[Any, Any], None] = print_preflight_start
+    print_preflight_complete: Callable[[Any], None] = print_preflight_complete
+    print_preflight_violation_summary: Callable[[Any, Path | None], None] = print_preflight_violation_summary
+    write_json: Callable[[Path | None, Any], None] = write_json
+    read_tcp_offset: Callable[[Any], FloatArray] = read_tcp_offset
+    check_controller_tcp_offset: Callable[..., Any] = check_controller_tcp_offset
+    resolve_tool_tcp_spec: Callable[[Any], Any] = resolve_tool_tcp_spec
+    transport_factory: Callable[..., Any] = XArmTransport
+    plan_ingress_program: Callable[..., IngressPlan] = plan_ingress_program
+    ensure_program_start: Callable[..., FloatArray] = ensure_program_start
+    ensure_cartesian_program_start: Callable[..., None] = ensure_cartesian_program_start
+    sdk_sim_feedback: Callable[..., FloatArray] = sdk_sim_feedback
+    validate_sdk_simulation: Callable[..., Any] = validate_sdk_simulation
+    program_sha256: Callable[[Any], str] = program_sha256
+    resolve_sdk_evidence_path: Callable[[Path | None, Path], Path] = _default_sdk_evidence_path
+    print_sdk_sim_failures: Callable[[Any, Path | None], None] = print_sdk_sim_failures
+    read_q: Callable[[Any, int], FloatArray] = read_q
+    prime_first_movej_sample: Callable[..., None] = prime_first_movej_sample
+    prepare_real_gripper_sender: Callable[..., tuple[list[float], Callable[[float], int] | None]] = (
+        prepare_real_gripper_sender
+    )
+    execute_real: Callable[..., Any] = execute_real
+    shutdown_real_gripper: Callable[..., int] = shutdown_real_gripper
+    print_real_execution_summary: Callable[[Any], None] = print_real_execution_summary
+    sleep: Callable[[float], None] = time.sleep
+
+
+def _validate_request(request: ManipulationWorkflowRequest) -> None:
+    if request.mode not in _WORKFLOW_MODES:
+        raise ValueError(f"unsupported workflow mode: {request.mode}")
+    if request.mode == "real":
+        if not request.confirm_real:
+            raise RuntimeError(f"real {request.task_label} motion requires --confirm-real")
+        gripper_err = real_gripper_error(request.config, task_label=request.task_label)
+        if gripper_err is not None:
+            raise RuntimeError(gripper_err)
+    if request.mode in {"sdk-sim", "real"}:
+        if not request.ip:
+            raise ValueError("--ip or XARM_IP is required for sdk-sim/real")
+        if request.calibration is None:
+            raise ValueError("--calibration is required for sdk-sim/real")
+
+
+def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return name in sig.parameters or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
+    )
+
+
+def _best_effort_stop(transport: Any) -> None:
+    stop = getattr(transport, "stop", None)
+    if callable(stop):
+        try:
+            stop()
+        except Exception:
+            pass
+
+
+def _resolve_real_start_pose(
+    request: ManipulationWorkflowRequest,
+    hooks: ManipulationWorkflowHooks,
+    *,
+    transport: Any,
+    q_home: FloatArray | None,
+    ingress_plan: IngressPlan | None = None,
+) -> FloatArray:
+    config = request.config
+    allow_preposition = bool(request.confirm_real) and (True if ingress_plan is None else bool(ingress_plan.required))
+    if request.executor == "servo_j":
+        if q_home is None:
+            raise RuntimeError("servo_j real workflow requires q_home from compiled program")
+        extra_kwargs: dict[str, Any] = {}
+        if ingress_plan is not None and _accepts_kwarg(hooks.ensure_program_start, "expected_current_q"):
+            extra_kwargs = {
+                "expected_current_q": ingress_plan.measured_q,
+                "max_drift_rad": request.max_start_drift_rad,
+            }
+        return hooks.ensure_program_start(
+            transport,
+            q_home,
+            allow_preposition=allow_preposition,
+            **extra_kwargs,
+        )
+    extra_kwargs = {}
+    if ingress_plan is not None and _accepts_kwarg(hooks.ensure_cartesian_program_start, "expected_current_q"):
+        extra_kwargs = {
+            "expected_current_q": ingress_plan.measured_q,
+            "max_drift_rad": request.max_start_drift_rad,
+        }
+    hooks.ensure_cartesian_program_start(
+        transport,
+        np.asarray(hooks.home_xyz_m(config), dtype=np.float64),
+        allow_preposition=allow_preposition,
+        **extra_kwargs,
+    )
+    start_q: FloatArray = transport.read_state().q_rad[: config.robot.dof].copy()
+    return start_q
+
+
+def _approve_and_execute_real(
+    request: ManipulationWorkflowRequest,
+    hooks: ManipulationWorkflowHooks,
+    *,
+    arm: Any,
+    serial: str,
+    transport: Any,
+    gate: Any,
+    program: Any,
+    preflight: Any,
+    evidence: Any,
+    kinematics: Any,
+    urdf: Path,
+    urdf_hash: str,
+    calibration_hash: str,
+    scene_hash: str,
+    q_home: FloatArray | None,
+    expected_start_q: FloatArray,
+    ingress_plan: IngressPlan | None,
+    ingress_preflight: Any,
+    on_ingress_error: Callable[[str], None] | None = None,
+) -> int:
+    # Defense in depth: verify explicit real confirmation immediately before approval.
+    if not request.confirm_real:
+        raise RuntimeError("real motion requires --confirm-real")
+    if ingress_plan is not None and ingress_plan.program is not None and ingress_preflight is not None:
+        if hooks.program_sha256(ingress_plan.program) != ingress_preflight.program_sha256:
+            raise RuntimeError("ingress program changed after preflight")
+    config = request.config
+    approved = gate.approve(
+        program,
+        preflight,
+        expected_serial_number=serial,
+        sdk_evidence=evidence,
+    )
+    print(
+        "[hardware] preflight and approval complete; --confirm-real permits start prepositioning",
+        flush=True,
+    )
+    try:
+        _resolve_real_start_pose(
+            request,
+            hooks,
+            transport=transport,
+            q_home=q_home,
+            ingress_plan=ingress_plan,
+        )
+        if request.executor == "servo_cartesian" and ingress_plan is not None and ingress_plan.required:
+            arrived_q = hooks.read_q(arm, config.robot.dof)
+            if float(np.max(np.abs(arrived_q - expected_start_q))) > max(float(request.max_start_drift_rad), 0.02):
+                raise RuntimeError("cannot prove SDK simulation and real run share the same physical start")
+    except Exception as exc:
+        if on_ingress_error is not None:
+            on_ingress_error(str(exc))
+        raise
+
+    mirror_session: RealMirrorSession | None = None
+    servo_active = False
+    try:
+        if request.visual:
+            if hooks.start_mirror is None:
+                raise RuntimeError("visual mirror requested without start_mirror factory")
+            mirror_session = hooks.start_mirror(approved, kinematics, urdf)
+
+        transport.authorize_motion(mode=1)
+        servo_active = True
+        prime_kwargs: dict[str, Any] = {
+            "executor": request.executor,
+            "missing_message": request.missing_movej_message,
+        }
+        if _accepts_kwarg(hooks.prime_first_movej_sample, "stop_on_error"):
+            prime_kwargs["stop_on_error"] = False
+        try:
+            hooks.prime_first_movej_sample(
+                transport,
+                approved.program,
+                **prime_kwargs,
+            )
+        except Exception as exc:
+            if isinstance(exc, RuntimeError) and str(exc) == request.missing_movej_message:
+                raise
+            servo_active = False
+            execution = stop_with_fault_report(
+                transport,
+                f"servo prime failed ({type(exc).__name__}: {exc})",
+                sample_index=0,
+                sent_samples=0,
+                cause=exc,
+            )
+            hooks.print_real_execution_summary(execution)
+            return 1
+        if mirror_session is not None:
+            mirror_session.after_prime(approved.program)
+
+        current_drive, gripper_sender = hooks.prepare_real_gripper_sender(
+            arm,
+            transport,
+            config.gripper,
+            hardware_version=int(request.vacuum_hardware_version),
+        )
+        switch_ctx = (
+            kinematics.sync_hardware_switches(arm)
+            if request.executor == "servo_cartesian"
+            and callable(getattr(kinematics, "sync_hardware_switches", None))
+            and callable(getattr(arm, "set_allow_approx_motion", None))
+            else nullcontext()
+        )
+        try:
+            with switch_ctx:
+                execution = hooks.execute_real(
+                    approved,
+                    transport=transport,
+                    bindings=ExecutionBindings(
+                        robot_key=config.robot.key,
+                        serial_number=serial,
+                        config_sha256=config.sha256,
+                        urdf_sha256=urdf_hash,
+                        calibration_sha256=calibration_hash,
+                        scene_sha256=scene_hash,
+                    ),
+                    confirm_real=True,
+                    runtime_monitor=lambda q, stage: gate.runtime_monitor(
+                        q,
+                        stage,
+                        gripper_drive=current_drive[0],
+                        include_collision=False,
+                    ),
+                    gripper_sender=gripper_sender,
+                    on_tick=mirror_session.on_tick if mirror_session is not None else None,
+                    not_ready_codes=frozenset((9,)),
+                )
+            servo_active = False
+        finally:
+            hooks.shutdown_real_gripper(
+                arm,
+                config.gripper,
+                hardware_version=int(request.vacuum_hardware_version),
+            )
+        hooks.print_real_execution_summary(execution)
+        if mirror_session is not None:
+            mirror_session.hold_after_execution()
+        return 0 if execution.completed else 1
+    except Exception:
+        if servo_active:
+            _best_effort_stop(transport)
+        raise
+    finally:
+        if mirror_session is not None:
+            mirror_session.close()
+
+
+def run_manipulation_workflow(
+    request: ManipulationWorkflowRequest,
+    hooks: ManipulationWorkflowHooks,
+) -> int:
+    """Execute the shared connect → preflight → TCP → SDK sim → approve → real pipeline."""
+
+    _validate_request(request)
+    config = request.config
+    hooks.print_summary(config)
+
+    arm: Any = None
+    serial: str | None = None
+    preflight: Any = None
+    report_payload: dict[str, Any] | None = None
+    report_written = False
+
+    def _record_ingress_failure(reason: str) -> None:
+        if report_payload is not None:
+            report_payload["passed"] = False
+            ingress_info = report_payload.get("ingress")
+            if isinstance(ingress_info, dict):
+                ingress_info["passed"] = False
+                ingress_info["error"] = reason
+            else:
+                report_payload["ingress"] = {"passed": False, "error": reason}
+            hooks.write_json(request.report, report_payload)
+
+    try:
+        if request.mode in {"sdk-sim", "real"}:
+            assert request.ip is not None
+            arm = hooks.connect(request.ip)
+            serial = hooks.get_robot_sn(arm)
+            hooks.validate_robot_identity(arm, config, serial)
+            print(
+                "[hardware] identity verified; motion remains disabled until preflight PASS",
+                flush=True,
+            )
+
+        urdf, urdf_hash, calibration_hash = hooks.model_and_hashes(config, request.calibration, serial)
+        kinematics, collision = hooks.build_backends(config, urdf)
+        compiled = hooks.compile_program(config, kinematics, urdf, serial)
+        program = compiled.program
+        q_home = compiled.q_home
+        scene_hash = hooks.scene_sha256(config)
+        gate = hooks.create_safety_gate(
+            config,
+            kinematics=kinematics,
+            collision=collision,
+            calibration_sha256=calibration_hash,
+            scene_sha256=scene_hash,
+            urdf_path=urdf,
+        )
+        hooks.print_preflight_start(program, config)
+        preflight = gate.preflight(program, executor=request.executor)
+        print(f"program_sha256={preflight.program_sha256}")
+        print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
+        hooks.print_preflight_complete(preflight)
+        if not preflight.passed:
+            hooks.write_json(request.report, preflight.to_dict())
+            report_written = True
+            hooks.print_preflight_violation_summary(preflight, request.report)
+            return 1
+        if request.mode == "dry-run":
+            hooks.write_json(request.report, preflight.to_dict())
+            report_written = True
+            return 0
+        if request.mode == "sdk-sim":
+            hooks.write_json(request.report, preflight.to_dict())
+            report_written = True
+
+        assert arm is not None and serial is not None
+        # Read once so SDK simulation and real execution share the exact same TCP conversion.
+        tcp_offset = hooks.read_tcp_offset(arm)
+        print(f"[hardware] controller tcp_offset={tcp_offset.tolist()} (xyz mm, rpy rad)", flush=True)
+        hooks.check_controller_tcp_offset(
+            tcp_offset,
+            hooks.resolve_tool_tcp_spec(config).tcp_offset_mm_deg,
+            mode=request.mode,
+        )
+        transport = hooks.transport_factory(
+            arm,
+            robot_key=config.robot.key,
+            serial_number=serial,
+            tcp_offset=tcp_offset,
+        )
+
+        shadow: Any = None
+        stages: Any = None
+        ingress_plan: IngressPlan | None = None
+        ingress_preflight: Any = None
+        if request.mode == "sdk-sim":
+            shadow, stages = gate.shadow_joint_stream(program)
+            start_q: FloatArray = shadow[0].copy()
+        else:
+            home_xyz = np.asarray(hooks.home_xyz_m(config), dtype=np.float64)
+            ingress_plan = hooks.plan_ingress_program(
+                transport,
+                config=config,
+                kinematics=kinematics,
+                main_program=program,
+                executor=request.executor,
+                q_home=q_home,
+                home_xyz_m=home_xyz,
+            )
+            if ingress_plan.program is not None:
+                ingress_preflight = gate.preflight(ingress_plan.program, executor=request.executor)
+                if ingress_preflight.passed and request.executor == "servo_cartesian":
+                    ing_shadow, _ = gate.shadow_joint_stream(ingress_plan.program)
+                    start_q = ing_shadow[-1].copy()
+                else:
+                    start_q = np.asarray(ingress_plan.expected_start_q, dtype=np.float64).copy()
+            else:
+                start_q = np.asarray(ingress_plan.expected_start_q, dtype=np.float64).copy()
+
+            ingress_passed = True if ingress_preflight is None else bool(ingress_preflight.passed)
+            report_payload = dict(preflight.to_dict())
+            report_payload["passed"] = bool(preflight.passed and ingress_passed)
+            report_payload["ingress"] = {
+                "required": bool(ingress_plan.required),
+                "executor": request.executor,
+                "measured_q_rad": np.asarray(ingress_plan.measured_q, dtype=np.float64).tolist(),
+                "target_q_rad": (
+                    None
+                    if ingress_plan.target_q is None
+                    else np.asarray(ingress_plan.target_q, dtype=np.float64).tolist()
+                ),
+                "target_flange_xyz_m": (
+                    None
+                    if ingress_plan.target_flange_xyz_m is None
+                    else np.asarray(ingress_plan.target_flange_xyz_m, dtype=np.float64).tolist()
+                ),
+                "program_sha256": None if ingress_preflight is None else ingress_preflight.program_sha256,
+                "passed": ingress_passed,
+                "preflight": None if ingress_preflight is None else ingress_preflight.to_dict(),
+            }
+            hooks.write_json(request.report, report_payload)
+            report_written = True
+            if ingress_preflight is not None:
+                print(f"ingress_program_sha256={ingress_preflight.program_sha256}")
+                print(f"ingress_preflight={'PASS' if ingress_preflight.passed else 'FAIL'}")
+                if not ingress_preflight.passed:
+                    hooks.print_preflight_violation_summary(ingress_preflight, request.report)
+                    return 1
+
+        evidence: Any = None
+        if request.executor == "servo_cartesian" or request.mode == "sdk-sim":
+            if shadow is None or stages is None:
+                shadow, stages = gate.shadow_joint_stream(program)
+            firmware = hooks.sdk_sim_feedback(
+                arm,
+                program,
+                config,
+                start_q,
+                tcp_offset=tcp_offset,
+                allow_approx_motion=config.motion.allow_approx_motion,
+            )
+            evidence = hooks.validate_sdk_simulation(
+                robot_key=config.robot.key,
+                serial_number=serial,
+                program_sha256=hooks.program_sha256(program),
+                config_sha256=config.sha256,
+                shadow_joint_stream_rad=shadow,
+                firmware_joint_stream_rad=firmware,
+                stages=stages,
+                policy=config.safety,
+                kinematics=kinematics,
+                collision=collision,
+                allowed_collision=gate.collision_allowed,
+                joint_lower_rad=gate.joint_lower_rad,
+                joint_upper_rad=gate.joint_upper_rad,
+            )
+            evidence_path = hooks.resolve_sdk_evidence_path(
+                request.report,
+                request.default_sdk_evidence_path,
+            )
+            hooks.write_json(evidence_path, asdict(evidence))
+            print(f"sdk_sim={'PASS' if evidence.passed else 'FAIL'}")
+            if not evidence.passed:
+                hooks.print_sdk_sim_failures(evidence, evidence_path)
+                return 1
+            if request.mode == "sdk-sim":
+                return 0
+            hooks.sleep(request.sdk_sim_post_sleep_s)
+            physical_q = hooks.read_q(arm, config.robot.dof)
+            assert ingress_plan is not None
+            if float(np.max(np.abs(physical_q - ingress_plan.measured_q))) > request.max_start_drift_rad:
+                msg = "cannot prove SDK simulation and real run share the same physical start"
+                _record_ingress_failure(msg)
+                raise RuntimeError(msg)
+
+        if request.mode == "real" and request.executor == "servo_j":
+            assert ingress_plan is not None
+            raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
+            if raw_q.size < config.robot.dof or not np.all(np.isfinite(raw_q[: config.robot.dof])):
+                msg = "invalid joint feedback before program start"
+                _record_ingress_failure(msg)
+                raise RuntimeError(msg)
+            drift = float(np.max(np.abs(raw_q[: config.robot.dof] - ingress_plan.measured_q)))
+            if drift > float(request.max_start_drift_rad):
+                msg = "robot moved after ingress preflight; cannot prove preflighted start matches real run"
+                _record_ingress_failure(msg)
+                raise RuntimeError(msg)
+
+        return _approve_and_execute_real(
+            request,
+            hooks,
+            arm=arm,
+            serial=serial,
+            transport=transport,
+            gate=gate,
+            program=program,
+            preflight=preflight,
+            evidence=evidence,
+            kinematics=kinematics,
+            urdf=urdf,
+            urdf_hash=urdf_hash,
+            calibration_hash=calibration_hash,
+            scene_hash=scene_hash,
+            q_home=q_home,
+            expected_start_q=start_q,
+            ingress_plan=ingress_plan,
+            ingress_preflight=ingress_preflight,
+            on_ingress_error=_record_ingress_failure,
+        )
+    except Exception:
+        if preflight is not None and not report_written:
+            hooks.write_json(request.report, preflight.to_dict())
+        raise
+    finally:
+        if arm is not None and getattr(arm, "connected", False):
+            arm.disconnect()
+
+
+__all__ = [
+    "CompiledManipulationProgram",
+    "IngressPlan",
+    "ManipulationWorkflowHooks",
+    "ManipulationWorkflowRequest",
+    "RealMirrorSession",
+    "real_gripper_error",
+    "run_manipulation_workflow",
+]

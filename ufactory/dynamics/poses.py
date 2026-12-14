@@ -8,19 +8,26 @@ yield 20 named poses ``"0"`` … ``"19"`` in radians.
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
-import xml.etree.ElementTree as ET
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import numpy.typing as npt
 import yaml
 
 from ufactory.dynamics.report import SafePose
 from ufactory.robots.paths import DYNAMICS_VALIDATION_POSES_YAML
 from ufactory.robots.registry import get_robot_profile
 from ufactory.robots.runtime import get_robot_runtime_profile
+
+if TYPE_CHECKING:
+    from ufactory.robots.runtime import RobotRuntimeProfile
+
+XARM6_JOINT_NAMES: tuple[str, ...] = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
+JOINT_NAMES = XARM6_JOINT_NAMES
 
 NamedPoseTuple = tuple[tuple[str, tuple[float, ...]], ...]
 
@@ -158,8 +165,16 @@ def stress_configs_for_robot(
     return tuple((str(base + j), tuple(float(v) for v in q)) for j, q in enumerate(stress))
 
 
-_XARM6_RUNTIME = get_robot_runtime_profile("xarm6")
-JOINT_NAMES = _XARM6_RUNTIME.arm.joint_names
+@lru_cache(maxsize=1)
+def xarm6_runtime() -> RobotRuntimeProfile:
+    """Lazily load and cache the default xArm6 runtime profile (zero I/O on import)."""
+    return get_robot_runtime_profile("xarm6")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "XARM6_RUNTIME":
+        return xarm6_runtime()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def merge_test_configs(
@@ -234,28 +249,39 @@ def parse_joint_limits(
 
 
 def check_joint_limit_path(
-    start_q: Sequence[float],
-    target_q: Sequence[float],
-    lower: Sequence[float],
-    upper: Sequence[float],
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
+    lower: Sequence[float] | npt.NDArray[Any],
+    upper: Sequence[float] | npt.NDArray[Any],
     *,
     margin_rad: float = 0.02,
     steps: int = 25,
 ) -> list[str]:
     start = np.asarray(start_q, dtype=np.float64)
     target = np.asarray(target_q, dtype=np.float64)
-    lo = np.asarray(lower, dtype=np.float64) + margin_rad
-    hi = np.asarray(upper, dtype=np.float64) - margin_rad
+    lower_arr = np.asarray(lower, dtype=np.float64)
+    upper_arr = np.asarray(upper, dtype=np.float64)
+    if start.shape != target.shape or start.shape != lower_arr.shape or start.shape != upper_arr.shape:
+        return [
+            f"path endpoint shape mismatch: start={start.shape}, target={target.shape}, "
+            f"limits={lower_arr.shape}/{upper_arr.shape}"
+        ]
+    if not np.all(np.isfinite(start)) or not np.all(np.isfinite(target)):
+        return ["path endpoint contains NaN or infinity"]
+    lo = lower_arr + margin_rad
+    hi = upper_arr - margin_rad
     reasons: list[str] = []
     for i in range(steps + 1):
         alpha = i / steps
         q = (1.0 - alpha) * start + alpha * target
-        low_bad = np.where(q < lo)[0]
-        high_bad = np.where(q > hi)[0]
-        for idx in low_bad:
-            reasons.append(f"path step {i}: J{idx + 1} below limit margin ({q[idx]:.4f} < {lo[idx]:.4f})")
-        for idx in high_bad:
-            reasons.append(f"path step {i}: J{idx + 1} above limit margin ({q[idx]:.4f} > {hi[idx]:.4f})")
-        if reasons:
+        if not bool(np.all((q >= lo) & (q <= hi))):
+            low_bad = np.where(q < lo)[0]
+            high_bad = np.where(q > hi)[0]
+            for idx in low_bad:
+                reasons.append(f"path step {i}: J{idx + 1} below limit margin ({q[idx]:.4f} < {lo[idx]:.4f})")
+            for idx in high_bad:
+                reasons.append(f"path step {i}: J{idx + 1} above limit margin ({q[idx]:.4f} > {hi[idx]:.4f})")
+            if not reasons:
+                reasons.append(f"path step {i}: non-finite joint value")
             break
     return reasons

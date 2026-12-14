@@ -104,12 +104,17 @@ def test_composed_urdf_is_deterministic_and_location_independent(tmp_path: Path)
     finally:
         os.chdir(cwd)
     assert first == second
-    assert first.parent == PROJECT_ROOT / assembly.COMPOSED_DIR
+    assert first.parent == assembly.default_composed_dir()
     data = first.read_bytes()
     assert data == assembly.serialize_assembly(assembly.build_assembly_tree("xarm6", "gripper_g2"))
     meshes = [m.get("filename") or "" for m in ET.fromstring(data).iter("mesh")]
-    assert meshes and not any(os.path.isabs(name) for name in meshes)
-    assert all(name.startswith("../../../../assets/urdf/") for name in meshes)
+    assert meshes and all(Path(name).is_absolute() and "\\" not in name for name in meshes)
+    assert all((first.parent / name).resolve().is_file() for name in meshes)
+    custom = Path(compose_robot_urdf("xarm6", "gripper_g2", out_dir=tmp_path))
+    canonical = assembly.canonical_urdf_bytes(first)
+    assert canonical == assembly.canonical_urdf_bytes(custom)
+    canon_meshes = [m.get("filename") or "" for m in ET.fromstring(canonical).iter("mesh")]
+    assert canon_meshes and all(name.startswith("assets/urdf/") for name in canon_meshes)
 
 
 def test_custom_output_directory_keeps_meshes_resolvable(tmp_path: Path) -> None:
@@ -354,22 +359,10 @@ def test_validate_robot_urdf_never_composes(monkeypatch: pytest.MonkeyPatch) -> 
 def test_visual_glb_wrapper_maps_flags_to_assemblies() -> None:
     assert Path(robot_visual_glb_urdf("xarm6")).name == "xarm6_1305_visual.glb.urdf"
     cases = {
-        "gripper_g2": (
-            dict(with_gripper_g2=True, movable=True),
-            dict(with_gripper_g2=True),
-        ),
-        "bio_gripper_g2": (
-            dict(with_bio_gripper_g2=True, movable=True),
-            dict(with_bio_gripper_g2=True),
-        ),
-        "robotiq_2f_85": (
-            dict(with_robotiq_2f_85=True, movable=True),
-            dict(with_robotiq_2f_85=True),
-        ),
-        "robotiq_2f_140": (
-            dict(with_robotiq_2f_140=True, movable=True),
-            dict(with_robotiq_2f_140=True),
-        ),
+        "gripper_g2": (dict(with_gripper_g2=True),),
+        "bio_gripper_g2": (dict(with_bio_gripper_g2=True),),
+        "robotiq_2f_85": (dict(with_robotiq_2f_85=True),),
+        "robotiq_2f_140": (dict(with_robotiq_2f_140=True),),
         "vacuum_gripper": (dict(with_vacuum_gripper=True),),
     }
     for end_effector, flag_sets in cases.items():
@@ -399,7 +392,7 @@ def test_compose_standalone_end_effector_urdf(tmp_path: Path) -> None:
     assert vis is not None
     assert vis.find("material") is None
     mesh_attr = vis.find("geometry/mesh").get("filename")
-    assert mesh_attr is not None and not os.path.isabs(mesh_attr)
+    assert mesh_attr is not None and Path(mesh_attr).is_absolute() and "\\" not in mesh_attr
     assert Path(mesh_attr).name == "lite6_vacuum_gripper_visual_link6.glb"
     assert (composed.parent / mesh_attr).is_file()
 

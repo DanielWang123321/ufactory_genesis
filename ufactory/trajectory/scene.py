@@ -13,16 +13,18 @@ import math
 from dataclasses import dataclass, field
 from typing import Literal
 
+import genesis as gs
 import numpy as np
 import torch
-
-import genesis as gs
 from genesis.utils.geom import xyz_to_quat
+
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
 from ufactory.kinematics.calibration import prepare_robot_model_for_verification
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
-from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+from ufactory.robots.assembly import compose_robot_urdf
+from ufactory.robots.registry import joint_names
+from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -41,9 +43,7 @@ from ufactory.simulation import (
     validate_robotiq_contact_substeps,
 )
 from ufactory.simulation.collision import apply_collision_geometry_filters
-from ufactory.robots.assembly import compose_robot_urdf
-from ufactory.robots.registry import joint_names
-from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
+from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 
 TABLE_HEIGHT = 0.4  # meters; robot base sits on the table surface
 DEFAULT_ROBOT_BASE_POS = (0.30, 0.00, TABLE_HEIGHT)
@@ -118,6 +118,7 @@ class TrajSceneContext:
     g2_controller: object | None = None
     robotiq_settings: object | None = None
     robotiq_controller: object | None = None
+    sim_gripper: object | None = None
     simulation_parameters: dict = field(default_factory=dict)
     sim_rate_hz: float = 50.0
     arm_controller: object | None = None
@@ -729,6 +730,7 @@ def build_scene(
         obj_mass_kg=obj_mass_kg,
         obj_pos_base=obj_pos_base,
         place_pos_base=place_pos_base,
+        gripper_binary_commands=gripper_family == "lite6",
         g2_settings=g2_settings,
         robotiq_settings=robotiq_settings,
         simulation_parameters={
@@ -752,9 +754,7 @@ def build_scene(
         tcp_offset_flange_m=(tcp_offset_flange_m[0], tcp_offset_flange_m[1], tcp_offset_flange_m[2]),
     )
     zero_qd = np.zeros(len(arm_dof_idx), dtype=np.float64)
-    if is_calibrated_g2:
-        from ufactory.simulation.g2_adapter import G2GenesisController
-
+    if is_calibrated_g2 or is_calibrated_robotiq:
         robot.set_qpos(init_qpos, zero_velocity=True)
         step_arm_servo(
             robot,
@@ -767,28 +767,46 @@ def build_scene(
             enable_feedforward=bool(arm_feedforward),
         )
         obj.set_pos(init_qpos.new_tensor([obj_pos_world]), zero_velocity=True)
-        ctx.g2_controller = G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link)
-    elif is_calibrated_robotiq:
-        from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
+        if is_calibrated_g2:
+            from ufactory.simulation.g2_adapter import G2GenesisController
 
-        robot.set_qpos(init_qpos, zero_velocity=True)
-        step_arm_servo(
+            adapter: object = G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link)
+            ctx.g2_controller = adapter
+        else:
+            from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
+
+            adapter = RobotiqGenesisController(
+                robot,
+                left_finger,
+                right_finger,
+                variant=gripper_spec.family,
+                axis_link=ik_link,
+            )
+            ctx.robotiq_controller = adapter
+        ctx.sim_gripper = adapter
+    elif gripper_family == "lite6" and has_actuated_joints and gripper_spec is not None:
+        from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper
+
+        ctx.sim_gripper = Lite6PneumaticSimGripper(
             robot,
-            arm_dof_idx,
-            init_qpos[:, arm_dof_idx],
-            dt_s=dt,
-            arm_servo=arm_servo,
-            target_qd=zero_qd,
-            arm_controller=servo_controller,
-            enable_feedforward=bool(arm_feedforward),
+            gripper_dof_idx,
+            all_gripper_dof_idx,
+            left_finger=left_finger,
+            right_finger=right_finger,
+            obj=obj,
+            open_pos=gripper_spec.open_pos,
+            close_pos=gripper_spec.close_pos,
+            open_gap_m=gripper_spec.open_gap_m,
+            closed_gap_m=gripper_spec.closed_gap_m,
         )
-        obj.set_pos(init_qpos.new_tensor([obj_pos_world]), zero_velocity=True)
-        ctx.robotiq_controller = RobotiqGenesisController(
+    elif gripper_family in {"vacuum_gripper", "lite6_vacuum_gripper"}:
+        from ufactory.simulation.pneumatic_gripper import VacuumSuctionSimGripper
+
+        ctx.sim_gripper = VacuumSuctionSimGripper(
             robot,
-            left_finger,
-            right_finger,
-            variant=gripper_spec.family,
-            axis_link=ik_link,
+            tool_tip_link or ik_link,
+            obj=obj,
+            variant=gripper_family,
         )
     return ctx
 

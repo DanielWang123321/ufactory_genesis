@@ -28,16 +28,19 @@ from ufactory.hardware.ft_sensor import (
     describe_ft_sensor_error,
 )
 from ufactory.hardware.session import (
+    DEFAULT_MAX_START_DRIFT_RAD,
     MOVE_STRATEGIES,
     MOVE_STRATEGY_AXIS_SEQUENTIAL,
     MOVE_STRATEGY_DIRECT,
     HoldTimeSeriesSample,
+    PreMotionCheckError,
     RealRobotSample,
     RealRobotSession,
     RobotMotionError,
     build_axis_sequential_waypoints,
     build_motion_waypoints,
 )
+from ufactory.hardware.transport import XArmTransport
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
@@ -48,13 +51,14 @@ from ufactory.hardware.xarm import (
     prepare_arm_for_motion,
     verify_controller_robot,
 )
-from ufactory.hardware.transport import XArmTransport
 
 __all__ = [
+    "DEFAULT_MAX_START_DRIFT_RAD",
     "MOVE_STRATEGIES",
     "MOVE_STRATEGY_AXIS_SEQUENTIAL",
     "MOVE_STRATEGY_DIRECT",
     "HoldTimeSeriesSample",
+    "PreMotionCheckError",
     "RealRobotSample",
     "RealRobotSession",
     "RobotMotionError",

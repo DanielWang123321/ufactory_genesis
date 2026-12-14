@@ -30,7 +30,7 @@ urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="gemini_305")
 ```
 
 ```bash
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --movable --camera gemini_305
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --camera gemini_305
 ```
 
 ## Source

@@ -6,7 +6,6 @@ import importlib
 
 import pytest
 
-
 CANONICAL_MODULES = (
     "ufactory",
     "ufactory.robots",
@@ -33,7 +32,6 @@ CANONICAL_MODULES = (
 
 TORCH_OPTIONAL_MODULES = frozenset(
     {
-        "ufactory.kinematics.validation",
         "ufactory.kinematics.genesis",
     }
 )

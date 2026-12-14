@@ -2,25 +2,25 @@
 
 from __future__ import annotations
 
-from dataclasses import fields, is_dataclass
-from enum import Enum
 import hashlib
 import json
 import math
+from dataclasses import fields, is_dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, cast
 
 import yaml
 
-from ufactory.config.assets import RepositoryAssetStore
+from ufactory.config.assets import AssetStore, discover_asset_store
 from ufactory.config.models import (
+    DYNAMICS_PROFILE_COMPENSATED,
+    VALID_DYNAMICS_PROFILES,
     ArmControlProfile,
     ArmDynamicsSpec,
-    DYNAMICS_PROFILE_COMPENSATED,
     DynamicsDomainRandomization,
-    G2_NOSLIP_ITERATIONS,
-    GripperProfile,
     G2SimulationConfig,
+    GripperProfile,
     JointDynamicsValues,
     MotionConfig,
     ResolvedRuntimeConfig,
@@ -28,11 +28,11 @@ from ufactory.config.models import (
     RobotSpec,
     SimulationConfig,
     TaskProfile,
-    VALID_DYNAMICS_PROFILES,
 )
-from ufactory.robots.assembly import AssemblyError, validate_assembly, validate_robot_urdf
+from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
+from ufactory.robots.assembly import AssemblyError, parse_assembly_ref, validate_assembly, validate_robot_urdf
+from ufactory.robots.capabilities import find_end_effector_capability, validate_carrier_combination
 from ufactory.robots.registry import get_profile_key_for_robot_name
-from ufactory.safety.models import CollisionExemption, SafetyPolicy
 
 
 class ConfigError(ValueError):
@@ -117,6 +117,8 @@ def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[s
     payload = cast(dict[str, Any], _plain(config))
     payload.pop("sources", None)
     payload.pop("sha256", None)
+    if config.carrier is None:
+        payload.pop("carrier", None)
     payload["robot"]["capabilities"] = sorted(config.robot.capabilities)
     if config.gripper is not None:
         payload["gripper"]["allowed_contact_links"] = sorted(config.gripper.allowed_contact_links)
@@ -180,14 +182,11 @@ def _parse_arm_dynamics(raw: Any, *, dof: int) -> ArmDynamicsSpec:
 def load_arm_dynamics_spec(
     robot_key: str,
     *,
-    asset_store: RepositoryAssetStore | None = None,
+    asset_store: AssetStore | None = None,
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
-    store = asset_store or RepositoryAssetStore.discover()
-    try:
-        canonical = get_profile_key_for_robot_name(robot_key)
-    except ValueError:
-        return None
+    store = asset_store or discover_asset_store()
+    canonical = get_profile_key_for_robot_name(robot_key)
     rel = f"assets/configs/runtime/robots/{canonical}.yaml"
     yaml_path = store.root / rel
     if not yaml_path.is_file():
@@ -485,12 +484,14 @@ def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedR
         robotiq=RobotiqSimulationConfig(**simulation_data["robotiq"]),
         rate_hz=simulation_rate_hz,
     )
-    if gripper is not None and gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
-        max_gap_mm = gripper.open_gap_m * 1000.0
-        if not 0.0 <= simulation.robotiq.position_mm <= max_gap_mm + 1e-9:
-            raise ConfigError(
-                f"simulation.robotiq.position_mm ({simulation.robotiq.position_mm}) exceeds {gripper.adapter} range [0, {max_gap_mm:g}]"
-            )
+    if gripper is not None:
+        gripper_cap = find_end_effector_capability(gripper.adapter)
+        if gripper_cap is not None and gripper_cap.sim_section == "robotiq":
+            max_gap_mm = gripper.open_gap_m * 1000.0
+            if not 0.0 <= simulation.robotiq.position_mm <= max_gap_mm + 1e-9:
+                raise ConfigError(
+                    f"simulation.robotiq.position_mm ({simulation.robotiq.position_mm}) exceeds {gripper.adapter} range [0, {max_gap_mm:g}]"
+                )
     safety_data = data["safety"]
     exemptions = tuple(CollisionExemption(**item) for item in safety_data.get("exemptions", []))
     workspace_lower = _tuple_floats(safety_data["workspace_lower_m"], field="safety.workspace_lower_m", size=3)
@@ -534,9 +535,10 @@ def load_runtime_config(
     *,
     task: str = "pick_place",
     gripper: str | None = None,
+    carrier: str | None = None,
     config_path: str | Path | None = None,
     overrides: Mapping[str, Any] | None = None,
-    asset_store: RepositoryAssetStore | None = None,
+    asset_store: AssetStore | None = None,
 ) -> ResolvedRuntimeConfig:
     """Load defaults, an optional user YAML, and explicit dotted overrides.
 
@@ -544,7 +546,7 @@ def load_runtime_config(
     and never influence the reproducibility hash.
     """
 
-    store = asset_store or RepositoryAssetStore.discover()
+    store = asset_store or discover_asset_store()
     canonical = get_profile_key_for_robot_name(robot_key)
     base_paths = (
         store.require(f"assets/configs/runtime/robots/{canonical}.yaml"),
@@ -557,18 +559,13 @@ def load_runtime_config(
     sources: list[str] = []
     for path in base_paths:
         layer = _read_yaml(path)
-        if (
-            "simulation" in layer
-            and task != "reach"
-            and data.get("gripper", {}).get("adapter")
-            in {
-                "g2",
-                "robotiq_2f_85",
-                "robotiq_2f_140",
-            }
-        ):
-            layer["simulation"]["constraint_time_constant_s"] = 0.00125
-            layer["simulation"]["noslip_iterations"] = G2_NOSLIP_ITERATIONS
+        if "simulation" in layer and task != "reach":
+            base_cap = find_end_effector_capability(data.get("gripper", {}).get("adapter"))
+            if base_cap is not None and base_cap.simulation_override is not None:
+                layer["simulation"]["constraint_time_constant_s"] = (
+                    base_cap.simulation_override.constraint_time_constant_s
+                )
+                layer["simulation"]["noslip_iterations"] = base_cap.simulation_override.noslip_iterations
         for key, value in layer.items():
             if key != "schema_version":
                 if key in data:
@@ -596,40 +593,33 @@ def load_runtime_config(
         if task == "reach":
             raise ConfigError("reach task does not support a gripper overlay")
         default_adapter = str(data.get("gripper", {}).get("adapter", ""))
-        if normalized_gripper in {"g2", "gripper_g2"}:
-            if default_adapter != "g2":
-                raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
-        elif normalized_gripper == "lite6":
-            if default_adapter != "lite6":
-                raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
-        elif normalized_gripper in {"bio_gripper_g2", "bio_g2"}:
-            try:
-                validate_assembly(canonical, "bio_gripper_g2", root=store.root)
-            except AssemblyError as exc:
-                raise ConfigError(str(exc)) from exc
-            overlay_rel = "assets/configs/runtime/grippers/bio_gripper_g2.yaml"
-            _merge_strict(data, _read_yaml(store.require(overlay_rel)))
-            sources.append(overlay_rel)
-        elif normalized_gripper == "vacuum_gripper":
-            try:
-                validate_assembly(canonical, "vacuum_gripper", root=store.root)
-            except AssemblyError as exc:
-                raise ConfigError(str(exc)) from exc
-            overlay_rel = "assets/configs/runtime/grippers/vacuum_gripper.yaml"
-            _merge_strict(data, _read_yaml(store.require(overlay_rel)))
-            sources.append(overlay_rel)
-        elif normalized_gripper in {"robotiq_2f_85", "robotiq_2f_140"}:
-            try:
-                validate_assembly(canonical, normalized_gripper, root=store.root)
-            except AssemblyError as exc:
-                raise ConfigError(str(exc)) from exc
-            overlay_rel = f"assets/configs/runtime/grippers/{normalized_gripper}.yaml"
-            _merge_strict(data, _read_yaml(store.require(overlay_rel)))
-            sources.append(overlay_rel)
-            data["simulation"]["constraint_time_constant_s"] = 0.00125
-            data["simulation"]["noslip_iterations"] = G2_NOSLIP_ITERATIONS
-        else:
+        cap = find_end_effector_capability(normalized_gripper)
+        if cap is None or (not cap.is_base_default_adapter and cap.overlay_yaml is None):
             raise ConfigError(f"unknown gripper: {normalized_gripper}")
+        if cap.is_base_default_adapter:
+            if default_adapter != cap.adapter_key:
+                raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
+        else:
+            try:
+                validate_assembly(canonical, cap.name, root=store.root)
+            except AssemblyError as exc:
+                raise ConfigError(str(exc)) from exc
+            assert cap.overlay_yaml is not None
+            _merge_strict(data, _read_yaml(store.require(cap.overlay_yaml)))
+            sources.append(cap.overlay_yaml)
+            if cap.simulation_override is not None:
+                data["simulation"]["constraint_time_constant_s"] = cap.simulation_override.constraint_time_constant_s
+                data["simulation"]["noslip_iterations"] = cap.simulation_override.noslip_iterations
+    if carrier is not None:
+        urdf_ref = parse_assembly_ref(str(data.get("robot", {}).get("urdf", "")))
+        try:
+            validate_carrier_combination(
+                canonical,
+                carrier,
+                mounting_plate=bool(urdf_ref is not None and urdf_ref.mounting_plate),
+            )
+        except ValueError as exc:
+            raise ConfigError(str(exc)) from exc
     if config_path is not None:
         user_path = Path(config_path).expanduser().resolve()
         _merge_strict(data, _read_yaml(user_path))

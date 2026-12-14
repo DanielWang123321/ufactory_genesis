@@ -3,19 +3,20 @@
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
 import json
+from copy import deepcopy
 from pathlib import Path
-from typing import Any
 
 from .runtime import (
     DEFAULT_RECIPE,
     OUTPUT_ROOT,
+    PICK_PLACE_FRAMEWORKS,
     configure_runtime,
     patch_pyglet_screen,
     require_backend,
     require_checkpoint,
     require_rsl_runtime,
+    require_sb3_runtime,
 )
 
 if __name__ == "__main__":
@@ -23,18 +24,18 @@ if __name__ == "__main__":
 else:
     configure_runtime()
     patch_pyglet_screen()
-require_rsl_runtime()
 
 import genesis as gs
-from rsl_rl.runners import OnPolicyRunner
 import torch
 
 from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (
     PICK_PLACE_RL_ROBOTS,
     build_pick_place_task_configs,
+    detect_checkpoint_framework,
     load_pick_place_rl_runtime_config,
     validate_and_load_rsl_checkpoint,
+    validate_checkpoint_artifacts,
 )
 
 from .env import XArm6PickPlaceEnv
@@ -49,12 +50,18 @@ def _iter_num(path: Path) -> int:
         return -1
 
 
-def latest_checkpoint(exp_name: str) -> Path:
+def latest_checkpoint(exp_name: str, framework: str | None = None) -> Path:
     directory = OUTPUT_ROOT / exp_name
-    for name in ("model_best.pt", "model_final.pt"):
-        if (directory / name).is_file():
-            return directory / name
-    files = sorted(directory.glob("model_*.pt"), key=_iter_num)
+    exts = (".zip",) if framework == "sb3" else ((".pt",) if framework == "rsl_rl" else (".pt", ".zip"))
+    for stem in ("model_best", "model_final"):
+        for ext in exts:
+            candidate = directory / f"{stem}{ext}"
+            if candidate.is_file():
+                return candidate
+    files: list[Path] = []
+    for ext in exts:
+        files.extend(directory.glob(f"model_*{ext}"))
+    files.sort(key=_iter_num)
     if not files:
         raise FileNotFoundError(f"no checkpoints found in {directory}")
     return files[-1]
@@ -63,6 +70,12 @@ def latest_checkpoint(exp_name: str) -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--checkpoint", "--ckpt", dest="checkpoint", type=Path)
+    parser.add_argument(
+        "--framework",
+        choices=PICK_PLACE_FRAMEWORKS,
+        default=None,
+        help="RL framework: rsl_rl or sb3 (default: auto-detect from checkpoint)",
+    )
     parser.add_argument("--expert", action="store_true", help="Visualize the heuristic expert policy")
     parser.add_argument("-e", "--exp-name", default="pick_place_e2e_s1")
     parser.add_argument("--robot", default="xarm6", choices=PICK_PLACE_RL_ROBOTS)
@@ -101,17 +114,39 @@ def main() -> None:
 
     loaded_state = None
     ckpt: Path | None = None
+    framework: str | None = None
     if not args.expert:
-        ckpt = require_checkpoint(args.checkpoint if args.checkpoint is not None else latest_checkpoint(args.exp_name))
-        loaded_state, artifact, _manifest = validate_and_load_rsl_checkpoint(
-            ckpt,
-            ckpt.parent / "config.yaml",
-            map_location="cpu",
-            expected_task="pick_place",
-            expected_robot_key=runtime_config.robot.key,
-            expected_runtime_config_sha256=runtime_config.sha256,
-            expected_runtime_env=expected_env,
+        ckpt = require_checkpoint(
+            args.checkpoint
+            if args.checkpoint is not None
+            else latest_checkpoint(args.exp_name, framework=args.framework)
         )
+        config_path = ckpt.parent / "config.yaml"
+        framework = detect_checkpoint_framework(ckpt, config_path)
+        if args.framework is not None and args.framework != framework:
+            parser.error(f"--framework {args.framework} does not match checkpoint framework {framework}")
+        if framework == "rsl_rl":
+            require_rsl_runtime()
+            loaded_state, artifact, _manifest = validate_and_load_rsl_checkpoint(
+                ckpt,
+                config_path,
+                map_location="cpu",
+                expected_task="pick_place",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_config_sha256=runtime_config.sha256,
+                expected_runtime_env=expected_env,
+            )
+        else:
+            require_sb3_runtime()
+            artifact, _manifest = validate_checkpoint_artifacts(
+                ckpt,
+                config_path,
+                expected_task="pick_place",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_config_sha256=runtime_config.sha256,
+                expected_runtime_env=expected_env,
+                expected_framework="sb3",
+            )
         env_cfg = deepcopy(artifact["env"])
         reward_cfg = deepcopy(artifact["reward"])
         robot_cfg = deepcopy(artifact["robot"])
@@ -143,19 +178,39 @@ def main() -> None:
 
     if args.expert:
         policy = PickPlaceExpert(env)
-    else:
+    elif framework == "rsl_rl":
+        from rsl_rl.runners import OnPolicyRunner
+
+        from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
+
         assert train_cfg is not None and loaded_state is not None
         train_cfg["seed"] = int(args.seed)
         train_cfg["runner"]["max_iterations"] = 0
         train_cfg["runner"]["resume"] = False
-        runner = OnPolicyRunner(env, train_cfg, log_dir=None, device=gs.device)
+        runner = OnPolicyRunner(RslRlVecEnvWrapper(env), train_cfg, log_dir=None, device=gs.device)
         runner.alg.load(loaded_state, None, strict=True)
         actor = runner.get_inference_policy(device=gs.device)
+        policy = rsl_rl_inference_policy(actor, stochastic_output=args.stochastic)
+    else:
+        from ufactory.training.sb3 import sb3_inference_policy, validate_and_load_sb3_checkpoint
 
-        def _policy(obs: Any) -> torch.Tensor:
-            return actor(obs, stochastic_output=args.stochastic)
-
-        policy = _policy
+        assert ckpt is not None
+        model, vec_stats, _cfg, _manifest = validate_and_load_sb3_checkpoint(
+            ckpt,
+            ckpt.parent / "config.yaml",
+            env=None,
+            device=gs.device,
+            expected_task="pick_place",
+            expected_robot_key=runtime_config.robot.key,
+            expected_runtime_config_sha256=runtime_config.sha256,
+            expected_runtime_env=expected_env,
+        )
+        policy = sb3_inference_policy(
+            model,
+            device=gs.device,
+            vec_normalize=vec_stats,
+            deterministic=not args.stochastic,
+        )
 
     if args.record is not None:
         assert env.camera is not None
@@ -202,7 +257,8 @@ def main() -> None:
         with torch.inference_mode():
             while env.scene.viewer.is_alive():
                 actions = policy(obs)
-                obs, _, done, info = env.step(actions)
+                obs, _, terminated, truncated, info = env.step(actions)
+                done = terminated | truncated
                 for i in done.nonzero(as_tuple=False).flatten().tolist():
                     t = info["terminal"]
                     print(

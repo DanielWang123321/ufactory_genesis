@@ -9,10 +9,10 @@ silently applying a previous robot's calibration file.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import hashlib
 import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +22,8 @@ import yaml
 from ufactory.config.models import (
     DYNAMICS_PROFILE_COMPENSATED,
     DYNAMICS_PROFILE_RAW,
-    JointDynamicsValues,
     VALID_DYNAMICS_PROFILES,
+    JointDynamicsValues,
 )
 from ufactory.robots.registry import get_profile_key_for_robot_name, get_robot_profile, joint_names
 

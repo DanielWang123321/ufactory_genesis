@@ -1,16 +1,16 @@
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import MagicMock
-import xml.etree.ElementTree as ET
 
 import pytest
 
 from ufactory.config import load_runtime_config
 from ufactory.grippers import create_gripper_adapter
 from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_OPEN_DRIVE,
     GRIPPER_G2_SIM_CLOSE_DRIVE,
+    GRIPPER_G2_SIM_OPEN_DRIVE,
     gripper_g2_gap_m_to_sim_drive,
 )
 from ufactory.grippers.lite6 import (

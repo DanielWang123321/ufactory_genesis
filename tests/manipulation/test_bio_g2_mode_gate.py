@@ -39,7 +39,6 @@ def test_bio_g2_controller_validation_matrix() -> None:
 @pytest.mark.parametrize(
     "argv",
     [
-        ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "dry-run"],
         [
             "--robot",
             "xarm6",
@@ -80,6 +79,28 @@ def test_bio_g2_non_sim_gates_reject_unsupported_combinations(argv: list[str]) -
     assert exc.value.code == 2
 
 
+def test_pick_place_defaults_mode_sim_and_executor_by_gripper(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _pick_place_module()
+    monkeypatch.setenv("XARM_IP", "")
+    args_bio = module.build_parser().parse_args(["--gripper", "bio_gripper_g2"])
+    assert args_bio.robot == "xarm6"
+    assert args_bio.mode == "sim"
+    assert args_bio.executor is None
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        module,
+        "_run_bio_sim",
+        lambda args, _cfg, _opts: seen.append(args.executor) or 0,
+    )
+    assert module.main(["--gripper", "bio_gripper_g2"]) == 0
+    assert seen == ["servo_cartesian"]
+
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--robot", "xarm6_1305", "--gripper", "bio_gripper_g2", "--mode", "real", "--confirm-real"])
+    assert exc.value.code == 2
+
+
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
 def test_bio_g2_real_visual_passes_gate_and_reaches_ip_check(
     monkeypatch: pytest.MonkeyPatch,
@@ -100,6 +121,7 @@ def test_bio_g2_real_visual_passes_gate_and_reaches_ip_check(
                 "--executor",
                 executor,
                 "--visual",
+                "--confirm-real",
             ]
         )
     assert exc.value.code == 2
@@ -115,11 +137,14 @@ def test_bio_g2_servo_j_compile_and_dry_run_pass(tmp_path: Path) -> None:
     import numpy as np
 
     from ufactory.simulation import GenesisRuntimeManager
+    from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 
     module = _pick_place_module()
     cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
     with GenesisRuntimeManager(cfg.simulation):
-        program, ctx, q_home = module._compile_servo_j_program(cfg, calibration=None)
+        ctx = module._build_ik_scene(cfg, calibration=None)
+        q_home = module._arm_q_from_scene(ctx)
+        program = compile_cartesian_program_to_joint_stream(module._build_program(cfg, q_home=q_home), ctx)
         home_pregrasp = next(seg for seg in program.segments if seg.label == "home->pregrasp")
         assert home_pregrasp.q_start is not None
         assert float(np.max(np.abs(np.asarray(home_pregrasp.q_start, dtype=np.float64) - q_home))) < 2e-3

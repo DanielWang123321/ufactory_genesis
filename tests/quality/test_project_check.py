@@ -8,12 +8,21 @@ from unittest.mock import patch
 import pytest
 
 from ufactory.quality.project_check import (
+    DEEP_PYTEST_MARKER,
+    PACKAGING_CHECK_NAMES,
+    SIM_PYTEST_MARKER,
+    _fast_pytest_parallel_args,
     _fast_report_complete,
+    _packaging_report_complete,
     _path_allowed_for_evidence_carry,
+    build_parser,
     build_pip_audit_command,
     compare_lock_to_installed,
     filter_uv_export_lines,
     package_version,
+)
+from ufactory.quality.project_check import (
+    main as project_check_main,
 )
 
 
@@ -125,3 +134,240 @@ def test_compare_lock_to_installed_respects_false_markers() -> None:
     assert result["matched"] == 0
     assert result["mismatches"] == []
     assert result["missing"] == []
+
+
+def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypatch) -> None:
+    import json
+
+    from ufactory.quality.project_check import RELEASE_EVIDENCE, ProjectCheck
+
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "1.2.3"\n', encoding="utf-8")
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    for mode in ("sim", "sdk-sim", "hardware"):
+        report = {"passed": True, "git": {"commit": "abc123", "dirty": False}}
+        (evidence / f"20261209_000000_{mode}.json").write_text(json.dumps(report), encoding="utf-8")
+    check = ProjectCheck(tmp_path, "release")
+    check.commit, check.dirty = "abc123", False
+    monkeypatch.setattr(check, "snapshot_fast", lambda record=False: [])
+    monkeypatch.setattr(check, "_export_and_audit", lambda: [])
+    monkeypatch.setattr(check, "_check_packaging", lambda: [])
+
+    check.release("1.2.3")
+
+    status = {result.name: result.status for result in check.results}
+    assert "deep" in RELEASE_EVIDENCE
+    assert status["evidence-sim"] == status["evidence-sdk-sim"] == status["evidence-hardware"] == "PASS"
+    assert status["evidence-deep"] == "INCOMPLETE"
+    assert check.report()["passed"] is False
+
+    (evidence / "20261209_000000_deep.json").write_text(
+        json.dumps({"passed": True, "git": {"commit": "abc123", "dirty": False}}), encoding="utf-8"
+    )
+    check.results = []
+    check.release("1.2.3")
+    assert {result.name: result.status for result in check.results}["evidence-deep"] == "PASS"
+
+
+def test_release_rejects_dirty_and_legacy_reports_and_reuses_clean_docs_descendant(tmp_path: Path, monkeypatch) -> None:
+    import json
+    import os
+
+    from ufactory.quality.project_check import FAST_CHECK_NAMES, ProjectCheck
+
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    checks = [{"name": name, "status": "PASS"} for name in FAST_CHECK_NAMES]
+
+    clean_fast = evidence / "20261210_010000_fast.json"
+    dirty_fast = evidence / "20261210_020000_fast.json"
+    legacy_fast = evidence / "20261210_030000_fast.json"
+    clean_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+    dirty_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1", "dirty": True}, "checks": checks}),
+        encoding="utf-8",
+    )
+    legacy_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1"}, "checks": checks}),
+        encoding="utf-8",
+    )
+    os.utime(clean_fast, (1000, 1000))
+    os.utime(dirty_fast, (2000, 2000))
+    os.utime(legacy_fast, (3000, 3000))
+
+    selector = ProjectCheck(tmp_path, "release")
+    selector.commit = "head1"
+    reused = selector._find_reusable_fast_report()
+    assert reused is not None
+    assert reused["_reused_from"] == str(clean_fast)
+
+    clean_fast.unlink()
+    assert selector._find_reusable_fast_report() is None
+
+    # Evidence selection rejects dirty/missing-dirty reports and allows docs-only carry only from clean reports.
+    dirty_deep = evidence / "20261210_010000_deep.json"
+    legacy_deep = evidence / "20261210_020000_deep.json"
+    clean_ancestor_deep = evidence / "20261210_030000_deep.json"
+    dirty_ancestor_deep = evidence / "20261210_040000_deep.json"
+    dirty_deep.write_text(json.dumps({"passed": True, "git": {"commit": "head2", "dirty": True}}), encoding="utf-8")
+    legacy_deep.write_text(json.dumps({"passed": True, "git": {"commit": "head2"}}), encoding="utf-8")
+    clean_ancestor_deep.write_text(
+        json.dumps({"passed": True, "git": {"commit": "docs_base", "dirty": False}}), encoding="utf-8"
+    )
+    dirty_ancestor_deep.write_text(
+        json.dumps({"passed": True, "git": {"commit": "docs_base", "dirty": True}}), encoding="utf-8"
+    )
+
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.commits_differ_only_by_docs",
+        lambda _root, base, head: base == "docs_base" and head == "head2",
+    )
+    selector.commit = "head2"
+    assert selector._collect_evidence("deep") == [str(clean_ancestor_deep)]
+
+
+def test_packaging_report_complete_and_release_reuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    import os
+
+    from ufactory.quality.project_check import ProjectCheck
+
+    checks = [{"name": name, "status": "PASS"} for name in PACKAGING_CHECK_NAMES]
+    assert _packaging_report_complete({"mode": "packaging", "passed": True, "checks": checks}) is True
+    assert _packaging_report_complete({"mode": "packaging", "passed": True, "checks": checks[:-1]}) is False
+    assert _packaging_report_complete({"mode": "fast", "passed": True, "checks": checks}) is False
+
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    clean_pkg = evidence / "20261211_010000_packaging.json"
+    dirty_pkg = evidence / "20261211_020000_packaging.json"
+    ancestor_pkg = evidence / "20261211_030000_packaging.json"
+    clean_pkg.write_text(
+        json.dumps({"mode": "packaging", "passed": True, "git": {"commit": "head1", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+    dirty_pkg.write_text(
+        json.dumps({"mode": "packaging", "passed": True, "git": {"commit": "head1", "dirty": True}, "checks": checks}),
+        encoding="utf-8",
+    )
+    ancestor_pkg.write_text(
+        json.dumps({"mode": "packaging", "passed": True, "git": {"commit": "base", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+    os.utime(clean_pkg, (1000, 1000))
+    os.utime(dirty_pkg, (2000, 2000))
+    os.utime(ancestor_pkg, (3000, 3000))
+
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.commits_differ_only_by_docs",
+        lambda _root, base, head: base == "base" and head == "head1",
+    )
+
+    selector = ProjectCheck(tmp_path, "release")
+    selector.commit = "head1"
+    reused = selector._find_reusable_packaging_report()
+    assert reused is not None
+    assert reused["_reused_from"] == str(clean_pkg)
+
+    pkg_results = selector._check_packaging()
+    assert len(pkg_results) == 1
+    assert pkg_results[0].name == "packaging"
+    assert pkg_results[0].status == "PASS"
+
+    clean_pkg.unlink()
+    assert selector._find_reusable_packaging_report() is None
+
+
+def test_project_check_packaging_cli_parser_and_flag_validation(tmp_path: Path) -> None:
+    parsed = build_parser().parse_args(["packaging", "--dist-dir", "dist", "--no-isolation"])
+    assert parsed.mode == "packaging"
+    assert parsed.dist_dir == Path("dist")
+    assert parsed.no_isolation is True
+
+    with pytest.raises(SystemExit) as exc_fast:
+        project_check_main(["fast", "--dist-dir", str(tmp_path)])
+    assert exc_fast.value.code == 2
+
+    with pytest.raises(SystemExit) as exc_summary:
+        project_check_main(["evidence-summary", "a.json", "-o", str(tmp_path / "out.json"), "--no-isolation"])
+    assert exc_summary.value.code == 2
+
+
+def test_fast_pytest_parallel_args_respects_xdist_and_cpus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("ufactory.quality.project_check.importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setattr("ufactory.quality.project_check.os.cpu_count", lambda: 16)
+    assert _fast_pytest_parallel_args() == ("-n", "8", "--dist", "worksteal")
+
+    monkeypatch.setattr("ufactory.quality.project_check.os.cpu_count", lambda: 4)
+    assert _fast_pytest_parallel_args() == ("-n", "4", "--dist", "worksteal")
+
+    monkeypatch.setattr("ufactory.quality.project_check.os.cpu_count", lambda: 1)
+    assert _fast_pytest_parallel_args() == ()
+
+    monkeypatch.setattr("ufactory.quality.project_check.importlib.util.find_spec", lambda _name: None)
+    assert _fast_pytest_parallel_args() == ()
+
+
+def test_sim_reuses_clean_fast_report_and_uses_orthogonal_markers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from ufactory.quality.project_check import FAST_CHECK_NAMES, CheckResult, ProjectCheck
+
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    checks = [{"name": name, "status": "PASS"} for name in FAST_CHECK_NAMES]
+    clean_fast = evidence / "20261211_000000_fast.json"
+    clean_fast.write_text(
+        json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1", "dirty": False}, "checks": checks}),
+        encoding="utf-8",
+    )
+
+    sim_check = ProjectCheck(tmp_path, "sim")
+    sim_check.commit, sim_check.dirty = "head1", False
+    fast_calls: list[str] = []
+    recorded_cmds: list[tuple[str, tuple[str, ...]]] = []
+
+    monkeypatch.setattr(sim_check, "fast", lambda: fast_calls.append("fast"))
+    monkeypatch.setattr(
+        sim_check,
+        "command",
+        lambda name, cmd, **_kw: recorded_cmds.append((name, tuple(cmd))) or CheckResult(name, "PASS", 0.0),
+    )
+
+    sim_check.sim()
+    assert fast_calls == []
+    assert sim_check.results[0].name == "fast"
+    assert sim_check.results[0].data["reused_from"] == str(clean_fast)
+    assert recorded_cmds == [
+        ("pytest-sim", tuple([recorded_cmds[0][1][0], "-m", "pytest", "-q", "-m", SIM_PYTEST_MARKER, "--maxfail=1"]))
+    ]
+
+    # Dirty worktree must not reuse cached fast report.
+    sim_dirty = ProjectCheck(tmp_path, "sim")
+    sim_dirty.commit, sim_dirty.dirty = "head1", True
+    monkeypatch.setattr(sim_dirty, "fast", lambda: fast_calls.append("dirty-fast"))
+    monkeypatch.setattr(
+        sim_dirty,
+        "command",
+        lambda name, cmd, **_kw: CheckResult(name, "PASS", 0.0),
+    )
+    sim_dirty.sim()
+    assert fast_calls == ["dirty-fast"]
+
+    deep_check = ProjectCheck(tmp_path, "deep")
+    deep_cmds: list[tuple[str, tuple[str, ...]]] = []
+    monkeypatch.setattr(
+        deep_check,
+        "command",
+        lambda name, cmd, **_kw: deep_cmds.append((name, tuple(cmd))) or CheckResult(name, "PASS", 0.0),
+    )
+    deep_check.deep()
+    assert deep_cmds == [
+        ("pytest-deep", tuple([deep_cmds[0][1][0], "-m", "pytest", "-q", "-m", DEEP_PYTEST_MARKER, "--maxfail=1"]))
+    ]

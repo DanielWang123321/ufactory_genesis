@@ -14,6 +14,7 @@ from ufactory.config import load_runtime_config
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.runtime import BIO_GRIPPER_G2_GRIPPER_PARAMS, G2_GRIPPER_PARAMS, get_robot_runtime_profile
 from ufactory.simulation import GenesisRuntimeManager
+from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.mirror_executor import (
     KinematicCarryTracker,
     TrajKinematicMirror,
@@ -83,7 +84,9 @@ def test_bio_g2_headless_kinematic_mirror_symmetry_and_empty_grasp() -> None:
     module = importlib.import_module("ufactory.cli.pick_place")
 
     with GenesisRuntimeManager(cfg.simulation):
-        program, ctx, _q_home = module._compile_servo_j_program(cfg, calibration=None)
+        ctx = module._build_ik_scene(cfg, calibration=None)
+        seeded = module._build_program(cfg, q_home=module._arm_q_from_scene(ctx))
+        program = compile_cartesian_program_to_joint_stream(seeded, ctx)
         mirror = TrajKinematicMirror(ctx, program)
         mirror.prime_to_home()
         tracker = KinematicCarryTracker(

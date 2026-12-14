@@ -3,21 +3,20 @@
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from ufactory.cli import pick_place as pick_place_cli
 from ufactory.robots.paths import bio_gripper_g2_movable_visual_urdf, bio_gripper_g2_urdf
 from ufactory.simulation.bio_g2_controller import BioGripperG2Controller, GripperController
 from ufactory.simulation.bio_g2_model import (
     BASE_INERTIA_SCALE,
     DEFAULT_SPEED_MM_S,
-    LEFT_JOINT as LEFT,
     MAX_SPEED_MM_S,
     MIN_SPEED_MM_S,
-    RIGHT_JOINT as RIGHT,
     SPEEDS_MM_S,
     BioGripperG2Model,
     bio_g2_physics_summary,
@@ -28,6 +27,12 @@ from ufactory.simulation.bio_g2_model import (
     gap_to_q,
     q_to_gap,
 )
+from ufactory.simulation.bio_g2_model import (
+    LEFT_JOINT as LEFT,
+)
+from ufactory.simulation.bio_g2_model import (
+    RIGHT_JOINT as RIGHT,
+)
 from ufactory.trajectory.bio_g2_replay import (
     COMBO_MODEL_PATH,
     DOWN_QUAT_WXYZ,
@@ -36,7 +41,6 @@ from ufactory.trajectory.bio_g2_replay import (
     build_xarm6_combo_model,
     default_phases,
     grasp_xyz_to_base_link_xyz,
-    parse_args,
 )
 
 MODEL_PATH = Path(bio_gripper_g2_urdf())
@@ -307,12 +311,13 @@ def test_xarm6_combo_model_preserves_gripper_mass_and_mimic():
         ["--force-percent", "0"],
     ):
         with pytest.raises(SystemExit) as exc_info:
-            parse_args(bad_args)
+            pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", *bad_args])
         assert exc_info.value.code == 2
 
 
 def test_symmetric_split_drive_adapter_and_modal_controller_feedback():
     from types import SimpleNamespace
+
     from ufactory.simulation.bio_g2_adapter import (
         BIO_G2_MIMIC_SOL_PARAMS,
         BioG2GenesisAdapter,

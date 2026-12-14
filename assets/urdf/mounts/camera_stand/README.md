@@ -45,8 +45,8 @@ urdf = compose_robot_urdf("uf850", None, accessory="zed_x_nano")  # bare arm + s
 Runtime configurations accept the same as `urdf: assembly:gripper_g2+d435`, `urdf: assembly:lite6_gripper+d435`, or `urdf: assembly:bare+camera_stand`.
 
 ```bash
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo --camera d435
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo --camera d435
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo --camera d435
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo --camera d435
 ```
 
 ## Source

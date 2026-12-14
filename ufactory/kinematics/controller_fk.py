@@ -22,11 +22,12 @@ No SDK import: callers pass ``flange_fk(q) -> 4x4`` (metres, base frame).
 
 from __future__ import annotations
 
+import math
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-import math
 from pathlib import Path
-import xml.etree.ElementTree as ET
+from typing import Any
 
 import numpy as np
 
@@ -414,7 +415,7 @@ def identify_from_controller_fk(
 # ---------------------------------------------------------------- SDK adapter
 
 
-def controller_flange_fk(arm: object, tcp_offset: Sequence[float] | FloatArray) -> Callable[[FloatArray], FloatArray]:
+def controller_flange_fk(arm: Any, tcp_offset: Sequence[float] | FloatArray) -> Callable[[FloatArray], FloatArray]:
     """``q -> flange pose`` from ``arm.get_forward_kinematics`` with the controller TCP offset removed.
 
     ``tcp_offset`` is ``[x, y, z, roll, pitch, yaw]`` (mm, rad), as read from the
@@ -422,7 +423,7 @@ def controller_flange_fk(arm: object, tcp_offset: Sequence[float] | FloatArray) 
     """
 
     remove_offset = np.linalg.inv(pose_to_matrix(tcp_offset))
-    get_fk = getattr(arm, "get_forward_kinematics")
+    get_fk = arm.get_forward_kinematics
 
     def flange_fk(q: FloatArray) -> FloatArray:
         code, pose = get_fk([float(v) for v in q], input_is_radian=True, return_is_radian=True)

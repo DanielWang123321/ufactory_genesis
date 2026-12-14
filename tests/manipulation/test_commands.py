@@ -7,15 +7,26 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.manipulation.commands import (
-    ensure_program_start as _ensure_program_start,
-    ensure_cartesian_program_start as _ensure_cartesian_program_start,
-    sdk_sim_feedback as _sdk_sim_feedback,
-    validate_robot_identity as _validate_robot_identity,
-)
 from ufactory.config import load_runtime_config
 from ufactory.hardware.transport import XArmTransport
+from ufactory.manipulation.commands import (
+    ensure_cartesian_program_start as _ensure_cartesian_program_start,
+)
+from ufactory.manipulation.commands import (
+    ensure_program_start as _ensure_program_start,
+)
+from ufactory.manipulation.commands import (
+    sdk_sim_feedback as _sdk_sim_feedback,
+)
+from ufactory.manipulation.commands import (
+    validate_robot_identity as _validate_robot_identity,
+)
 from ufactory.trajectory.segments import Program, Segment
+
+
+@pytest.fixture(autouse=True)
+def _no_xarm_settle_sleep(monkeypatch):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
 
 
 class _FakeArm:
@@ -66,8 +77,9 @@ class _FakeArm:
         return 0
 
     def set_state(self, state):
-        self.state = int(state)
-        self.calls.append(("set_state", int(state)))
+        requested = int(state)
+        self.state = 2 if requested == 0 else requested
+        self.calls.append(("set_state", requested))
         return 0
 
     def disconnect(self):
@@ -160,14 +172,25 @@ def test_preposition_cartesian_wraps_plus_minus_pi_roll_branch_cut():
     assert rpy_err == pytest.approx(0.0, abs=1e-9)
 
 
-def test_leave_software_stop_clears_state_4_without_clean_error():
+@pytest.mark.parametrize("initial_state", [4, 5])
+def test_leave_software_stop_clears_state_4_and_5_without_clean_error(initial_state: int):
     arm = _FakeArm(np.zeros(6))
-    arm.state = 4
+    arm.state = initial_state
     transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    assert transport.read_state().ready is False
     transport.leave_software_stop()
-    assert arm.state == 0
+    assert arm.state == 2
+    assert transport.read_state().ready is True
     assert ("set_state", 0) in arm.calls
     assert not any(call[0] == "clean_error" for call in arm.calls)
+
+
+@pytest.mark.parametrize(("state_code", "expected_ready"), [(1, True), (2, True), (3, False), (4, False), (5, False)])
+def test_read_state_ready_whitelist_excludes_state_5_decel_stop(state_code: int, expected_ready: bool):
+    arm = _FakeArm(np.zeros(6))
+    arm.state = state_code
+    transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    assert transport.read_state().ready is expected_ready
 
 
 def test_read_state_truncates_padded_seven_vector_to_axis():
@@ -415,3 +438,93 @@ def test_validate_robot_identity_accepts_matching_model():
     arm = SimpleNamespace(axis=6, device_type=9, error_code=0)
 
     _validate_robot_identity(arm, config, "LI1006XXXXXXXX")
+
+
+def test_ensure_cartesian_program_start_checks_orientation_error_too():
+    arm = _FakeArm(np.zeros(6), xyz_mm=np.asarray([300.0, 0.0, 126.5]))
+    arm.rpy_rad = np.asarray([np.pi, 0.25, 0.0], dtype=np.float64)
+    transport = XArmTransport(
+        arm,
+        robot_key="xarm6_1305",
+        serial_number="XI130506XXXXXX",
+        tcp_offset=G2_TCP_OFFSET,
+    )
+    target = np.asarray([0.30, 0.00, 0.30])
+    with pytest.raises(RuntimeError, match="--confirm-real"):
+        _ensure_cartesian_program_start(transport, target, allow_preposition=False)
+    assert not any(call[0] == "set_position" for call in arm.calls)
+
+    _ensure_cartesian_program_start(transport, target, allow_preposition=True)
+    assert any(call[0] == "set_position" for call in arm.calls)
+    assert np.allclose(arm.rpy_rad, [np.pi, 0.0, 0.0])
+
+
+def test_prime_joint_stream_stops_on_get_state_timeout_or_non_ready():
+    q = np.zeros(6, dtype=np.float64)
+
+    class _PrimeArm(_FakeArm):
+        def __init__(self, *, raise_timeout: bool = False, reported_state: int = 2):
+            super().__init__(q)
+            self.mode = 1
+            self.raise_timeout = raise_timeout
+            self.reported_state = reported_state
+            self.servo_j_calls = 0
+
+        def set_servo_angle_j(self, angles, speed, mvacc, mvtime, is_radian=True):
+            del angles, speed, mvacc, mvtime, is_radian
+            self.servo_j_calls += 1
+            return 0
+
+        def get_state(self):
+            if self.raise_timeout:
+                raise TimeoutError("get_state timed out after servoj prime")
+            return 0, self.reported_state
+
+    arm_timeout = _PrimeArm(raise_timeout=True)
+    transport_timeout = XArmTransport(arm_timeout, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    with pytest.raises(TimeoutError, match="get_state timed out"):
+        transport_timeout.prime_joint_stream(q)
+    assert arm_timeout.servo_j_calls == 1
+    assert ("set_state", 4) in arm_timeout.calls
+
+    arm_timeout_no_stop = _PrimeArm(raise_timeout=True)
+    transport_no_stop = XArmTransport(arm_timeout_no_stop, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    with pytest.raises(TimeoutError, match="get_state timed out"):
+        transport_no_stop.prime_joint_stream(q, stop_on_error=False)
+    assert arm_timeout_no_stop.servo_j_calls == 1
+    assert ("set_state", 4) not in arm_timeout_no_stop.calls
+
+    arm_not_ready = _PrimeArm(reported_state=5)
+    transport_not_ready = XArmTransport(arm_not_ready, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    with pytest.raises(RuntimeError, match="left ready state"):
+        transport_not_ready.prime_joint_stream(q)
+    assert arm_not_ready.servo_j_calls == 1
+    assert ("set_state", 4) in arm_not_ready.calls
+
+
+def test_ensure_program_start_and_cartesian_reject_drift_after_ingress():
+    measured_q = np.zeros(6, dtype=np.float64)
+    drifted_q = measured_q + 0.05
+    arm_j = _FakeArm(drifted_q)
+    transport_j = XArmTransport(arm_j, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    with pytest.raises(RuntimeError, match="arm drifted .* after ingress preflight"):
+        _ensure_program_start(
+            transport_j,
+            measured_q,
+            allow_preposition=True,
+            expected_current_q=measured_q,
+            max_drift_rad=0.01,
+        )
+    assert not any(call[0] == "set_servo_angle" for call in arm_j.calls)
+
+    arm_c = _FakeArm(drifted_q, xyz_mm=np.asarray([100.0, 0.0, 100.0]))
+    transport_c = XArmTransport(arm_c, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    with pytest.raises(RuntimeError, match="arm drifted .* after ingress preflight"):
+        _ensure_cartesian_program_start(
+            transport_c,
+            np.asarray([0.30, 0.00, 0.30]),
+            allow_preposition=True,
+            expected_current_q=measured_q,
+            max_drift_rad=0.01,
+        )
+    assert not any(call[0] == "set_position" for call in arm_c.calls)

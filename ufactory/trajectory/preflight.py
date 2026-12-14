@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
-from ufactory.config import RepositoryAssetStore, ResolvedRuntimeConfig
+from ufactory.config import ResolvedRuntimeConfig, discover_asset_store
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety import CollisionBackend, KinematicsBackend, PreflightReport, SafetyGate
 from ufactory.safety.gate import sha256_file
@@ -47,7 +47,7 @@ def create_safety_gate(
     scene_sha256: str,
     urdf_path: str | Path | None = None,
 ) -> SafetyGate:
-    store = RepositoryAssetStore.discover()
+    store = discover_asset_store()
     path = (
         Path(urdf_path)
         if urdf_path is not None

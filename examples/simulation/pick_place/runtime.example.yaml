@@ -1,6 +1,9 @@
 schema_version: 1
 # Optional strict overlay used with --config. Core defaults remain under
 # assets/configs/runtime and omitted fields inherit from those defaults.
+# This example slows Cartesian motion below the defaults (0.15 m/s, 0.8 m/s^2).
+# --config is merged last for every robot, so these values also replace
+# per-robot tuning (Lite6 pick-place defaults to 0.12 m/s).
 #
 # Without a Genesis-supported GPU (CPU-only machine, or an unsupported card
 # such as older GeForce that still enumerates under CUDA), force CPU:
@@ -8,5 +11,5 @@ schema_version: 1
 #     backend: cpu
 # Or pass --backend cpu on the CLI.
 motion:
-  cartesian_speed_m_s: 0.150
-  cartesian_acceleration_m_s2: 0.800
+  cartesian_speed_m_s: 0.100
+  cartesian_acceleration_m_s2: 0.500

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -18,8 +18,12 @@ from ufactory.training import (
     load_training_recipe,
     write_training_config,
 )
-from ufactory.training.artifacts import runtime_env_contract
-from ufactory.training.artifacts import ArtifactError, validate_checkpoint_artifacts, write_checkpoint_manifest
+from ufactory.training.artifacts import (
+    ArtifactError,
+    runtime_env_contract,
+    validate_checkpoint_artifacts,
+    write_checkpoint_manifest,
+)
 from ufactory.training.logic import (
     action_penalty,
     effective_max_joint_delta_rad,

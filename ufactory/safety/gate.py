@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import math
-from pathlib import Path
 import time
 from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -29,12 +29,12 @@ from ufactory.safety.models import (
     SafetyViolation,
     ViolationType,
 )
-from ufactory.safety.statistics import compute_motion_statistics
 from ufactory.safety.sdk_sim import (
     SDK_SIMULATION_EVIDENCE_MAX_AGE_S,
     SdkSimulationEvidence,
     stream_sha256,
 )
+from ufactory.safety.statistics import compute_motion_statistics
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 
@@ -181,20 +181,34 @@ class SafetyGate:
             if end_q.shape != start_q.shape or float(np.max(np.abs(end_q - start_q))) > 1e-8:
                 return None
         pose_start: FloatArray | None = None
+        quat_start = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
         seen = False
         for later in program.segments:
             if not seen:
                 if later is segment:
                     seen = True
                 continue
-            if later.kind == "movel" and later.pose_start is not None:
-                pose_start = np.asarray(later.pose_start, dtype=np.float64).reshape(3)
-                break
+            if later.kind == "movel":
+                if later.pose_samples is not None:
+                    arr = np.asarray(later.pose_samples, dtype=np.float64)
+                    if arr.ndim == 2 and arr.shape[0] >= 1 and arr.shape[1] in (3, 7):
+                        if later.pose_start is not None:
+                            pose_start = np.asarray(later.pose_start, dtype=np.float64).reshape(3)
+                        else:
+                            pose_start = np.asarray(arr[0, :3], dtype=np.float64).reshape(3)
+                        if arr.shape[1] == 7:
+                            q_norm = float(np.linalg.norm(arr[0, 3:7]))
+                            if q_norm >= 1e-12:
+                                quat_start = np.asarray(arr[0, 3:7] / q_norm, dtype=np.float64)
+                        break
+                if later.pose_start is not None:
+                    pose_start = np.asarray(later.pose_start, dtype=np.float64).reshape(3)
+                    break
             if later.kind == "movej":
                 return None
         if pose_start is None or pose_start.shape != (3,) or not np.all(np.isfinite(pose_start)):
             return None
-        pose = np.concatenate((pose_start, np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)))
+        pose = np.concatenate((pose_start, quat_start))
         try:
             projected = np.asarray(self.kinematics.inverse(pose, start_q), dtype=np.float64).reshape(-1)
         except Exception:
@@ -285,8 +299,14 @@ class SafetyGate:
                         q_segment = np.concatenate((start_q[None, :], q_segment), axis=0)
                 drive_segment: FloatArray = np.full(len(q_segment), current_drive, dtype=np.float64)
             elif segment.kind == "movel":
-                if samples.shape[1] != 3:
-                    violations.append(_violation(ViolationType.INVALID_INPUT, stage, "Cartesian samples need xyz"))
+                if samples.shape[1] not in (3, 7):
+                    violations.append(
+                        _violation(
+                            ViolationType.INVALID_INPUT,
+                            stage,
+                            "Cartesian samples need xyz or xyz+quaternion_xyzw",
+                        )
+                    )
                     continue
                 if current_q is None:
                     violations.append(
@@ -304,7 +324,22 @@ class SafetyGate:
                 for offset, row in enumerate(samples):
                     row_index = sample_index + offset
                     try:
-                        pose = np.concatenate((row, np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)))
+                        if samples.shape[1] == 7:
+                            quat = np.asarray(row[3:7], dtype=np.float64)
+                            norm = float(np.linalg.norm(quat))
+                            if norm < 1e-12:
+                                violations.append(
+                                    _violation(
+                                        ViolationType.INVALID_INPUT,
+                                        stage,
+                                        "Cartesian sample quaternion must have nonzero norm",
+                                        sample_index=row_index,
+                                    )
+                                )
+                                break
+                            pose = np.concatenate((row[:3], quat / norm))
+                        else:
+                            pose = np.concatenate((row, np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)))
                         if step_controller is not None:
                             step_result = step_controller.solve_step(pose, seed, dt_s=step_dt, include_tcp=False)
                             q = np.asarray(step_result.q_rad, dtype=np.float64).reshape(-1)

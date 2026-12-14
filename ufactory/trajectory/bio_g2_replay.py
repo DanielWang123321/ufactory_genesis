@@ -2,93 +2,181 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
-from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 import math
-from pathlib import Path
 import time
 import xml.etree.ElementTree as ET
+from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
+from itertools import groupby
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 
+from ufactory.config.loader import config_sha256, runtime_config_dict
+from ufactory.config.models import ResolvedRuntimeConfig
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_urdf
+from ufactory.safety.gate import program_sha256
 from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_CONTACT_SOL_PARAMS as CONTACT_SOL_PARAMS,
+)
+from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_DT as DT,
+)
+from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_MIMIC_SOL_PARAMS as MIMIC_SOL_PARAMS,
+)
+from ufactory.simulation.bio_g2_adapter import (
     DOWN_QUAT_WXYZ,
-    BioG2GenesisAdapter as GenesisAdapter,
     base_link_xyz_to_grasp_xyz,
     collision_gripping_planes,
-    grasp_xyz_to_base_link_xyz as grasp_xyz_to_base_link_xyz,
     quaternion_rotation,
     signed_plate_gaps_mm,
+)
+from ufactory.simulation.bio_g2_adapter import (
+    BioG2GenesisAdapter as GenesisAdapter,
+)
+from ufactory.simulation.bio_g2_adapter import (
+    grasp_xyz_to_base_link_xyz as grasp_xyz_to_base_link_xyz,
+)
+from ufactory.simulation.bio_g2_adapter import (
     to_numpy as numpy,
 )
 from ufactory.simulation.bio_g2_controller import (
-    BioGripperG2Controller as GripperController,
+    DEFAULT_SERVO_PARAMETERS,
     ServoParameters,
 )
+from ufactory.simulation.bio_g2_controller import (
+    BioGripperG2Controller as GripperController,
+)
 from ufactory.simulation.bio_g2_microplate import (
-    PLATE_URDF,
     build_microplate,
+    microplate_urdf_path,
     plate_size_m,
 )
 from ufactory.simulation.bio_g2_model import (
     MAX_SPEED_MM_S,
     MIN_SPEED_MM_S,
-    bio_g2_speed_mm_s_from_percent,
     bounded,
     finger_force_n,
     sha256,
 )
-from ufactory.trajectory.bio_g2_frames import (
-    BioG2TaskFrames,
-    HOME_POSITION_TOL_MM,
-    HOME_ROTATION_TOL_RAD,
-    SUPPORTED_ROBOTS,
-    TRANSITION_DURATION_S,
-    pose_components,
-    pose_matrix,
-    pose_report,
-    quaternion_slerp,
-    rotation_error_rad,
+from ufactory.simulation.bio_g2_workstation import (
+    HOME_POSITION_TOL_MM as HOME_POSITION_TOL_MM,
 )
-
-COMBO_MODEL_PATH = Path(compose_robot_urdf("xarm6_1305", "bio_gripper_g2"))
-STANDALONE_BIO_G2_PATH = Path(bio_gripper_g2_urdf())
+from ufactory.simulation.bio_g2_workstation import (
+    HOME_ROTATION_TOL_RAD as HOME_ROTATION_TOL_RAD,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    NEST_SIZE_M as NEST_SIZE_M,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    NEST_TOP_Z as NEST_TOP_Z,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    PICK_XY as PICK_XY,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    PLACE_XY as PLACE_XY,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    REAGENT_KIT_MASS_KG as REAGENT_KIT_MASS_KG,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    ROBOT_BASE_POS as ROBOT_BASE_POS,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    TABLE_TOP_Z as TABLE_TOP_Z,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    TASK_START_TCP_WORLD_M as TASK_START_TCP_WORLD_M,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    TRANSITION_DURATION_S as TRANSITION_DURATION_S,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    TRANSPORT_Z as TRANSPORT_Z,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    BioG2TaskFrames as BioG2TaskFrames,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    pose_components as pose_components,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    pose_matrix as pose_matrix,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    pose_report as pose_report,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    quaternion_slerp as quaternion_slerp,
+)
+from ufactory.simulation.bio_g2_workstation import (
+    rotation_error_rad as rotation_error_rad,
+)
+from ufactory.trajectory.execution import ExecutionRejected
+from ufactory.trajectory.segments import Program, Segment
 
 GLB_FINGER_VISUAL_Y_OFFSET_M = {
     "bio_gripper_g2_left_finger": 0.0069565922021865845,
     "bio_gripper_g2_right_finger": -0.008117303252220154,
 }
 
-# Compatibility exports for the original xArm6 example.
-_XARM6_RUNTIME = BioG2TaskFrames.load().runtime
-ARM_JOINT_NAMES = _XARM6_RUNTIME.arm.joint_names
-XARM6_KP, XARM6_KV = _XARM6_RUNTIME.arm.kp, _XARM6_RUNTIME.arm.kv
-XARM6_EFFORT_LIMITS = _XARM6_RUNTIME.arm.effort_limits
-XARM6_DEFAULT_QPOS = _XARM6_RUNTIME.arm.default_qpos
 
-# Scene & workstation geometry (meters).
-TABLE_TOP_Z = 0.40
-ROBOT_BASE_POS = (0.0, 0.0, TABLE_TOP_Z)
-NEST_SIZE_M = (0.070, 0.070, 0.030)
-NEST_TOP_Z = TABLE_TOP_Z + NEST_SIZE_M[2]
-REAGENT_KIT_SIZE_M = plate_size_m()
-REAGENT_KIT_MASS_KG = 0.10
-REAGENT_KIT_REST_Z = NEST_TOP_Z + REAGENT_KIT_SIZE_M[2] / 2.0
+@lru_cache(maxsize=1)
+def combo_model_path() -> Path:
+    """Lazily compose/locate the xArm6 + Bio Gripper G2 URDF."""
+    return Path(compose_robot_urdf("xarm6_1305", "bio_gripper_g2"))
 
-PICK_XY = (0.38, -0.12)
-PLACE_XY = (0.38, 0.12)
-TASK_START_TCP_WORLD_M = (0.36, 0.0, 0.548)
+
+@lru_cache(maxsize=1)
+def standalone_bio_g2_path() -> Path:
+    """Lazily locate the standalone Bio Gripper G2 dynamics URDF."""
+    return Path(bio_gripper_g2_urdf())
+
+
+@lru_cache(maxsize=1)
+def _xarm6_runtime() -> Any:
+    return BioG2TaskFrames.load().runtime
+
+
+@lru_cache(maxsize=1)
+def reagent_kit_size_m() -> tuple[float, float, float]:
+    """Lazily load microplate outer dimensions (m)."""
+    return plate_size_m()
+
+
+def reagent_kit_rest_z() -> float:
+    """World center Z of the resting microplate on the nest."""
+    return NEST_TOP_Z + reagent_kit_size_m()[2] / 2.0
+
+
+def __getattr__(name: str) -> Any:
+    """Lazy compatibility exports to avoid import-time file I/O."""
+    lazy_exports = {
+        "COMBO_MODEL_PATH": combo_model_path,
+        "STANDALONE_BIO_G2_PATH": standalone_bio_g2_path,
+        "ARM_JOINT_NAMES": lambda: _xarm6_runtime().arm.joint_names,
+        "XARM6_KP": lambda: _xarm6_runtime().arm.kp,
+        "XARM6_KV": lambda: _xarm6_runtime().arm.kv,
+        "XARM6_EFFORT_LIMITS": lambda: _xarm6_runtime().arm.effort_limits,
+        "XARM6_DEFAULT_QPOS": lambda: _xarm6_runtime().arm.default_qpos,
+        "REAGENT_KIT_SIZE_M": reagent_kit_size_m,
+        "REAGENT_KIT_REST_Z": reagent_kit_rest_z,
+    }
+    factory = lazy_exports.get(name)
+    if factory is not None:
+        return factory()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 HOME_GRASP_POS = TASK_START_TCP_WORLD_M  # Legacy name: this is the public task start, not flange home.
-TRANSPORT_Z = 0.523
 TRANSPORT_PHASE_NAMES = ("lift", "transit", "place_descend")
 RETURN_PHASE_NAMES = ("retreat_up", "return_home")
 TRANSPORT_BLEND_M = 0.020
@@ -147,7 +235,7 @@ def build_combo_model(robot: str = "xarm6") -> dict:
     attach_origin = attach_joint.find("origin") if attach_joint is not None else None
     return {
         "robot": frames.runtime.model.key,
-        "gripper_dynamics_urdf_sha256": sha256(STANDALONE_BIO_G2_PATH),
+        "gripper_dynamics_urdf_sha256": sha256(standalone_bio_g2_path()),
         "combo_urdf_sha256": sha256(frames.urdf_path),
         "visual_format": "glb",
         "arm_mass_kg": sum(arm_masses.values()),
@@ -286,10 +374,11 @@ def transport_timing(phases: tuple[PhaseSpec, ...], speed_mm_s: float) -> dict:
 
 
 def default_phases(transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S) -> tuple[PhaseSpec, ...]:
-    pick_grasp = (PICK_XY[0], PICK_XY[1], REAGENT_KIT_REST_Z)
+    rest_z = reagent_kit_rest_z()
+    pick_grasp = (PICK_XY[0], PICK_XY[1], rest_z)
     pick_above = (PICK_XY[0], PICK_XY[1], TRANSPORT_Z)
     place_above = (PLACE_XY[0], PLACE_XY[1], TRANSPORT_Z)
-    place_grasp = (PLACE_XY[0], PLACE_XY[1], REAGENT_KIT_REST_Z + 0.0005)
+    place_grasp = (PLACE_XY[0], PLACE_XY[1], rest_z + 0.0005)
     place_retreat = (PLACE_XY[0], PLACE_XY[1], HOME_GRASP_POS[2])
     phases = (
         PhaseSpec("pregrasp", 0.90, HOME_GRASP_POS, pick_above, gripper_target_mm=150.0),
@@ -641,7 +730,7 @@ class GripForceGuard:
 class PickPlaceAdapter(GenesisAdapter):
     """Share measured joint state within a physics step, never across steps."""
 
-    def __init__(self, entity, scene, parameters: ServoParameters = ServoParameters()) -> None:
+    def __init__(self, entity, scene, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
         super().__init__(entity, parameters)
         self.scene = scene
         self._sample_step = None
@@ -682,17 +771,12 @@ class BioG2PickPlaceSimulation:
         self,
         backend: str = "gpu",
         headless: bool = True,
-        parameters: ServoParameters = ServoParameters(),
+        parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
         substeps: int = DEFAULT_SUBSTEPS,
         transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
         executor: str = "servo_cartesian",
         robot: str = "xarm6",
     ) -> None:
-        import genesis as gs
-
-        from ufactory.simulation.compat import require_genesis_runtime, require_gpu_fp64_support
-
-        require_genesis_runtime(gs)
         if backend not in ("cpu", "gpu"):
             raise ValueError("backend must be cpu or gpu")
         if substeps not in (8, 32):
@@ -704,163 +788,193 @@ class BioG2PickPlaceSimulation:
         self.frames = BioG2TaskFrames.load(robot)
         self.runtime = self.frames.runtime
         self.arm_joint_names = self.runtime.arm.joint_names
-        if not PLATE_URDF.exists():
-            build_microplate()
+        self.plate_urdf = microplate_urdf_path()
 
-        if not gs._initialized:
-            gs.init(
-                backend=gs.cuda if backend == "gpu" else gs.cpu,
+        from ufactory.simulation.compat import require_genesis_runtime, require_gpu_fp64_support
+        from ufactory.simulation.runtime import GenesisRuntimeManager, configure_cache_environment
+
+        configure_cache_environment()
+        owned_runtime: GenesisRuntimeManager | None = None
+        if not GenesisRuntimeManager.is_active():
+            owned_runtime = GenesisRuntimeManager.for_backend(
+                backend,
                 precision=DEFAULT_PRECISION,
                 seed=0,
                 logging_level="warning",
                 performance_mode=True,
+                require_gpu_device=(backend == "gpu"),
+                show_viewer=not headless,
             )
-        expected = gs.cuda if backend == "gpu" else gs.cpu
-        if gs.backend != expected or (backend == "gpu" and gs.device.type != "cuda"):
-            raise RuntimeError(f"Requested {backend}, got {gs.backend}/{gs.device}; refusing fallback")
-        if np.dtype(gs.np_float) not in (np.dtype("float32"), np.dtype("float64")):
-            raise RuntimeError("This simulation requires Genesis precision=32 or 64")
-        if backend == "gpu" and np.dtype(gs.np_float) == np.dtype("float64"):
-            require_gpu_fp64_support("gpu", "64")
+            owned_runtime.__enter__()
+        self._owned_runtime = owned_runtime
 
-        import torch
+        try:
+            import genesis as gs
 
-        from ufactory.simulation.joint_servo import JointServoDrive
+            require_genesis_runtime(gs)
+            if backend == "gpu":
+                if gs.backend == gs.cpu or gs.device.type != "cuda":
+                    raise RuntimeError(f"Requested {backend}, got {gs.backend}/{gs.device}; refusing fallback")
+            elif gs.backend != gs.cpu:
+                raise RuntimeError(f"Requested {backend}, got {gs.backend}/{gs.device}; refusing fallback")
+            if np.dtype(gs.np_float) not in (np.dtype("float32"), np.dtype("float64")):
+                raise RuntimeError("This simulation requires Genesis precision=32 or 64")
+            if backend == "gpu" and np.dtype(gs.np_float) == np.dtype("float64"):
+                require_gpu_fp64_support("gpu", "64")
 
-        self.gs, self.backend, self.headless, self.parameters = gs, backend, headless, parameters
-        self.executor = executor
-        self.substeps, self.transport_speed_mm_s = substeps, transport_speed_mm_s
-        self.arm_limits = arm_joint_limits(robot)
-        self.ik_total_ms = 0.0
-        self.ik_calls = 0
-        self.arm_controller = ArmController.from_robot(
-            self.runtime.model.key,
-            urdf_path=self.frames.urdf_path,
-            check_torque_limits=False,
-        )
-        self.arm_servo = JointServoDrive.from_runtime_profile(
-            self.runtime,
-            enable_delay=False,
-            enable_integral=True,
-            velocity_limit_rad_s=None,
-            num_envs=1,
-            device="cpu",
-            dtype=torch.float64,
-        )
-        self.gripping_planes = collision_gripping_planes(self.frames.urdf_path)
-        self.initial_pose = None
-        self.cartesian_targets = []
-        self.joint_targets = []
-        self.joint_rows = []
-        self.max_ik_position_error_m = self.max_ik_rotation_error_rad = 0.0
-        self.scene = gs.Scene(
-            sim_options=gs.options.SimOptions(dt=DT, substeps=substeps, gravity=(0.0, 0.0, -9.81)),
-            rigid_options=gs.options.RigidOptions(
-                enable_self_collision=False,
-                enable_adjacent_collision=False,
-                constraint_timeconst=0.005,
-                iterations=CONSTRAINT_ITERATIONS,
-                tolerance=CONSTRAINT_TOLERANCE,
-                friction_cone=gs.friction_cone.elliptic,
-                impratio=100,
-            ),
-            viewer_options=gs.options.ViewerOptions(
-                camera_pos=(0.95, -0.75, 0.92),
-                camera_lookat=(0.28, 0.0, TABLE_TOP_Z + 0.08),
-                camera_fov=40,
-                refresh_rate=30,
-                realtime_factor=None,
-            ),
-            show_viewer=False,
-        )
+            import torch
 
-        self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.5))
-        self.table = self.scene.add_entity(
-            gs.morphs.Box(size=(0.65, 0.70, TABLE_TOP_Z), pos=(0.25, 0.0, TABLE_TOP_Z / 2.0), fixed=True),
-            material=gs.materials.Rigid(friction=0.6),
-            surface=gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.82, 0.84, 0.86))),
-        )
-        self.pick_nest = self.scene.add_entity(
-            gs.morphs.Box(
-                size=NEST_SIZE_M,
-                pos=(PICK_XY[0], PICK_XY[1], TABLE_TOP_Z + NEST_SIZE_M[2] / 2.0),
-                fixed=True,
-            ),
-            material=gs.materials.Rigid(friction=0.6),
-            surface=gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.25, 0.35, 0.48))),
-        )
-        self.place_nest = self.scene.add_entity(
-            gs.morphs.Box(
-                size=NEST_SIZE_M,
-                pos=(PLACE_XY[0], PLACE_XY[1], TABLE_TOP_Z + NEST_SIZE_M[2] / 2.0),
-                fixed=True,
-            ),
-            material=gs.materials.Rigid(friction=0.6),
-            surface=gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.20, 0.55, 0.38))),
-        )
-        from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+            from ufactory.simulation.joint_servo import JointServoDrive
 
-        with glb_pbr_surfaces():
-            self.reagent_kit = self.scene.add_entity(
-                gs.morphs.URDF(
-                    file=str(PLATE_URDF),
-                    pos=(PICK_XY[0], PICK_XY[1], REAGENT_KIT_REST_Z),
-                    fixed=False,
-                    default_armature=None,
-                    merge_fixed_links=False,
-                    decimate=False,
-                    convexify=True,
-                    decompose_robot_error_threshold=float("inf"),
+            self.gs, self.backend, self.headless, self.parameters = gs, backend, headless, parameters
+            self.executor = executor
+            self.substeps, self.transport_speed_mm_s = substeps, transport_speed_mm_s
+            self.arm_limits = arm_joint_limits(robot)
+            self.ik_total_ms = 0.0
+            self.ik_calls = 0
+            self.arm_controller = ArmController.from_robot(
+                self.runtime.model.key,
+                urdf_path=self.frames.urdf_path,
+                check_torque_limits=False,
+            )
+            self.arm_servo = JointServoDrive.from_runtime_profile(
+                self.runtime,
+                enable_delay=False,
+                enable_integral=True,
+                velocity_limit_rad_s=None,
+                num_envs=1,
+                device="cpu",
+                dtype=torch.float64,
+            )
+            self.gripping_planes = collision_gripping_planes(self.frames.urdf_path)
+            self.initial_pose = None
+            self.cartesian_targets = []
+            self.joint_targets = []
+            self.joint_rows = []
+            self.max_ik_position_error_m = self.max_ik_rotation_error_rad = 0.0
+            self.scene = gs.Scene(
+                sim_options=gs.options.SimOptions(dt=DT, substeps=substeps, gravity=(0.0, 0.0, -9.81)),
+                rigid_options=gs.options.RigidOptions(
+                    enable_self_collision=False,
+                    enable_adjacent_collision=False,
+                    constraint_timeconst=0.005,
+                    iterations=CONSTRAINT_ITERATIONS,
+                    tolerance=CONSTRAINT_TOLERANCE,
+                    friction_cone=gs.friction_cone.elliptic,
+                    impratio=100,
                 ),
-                material=gs.materials.Rigid(friction=GRIPPER_KIT_FRICTION),
-                surface=glb_view_surface(),
+                viewer_options=gs.options.ViewerOptions(
+                    camera_pos=(0.95, -0.75, 0.92),
+                    camera_lookat=(0.28, 0.0, TABLE_TOP_Z + 0.08),
+                    camera_fov=40,
+                    refresh_rate=30,
+                    realtime_factor=None,
+                ),
+                show_viewer=False,
             )
-            self.robot = self.scene.add_entity(
-                gs.morphs.URDF(
-                    file=str(self.frames.urdf_path),
-                    pos=ROBOT_BASE_POS,
+
+            self.scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.5))
+            self.table = self.scene.add_entity(
+                gs.morphs.Box(size=(0.65, 0.70, TABLE_TOP_Z), pos=(0.25, 0.0, TABLE_TOP_Z / 2.0), fixed=True),
+                material=gs.materials.Rigid(friction=0.6),
+                surface=gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.82, 0.84, 0.86))),
+            )
+            self.pick_nest = self.scene.add_entity(
+                gs.morphs.Box(
+                    size=NEST_SIZE_M,
+                    pos=(PICK_XY[0], PICK_XY[1], TABLE_TOP_Z + NEST_SIZE_M[2] / 2.0),
                     fixed=True,
-                    default_armature=None,
-                    merge_fixed_links=False,
-                    decimate=False,
-                    convexify=True,
-                    decompose_robot_error_threshold=float("inf"),
                 ),
-                material=gs.materials.Rigid(friction=GRIPPER_KIT_FRICTION),
-                surface=glb_view_surface(),
+                material=gs.materials.Rigid(friction=0.6),
+                surface=gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.25, 0.35, 0.48))),
+            )
+            self.place_nest = self.scene.add_entity(
+                gs.morphs.Box(
+                    size=NEST_SIZE_M,
+                    pos=(PLACE_XY[0], PLACE_XY[1], TABLE_TOP_Z + NEST_SIZE_M[2] / 2.0),
+                    fixed=True,
+                ),
+                material=gs.materials.Rigid(friction=0.6),
+                surface=gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.20, 0.55, 0.38))),
+            )
+            from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+
+            with glb_pbr_surfaces():
+                self.reagent_kit = self.scene.add_entity(
+                    gs.morphs.URDF(
+                        file=str(self.plate_urdf),
+                        pos=(PICK_XY[0], PICK_XY[1], reagent_kit_rest_z()),
+                        fixed=False,
+                        default_armature=None,
+                        merge_fixed_links=False,
+                        decimate=False,
+                        convexify=True,
+                        decompose_robot_error_threshold=float("inf"),
+                    ),
+                    material=gs.materials.Rigid(friction=GRIPPER_KIT_FRICTION),
+                    surface=glb_view_surface(),
+                )
+                self.robot = self.scene.add_entity(
+                    gs.morphs.URDF(
+                        file=str(self.frames.urdf_path),
+                        pos=ROBOT_BASE_POS,
+                        fixed=True,
+                        default_armature=None,
+                        merge_fixed_links=False,
+                        decimate=False,
+                        convexify=True,
+                        decompose_robot_error_threshold=float("inf"),
+                    ),
+                    material=gs.materials.Rigid(friction=GRIPPER_KIT_FRICTION),
+                    surface=glb_view_surface(),
+                )
+
+            self.scene.build()
+
+            for entity in (self.robot, self.reagent_kit, self.pick_nest, self.place_nest):
+                for geom in entity.geoms:
+                    geom.set_sol_params(CONTACT_SOL_PARAMS)
+            for equality in self.robot.equalities:
+                equality.set_sol_params(PICK_PLACE_MIMIC_SOL_PARAMS)
+
+            self.arm_dof_idx = [self.robot.get_joint(name).dofs_idx_local[0] for name in self.arm_joint_names]
+            JointServoDrive.configure_entity(
+                self.robot,
+                self.arm_dof_idx,
+                runtime_profile=self.runtime,
             )
 
-        self.scene.build()
+            self.adapter = PickPlaceAdapter(self.robot, self.scene, parameters)
+            self.controller = GripperController(self.adapter, parameters)
+            self.gripper_base_link = self.robot.get_link("bio_gripper_g2_base_link")
+            self.flange_link = self.robot.get_link(self.runtime.arm.ee_link)
+            self.left_link = self.robot.get_link("bio_gripper_g2_left_finger")
+            self.right_link = self.robot.get_link("bio_gripper_g2_right_finger")
+            self.gripper_link_indices = [
+                link.idx_local for link in (self.gripper_base_link, self.left_link, self.right_link)
+            ]
+            self.gripper_poses()
+            self.kit_link_idx = self.reagent_kit.links[0].idx
+            self.nest_link_ids = {self.pick_nest.links[0].idx, self.place_nest.links[0].idx}
+            self.table_link_ids = {self.table.links[0].idx}
+            self.base_link_idx = self.robot.get_link("link_base").idx
+            self.time_s = 0.0
+            self.last_arm_q = self.frames.ik_seed.copy()
+        except BaseException:
+            self.close()
+            raise
 
-        for entity in (self.robot, self.reagent_kit, self.pick_nest, self.place_nest):
-            for geom in entity.geoms:
-                geom.set_sol_params(CONTACT_SOL_PARAMS)
-        for equality in self.robot.equalities:
-            equality.set_sol_params(PICK_PLACE_MIMIC_SOL_PARAMS)
+    def close(self) -> None:
+        owned_runtime = getattr(self, "_owned_runtime", None)
+        if owned_runtime is not None:
+            self._owned_runtime = None
+            owned_runtime.__exit__(None, None, None)
 
-        self.arm_dof_idx = [self.robot.get_joint(name).dofs_idx_local[0] for name in self.arm_joint_names]
-        JointServoDrive.configure_entity(
-            self.robot,
-            self.arm_dof_idx,
-            runtime_profile=self.runtime,
-        )
+    def __enter__(self) -> BioG2PickPlaceSimulation:
+        return self
 
-        self.adapter = PickPlaceAdapter(self.robot, self.scene, parameters)
-        self.controller = GripperController(self.adapter, parameters)
-        self.gripper_base_link = self.robot.get_link("bio_gripper_g2_base_link")
-        self.flange_link = self.robot.get_link(self.runtime.arm.ee_link)
-        self.left_link = self.robot.get_link("bio_gripper_g2_left_finger")
-        self.right_link = self.robot.get_link("bio_gripper_g2_right_finger")
-        self.gripper_link_indices = [
-            link.idx_local for link in (self.gripper_base_link, self.left_link, self.right_link)
-        ]
-        self.gripper_poses()
-        self.kit_link_idx = self.reagent_kit.links[0].idx
-        self.nest_link_ids = {self.pick_nest.links[0].idx, self.place_nest.links[0].idx}
-        self.table_link_ids = {self.table.links[0].idx}
-        self.base_link_idx = self.robot.get_link("link_base").idx
-        self.time_s = 0.0
-        self.last_arm_q = self.frames.ik_seed.copy()
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        self.close()
 
     def solve_arm_ik(
         self,
@@ -953,16 +1067,40 @@ class BioG2PickPlaceSimulation:
             self.joint_targets.append(stream.targets(tick, next_tick))
         return ticks
 
-    def prepare(self, phases: tuple[PhaseSpec, ...]) -> list[dict]:
+    def prepare(self, phases: tuple[PhaseSpec, ...] | None = None, *, program: Program | None = None) -> list[dict]:
         """Prepare the chosen executor, then reset and warm up before opening any window."""
-        if self.executor == "servo_j":
-            ticks = self.compile_trajectory(phases)
-        else:
-            ticks = sample_task_trajectory(self.frames, phases, self.transport_speed_mm_s)
+        initial_gap_mm = 150.0
+        if program is not None:
+            ticks, home_arm_q, initial_gap_mm, precompiled_joint_targets = ticks_from_bio_g2_program(
+                self.frames,
+                program,
+                arm_controller=self.arm_controller,
+            )
             self.cartesian_targets = ticks
-            self._solve_home()
+            if self.executor == "servo_j":
+                self.home_arm_q = home_arm_q
+                if precompiled_joint_targets is not None:
+                    self.joint_targets = precompiled_joint_targets
+                else:
+                    stream = self._new_joint_stream(self.home_arm_q)
+                    self.joint_targets = [
+                        stream.targets(tick, ticks[idx + 1] if idx + 1 < len(ticks) else None)
+                        for idx, tick in enumerate(ticks)
+                    ]
+            else:
+                self._solve_home()
+                if float(np.max(np.abs(self.home_arm_q - home_arm_q))) > 1e-3:
+                    self.home_arm_q = home_arm_q
+        else:
+            resolved_phases = default_phases(self.transport_speed_mm_s) if phases is None else phases
+            if self.executor == "servo_j":
+                ticks = self.compile_trajectory(resolved_phases)
+            else:
+                ticks = sample_task_trajectory(self.frames, resolved_phases, self.transport_speed_mm_s)
+                self.cartesian_targets = ticks
+                self._solve_home()
         self.cartesian_targets = ticks
-        self.reset(self.home_arm_q, initial_gap_mm=150.0)
+        self.reset(self.home_arm_q, initial_gap_mm=initial_gap_mm)
         self.initial_pose = self.measured_pose()
         self.require_home_pose(self.initial_pose, "initial")
         self.start_viewer()
@@ -993,7 +1131,7 @@ class BioG2PickPlaceSimulation:
         for entity in (self.robot, self.reagent_kit):
             for geom in entity.geoms:
                 geom.set_friction(GRIPPER_KIT_FRICTION)
-        self.reagent_kit.set_pos((PICK_XY[0], PICK_XY[1], REAGENT_KIT_REST_Z))
+        self.reagent_kit.set_pos((PICK_XY[0], PICK_XY[1], reagent_kit_rest_z()))
         self.reagent_kit.set_quat((1.0, 0.0, 0.0, 0.0))
         self.reagent_kit.set_dofs_velocity(np.zeros(6, dtype=np.float64))
         self.robot.set_dofs_position(home_arm_q, self.arm_dof_idx)
@@ -1096,17 +1234,17 @@ class BioG2PickPlaceSimulation:
             sum(
                 (int(a) in finger_ids and int(b) in self.nest_link_ids)
                 or (int(b) in finger_ids and int(a) in self.nest_link_ids)
-                for a, b in zip(la, lb)
+                for a, b in zip(la, lb, strict=True)
             )
         )
         self.last_environment_contacts = {
             "robot_table_contacts": sum(
                 (int(a) in self.table_link_ids and int(b) != self.base_link_idx)
                 or (int(b) in self.table_link_ids and int(a) != self.base_link_idx)
-                for a, b in zip(la, lb)
+                for a, b in zip(la, lb, strict=True)
             ),
             "robot_nest_contacts": sum(
-                int(a) in self.nest_link_ids or int(b) in self.nest_link_ids for a, b in zip(la, lb)
+                int(a) in self.nest_link_ids or int(b) in self.nest_link_ids for a, b in zip(la, lb, strict=True)
             ),
         }
         return forces[0], forces[1], nest_contacts
@@ -1118,7 +1256,8 @@ class BioG2PickPlaceSimulation:
             target_q, target_dq = self._joint_stream.targets(tick, next_tick)
         else:
             target_q, target_dq = self.joint_targets[tick["target_index"]]
-        if tick["gripper_target_mm"] is not None:
+        command_issued = tick["gripper_target_mm"] is not None
+        if command_issued:
             target_mm = float(tick["gripper_target_mm"])
             if target_mm > self.controller.position_mm:
                 self.controller.pause()
@@ -1154,16 +1293,21 @@ class BioG2PickPlaceSimulation:
         flange_quat = numpy(self.flange_link.get_quat()).reshape(4)
         target_flange_xyz, target_flange_quat = pose_components(target_flange)
         kit_quat = numpy(self.reagent_kit.get_quat()).reshape(4)
-        finger_poses = list(zip(gripper_positions[1:], gripper_quaternions[1:]))
+        finger_poses = list(zip(gripper_positions[1:], gripper_quaternions[1:], strict=True))
         left_gap, right_gap = signed_plate_gaps_mm(
             self.gripping_planes,
             finger_poses,
             kit_pos,
             kit_quat,
-            np.asarray(REAGENT_KIT_SIZE_M),
+            np.asarray(reagent_kit_size_m()),
         )
         relative = quaternion_rotation(base_quat).T @ (kit_pos - actual_grasp) * 1000.0
 
+        planned_gap = tick.get("planned_gripper_mm")
+        if planned_gap is None:
+            planned_gap = (
+                tick["gripper_target_mm"] if tick.get("gripper_target_mm") is not None else self.controller.position_mm
+            )
         row.update(
             time_s=round(self.time_s, 6),
             executor=self.executor,
@@ -1174,6 +1318,10 @@ class BioG2PickPlaceSimulation:
             ik_ms=self.ik_total_ms - ik_started_ms,
             ik_solve_count=self.ik_calls - ik_started_calls,
             phase=tick["phase"],
+            planned_gap_mm=float(planned_gap),
+            commanded_gap_mm=float(self.controller.position_mm),
+            gripper_command_issued=bool(command_issued),
+            measured_gap_mm=float(row["gap_mm"]) if "gap_mm" in row else None,
             left_normal_n=left_n,
             right_normal_n=right_n,
             right_drive_n=right_drive,
@@ -1279,7 +1427,7 @@ def execute_trajectory(sim, ticks, speed_mm_s: float, force_percent: float):
 def evaluate_run(rows: list[dict], force_percent: float) -> dict:
     """Evaluate pick-and-place physical metrics and pass/fail checks."""
     expected_force_n = finger_force_n(force_percent)
-    initial_kit_z_mm = REAGENT_KIT_REST_Z * 1000.0
+    initial_kit_z_mm = reagent_kit_rest_z() * 1000.0
     grip_rows = [r for r in rows if r["phase"] == "grip"]
     align_rows = [r for r in rows if r["phase"] == "grasp_align"]
     lift_rows = [r for r in rows if r["phase"] == "lift"]
@@ -1508,29 +1656,36 @@ def save_trajectory_artifacts(sim: BioG2PickPlaceSimulation, base_path: Path) ->
     return {"cartesian_targets": str(target_path), "joint_targets": str(joint_path), "public_tcp_sha256": public_hash}
 
 
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=("gpu", "cpu"), default="gpu")
-    parser.add_argument("--robot", choices=SUPPORTED_ROBOTS, default="xarm6")
-    parser.add_argument("--executor", choices=EXECUTORS, default="servo_cartesian")
-    parser.add_argument("--headless", action="store_true", help="Run without opening the interactive viewer window")
-    parser.add_argument("--speed-mm-s", type=float, default=DEFAULT_PICK_PLACE_SPEED_MM_S)
-    parser.add_argument("--speed-percent", type=float, default=None)
-    parser.add_argument("--transport-speed-mm-s", type=float, default=DEFAULT_TRANSPORT_SPEED_MM_S)
-    parser.add_argument("--substeps", type=int, choices=(8, 32), default=DEFAULT_SUBSTEPS)
-    parser.add_argument("--force-percent", type=float, default=50.0)
-    parser.add_argument("--output-dir", type=Path, default=None)
-    args = parser.parse_args(argv)
-    try:
-        if args.speed_percent is not None:
-            args.speed_mm_s = bio_g2_speed_mm_s_from_percent(args.speed_percent)
-        bounded(args.speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
-        if not math.isfinite(args.transport_speed_mm_s) or args.transport_speed_mm_s <= 0:
-            raise ValueError("transport_speed_mm_s must be finite and positive")
-        finger_force_n(args.force_percent)
-    except ValueError as error:
-        parser.error(str(error))
-    return args
+def _summarize_gripper_phases(rows: list[dict], ticks: list[dict]) -> dict[str, dict[str, Any]]:
+    phases: dict[str, dict[str, Any]] = {}
+    planned_by_phase: dict[str, list[float]] = {}
+    for tick in ticks:
+        if (
+            tick.get("is_gripper_phase")
+            or tick.get("gripper_target_mm") is not None
+            or (tick.get("phase") in {"grip", "release"} and tick.get("planned_gripper_mm") is not None)
+        ):
+            name = str(tick["phase"])
+            raw_val = tick.get("planned_gripper_mm")
+            if raw_val is None:
+                raw_val = tick.get("gripper_target_mm")
+            if raw_val is not None:
+                planned_by_phase.setdefault(name, []).append(float(raw_val))
+    for name, planned in planned_by_phase.items():
+        phase_rows = [r for r in rows if str(r.get("phase")) == name]
+        issued_targets = [float(r["commanded_gap_mm"]) for r in phase_rows if r.get("gripper_command_issued")]
+        phases[name] = {
+            "planned_first_mm": planned[0],
+            "planned_last_mm": planned[-1],
+            "planned_ticks": len(planned),
+            "executed_ticks": len(phase_rows),
+            "ended_early_by_feedback": len(phase_rows) < len(planned),
+            "commanded_targets_mm": issued_targets,
+            "issued_count": len(issued_targets),
+            "initial_measured_gap_mm": float(phase_rows[0]["gap_mm"]) if phase_rows else None,
+            "final_measured_gap_mm": float(phase_rows[-1]["gap_mm"]) if phase_rows else None,
+        }
+    return phases
 
 
 def run_bio_g2_pick_place(
@@ -1545,6 +1700,7 @@ def run_bio_g2_pick_place(
     force_percent: float = 50.0,
     csv_path: Path | None = None,
     summary_path: Path | None = None,
+    program: Program | None = None,
 ) -> dict:
     """Execute the shared Bio G2 task from and back to the common base-frame flange pose."""
     bounded(speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
@@ -1566,144 +1722,600 @@ def run_bio_g2_pick_place(
         substeps=substeps,
         transport_speed_mm_s=transport_speed_mm_s,
     )
-    phases = default_phases(transport_speed_mm_s)
-
-    rows: list[dict] = []
-    last_phase = None
-    loop_started = None
-    failure = None
-    failure_details = None
-    failed_check = None
-    preparation_ik_ms = 0.0
-    preparation_ik_calls = 0
-    stream = None
-    if csv_path is not None:
-        csv_path.parent.mkdir(parents=True, exist_ok=True)
-        stream = csv_path.open("w", newline="")
     try:
-        writer = None
-        try:
-            try:
-                ticks = sim.prepare(phases)
-            finally:
-                preparation_ik_ms, preparation_ik_calls = sim.ik_total_ms, sim.ik_calls
-            loop_started = time.perf_counter()
-            for row in execute_trajectory(sim, ticks, speed_mm_s, force_percent):
-                if stream is not None:
-                    if writer is None:
-                        writer = csv.DictWriter(stream, fieldnames=list(row))
-                        writer.writeheader()
-                    writer.writerow(row)
-                rows.append(row)
-                if row["phase"] != last_phase:
-                    last_phase = row["phase"]
-                    print(
-                        f"[{row['time_s']:5.2f}s] phase={row['phase']:<14} "
-                        f"gap={row['gap_mm']:6.2f}mm  "
-                        f"plate=({row['kit_x_mm']:6.1f}, {row['kit_y_mm']:6.1f}, {row['kit_z_mm']:5.1f})mm  "
-                        f"normal L/R={row['left_normal_n']:5.2f}/{row['right_normal_n']:5.2f}N",
-                        flush=True,
-                    )
-        except (IKExecutionError, AlignmentError, GripTimeoutError, HomePoseError) as error:
-            failure = str(error)
-            failed_check = (
-                "ik_solution_valid"
-                if isinstance(error, IKExecutionError)
-                else "preclose_alignment"
-                if isinstance(error, AlignmentError)
-                else "home_flange_pose_valid"
-                if isinstance(error, HomePoseError)
-                else "grip_force_hold"
-            )
-            failure_details = {
-                "type": type(error).__name__,
-                "stage": "preparation" if loop_started is None else "execution",
-                **(error.report if isinstance(error, IKExecutionError) else {"reason": str(error)}),
-            }
-            print(f"FAIL {failure}", flush=True)
-    finally:
-        if stream is not None:
-            stream.close()
+        phases = None if program is not None else default_phases(transport_speed_mm_s)
 
-    loop_wall_s = time.perf_counter() - loop_started if loop_started is not None else 0.0
-    evaluation = (
-        evaluate_run(rows, force_percent=force_percent)
-        if failure is None
-        else {
-            "passed": False,
-            "checks": {failed_check: False},
-            "metrics": {"sample_count": len(rows)},
-        }
-    )
-    if failure is None:
-        evaluation["checks"].update(
-            {
-                "initial_flange_position_le_0_5mm": sim.initial_pose["flange_position_error_mm"]
-                <= HOME_POSITION_TOL_MM,
-                "initial_flange_rotation_le_1e_3rad": sim.initial_pose["flange_rotation_error_rad"]
-                <= HOME_ROTATION_TOL_RAD,
+        ticks: list[dict] = []
+        rows: list[dict] = []
+        last_phase = None
+        loop_started = None
+        failure = None
+        failure_details = None
+        failed_check = None
+        preparation_ik_ms = 0.0
+        preparation_ik_calls = 0
+        stream = None
+        if csv_path is not None:
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
+            stream = csv_path.open("w", newline="")
+        try:
+            writer = None
+            try:
+                try:
+                    ticks = sim.prepare(phases) if program is None else sim.prepare(phases, program=program)
+                finally:
+                    preparation_ik_ms, preparation_ik_calls = sim.ik_total_ms, sim.ik_calls
+                loop_started = time.perf_counter()
+                for row in execute_trajectory(sim, ticks, speed_mm_s, force_percent):
+                    if stream is not None:
+                        if writer is None:
+                            writer = csv.DictWriter(stream, fieldnames=list(row))
+                            writer.writeheader()
+                        writer.writerow(row)
+                    rows.append(row)
+                    if row["phase"] != last_phase:
+                        last_phase = row["phase"]
+                        print(
+                            f"[{row['time_s']:5.2f}s] phase={row['phase']:<14} "
+                            f"gap={row['gap_mm']:6.2f}mm  "
+                            f"plate=({row['kit_x_mm']:6.1f}, {row['kit_y_mm']:6.1f}, {row['kit_z_mm']:5.1f})mm  "
+                            f"normal L/R={row['left_normal_n']:5.2f}/{row['right_normal_n']:5.2f}N",
+                            flush=True,
+                        )
+            except (IKExecutionError, AlignmentError, GripTimeoutError, HomePoseError) as error:
+                failure = str(error)
+                failed_check = (
+                    "ik_solution_valid"
+                    if isinstance(error, IKExecutionError)
+                    else "preclose_alignment"
+                    if isinstance(error, AlignmentError)
+                    else "home_flange_pose_valid"
+                    if isinstance(error, HomePoseError)
+                    else "grip_force_hold"
+                )
+                failure_details = {
+                    "type": type(error).__name__,
+                    "stage": "preparation" if loop_started is None else "execution",
+                    **(error.report if isinstance(error, IKExecutionError) else {"reason": str(error)}),
+                }
+                print(f"FAIL {failure}", flush=True)
+        finally:
+            if stream is not None:
+                stream.close()
+
+        loop_wall_s = time.perf_counter() - loop_started if loop_started is not None else 0.0
+        evaluation = (
+            evaluate_run(rows, force_percent=force_percent)
+            if failure is None
+            else {
+                "passed": False,
+                "checks": {failed_check: False},
+                "metrics": {"sample_count": len(rows)},
             }
         )
-        evaluation["passed"] = all(evaluation["checks"].values())
-        if not evaluation["passed"]:
-            failed = [name for name, passed in evaluation["checks"].items() if not passed]
-            failure = f"Physical acceptance failed: {', '.join(failed)}"
-            failure_details = {"type": "AcceptanceError", "stage": "evaluation", "failed_checks": failed}
-    summary = {
-        "passed": evaluation["passed"],
-        "backend": backend,
-        "headless": headless,
-        "executor": sim.executor,
-        "robot": frames.runtime.model.key,
-        "flange_link": frames.runtime.arm.ee_link,
-        "home_flange_target": pose_report(frames.home_flange(), "robot_base"),
-        "task_start_tcp_target": pose_report(pose_matrix(TASK_START_TCP_WORLD_M, DOWN_QUAT_WXYZ), "world"),
-        "home_tcp_target": pose_report(frames.flange_to_tcp_pose(frames.home_flange(ROBOT_BASE_POS)), "world"),
-        "robot_base_world_xyz_m": list(ROBOT_BASE_POS),
-        "flange_to_tcp": pose_report(frames.flange_to_tcp, "flange"),
-        "initial_pose": sim.initial_pose,
-        "final_pose": sim.measured_pose() if sim.initial_pose is not None else None,
-        "speed_mm_s": speed_mm_s,
-        "transport_speed_mm_s": transport_speed_mm_s,
-        "substeps": substeps,
-        "dt_s": DT,
-        "constraint_timeconst_s": 0.005,
-        "constraint_tolerance": CONSTRAINT_TOLERANCE,
-        "constraint_max_iterations": CONSTRAINT_ITERATIONS,
-        "contact_sol_params": list(CONTACT_SOL_PARAMS),
-        "mimic_sol_params": list(PICK_PLACE_MIMIC_SOL_PARAMS),
-        "viewer_refresh_hz": 30,
-        "force_percent": force_percent,
-        "elapsed_wall_s": time.perf_counter() - started,
-        "loop_wall_s": loop_wall_s,
-        "ms_per_step": (loop_wall_s * 1000.0) / max(len(rows), 1),
-        "compute_ms_per_step": float(np.mean([r["compute_ms"] for r in rows])) if rows else None,
-        "max_compute_ms": max((r["compute_ms"] for r in rows), default=None),
-        "steps_over_20ms": sum(r["compute_ms"] > DT * 1000.0 for r in rows),
-        "preparation_ik_ms": preparation_ik_ms,
-        "preparation_ik_calls": preparation_ik_calls,
-        "runtime_ik_total_ms": sim.ik_total_ms - preparation_ik_ms,
-        "runtime_ik_calls": sim.ik_calls - preparation_ik_calls,
-        "ik_ms_per_step": float(np.mean([r["ik_ms"] for r in rows])) if rows else None,
-        "max_ik_ms": max((r["ik_ms"] for r in rows), default=None),
-        "max_ee_error_mm": max((r["ee_error_mm"] for r in rows), default=None),
-        "rms_ee_error_mm": float(np.sqrt(np.mean([r["ee_error_mm"] ** 2 for r in rows]))) if rows else None,
-        "max_ee_rotation_error_rad": max((r["ee_rotation_error_rad"] for r in rows), default=None),
-        "realtime_factor": len(rows) * DT / max(loop_wall_s, 1e-9),
-        "failure": failure,
-        "failure_details": failure_details,
-        "combo_model": manifest,
-        "microplate": plate_manifest,
-        "max_ik_position_error_mm": sim.max_ik_position_error_m * 1000.0,
-        "max_ik_rotation_error_rad": sim.max_ik_rotation_error_rad,
-        "servo_parameters": asdict(sim.parameters),
-        "checks": evaluation["checks"],
-        "metrics": evaluation["metrics"],
-    }
-    artifact_base = summary_path or csv_path
-    if artifact_base is not None:
-        summary["trajectory_files"] = save_trajectory_artifacts(sim, artifact_base)
-    if summary_path is not None:
-        summary_path.parent.mkdir(parents=True, exist_ok=True)
-        summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    return summary
+        if failure is None:
+            evaluation["checks"].update(
+                {
+                    "initial_flange_position_le_0_5mm": sim.initial_pose["flange_position_error_mm"]
+                    <= HOME_POSITION_TOL_MM,
+                    "initial_flange_rotation_le_1e_3rad": sim.initial_pose["flange_rotation_error_rad"]
+                    <= HOME_ROTATION_TOL_RAD,
+                }
+            )
+            evaluation["passed"] = all(evaluation["checks"].values())
+            if not evaluation["passed"]:
+                failed = [name for name, passed in evaluation["checks"].items() if not passed]
+                failure = f"Physical acceptance failed: {', '.join(failed)}"
+                failure_details = {"type": "AcceptanceError", "stage": "evaluation", "failed_checks": failed}
+        summary = {
+            "passed": evaluation["passed"],
+            "backend": backend,
+            "headless": headless,
+            "executor": sim.executor,
+            "robot": frames.runtime.model.key,
+            "flange_link": frames.runtime.arm.ee_link,
+            "home_flange_target": pose_report(frames.home_flange(), "robot_base"),
+            "task_start_tcp_target": pose_report(pose_matrix(TASK_START_TCP_WORLD_M, DOWN_QUAT_WXYZ), "world"),
+            "home_tcp_target": pose_report(frames.flange_to_tcp_pose(frames.home_flange(ROBOT_BASE_POS)), "world"),
+            "robot_base_world_xyz_m": list(ROBOT_BASE_POS),
+            "flange_to_tcp": pose_report(frames.flange_to_tcp, "flange"),
+            "initial_pose": sim.initial_pose,
+            "final_pose": sim.measured_pose() if sim.initial_pose is not None else None,
+            "speed_mm_s": speed_mm_s,
+            "transport_speed_mm_s": transport_speed_mm_s,
+            "substeps": substeps,
+            "dt_s": DT,
+            "constraint_timeconst_s": 0.005,
+            "constraint_tolerance": CONSTRAINT_TOLERANCE,
+            "constraint_max_iterations": CONSTRAINT_ITERATIONS,
+            "contact_sol_params": list(CONTACT_SOL_PARAMS),
+            "mimic_sol_params": list(PICK_PLACE_MIMIC_SOL_PARAMS),
+            "viewer_refresh_hz": 30,
+            "force_percent": force_percent,
+            "elapsed_wall_s": time.perf_counter() - started,
+            "loop_wall_s": loop_wall_s,
+            "ms_per_step": (loop_wall_s * 1000.0) / max(len(rows), 1),
+            "compute_ms_per_step": float(np.mean([r["compute_ms"] for r in rows])) if rows else None,
+            "max_compute_ms": max((r["compute_ms"] for r in rows), default=None),
+            "steps_over_20ms": sum(r["compute_ms"] > DT * 1000.0 for r in rows),
+            "preparation_ik_ms": preparation_ik_ms,
+            "preparation_ik_calls": preparation_ik_calls,
+            "runtime_ik_total_ms": sim.ik_total_ms - preparation_ik_ms,
+            "runtime_ik_calls": sim.ik_calls - preparation_ik_calls,
+            "ik_ms_per_step": float(np.mean([r["ik_ms"] for r in rows])) if rows else None,
+            "max_ik_ms": max((r["ik_ms"] for r in rows), default=None),
+            "max_ee_error_mm": max((r["ee_error_mm"] for r in rows), default=None),
+            "rms_ee_error_mm": float(np.sqrt(np.mean([r["ee_error_mm"] ** 2 for r in rows]))) if rows else None,
+            "max_ee_rotation_error_rad": max((r["ee_rotation_error_rad"] for r in rows), default=None),
+            "realtime_factor": len(rows) * DT / max(loop_wall_s, 1e-9),
+            "failure": failure,
+            "failure_details": failure_details,
+            "combo_model": manifest,
+            "microplate": plate_manifest,
+            "max_ik_position_error_mm": sim.max_ik_position_error_m * 1000.0,
+            "max_ik_rotation_error_rad": sim.max_ik_rotation_error_rad,
+            "servo_parameters": asdict(sim.parameters),
+            "executed_program_sha256": program_sha256(program) if program is not None else None,
+            "gripper_phases": _summarize_gripper_phases(rows, ticks),
+            "checks": evaluation["checks"],
+            "metrics": evaluation["metrics"],
+        }
+        artifact_base = summary_path or csv_path
+        if artifact_base is not None:
+            summary["trajectory_files"] = save_trajectory_artifacts(sim, artifact_base)
+        if summary_path is not None:
+            summary_path.parent.mkdir(parents=True, exist_ok=True)
+            summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        return summary
+    finally:
+        close = getattr(sim, "close", None)
+        if callable(close):
+            close()
+
+
+@dataclass(frozen=True)
+class BioG2SimContext:
+    """Execution context passed through ``execute_sim`` / ``replay_sim`` for Bio G2."""
+
+    backend: str = "gpu"
+    headless: bool = True
+    preflight_sha256: str | None = None
+
+
+def bio_g2_safety_config(
+    base_config: ResolvedRuntimeConfig,
+    *,
+    transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
+) -> ResolvedRuntimeConfig:
+    """Derive tightly bounded runtime motion and collision limits for Bio G2 without touching YAMLs."""
+    speed_mm_s = float(transport_speed_mm_s)
+    if not math.isfinite(speed_mm_s) or speed_mm_s <= 0.0:
+        raise ValueError("transport_speed_mm_s must be finite and positive")
+    scale = max(1.0, speed_mm_s / DEFAULT_TRANSPORT_SPEED_MM_S)
+    motion = replace(
+        base_config.motion,
+        joint_speed_rad_s=max(base_config.motion.joint_speed_rad_s, 2.0 * scale),
+        joint_acceleration_rad_s2=max(base_config.motion.joint_acceleration_rad_s2, 50.0 * scale * scale),
+        cartesian_speed_m_s=max(base_config.motion.cartesian_speed_m_s, 0.35 * scale),
+        cartesian_acceleration_m_s2=max(base_config.motion.cartesian_acceleration_m_s2, 14.0 * scale * scale),
+    )
+    safety = replace(base_config.safety, min_collision_distance_m=0.0005)
+    updated = replace(base_config, motion=motion, safety=safety)
+    return replace(updated, sha256=config_sha256(runtime_config_dict(updated, include_provenance=False)))
+
+
+def _wxyz_to_xyzw(quat_wxyz: Any) -> np.ndarray:
+    q = np.asarray(quat_wxyz, dtype=np.float64).reshape(4)
+    return np.array([q[1], q[2], q[3], q[0]], dtype=np.float64)
+
+
+def _xyzw_to_wxyz(quat_xyzw: Any) -> np.ndarray:
+    q = np.asarray(quat_xyzw, dtype=np.float64).reshape(4)
+    return np.array([q[3], q[0], q[1], q[2]], dtype=np.float64)
+
+
+def ticks_from_bio_g2_program(
+    frames: BioG2TaskFrames,
+    program: Program,
+    *,
+    arm_controller: Any | None = None,
+) -> tuple[list[dict], np.ndarray, float, list[tuple[np.ndarray, np.ndarray]] | None]:
+    """Reconstruct exact replay ticks (and optional joint stream) from an approved :class:`Program`."""
+    if not program.segments:
+        raise ValueError("Bio G2 program must contain at least one segment")
+    rate = float(program.rate)
+    if not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError("Bio G2 program rate must be finite and positive")
+    dt = 1.0 / rate
+    base_pos = np.asarray(ROBOT_BASE_POS, dtype=np.float64)
+
+    arm_ctrl = arm_controller
+
+    def _get_arm_ctrl() -> Any:
+        nonlocal arm_ctrl
+        if arm_ctrl is None:
+            arm_ctrl = ArmController.from_robot(
+                frames.runtime.model.key,
+                urdf_path=frames.urdf_path,
+                check_torque_limits=False,
+            )
+        return arm_ctrl
+
+    segments = list(program.segments)
+    home_arm_q: np.ndarray | None = None
+    if segments[0].kind == "movej" and segments[0].label == "start" and float(segments[0].duration) == 0.0:
+        start_samples, _ = segments[0].samples(rate)
+        home_arm_q = np.asarray(start_samples[0], dtype=np.float64).copy()
+        segments = segments[1:]
+    if home_arm_q is None:
+        home_xyz_base, home_quat_wxyz = pose_components(frames.home_flange())
+        home_pose_7 = np.concatenate((home_xyz_base, _wxyz_to_xyzw(home_quat_wxyz)))
+        home_arm_q = np.asarray(_get_arm_ctrl().inverse(home_pose_7, frames.ik_seed), dtype=np.float64).reshape(-1)
+
+    initial_gap_mm = 150.0
+    for seg in segments:
+        if seg.kind == "gripper":
+            if seg.gap_start is not None:
+                initial_gap_mm = float(seg.gap_start) * 1000.0
+            else:
+                g0, _ = seg.samples(rate)
+                initial_gap_mm = float(g0[0, 0]) * 1000.0
+            break
+
+    blocks: list[list[Segment]] = []
+    idx = 0
+    while idx < len(segments):
+        seg = segments[idx]
+        if seg.kind == "gripper":
+            blocks.append([seg])
+            idx += 1
+            continue
+        if seg.label in TRANSPORT_PHASE_NAMES:
+            group = [seg]
+            idx += 1
+            while (
+                idx < len(segments) and segments[idx].kind == seg.kind and segments[idx].label in TRANSPORT_PHASE_NAMES
+            ):
+                group.append(segments[idx])
+                idx += 1
+            blocks.append(group)
+            continue
+        blocks.append([seg])
+        idx += 1
+
+    current_tcp_xyz, current_tcp_quat_wxyz = pose_components(
+        frames.flange_to_tcp_pose(frames.home_flange(ROBOT_BASE_POS))
+    )
+    current_planned_gap_mm = initial_gap_mm
+    last_commanded_gap_mm = initial_gap_mm
+    last_q = home_arm_q.copy()
+    joint_targets: list[tuple[np.ndarray, np.ndarray]] | None = []
+    ticks: list[dict] = []
+
+    for motion_block, block in enumerate(blocks):
+        if len(block) == 1 and block[0].kind == "gripper":
+            seg = block[0]
+            gaps_m, count = seg.samples(rate)
+            phase_name = seg.label or "gripper"
+            for phase_step in range(count):
+                planned_mm = float(gaps_m[phase_step, 0]) * 1000.0
+                current_planned_gap_mm = planned_mm
+                issue_cmd = (phase_step == 0) or (abs(planned_mm - last_commanded_gap_mm) > 1e-6)
+                if issue_cmd:
+                    last_commanded_gap_mm = planned_mm
+                ticks.append(
+                    {
+                        "phase": phase_name,
+                        "phase_step": phase_step,
+                        "motion_block": motion_block,
+                        "block_step": phase_step,
+                        "block_steps": count,
+                        "stationary": True,
+                        "target_grasp_xyz": current_tcp_xyz.copy(),
+                        "target_grasp_quat_wxyz": current_tcp_quat_wxyz.copy(),
+                        "target_grasp_velocity_m_s": np.zeros(3, dtype=np.float64),
+                        "gripper_target_mm": planned_mm if issue_cmd else None,
+                        "planned_gripper_mm": planned_mm,
+                        "is_gripper_phase": True,
+                        "target_speed_mm_s": 0.0,
+                    }
+                )
+                if joint_targets is not None:
+                    joint_targets.append((last_q.copy(), np.zeros_like(last_q)))
+            continue
+
+        entries: list[tuple[str, int, np.ndarray, np.ndarray]] = []
+        q_rows: list[np.ndarray] = []
+        for seg in block:
+            phase_name = seg.label or seg.kind
+            arr, _ = seg.samples(rate)
+            if seg.kind == "movel":
+                joint_targets = None
+                for phase_step, row in enumerate(arr):
+                    xyz_base = np.asarray(row[:3], dtype=np.float64)
+                    if arr.shape[1] == 7:
+                        quat_xyzw = np.asarray(row[3:7], dtype=np.float64)
+                        quat_xyzw = quat_xyzw / np.linalg.norm(quat_xyzw)
+                    else:
+                        quat_xyzw = np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float64)
+                    flange_world = pose_matrix(xyz_base + base_pos, _xyzw_to_wxyz(quat_xyzw))
+                    g_xyz, g_quat = pose_components(frames.flange_to_tcp_pose(flange_world))
+                    entries.append((phase_name, phase_step, g_xyz, g_quat))
+            elif seg.kind == "movej":
+                ctrl = _get_arm_ctrl()
+                for phase_step, q_row in enumerate(arr):
+                    q_vec = np.asarray(q_row, dtype=np.float64).reshape(-1)
+                    fk = np.asarray(ctrl.forward(q_vec), dtype=np.float64).reshape(-1)
+                    flange_world = pose_matrix(fk[:3] + base_pos, _xyzw_to_wxyz(fk[3:7]))
+                    g_xyz, g_quat = pose_components(frames.flange_to_tcp_pose(flange_world))
+                    entries.append((phase_name, phase_step, g_xyz, g_quat))
+                    q_rows.append(q_vec.copy())
+            else:
+                raise ValueError(f"unsupported Bio G2 segment kind: {seg.kind}")
+
+        xyz_block = np.stack([item[2] for item in entries])
+        quat_block = np.stack([item[3] for item in entries])
+        max_pos_delta = float(np.max(np.linalg.norm(xyz_block - current_tcp_xyz, axis=1)))
+        max_rot_delta = max(rotation_error_rad(q_wxyz, current_tcp_quat_wxyz) for q_wxyz in quat_block)
+        stationary = max_pos_delta < 1e-7 and max_rot_delta < 1e-6
+
+        velocity = np.zeros_like(xyz_block)
+        if not stationary and len(entries) > 1:
+            velocity = np.gradient(np.vstack((current_tcp_xyz, xyz_block)), dt, axis=0)[1:]
+            velocity[[0, -1]] = 0.0
+
+        dq_block: np.ndarray | None = None
+        if joint_targets is not None and len(q_rows) == len(entries):
+            q_arr = np.stack(q_rows)
+            dq_block = np.zeros_like(q_arr)
+            if not stationary and len(q_arr) > 1:
+                for step_i in range(1, len(q_arr) - 1):
+                    dq_block[step_i] = (q_arr[step_i + 1] - q_arr[step_i - 1]) / (2.0 * dt)
+            last_q = q_arr[-1].copy()
+
+        for step_i, (phase_name, phase_step, g_xyz, g_quat) in enumerate(entries):
+            ticks.append(
+                {
+                    "phase": phase_name,
+                    "phase_step": phase_step,
+                    "motion_block": motion_block,
+                    "block_step": step_i,
+                    "block_steps": len(entries),
+                    "stationary": stationary,
+                    "target_grasp_xyz": g_xyz,
+                    "target_grasp_quat_wxyz": g_quat,
+                    "target_grasp_velocity_m_s": velocity[step_i],
+                    "gripper_target_mm": None,
+                    "planned_gripper_mm": current_planned_gap_mm,
+                    "target_speed_mm_s": float(np.linalg.norm(velocity[step_i]) * 1000.0),
+                }
+            )
+            if joint_targets is not None and dq_block is not None:
+                joint_targets.append((q_rows[step_i], dq_block[step_i]))
+
+        current_tcp_xyz = xyz_block[-1].copy()
+        current_tcp_quat_wxyz = quat_block[-1].copy()
+
+    for target_idx, tick in enumerate(ticks):
+        tick["target_index"] = target_idx
+    return ticks, home_arm_q, initial_gap_mm, joint_targets
+
+
+def build_bio_g2_program(
+    frames: BioG2TaskFrames,
+    phases: tuple[PhaseSpec, ...] | None = None,
+    *,
+    executor: str = "servo_cartesian",
+    transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
+    speed_mm_s: float = DEFAULT_PICK_PLACE_SPEED_MM_S,
+    force_percent: float = 50.0,
+    kinematics: Any | None = None,
+    substeps: int = DEFAULT_SUBSTEPS,
+) -> Program:
+    """Build a :class:`Program` representing the Bio G2 microplate workstation task."""
+    if executor not in EXECUTORS:
+        raise ValueError(f"executor must be one of {EXECUTORS}")
+    resolved_phases = default_phases(transport_speed_mm_s) if phases is None else phases
+    arm_ctrl = (
+        kinematics
+        if kinematics is not None
+        else ArmController.from_robot(frames.runtime.model.key, urdf_path=frames.urdf_path, check_torque_limits=False)
+    )
+    home_xyz_base, home_quat_wxyz = pose_components(frames.home_flange())
+    home_pose_7 = np.concatenate((home_xyz_base, _wxyz_to_xyzw(home_quat_wxyz)))
+    q_home = np.asarray(arm_ctrl.inverse(home_pose_7, frames.ik_seed), dtype=np.float64).reshape(-1)
+    rate_hz = 1.0 / DT
+    segments: list[Segment] = [
+        Segment(
+            kind="movej",
+            duration=0.0,
+            v_max=0.0,
+            a_max=0.0,
+            label="start",
+            q_start=q_home.copy(),
+            q_end=q_home.copy(),
+            q_samples=q_home[None, :].copy(),
+            samples_count=1,
+        )
+    ]
+
+    ticks = sample_task_trajectory(frames, resolved_phases, transport_speed_mm_s)
+    current_gap_m = 0.150
+    seed_q = q_home.copy()
+    base_pos = np.asarray(ROBOT_BASE_POS, dtype=np.float64)
+    flange_to_tcp_inv = np.linalg.inv(frames.flange_to_tcp)
+
+    for phase_name, raw_group in groupby(ticks, key=lambda item: str(item["phase"])):
+        group = list(raw_group)
+        first_target = group[0]["gripper_target_mm"]
+        if (
+            first_target is not None
+            and all(bool(item["stationary"]) for item in group)
+            and abs(float(first_target) / 1000.0 - current_gap_m) > 1e-9
+        ):
+            target_gap_m = float(first_target) / 1000.0
+            duration_s = len(group) * DT
+            segments.append(
+                Segment(
+                    kind="gripper",
+                    duration=duration_s,
+                    v_max=abs(target_gap_m - current_gap_m) / max(duration_s, DT),
+                    a_max=0.0,
+                    label=phase_name,
+                    gap_start=current_gap_m,
+                    gap_end=target_gap_m,
+                    gap_samples=np.full((len(group), 1), target_gap_m, dtype=np.float64),
+                    samples_count=len(group),
+                )
+            )
+            current_gap_m = target_gap_m
+            continue
+
+        poses = np.empty((len(group), 7), dtype=np.float64)
+        for idx, tick in enumerate(group):
+            xyz = np.asarray(tick["target_grasp_xyz"], dtype=np.float64)
+            quat_wxyz = np.asarray(tick["target_grasp_quat_wxyz"], dtype=np.float64)
+            if (
+                xyz.shape != (3,)
+                or quat_wxyz.shape != (4,)
+                or not np.all(np.isfinite(np.r_[xyz, quat_wxyz]))
+                or np.linalg.norm(quat_wxyz) < 1e-12
+            ):
+                poses[idx] = np.concatenate((xyz - base_pos, _wxyz_to_xyzw(quat_wxyz)))
+                continue
+            flange_world = pose_matrix(xyz, quat_wxyz) @ flange_to_tcp_inv
+            flange_xyz_base, flange_quat_wxyz = pose_components(flange_world)
+            poses[idx, :3] = flange_xyz_base - base_pos
+            poses[idx, 3:] = _wxyz_to_xyzw(flange_quat_wxyz)
+
+        deltas = np.linalg.norm(np.diff(poses[:, :3], axis=0), axis=1) if len(poses) > 1 else np.zeros(1)
+        v_lin = float(np.max(deltas) / DT) if np.all(np.isfinite(deltas)) else 0.0
+        a_lin = float(transport_speed_mm_s / 1000.0)
+        p_start = poses[0, :3].copy()
+        p_end = poses[-1, :3].copy()
+
+        if executor == "servo_j" and np.all(np.isfinite(poses)):
+            solved_q: list[np.ndarray] = []
+            candidate_seed = seed_q.copy()
+            ik_ok = True
+            for pose in poses:
+                try:
+                    q_sol = np.asarray(arm_ctrl.inverse(pose, candidate_seed), dtype=np.float64).reshape(-1)
+                except Exception:
+                    ik_ok = False
+                    break
+                solved_q.append(q_sol)
+                candidate_seed = q_sol
+            if ik_ok:
+                q_arr = np.stack(solved_q)
+                dq = np.abs(np.diff(q_arr, axis=0)) / DT if len(q_arr) > 1 else np.zeros((1, len(seed_q)))
+                segments.append(
+                    Segment(
+                        kind="movej",
+                        duration=len(q_arr) * DT,
+                        v_max=float(np.max(dq)),
+                        a_max=0.0,
+                        label=phase_name,
+                        q_start=seed_q.copy(),
+                        q_end=q_arr[-1].copy(),
+                        q_samples=q_arr,
+                        samples_count=len(q_arr),
+                    )
+                )
+                seed_q = q_arr[-1].copy()
+                continue
+
+        segments.append(
+            Segment(
+                kind="movel",
+                duration=len(poses) * DT,
+                v_max=v_lin,
+                a_max=a_lin,
+                label=phase_name,
+                pose_start=p_start,
+                pose_end=p_end,
+                pose_samples=poses,
+                samples_count=len(poses),
+            )
+        )
+
+    return Program(
+        segments=segments,
+        rate=rate_hz,
+        robot_key=frames.runtime.model.key,
+        metadata={
+            "task": "bio_g2_microplate",
+            "robot": frames.runtime.model.key,
+            "robot_name": frames.runtime.model.robot_name,
+            "executor": executor,
+            "speed_mm_s": float(speed_mm_s),
+            "transport_speed_mm_s": float(transport_speed_mm_s),
+            "substeps": int(substeps),
+            "force_percent": float(force_percent),
+        },
+    )
+
+
+def replay_bio_g2(
+    program: Program,
+    ctx: BioG2SimContext | Any,
+    *,
+    csv_path: object | None = None,
+    sim_report_path: object | None = None,
+) -> Any:
+    """Execute an approved Bio G2 microplate :class:`Program` through the Bio G2 physics simulator."""
+    from ufactory.trajectory.sim_executor import SimReport
+
+    meta = program.metadata
+    robot_name = str(meta.get("robot_name") or "xarm6")
+    executor = str(meta.get("executor") or "servo_cartesian")
+    speed_mm_s = float(meta.get("speed_mm_s", DEFAULT_PICK_PLACE_SPEED_MM_S))  # type: ignore[arg-type]
+    transport_speed_mm_s = float(meta.get("transport_speed_mm_s", DEFAULT_TRANSPORT_SPEED_MM_S))  # type: ignore[arg-type]
+    substeps = int(meta.get("substeps", DEFAULT_SUBSTEPS))  # type: ignore[call-overload]
+    force_percent = float(meta.get("force_percent", 50.0))  # type: ignore[arg-type]
+    backend = str(getattr(ctx, "backend", "gpu"))
+    headless = bool(getattr(ctx, "headless", True))
+    preflight_sha256 = getattr(ctx, "preflight_sha256", None)
+    actual_sha256 = program_sha256(program)
+    if preflight_sha256 is not None and actual_sha256 != str(preflight_sha256):
+        raise ExecutionRejected("Bio G2 program changed after preflight")
+
+    resolved_csv = Path(csv_path) if csv_path is not None else None  # type: ignore[arg-type]
+    resolved_report = Path(sim_report_path) if sim_report_path is not None else None  # type: ignore[arg-type]
+
+    summary = run_bio_g2_pick_place(
+        backend=backend,
+        robot=robot_name,
+        headless=headless,
+        executor=executor,
+        speed_mm_s=speed_mm_s,
+        transport_speed_mm_s=transport_speed_mm_s,
+        substeps=substeps,
+        force_percent=force_percent,
+        csv_path=resolved_csv,
+        summary_path=resolved_report,
+        program=program,
+    )
+    summary["executed_program_sha256"] = actual_sha256
+    if preflight_sha256 is not None:
+        summary["preflight_program_sha256"] = str(preflight_sha256)
+    if resolved_report is not None:
+        resolved_report.parent.mkdir(parents=True, exist_ok=True)
+        resolved_report.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+
+    metrics = summary.get("metrics", {})
+    place_xy_err = metrics.get("place_xy_error_mm")
+    home_drift = metrics.get("home_return_error_mm")
+    passed = bool(summary.get("passed", False))
+    return SimReport(
+        place_error_mm=float(place_xy_err) if place_xy_err is not None else float("nan"),
+        home_drift_mm=float(home_drift) if home_drift is not None else float("nan"),
+        total_ticks=int(metrics.get("sample_count", program.total_ticks)),
+        completed=passed,
+        timing_passed=passed,
+        transport_passed=passed,
+        failure_reason=summary.get("failure"),
+        physics_profile="bio_g2_microplate",
+        acceptance=dict(summary),
+        record_paths=dict(summary.get("trajectory_files", {})),
+    )

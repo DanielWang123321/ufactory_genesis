@@ -9,17 +9,17 @@ import numpy as np
 import pytest
 import torch
 
-from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
-from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
+from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
+from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
+from ufactory.trajectory import sim_executor
 from ufactory.trajectory.mirror_executor import gap_m_from_drive
-from ufactory.trajectory.segments import Program, Segment
 from ufactory.trajectory.scene import (
     build_scene,
     drive_for_gap_m,
     dry_heights,
 )
-from ufactory.trajectory import sim_executor
+from ufactory.trajectory.segments import Program, Segment
 from ufactory.trajectory.sim_executor import DEFAULT_GRIPPER_HOLD_BIAS_GAP_M, replay_sim
 
 

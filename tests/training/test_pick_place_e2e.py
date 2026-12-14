@@ -243,6 +243,7 @@ def test_distant_spawn_lift_has_no_negative_transit_potential_jump(monkeypatch):
 
 def test_make_spawns_is_deterministic_and_within_configured_bounds():
     import numpy as np
+
     from examples.rl.pick_place.evaluate import make_spawns
 
     first = make_spawns(64, seed=17000)
@@ -396,8 +397,10 @@ def test_v3_checkpoint_loads_when_contract_matches(tmp_path):
 
 def test_public_pick_place_policy_samples_stay_finite_and_bounded() -> None:
     from importlib import metadata
+
     from packaging.version import Version
     from tensordict import TensorDict
+
     from ufactory.training import load_training_recipe
 
     pytest.importorskip("rsl_rl")
@@ -480,6 +483,7 @@ def test_checkpoint_ranking_and_acceptance_use_pressing():
 def test_three_seed_runner_preserves_failed_evaluation_and_still_records(monkeypatch, tmp_path):
     import json
     import subprocess
+
     from examples.rl.pick_place import run_seeds
 
     monkeypatch.setattr(run_seeds, "OUTPUT_ROOT", tmp_path)
@@ -701,15 +705,16 @@ def test_c10_gpu_flange_limits_and_finite_horizon_timeout() -> None:
         left, right = pad_centers(env.g2_model, env.left_finger_link, env.right_finger_link)
         flange_to_pad_z = float((env.ee_link.get_pos()[:, 2] - (left[:, 2] + right[:, 2]) / 2).mean())
         env.episode_length_buf[:] = env.max_episode_length - 1
-        _, _, timeout_dones, timeout_info = env.step(torch.zeros(4, 4, device=gs.device))
+        _, _, terminated, truncated, timeout_info = env.step(torch.zeros(4, 4, device=gs.device))
         print(
             json.dumps(
                 {
                     "pre_lift_flange_floor_z": env.pre_lift_flange_floor_z,
                     "touchdown_ref_ee_z": env.touchdown_ref_ee_z,
                     "flange_to_pad_z": flange_to_pad_z,
-                    "timeout_dones": timeout_dones.bool().tolist(),
-                    "time_outs": timeout_info["time_outs"].bool().tolist(),
+                    "terminated": terminated.bool().tolist(),
+                    "truncated": truncated.bool().tolist(),
+                    "terminal_obs_count": len(timeout_info["terminal_observations"]),
                 }
             )
         )
@@ -729,8 +734,9 @@ def test_c10_gpu_flange_limits_and_finite_horizon_timeout() -> None:
     assert data["touchdown_ref_ee_z"] == pytest.approx(
         data["pre_lift_flange_floor_z"] + TOUCHDOWN_REF_MARGIN_Z, abs=1e-9
     )
-    assert data["timeout_dones"] == [True, True, True, True]
-    assert data["time_outs"] == [False, False, False, False]
+    assert data["terminated"] == [True, True, True, True]
+    assert data["truncated"] == [False, False, False, False]
+    assert data["terminal_obs_count"] == 4
 
 
 def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypatch):

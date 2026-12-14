@@ -4,30 +4,42 @@
 
 ## Prerequisites
 
-Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.0; the minimum Genesis version is 1.4.2 with no upper version cap. Versions >= 1.4.2 other than 1.5.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
+Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.5.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
+
+Once publicly published to PyPI, the `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed via wheel/sdist (`pip install "ufactory-genesis[sim]"` after pre-installing `torch>=2.8`; verify in a clean environment after release; runtime caches write to `~/.cache/ufactory_genesis`). Prior to the first PyPI release, install from a source checkout below; note also the following wheel limitations:
+
+- `project-check` requires a full source checkout for every mode except `evidence-summary`.
+- When running `ufactory-gen-kinematics-params` from a wheel install, pass `--output-dir <writable-dir>` so exported calibration YAML does not attempt to write inside `site-packages`.
+- Running the `examples/` scripts below or using excluded vendor CAD camera meshes (`gemini_305`, `zed_x_nano`) also requires a source checkout:
 
 1. Clone this repository and run commands from the repository root.
-2. Pre-install `torch>=2.8` matching your platform (Python 3.14 requires `>=2.9`; Apple Metal requires `>=2.12`; validated baseline `torch==2.15.0`), then run an editable install (source-only; wheels/sdists are unsupported):
+2. Pre-install `torch>=2.8` matching your platform (Python 3.14 requires `>=2.9`; Apple Metal requires `>=2.12`; validated baseline `torch==2.15.0`), then install in editable mode:
 
 ```bash
 git clone https://github.com/xArm-Developer/ufactory_genesis.git
 cd ufactory_genesis
 
 # Pre-install PyTorch for your platform (see https://pytorch.org/get-started/locally/):
-#   pip install torch>=2.8                                                      # default PyPI CUDA build (driver >= 580 for cu132)
+#   pip install "torch>=2.8"                                                    # default PyPI CUDA build (driver >= 580 for cu132)
 #   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128  # CUDA 12.x drivers (< 580)
-#   pip install torch>=2.8 --index-url https://download.pytorch.org/whl/cpu       # CPU-only / no supported GPU
+#   pip install "torch>=2.8" --index-url https://download.pytorch.org/whl/cpu     # CPU-only / no supported GPU
 pip install -e ".[sim]"
 
 # Optional:
-#   pip install -e ".[sim,rl]"        # Linux/NVIDIA reach and pick-place (rsl-rl-lib>=5.4.2,<6)
-#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3 for dry-run/sdk-sim/real safety
+#   pip install -e ".[sim,rl]"        # Reach and pick-place RL (validated on Linux/NVIDIA; --backend cpu supported; rsl-rl-lib>=5.4.2,<6, stable-baselines3>=2.4,<3)
+#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3; pick-place and packaging need it in every mode
 #   pip install -e ".[sim,dynamics]"  # dynamics reference checks (Pinocchio 4.0.0 / Coal 3.0.3)
 ```
 
-`[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`.
+`[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
-3. Set a writable Numba cache directory before Genesis-backed runs:
+Pick-place and packaging run the Pinocchio/Coal collision preflight in every mode, including `sim` and Bio G2 `sim`, so install `.[sim,real]` (or `.[sim,dynamics]` for offline preflight). `pin==4.0.0` and `coal==3.0.3` publish PyPI wheels for Linux (x86_64/aarch64) and macOS only; on Windows use WSL2 (conda-forge win-64 builds exist but are untested here).
+
+3. Cache directory rules differ between standard simulation and RL examples:
+   - **Standard simulation & viewers (`ufactory.simulation`)**: automatically initialize the 6 unset cache variables (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) under `~/.cache/ufactory_genesis` (honoring `UFACTORY_CACHE_DIR`, `XDG_CACHE_HOME`, and Windows `LOCALAPPDATA`), preserving any pre-set non-empty environment variables.
+   - **RL examples (`examples/rl/`)**: `ufactory.training.runtime.configure_runtime` defaults to project-local `.cache/rl/reach` and `.cache/rl/pick_place` (overridable via `REACH_CACHE_DIR` / `PICK_PLACE_CACHE_DIR` inside the repository root) and **overwrites (`override=True`) 8 cache variables** (the 6 above plus `XDG_CACHE_HOME` and `TORCH_HOME`), while setting `PYTHONDONTWRITEBYTECODE=1`. Pre-set shell cache variables do not override RL entries.
+
+   To override `NUMBA_CACHE_DIR` explicitly for standard simulation:
 
 ```bash
 # Linux / macOS
@@ -39,7 +51,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"`. Pass `--backend cpu` on visualization, pick-place, and packaging commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). `examples/rl/reach` also supports `--backend cpu` (as well as `cuda`, `amdgpu`, and `metal`), though full-scale RL training still recommends Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, packaging, `verify_robot.py`, and `dynamics-sim-check` / `dynamics-hardware-check` commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). All of them default to `gpu` while FK/IK verification defaults to `cpu`. Both `examples/rl/reach` (`cpu`/`gpu`/`cuda`/`amdgpu`/`metal`) and `examples/rl/pick_place` (`gpu`/`cpu`) also support explicit `--backend cpu`, though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 
@@ -57,7 +69,7 @@ Public directories in this release:
 | `visualization/` | GLB robot and tool viewers; see [Visualization](#visualization) |
 | `kinematics/` | FK/IK / robot verification wrappers; see [Kinematics & Dynamics Simulation](#kinematics--dynamics-simulation) |
 | `simulation/` | Trajectory-controlled task simulations ([pick-place](simulation/pick_place/README.md), [packaging](simulation/packaging/README.md)); see [simulation index](simulation/README.md) |
-| `rl/` | Bare-arm Reach → tabletop Pick & Place → box packing (planned); Linux/NVIDIA; see [RL index](rl/README.md) |
+| `rl/` | Bare-arm Reach → tabletop Pick & Place → box packing (planned); Linux/NVIDIA recommended (`--backend cpu` supported); see [RL index](rl/README.md) |
 
 See the [RL index](rl/README.md) for the learning sequence and training/inference guides.
 
@@ -78,11 +90,11 @@ All robots accept the [camera stand](../assets/urdf/mounts/camera_stand/README.m
 | `camera_stand` | [Camera Stand](../assets/urdf/mounts/camera_stand/README.md) | 3 mm aluminium stand (48 g) |
 | `d405` | [Intel RealSense D405](../assets/urdf/cameras/d405/README.md) | Stand + D405 short-range stereo depth camera (58 g) |
 | `d435` | [Intel RealSense D435](../assets/urdf/cameras/d435/README.md) | Stand + D435 stereo depth camera (75 g) |
-| `gemini_305` | [Orbbec Gemini 305](../assets/urdf/cameras/gemini_305/README.md) | Stand + Gemini 305 stereo depth camera (68 g) |
-| `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | Stand + ZED X Nano stereo camera (75 g) |
+| `gemini_305` | [Orbbec Gemini 305](../assets/urdf/cameras/gemini_305/README.md) | Stand + Gemini 305 stereo depth camera (68 g; source checkout only, excluded from PyPI wheels) |
+| `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | Stand + ZED X Nano stereo camera (75 g; source checkout only, excluded from PyPI wheels) |
 
 - Configuration URDF references: `assembly:gripper_g2+d435`, `assembly:gripper_g2+ft_sensor_ai1500+d435`, `assembly:lite6_gripper+d435`, `assembly:bare+ft_sensor_ai1500`, `assembly:bare+camera_stand`, `assembly:bare+mounting_plate`, or `assembly:gripper_g2+d435+mounting_plate`.
-- Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; see the [pick-place RL guide](rl/pick_place/README.md) for training and the current v3 checkpoint contract.
+- Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; see the [pick-place RL guide](rl/pick_place/README.md) for training and the current v4 checkpoint contract (`cartesian_and_g2_gap_delta_v4`; Reach remains v3).
 
 `xarm5`, `xarm6`, `xarm7`, and `uf850` also accept the [AI1500 six-axis force/torque sensor](../assets/urdf/accessories/ft_sensor_ai1500/README.md) directly on the tool flange (`+58.6 mm` along flange `+Z`, `0.6 kg`), below any camera stand, adapter, or end effector.
 
@@ -101,44 +113,44 @@ All robots also accept their official aluminium mounting plate (mounted below `l
 python examples/visualization/view_robot.py --robot xarm6
 
 # xArm6 + Gripper G2 static view (fixed open pose)
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2
 
 # xArm6 + Gripper G2 open/close demo
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo
 
 # xArm6 + Robotiq 2F-85 / 2F-140 open/close demo (automatically mounts the 11 mm robotiq_mounting adapter)
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-85 --gripper-demo
-python examples/visualization/view_robot.py --robot xarm6 --robotiq-2f-140 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_85 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper robotiq_2f_140 --camera d435 --gripper-demo
 
 # UF850 + Bio Gripper G2 static view (fixed open pose)
-python examples/visualization/view_robot.py --robot uf850 --bio-gripper-g2
+python examples/visualization/view_robot.py --robot uf850 --gripper bio_gripper_g2
 
 # xArm6 + Bio Gripper G2 open/close demo
-python examples/visualization/view_robot.py --robot xarm6 --bio-gripper-g2 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --gripper bio_gripper_g2 --gripper-demo
 
 # xArm6 + Vacuum Gripper static view
-python examples/visualization/view_robot.py --robot xarm6 --vacuum-gripper
+python examples/visualization/view_robot.py --robot xarm6 --gripper vacuum_gripper
 
 # xArm6 + camera stand + ZED X Nano + Gripper G2 open/close demo
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --gripper-demo --camera zed_x_nano
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --gripper-demo --camera zed_x_nano
 
 # UF850 + camera stand + D435 + Vacuum Gripper static view
-python examples/visualization/view_robot.py --robot uf850 --vacuum-gripper --camera d435
+python examples/visualization/view_robot.py --robot uf850 --gripper vacuum_gripper --camera d435
 
 # Lite6 + Lite6 Gripper open/close demo
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo
 
 # Lite6 + camera stand + D435 + Lite6 Gripper open/close demo
-python examples/visualization/view_robot.py --robot lite6 --lite6-gripper --gripper-demo --camera d435
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_gripper --gripper-demo --camera d435
 
 # Lite6 + Lite6 Vacuum Gripper static view
-python examples/visualization/view_robot.py --robot lite6 --lite6-vacuum-gripper
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_vacuum_gripper
 
 # xArm6 + Gripper G2 + D435 + mounting plate
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --camera d435 --mounting-plate
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --camera d435 --mounting-plate
 
 # xArm6 + AI1500 F/T sensor + D435 + Gripper G2
-python examples/visualization/view_robot.py --robot xarm6 --ft-sensor --gripper-g2 --camera d435 --gripper-demo
+python examples/visualization/view_robot.py --robot xarm6 --ft-sensor --gripper gripper_g2 --camera d435 --gripper-demo
 
 # Standalone tool, adapter, F/T sensor, and mounting-plate preview
 python examples/visualization/view_tool.py --tool gripper_g2
@@ -159,17 +171,19 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 
 | Flag | Meaning |
 |------|---------|
-| `--robot` | Required profile key |
-| `--gripper-g2` / `--bio-gripper-g2` / `--robotiq-2f-85` / `--robotiq-2f-140` / `--vacuum-gripper` / `--lite6-gripper` / `--lite6-vacuum-gripper` | End-effector combo (at most one) |
-| `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (all robots; bare arm or any end effector except `--bio-gripper-g2`) |
+| `--robot` | Profile key or variant (`default: xarm6`) |
+| `--gripper` | Optional end-effector combo: `gripper_g2` / `bio_gripper_g2` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` / `lite6_gripper` / `lite6_vacuum_gripper` (bare arm when omitted) |
+| `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (`gemini_305` / `zed_x_nano` require a source checkout; all robots; bare arm or any end effector except `--gripper bio_gripper_g2`) |
 | `--ft-sensor` | Mount `ft_sensor_ai1500` on the tool flange (`xarm5`, `xarm6`, `xarm7`, `uf850`; optional value defaults to `ft_sensor_ai1500`) |
 | `--mounting-plate` | Mount the robot's official aluminium mounting plate below `link_base` |
-| `--movable` | Compatibility no-op (grippers always use per-link movable GLBs) |
-| `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires a gripper flag) |
+| `--gripper-demo` | Cycle open/close with a 0.5 s hold after reaching each endpoint (requires `--gripper {gripper_g2,robotiq_2f_85,robotiq_2f_140,lite6_gripper,bio_gripper_g2}`) |
+| `--position-mm` / `--speed-percent` / `--force-percent` | `--gripper-demo` settings for Gripper G2, Robotiq and Bio Gripper G2: closed target in mm (Gripper G2 0–84, Robotiq 2F-85 / 2F-140 0–85 / 0–140, Bio Gripper G2 71–150; default the smallest gap), speed 0–100 % and force 1–100 % (default 50) |
+| `--speed-mm-s` | Bio Gripper G2 `--gripper-demo` speed (41.67–333.33 mm/s; overrides `--speed-percent`) |
 | `--pd` | Smooth joint-motion demo (~0.873 rad/s), visual only |
 | `--show-tcp` | Red flange TCP marker (hidden by default) |
-| `--diagnose` | Headless STL/GLB link-pose diagnostic |
-| `--headless` | No viewer window |
+| `--show-base-axes` | Temporary robot-base RGB axes at the origin (X red, Y green, Z blue) |
+| `--diagnose` | Headless STL/GLB link-pose diagnostic of the arm; accepts `--gripper`, `--camera`, `--ft-sensor` and `--mounting-plate` |
+| `--headless` | No viewer window (`--pd`, `--show-tcp` and `--show-base-axes` need the window) |
 | `--backend` | `cpu` / `gpu` (default `gpu`; use `cpu` without a supported GPU) |
 
 `view_tool.py` accepts `--tool {gripper_g2,robotiq_2f_85,robotiq_2f_140,robotiq_mounting,ft_sensor_ai1500,bio_gripper_g2,lite6_gripper,vacuum_gripper,lite6_vacuum_gripper,xarm_mounting_plate,uf850_mounting_plate,lite6_mounting_plate}`, `--headless`, `--backend`, and calibrated gripper tuning flags (`--position-mm`, `--speed-percent`, `--force-percent`, plus `--speed-mm-s` for `bio_gripper_g2`).
@@ -212,7 +226,7 @@ python examples/simulation/packaging/run.py \
 
 ## Reinforcement Learning
 
-The Linux/NVIDIA simulation examples follow this order:
+Simulation RL examples are validated on Linux/NVIDIA GPUs (`--backend cpu` also supported) and follow this order:
 
 1. [Reach](rl/reach/README.md): multi-robot (`xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`) bare-arm reaching, with a 5 mm success threshold.
 2. [Pick & Place](rl/pick_place/README.md): xArm6 + Gripper G2 transfers a cube to a tabletop target.
@@ -225,12 +239,15 @@ See the [RL index](rl/README.md) for training and inference. The packaging showc
 > [!CAUTION]
 > **Safety Requirements**:
 > 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes xArm SDK and Pinocchio/Coal collision checks).
-> 2. Physical motion carries collision and equipment damage risks. Motion commands require exact per-unit kinematics calibration (`--calibration`) and an explicit confirmation gate (`--confirm-real`). Omitting either rejects before connection.
-> 3. Real-robot commands are strictly capped at **1 cycle**.
+> 2. Physical motion carries collision and equipment damage risks. Every physical motion command, as well as `dynamics-hardware-check` (including read-only `--hold-current-only`), requires `--confirm-real`.
+> 3. **Pick-place and packaging**: both `sdk-sim` and `real` modes require exact per-unit kinematics calibration (`--calibration`) and run Pinocchio/Coal `SafetyGate` collision preflight; omitting `--calibration`, or omitting `--confirm-real` in `real`, rejects before connection. Real pick-place and packaging commands are strictly capped at **1 cycle**.
+> 4. **Dynamics verification (`dynamics-hardware-check`)**: does not take `--calibration` (auto-resolves per-unit kinematics YAML from the controller serial number or accepts `--nominal-urdf`) and uses URDF/path/tool-z checks instead of `SafetyGate`; it supports multiple poses (`--poses`, `--include-stress`) and repetitions (`--repeats`).
 
-### 1. Hardware Read-only & Inspection Commands (No Motion)
+Per-unit calibration (`--calibration`): `ufactory-gen-kinematics-params --ip <ip>` identifies the unit's kinematics from the controller FK (read-only queries) and writes `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<suffix>.yaml` by default (suffix: last 6 SN characters by default; git-ignored). From a wheel install or read-only tree, pass `--output-dir <writable-dir>` (and pass the exported file to `--calibration`). It writes nothing when held-out validation exceeds 1 mm / 0.5°. See [ROADMAP.md](../ROADMAP.md#current-entry-points).
 
-Connects to a physical controller over the network for validation without commanding joint motion:
+### 1. Inspection Commands (Joints Do Not Move)
+
+FK/IK verification is read-only: it only queries the controller and leaves its state, mode, and settings unchanged. On `xarm-python-sdk < 1.18.15`, it refuses while the controller reports error 1–17 because older SDK versions stop updating `tcp_offset`.
 
 ```bash
 # xArm6: compare Genesis URDF FK against physical controller SDK
@@ -238,8 +255,12 @@ python examples/kinematics/verify_fk.py --robot xarm6 --ip <ip>
 
 # Lite6: compare Genesis URDF IK against physical controller SDK
 python examples/kinematics/verify_ik.py --robot lite6 --ip <ip>
+```
 
-# xArm6: self-collision check across preset test poses in controller simulation mode (joints do not move)
+The commands below run in controller simulation mode. They need a controller with no active error (`error_code == 0`); they enable the motors if not already enabled, switch simulation mode on, and switch it off on exit. TCP offset and load are never written. `dynamics-sim-collision-check` reads the controller settings back on exit and returns non-zero if any changed.
+
+```bash
+# xArm6: self-collision check across preset test poses
 dynamics-sim-collision-check --robot xarm6 --ip <ip>
 
 # Lite6 + Lite6 Gripper: packaging controller-internal simulation (sdk-sim, joints do not move)
@@ -259,6 +280,13 @@ python examples/simulation/pick_place/run.py \
 ### 2. Physical Motion Commands (Drives Robot & Gripper)
 
 Sends actual trajectory and servo setpoints to physical hardware:
+
+> [!WARNING]
+> **Dynamics verification (`dynamics-hardware-check`) prerequisites and controller changes**:
+>
+> - Remove any end effector / payload (**bare flange required**) and clear controller `tcp_offset` before running `dynamics-hardware-check` (and `observe-hold-current`).
+> - `RealRobotSession.configure_for_dynamics()` switches to position mode and writes controller gravity direction `[0, 0, -1]`, `tcp_load` `0` kg, and torque reporting mode `0` (Nm).
+> - Disconnecting does **not** automatically restore these controller settings; restore payload and TCP offset settings manually before remounting an end effector.
 
 ```bash
 # xArm6: move physical robot to validation poses and compare joint torques (requires --confirm-real)
@@ -283,4 +311,4 @@ XARM_IP=<ip> python examples/simulation/packaging/run.py \
   --calibration path/to/exact.yaml --confirm-real
 ```
 
-> Packaging `--mode real` on xArm5, xArm7, and UF850 aborts before connecting until real gripper support is enabled. Real mode never loops.
+> Packaging `--mode real` on xArm5, xArm7, and UF850 aborts before connecting until real gripper support is enabled. Real pick-place and packaging never loop.

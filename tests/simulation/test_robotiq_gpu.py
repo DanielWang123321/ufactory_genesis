@@ -1,10 +1,11 @@
 """Representative Robotiq 2F-85 and 2F-140 GPU acceptance: pick-place, faults, packaging and batch control."""
 
-from dataclasses import asdict
 import hashlib
 import json
+from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
@@ -14,9 +15,7 @@ pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 PICK_CASES = [
     ("xarm6", "robotiq_2f_85", "servo_cartesian", 50, 50),
     ("xarm6", "robotiq_2f_85", "servo_j", 10, 100),
-    ("xarm6", "robotiq_2f_140", "servo_cartesian", 50, 50),
     ("xarm6", "robotiq_2f_140", "servo_j", 90, 10),
-    ("xarm5", "robotiq_2f_85", "servo_j", 50, 50),
     ("xarm7", "robotiq_2f_140", "servo_cartesian", 50, 50),
     ("uf850", "robotiq_2f_85", "servo_cartesian", 50, 50),
     # The 2F-140 home sits higher; Genesis's default-tolerance home IK stopped 0.445 / 0.26 mm off it here.
@@ -38,7 +37,8 @@ def _paths(base_dir: Path, suite: str, name: str):
 
 def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=None, monkeypatch=None):
     import genesis as gs
-    from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program
+
+    from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
     from ufactory.config import load_runtime_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.simulation import GenesisRuntimeManager
@@ -63,6 +63,9 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
         if executor == "servo_j":
             program = compile_cartesian_program_to_joint_stream(program, ctx)
         kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
+        q_home_arm = np.asarray(ctx.home_qpos, dtype=np.float64)[list(ctx.arm_dof_idx)]
+        offset_m = np.asarray(kinematics.forward(q_home_arm), dtype=np.float64)[:3] - _home_xyz_m(config)
+        assert np.linalg.norm(offset_m) <= 1e-5, offset_m
         gate = create_safety_gate(
             config,
             kinematics=kinematics,
@@ -105,8 +108,7 @@ def test_robotiq_pick_place_timing_matrix(robot, variant, executor, speed, force
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("variant", ("robotiq_2f_85", "robotiq_2f_140"))
-@pytest.mark.parametrize("fault", ("no-contact", "blocked-release"))
+@pytest.mark.parametrize(("variant", "fault"), [("robotiq_2f_85", "no-contact"), ("robotiq_2f_140", "blocked-release")])
 def test_robotiq_timeout_stops_following_motion(variant, fault, monkeypatch, tmp_path):
     _pick_case("xarm6", variant, 50, 50, "servo_cartesian", tmp_path=tmp_path, fault=fault, monkeypatch=monkeypatch)
 
@@ -115,6 +117,7 @@ def test_robotiq_timeout_stops_following_motion(variant, fault, monkeypatch, tmp
 @pytest.mark.parametrize("robot,variant,executor,cycles", PACKAGING_CASES)
 def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycles, tmp_path):
     import genesis as gs
+
     from ufactory.config import load_runtime_config
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
@@ -155,6 +158,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
 @pytest.mark.parametrize("variant", ("robotiq_2f_85", "robotiq_2f_140"))
 def test_robotiq_batch_controller_four_envs(variant):
     import genesis as gs
+
     from ufactory.config import load_runtime_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf

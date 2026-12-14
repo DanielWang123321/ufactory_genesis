@@ -29,8 +29,12 @@ def summarize_check(check: dict[str, Any]) -> dict[str, Any]:
 
 
 def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
-    env = report.get("environment") if isinstance(report.get("environment"), dict) else {}
-    checks = report.get("checks") if isinstance(report.get("checks"), list) else []
+    raw_env = report.get("environment")
+    env: dict[str, Any] = raw_env if isinstance(raw_env, dict) else {}
+    raw_checks = report.get("checks")
+    checks: list[Any] = raw_checks if isinstance(raw_checks, list) else []
+    raw_git = report.get("git")
+    git_map: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
     return {
         "source_file": Path(source).name,
         "schema_version": report.get("schema_version"),
@@ -38,8 +42,8 @@ def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
         "passed": report.get("passed"),
         "generated_at_utc": report.get("generated_at_utc"),
         "git": {
-            "commit": (report.get("git") or {}).get("commit"),
-            "dirty": (report.get("git") or {}).get("dirty"),
+            "commit": git_map.get("commit"),
+            "dirty": git_map.get("dirty"),
         },
         "environment": {
             "python": env.get("python"),

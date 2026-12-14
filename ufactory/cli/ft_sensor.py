@@ -2,33 +2,34 @@
 """Diagnostic and post-installation verification CLI for the xArm six-axis F/T sensor (AI1500).
 
 Enable / disable F/T sampling (no physical arm motion):
-    python scripts/ft_sensor_check.py enable --robot xarm6 --ip <ROBOT_IP>
-    python scripts/ft_sensor_check.py disable --robot xarm6 --ip <ROBOT_IP>
+    ufactory-ft-sensor-check enable --robot xarm6 --ip <ROBOT_IP>
+    ufactory-ft-sensor-check disable --robot xarm6 --ip <ROBOT_IP>
 
 Read-only status & wrench streaming:
-    python scripts/ft_sensor_check.py status --robot xarm6 --ip <ROBOT_IP> --duration 5
+    ufactory-ft-sensor-check status --robot xarm6 --ip <ROBOT_IP> --duration 5
 
 Stationary zeroing:
-    python scripts/ft_sensor_check.py zero --robot xarm6 --ip <ROBOT_IP>
+    ufactory-ft-sensor-check zero --robot xarm6 --ip <ROBOT_IP>
 
 Load & zero-offset identification (moves the physical arm -> requires --confirm-real):
-    python scripts/ft_sensor_check.py identify-load --robot xarm6 --ip <ROBOT_IP> --confirm-real
+    ufactory-ft-sensor-check identify-load --robot xarm6 --ip <ROBOT_IP> --confirm-real
 
 Conservative admittance / force-control verification (requires --confirm-real):
-    python scripts/ft_sensor_check.py admittance-test --robot xarm6 --ip <ROBOT_IP> --confirm-real
-    python scripts/ft_sensor_check.py force-test --robot xarm6 --ip <ROBOT_IP> --confirm-real
+    ufactory-ft-sensor-check admittance-test --robot xarm6 --ip <ROBOT_IP> --confirm-real
+    ufactory-ft-sensor-check force-test --robot xarm6 --ip <ROBOT_IP> --confirm-real
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import asdict
-import json
 from pathlib import Path
-import time
 from typing import Any
 
+from ufactory.cli.args import add_confirm_real_arg, add_ip_arg, add_robot_arg, resolve_ip
 from ufactory.hardware.ft_sensor import (
     FTAdmittanceParams,
     FTForceControlParams,
@@ -50,7 +51,7 @@ def _supported_robot_choices() -> list[str]:
 
 
 def _default_arm_factory(ip: str) -> Any:
-    from xarm.wrapper import XArmAPI  # type: ignore[import-untyped]
+    from xarm.wrapper import XArmAPI
 
     arm = XArmAPI(ip, is_radian=True)
     time.sleep(0.5)
@@ -60,8 +61,8 @@ def _default_arm_factory(ip: str) -> Any:
 
 
 def _add_common_args(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--robot", required=True, choices=_supported_robot_choices(), help="Supported robot model")
-    parser.add_argument("--ip", required=True, help="xArm controller IP address")
+    add_robot_arg(parser, default="xarm6", choices=_supported_robot_choices(), help="Supported robot model")
+    add_ip_arg(parser, help="xArm controller IP (or set XARM_IP)")
     parser.add_argument("--json", action="store_true", help="Print structured JSON output")
 
 
@@ -106,10 +107,18 @@ def _sample_stream(
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog="ufactory-ft-sensor-check",
+        description=__doc__.splitlines()[0],
+        allow_abbrev=False,
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_status = sub.add_parser("status", help="Read-only F/T status, config, and optional wrench stream")
+    p_status = sub.add_parser(
+        "status",
+        help="Read-only F/T status, config, and optional wrench stream",
+        allow_abbrev=False,
+    )
     _add_common_args(p_status)
     p_status.add_argument("--duration", type=float, default=0.0, help="Stream duration in seconds (0 = single reading)")
     p_status.add_argument("--rate-hz", type=float, default=20.0, help="Polling frequency in Hz")
@@ -117,25 +126,35 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--from-report", action="store_true", help="Read cached socket report attributes")
     p_status.add_argument("--include-identity", action="store_true", help="Query F/T sensor SN and firmware version")
 
-    p_enable = sub.add_parser("enable", help="Enable F/T sensor data sampling (no physical arm motion)")
+    p_enable = sub.add_parser(
+        "enable", help="Enable F/T sensor data sampling (no physical arm motion)", allow_abbrev=False
+    )
     _add_common_args(p_enable)
 
-    p_disable = sub.add_parser("disable", help="Exit force mode and disable F/T sensor sampling")
+    p_disable = sub.add_parser("disable", help="Exit force mode and disable F/T sensor sampling", allow_abbrev=False)
     _add_common_args(p_disable)
 
-    p_zero = sub.add_parser("zero", help="Enable sensor and zero current static offset (stationary)")
+    p_zero = sub.add_parser(
+        "zero", help="Enable sensor and zero current static offset (stationary)", allow_abbrev=False
+    )
     _add_common_args(p_zero)
 
-    p_id = sub.add_parser("identify-load", help="Identify tool load and offset (drives robot motion)")
+    p_id = sub.add_parser(
+        "identify-load", help="Identify tool load and offset (drives robot motion)", allow_abbrev=False
+    )
     _add_common_args(p_id)
-    p_id.add_argument("--confirm-real", action="store_true", help="Required confirmation to move physical robot")
+    add_confirm_real_arg(p_id, help="Required confirmation to move physical robot")
     p_id.add_argument("--output", type=Path, default=None, help="Optional JSON output path")
     p_id.add_argument("--apply", action="store_true", help="Write identified load offset back to controller")
     p_id.add_argument("--update-tcp-load", action="store_true", help="Also update controller TCP load when applying")
 
-    p_adm = sub.add_parser("admittance-test", help="Conservative admittance compliance check (requires --confirm-real)")
+    p_adm = sub.add_parser(
+        "admittance-test",
+        help="Conservative admittance compliance check (requires --confirm-real)",
+        allow_abbrev=False,
+    )
     _add_common_args(p_adm)
-    p_adm.add_argument("--confirm-real", action="store_true", help="Required confirmation to enable F/T motion")
+    add_confirm_real_arg(p_adm, help="Required confirmation to enable F/T motion")
     p_adm.add_argument("--coord", type=int, choices=(0, 1), default=1, help="0=base frame, 1=tool frame")
     p_adm.add_argument("--c-axis", type=int, nargs=6, default=[1, 1, 1, 0, 0, 0])
     p_adm.add_argument("--mass", type=float, nargs=6, default=[0.1, 0.1, 0.1, 0.002, 0.002, 0.002])
@@ -146,9 +165,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_adm.add_argument("--zero", action="store_true", help="Zero sensor before entering admittance mode")
     p_adm.add_argument("--disable-on-exit", action="store_true", help="Disable sensor sampling after exiting mode")
 
-    p_force = sub.add_parser("force-test", help="Conservative constant-force check (requires --confirm-real)")
+    p_force = sub.add_parser(
+        "force-test",
+        help="Conservative constant-force check (requires --confirm-real)",
+        allow_abbrev=False,
+    )
     _add_common_args(p_force)
-    p_force.add_argument("--confirm-real", action="store_true", help="Required confirmation to enable F/T motion")
+    add_confirm_real_arg(p_force, help="Required confirmation to enable F/T motion")
     p_force.add_argument("--coord", type=int, choices=(0, 1), default=1, help="0=base frame, 1=tool frame")
     p_force.add_argument("--c-axis", type=int, nargs=6, default=[0, 0, 1, 0, 0, 0])
     p_force.add_argument("--f-ref", type=float, nargs=6, default=[0.0, 0.0, -2.0, 0.0, 0.0, 0.0])
@@ -177,6 +200,9 @@ def main(
     if args.command in ("identify-load", "admittance-test", "force-test") and not args.confirm_real:
         raise RuntimeError(f"Subcommand '{args.command}' requires --confirm-real before connecting to the controller")
 
+    ip = resolve_ip(args.ip, parser=parser, required=True, message="--ip or XARM_IP is required")
+    assert ip is not None
+
     # Pre-validate force/admittance parameters before opening a hardware socket.
     adm_params: FTAdmittanceParams | None = None
     force_params: FTForceControlParams | None = None
@@ -201,11 +227,11 @@ def main(
         )
 
     factory = _default_arm_factory if arm_factory is None else arm_factory
-    arm = factory(args.ip)
+    arm = factory(ip)
     try:
         verify_controller_robot(arm, robot_key)
         sensor = XArmFTSensor(arm, robot_key=robot_key)
-        payload: dict[str, Any] = {"robot_key": robot_key, "ip": args.ip, "command": args.command}
+        payload: dict[str, Any] = {"robot_key": robot_key, "ip": ip, "command": args.command}
 
         if args.command == "status":
             status = sensor.read_status(include_identity=bool(args.include_identity))
@@ -316,7 +342,3 @@ def main(
         return 0
     finally:
         arm.disconnect()
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

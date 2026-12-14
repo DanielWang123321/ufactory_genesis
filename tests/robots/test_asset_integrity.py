@@ -106,9 +106,9 @@ def test_standard_g2_urdfs_share_joint_limits_and_mimic_linkage() -> None:
     from ufactory.grippers.g2 import (
         G2_JOINT_NAMES,
         G2_LINKAGE_GEOMETRY,
-        GRIPPER_G2_SIM_OPEN_DRIVE,
-        GRIPPER_G2_SIM_CLOSE_DRIVE,
         GRIPPER_G2_JOINT_VELOCITY_RAD_S,
+        GRIPPER_G2_SIM_CLOSE_DRIVE,
+        GRIPPER_G2_SIM_OPEN_DRIVE,
     )
 
     models = _g2_models()
@@ -279,7 +279,7 @@ def test_gripper_g2_base_collides_as_ten_convex_hulls() -> None:
     names = _collision_meshes_by_link(_G2_PART)["xarm_gripper_base_link"]
     assert [Path(name).name for name in names] == [f"base_link_col_{i:02d}.stl" for i in range(10)]
     hulls = [trimesh.load((_G2_PART.parent / name).resolve(), force="mesh") for name in names]
-    for name, mesh in zip(names, hulls):
+    for name, mesh in zip(names, hulls, strict=True):
         assert mesh.is_watertight and 1.0 - mesh.volume / mesh.convex_hull.volume <= 1e-5, name
     assert sum(mesh.volume for mesh in hulls) * 1e6 == pytest.approx(353.2, abs=0.1)
     visual = _triangles(_URDF_ROOT / "end_effectors" / "gripper_g2" / "meshes" / "visual" / "base_link.stl").reshape(
@@ -620,8 +620,8 @@ def _mesh_vertices(mesh_path: Path, trimesh_module) -> np.ndarray:
     """Load mesh vertices, including Draco-compressed GLB visuals."""
     if mesh_path.suffix.lower() == ".glb":
         try:
-            from pygltflib import GLTF2
             import DracoPy
+            from pygltflib import GLTF2
         except ImportError:
             DracoPy = None  # type: ignore[assignment]
             GLTF2 = None  # type: ignore[assignment]
@@ -937,8 +937,8 @@ def test_xarm5_is_xarm6_with_j4_locked(variant: str) -> None:
     xarm6 = _URDF_ROOT / "robots" / "xarm6" / variant.format("xarm6")
     frames = {link: _part_sources("xarm5", link)[0][1] for link in _arm_link_names(5)}
     for q in np.random.default_rng(0).uniform(-np.pi, np.pi, size=(8, 5)):
-        poses5 = _link_poses(xarm5, {f"joint{i}": float(v) for i, v in zip((1, 2, 3, 4, 5), q)})
-        poses6 = _link_poses(xarm6, {f"joint{i}": float(v) for i, v in zip((1, 2, 3, 5, 6), q)})
+        poses5 = _link_poses(xarm5, {f"joint{i}": float(v) for i, v in zip((1, 2, 3, 4, 5), q, strict=True)})
+        poses6 = _link_poses(xarm6, {f"joint{i}": float(v) for i, v in zip((1, 2, 3, 5, 6), q, strict=True)})
         for link, frame in frames.items():
             np.testing.assert_allclose(poses5[link], poses6[frame], atol=1e-9, err_msg=link)
             for tag in ("visual", "collision"):
@@ -949,7 +949,7 @@ def test_xarm5_is_xarm6_with_j4_locked(variant: str) -> None:
                     for origin, path in _placed_meshes(xarm6, src, tag)
                 ]
                 assert [path for _, path in got] == [path for _, path in want], (link, tag)
-                for (a, _), (b, _) in zip(got, want):
+                for (a, _), (b, _) in zip(got, want, strict=True):
                     np.testing.assert_allclose(a, b, atol=1e-9, err_msg=f"{link} {tag}")
 
 
@@ -966,7 +966,7 @@ def test_shared_arm_links_reuse_the_source_link_meshes(variant: str) -> None:
             for tag in ("visual", "collision"):
                 got, want = _placed_meshes(urdf, link, tag), _placed_meshes(source, src_link, tag)
                 assert [path for _, path in got] == [path for _, path in want], (robot_dir, link, tag)
-                for (a, _), (b, _) in zip(got, want):
+                for (a, _), (b, _) in zip(got, want, strict=True):
                     np.testing.assert_array_equal(a, b, err_msg=f"{robot_dir} {link} {tag}")
 
 
@@ -978,7 +978,7 @@ def test_xarm_bases_use_the_production_base() -> None:
     meshes = _URDF_ROOT / "robots" / "xarm6" / "meshes" / "xarm6_1305"
     stl, glb = meshes / "visual" / "link_base.stl", meshes / "visual_glb" / "link_base.glb"
     for robot_dir in ("xarm5", "xarm6", "xarm7"):
-        for variant, visual in zip(_XARM_URDF_VARIANTS, (stl, glb)):
+        for variant, visual in zip(_XARM_URDF_VARIANTS, (stl, glb), strict=True):
             urdf = _URDF_ROOT / "robots" / robot_dir / variant.format(robot_dir)
             assert [path for _, path in _placed_meshes(urdf, "link_base", "visual")] == [visual], _rel(urdf)
     hulls = [
@@ -1349,7 +1349,7 @@ def test_xarm_flange_visual_is_centred_on_the_flange_frame() -> None:
     meshes = _URDF_ROOT / "robots" / "xarm6" / "meshes" / "xarm6_1305"
     stl, glb = meshes / "visual" / "link6.stl", meshes / "visual_glb" / "link6.glb"
     for robot_dir, flange in (("xarm5", "link5"), ("xarm6", "link6"), ("xarm7", "link7")):
-        for variant, visual in zip(_XARM_URDF_VARIANTS, (stl, glb)):
+        for variant, visual in zip(_XARM_URDF_VARIANTS, (stl, glb), strict=True):
             urdf = _URDF_ROOT / "robots" / robot_dir / variant.format(robot_dir)
             assert [path for _, path in _placed_meshes(urdf, flange, "visual")] == [visual], _rel(urdf)
 
@@ -2303,7 +2303,7 @@ def test_robotiq_base_collides_as_two_convex_hulls_without_leak(variant: str) ->
         assert [Path(name).name for name in names] == expected_names, urdf
 
     hulls = [trimesh.load(part.parent / "meshes" / "collision" / name, force="mesh") for name in expected_names]
-    for name, mesh in zip(expected_names, hulls):
+    for name, mesh in zip(expected_names, hulls, strict=True):
         assert mesh.is_watertight and mesh.volume > 0.0, name
         assert 1.0 - mesh.volume / mesh.convex_hull.volume <= 1e-5, name
         assert len(mesh.faces) <= 200, (name, len(mesh.faces))

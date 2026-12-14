@@ -60,7 +60,7 @@ class FakeTransport:
         return ArmState(
             q_rad=np.zeros(6),
             monotonic_ns=stamp,
-            ready=self.state_code not in (3, 4),
+            ready=self.state_code in (1, 2),
             state_code=self.state_code,
             serial_number="XI130506XXXXXX",
             robot_key="xarm6_1305",
@@ -261,3 +261,162 @@ def test_on_tick_exception_becomes_stop_fault():
     assert "on_tick failed" in result.fault.message
     assert transport.stop_calls == 1
     assert result.sent_samples == 1
+
+
+def test_state_5_deceleration_stop_triggers_not_ready_stop_fault():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+    transport = FakeTransport(clock)
+
+    def drop_to_state_5(_segment, tick_idx: int) -> None:
+        if tick_idx == 0:
+            transport.state_code = 5
+
+    result = execute_real(
+        approved,
+        transport=transport,
+        bindings=bindings,
+        confirm_real=True,
+        clock=clock,
+        on_tick=drop_to_state_5,
+    )
+    assert not result.completed
+    assert result.fault is not None
+    assert result.fault.fault_class is FaultClass.STOP
+    assert "ready=False" in result.fault.message
+    assert transport.stop_calls == 1
+
+
+def test_send_exception_stops_and_preserves_cause():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+
+    class SendFailTransport(FakeTransport):
+        def send_joint_target(self, q_rad: np.ndarray) -> int:
+            super().send_joint_target(q_rad)
+            if len(self.send_times) == 2:
+                raise TimeoutError("servo write timed out")
+            return 0
+
+    transport = SendFailTransport(clock)
+    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    assert not result.completed
+    assert result.sent_samples == 1
+    assert len(transport.send_times) == 2
+    assert transport.stop_calls == 1
+    assert transport.pause_calls == 0
+    assert result.fault is not None
+    assert result.fault.fault_class is FaultClass.STOP
+    assert result.fault.sample_index == 1
+    assert result.fault.state_confirmed is True
+    assert isinstance(result.fault.cause, TimeoutError)
+
+
+def test_feedback_read_exception_triggers_stop_and_reports_fault():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+
+    class FeedbackTimeoutTransport(FakeTransport):
+        def read_state(self) -> ArmState:
+            if self.send_times and not (self.stop_calls or self.pause_calls):
+                raise TimeoutError("feedback sample unavailable")
+            return super().read_state()
+
+    transport = FeedbackTimeoutTransport(clock)
+    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    assert not result.completed
+    assert result.sent_samples == 1
+    assert len(transport.send_times) == 1
+    assert transport.stop_calls == 1
+    assert transport.pause_calls == 0
+    assert result.fault is not None
+    assert result.fault.fault_class is FaultClass.STOP
+    assert result.fault.sample_index == 0
+    assert result.fault.state_confirmed is True
+    assert isinstance(result.fault.cause, TimeoutError)
+
+
+def test_stop_confirmation_failure_marks_state_unconfirmed_and_warns():
+    approved, bindings = _approved(3)
+    clock = FakeClock()
+
+    class UnconfirmedStopTransport(FakeTransport):
+        def read_state(self) -> ArmState:
+            if self.send_times:
+                raise OSError("controller link lost")
+            return super().read_state()
+
+        def stop(self) -> int:
+            self.stop_calls += 1
+            raise OSError("stop rpc failed")
+
+    transport = UnconfirmedStopTransport(clock)
+    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    assert not result.completed
+    assert result.fault is not None
+    assert result.fault.state_confirmed is False
+    assert isinstance(result.fault.cause, OSError)
+    assert transport.stop_calls == 1
+    assert transport.disconnect_calls == 1
+    assert any("unconfirmed" in warning.lower() for warning in result.warnings)
+
+
+def test_initial_read_state_exception_stops_and_preserves_cause():
+    approved, bindings = _approved(2)
+
+    clock_confirmed = FakeClock()
+
+    class InitialReadConfirmTimeoutTransport(FakeTransport):
+        def __init__(self, clock: FakeClock):
+            super().__init__(clock)
+            self._reads = 0
+
+        def read_state(self) -> ArmState:
+            self._reads += 1
+            if self._reads == 1:
+                raise TimeoutError("initial state read timed out")
+            return super().read_state()
+
+    confirmed_transport = InitialReadConfirmTimeoutTransport(clock_confirmed)
+    confirmed_result = execute_real(
+        approved,
+        transport=confirmed_transport,
+        bindings=bindings,
+        confirm_real=True,
+        clock=clock_confirmed,
+    )
+    assert not confirmed_result.completed
+    assert confirmed_result.sent_samples == 0
+    assert len(confirmed_transport.send_times) == 0
+    assert confirmed_transport.stop_calls == 1
+    assert confirmed_transport.disconnect_calls == 0
+    assert confirmed_result.fault is not None
+    assert confirmed_result.fault.fault_class is FaultClass.STOP
+    assert confirmed_result.fault.sample_index == 0
+    assert confirmed_result.fault.state_confirmed is True
+    assert isinstance(confirmed_result.fault.cause, TimeoutError)
+
+    clock_unconfirmed = FakeClock()
+
+    class InitialReadAlwaysTimeoutTransport(FakeTransport):
+        def read_state(self) -> ArmState:
+            raise TimeoutError("persistent read timeout")
+
+    unconfirmed_transport = InitialReadAlwaysTimeoutTransport(clock_unconfirmed)
+    unconfirmed_result = execute_real(
+        approved,
+        transport=unconfirmed_transport,
+        bindings=bindings,
+        confirm_real=True,
+        clock=clock_unconfirmed,
+    )
+    assert not unconfirmed_result.completed
+    assert unconfirmed_result.sent_samples == 0
+    assert unconfirmed_transport.stop_calls == 1
+    assert unconfirmed_transport.disconnect_calls == 1
+    assert unconfirmed_result.fault is not None
+    assert unconfirmed_result.fault.fault_class is FaultClass.STOP
+    assert unconfirmed_result.fault.sample_index == 0
+    assert unconfirmed_result.fault.state_confirmed is False
+    assert isinstance(unconfirmed_result.fault.cause, TimeoutError)
+    assert any("unconfirmed" in warning.lower() for warning in unconfirmed_result.warnings)

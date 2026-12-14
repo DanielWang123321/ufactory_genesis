@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from ufactory.hardware.session import RealRobotSession
-from ufactory.hardware.xarm import MODE_POSITION
+from ufactory.hardware.xarm import MODE_POSITION, REPORT_STATE_SLEEPING
 
 # The xArm SDK reports 7 joint slots on every arm; sessions slice them to the robot DOF.
 SDK_JOINT_SLOTS = 7
@@ -17,7 +17,7 @@ SDK_JOINT_SLOTS = 7
 
 def _healthy_arm(
     *,
-    state: int = 0,
+    state: int = REPORT_STATE_SLEEPING,
     mode: int = MODE_POSITION,
     error_code: int = 0,
     warn_code: int = 0,
@@ -37,7 +37,7 @@ def _healthy_arm(
     arm.motion_enable.return_value = 0
     arm.set_mode.return_value = 0
     arm.set_state.return_value = 0
-    arm.get_state.return_value = (0, 0)
+    arm.get_state.return_value = (0, state)
     return arm
 
 

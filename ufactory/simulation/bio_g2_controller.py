@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 from typing import Protocol
 
 from ufactory.simulation.bio_g2_model import (
@@ -28,6 +28,9 @@ class ServoParameters:
     kp_n_m: float = BIO_G2_KP
     kv_n_s_m: float = BIO_G2_KV
     ki_n_m_s: float = BIO_G2_KI
+
+
+DEFAULT_SERVO_PARAMETERS = ServoParameters()
 
 
 @dataclass(frozen=True)
@@ -57,7 +60,7 @@ def _symmetric_state(state: tuple[float, float, float, float]) -> tuple[float, f
 class BioGripperG2Controller:
     """Calibrated Bio Gripper G2 servo controller."""
 
-    def __init__(self, adapter: Adapter, parameters: ServoParameters = ServoParameters()) -> None:
+    def __init__(self, adapter: Adapter, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
         self.adapter, self.parameters = adapter, parameters
         self.position_mm = 150.0
         self.speed_mm_s = DEFAULT_SPEED_MM_S

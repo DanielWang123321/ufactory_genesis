@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import math
 
-import torch
-from tensordict import TensorDict
-
 import genesis as gs
-from .env import ReachEnv
+import torch
+
 from ufactory.simulation import make_rigid_options
+from ufactory.training.env_protocol import TERMINAL_OBS_ENV_IDS_KEY, TERMINAL_OBSERVATIONS_KEY
+
+from .env import ReachEnv
 
 
 class RealtimeReachEnv(ReachEnv):
@@ -79,19 +80,26 @@ class RealtimeReachEnv(ReachEnv):
         super().reset_idx(envs_idx)
         self.hold_steps_left[envs_idx] = 0
 
-    def step(self, actions: torch.Tensor) -> tuple[TensorDict, torch.Tensor, torch.Tensor, dict]:
+    def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict]:
         holding = self.hold_steps_left > 0
         active = ~holding
         self._advance(actions, active=active, update_visualizer=False)
-        reward, dones, distance_m, success, timeout = self._outcome(active)
-        self._record_completed(dones, distance_m, success)
+        reward, terminated, truncated, distance_m, success = self._outcome(active)
+        dones = terminated | truncated
+        done_idx = self._record_completed(dones, distance_m, success)
+        if len(done_idx):
+            self.extras[TERMINAL_OBSERVATIONS_KEY] = self.get_observations()[done_idx].detach().clone()
+            self.extras[TERMINAL_OBS_ENV_IDS_KEY] = done_idx.detach().clone()
+        else:
+            self.extras.pop(TERMINAL_OBSERVATIONS_KEY, None)
+            self.extras.pop(TERMINAL_OBS_ENV_IDS_KEY, None)
 
         self.hold_steps_left[holding] -= 1
         expired = holding & (self.hold_steps_left == 0)
         if self.hold_steps:
             self.hold_steps_left[success] = self.hold_steps
-            reset = expired | (timeout & ~success)
+            reset = expired | truncated
         else:
             reset = expired | dones
         self.reset_idx(reset.nonzero(as_tuple=False).flatten())
-        return self.get_observations(), reward, dones, self.extras
+        return self.get_observations(), reward, terminated, truncated, self.extras

@@ -5,6 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from ufactory.quality import project_check
 from ufactory.quality.evidence_summary import summarize_report, write_evidence_summary
 
 
@@ -64,3 +67,62 @@ def test_write_evidence_summary_roundtrip(tmp_path: Path) -> None:
     loaded = json.loads(output.read_text(encoding="utf-8"))
     assert loaded["kind"] == "ufactory_genesis_release_evidence_summary"
     assert loaded["reports"][0]["mode"] == "sim"
+
+
+def _write_report(path: Path, *, passed: bool, mode: str = "sim") -> None:
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": mode,
+                "passed": passed,
+                "generated_at_utc": "2026-12-11T00:00:00+00:00",
+                "git": {"commit": "abc123", "dirty": False},
+                "environment": {"python": "3.13.0", "platform": "Linux", "genesis": "1.5.0"},
+                "checks": [{"name": "pytest-gpu", "status": "PASS" if passed else "FAIL", "duration_s": 1.0}],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_project_check_evidence_summary_cli_pass_and_fail(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    pass_report = tmp_path / "20261211_sim.json"
+    fail_report = tmp_path / "20261211_deep.json"
+    _write_report(pass_report, passed=True, mode="sim")
+    _write_report(fail_report, passed=False, mode="deep")
+
+    out_pass = tmp_path / "summary_pass.json"
+    rc_pass = project_check.main(["evidence-summary", str(pass_report), "-o", str(out_pass)])
+    stdout_pass = capsys.readouterr().out
+    assert rc_pass == 0
+    assert f"wrote {out_pass} (all_passed=True, reports=1)" in stdout_pass
+    assert json.loads(out_pass.read_text(encoding="utf-8"))["all_passed"] is True
+
+    out_fail = tmp_path / "summary_fail.json"
+    rc_fail = project_check.main(["evidence-summary", str(pass_report), str(fail_report), "-o", str(out_fail)])
+    stdout_fail = capsys.readouterr().out
+    assert rc_fail == 1
+    assert f"wrote {out_fail} (all_passed=False, reports=2)" in stdout_fail
+    loaded_fail = json.loads(out_fail.read_text(encoding="utf-8"))
+    assert loaded_fail["all_passed"] is False
+    assert len(loaded_fail["reports"]) == 2
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["evidence-summary", "-o", "out.json"],
+        ["evidence-summary", "r1.json"],
+        ["evidence-summary", "r1.json", "-o", "out.json", "--version", "0.3.13"],
+        ["evidence-summary", "r1.json", "-o", "out.json", "--report", "r.json"],
+        ["evidence-summary", "r1.json", "-o", "out.json", "--inventory", "inv.yaml"],
+        ["evidence-summary", "r1.json", "-o", "out.json", "--confirm-real"],
+        ["fast", "r1.json"],
+        ["fast", "-o", "out.json"],
+    ],
+)
+def test_project_check_evidence_summary_cli_rejects_invalid_args(argv: list[str]) -> None:
+    with pytest.raises(SystemExit) as exc:
+        project_check.main(argv)
+    assert exc.value.code == 2

@@ -8,7 +8,7 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from examples.rl.pick_place.metrics import PickPlaceMetrics, cube_clearance, grasp_distance, SUCCESS_HOLD_STEPS
+from examples.rl.pick_place.metrics import SUCCESS_HOLD_STEPS, PickPlaceMetrics, cube_clearance, grasp_distance
 
 
 def sample(m, *, x=0.3, y=0.3, height=0.0, forces=(0.5, 0.5), ee=0.19, support=0.17, gap=0.03, speed=0.0, robot=0.0):

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from dataclasses import fields
 import hashlib
-import math
 import json
-from pathlib import Path
+import math
 import time
+from dataclasses import dataclass, fields
+from pathlib import Path
 from typing import Callable
 
 import numpy as np
@@ -16,7 +15,6 @@ import numpy as np
 from ufactory.safety.interfaces import CollisionBackend, CollisionResult, KinematicsBackend
 from ufactory.safety.models import SafetyPolicy
 from ufactory.types import FloatArray
-
 
 SDK_SIMULATION_EVIDENCE_MAX_AGE_S = 300.0
 SDK_SIMULATION_EVIDENCE_SCHEMA_VERSION = 2

@@ -5,10 +5,9 @@ from __future__ import annotations
 import itertools
 import json
 import math
-import os
-from pathlib import Path
 import struct
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -332,7 +331,7 @@ def test_robotiq_assemblies_insert_adapter_and_lift_gripper(tmp_path: Path) -> N
     assert custom.parent == tmp_path
     for mesh in ET.parse(custom).getroot().iter("mesh"):
         fn = mesh.get("filename") or ""
-        assert not os.path.isabs(fn) and (custom.parent / fn).resolve().is_file()
+        assert Path(fn).is_absolute() and "\\" not in fn and (custom.parent / fn).resolve().is_file()
 
 
 # --- kinematics & Coal clearances ---------------------------------------------------------------------------------

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 import threading
+from contextlib import contextmanager
 from typing import Any, Iterator
 
 from ufactory.simulation.compat import require_genesis_version, require_pbr_hooks
@@ -23,10 +23,10 @@ def _queue() -> list[Any]:
 
 
 def _install_patch() -> None:
-    import trimesh
     import genesis as gs
     import genesis.utils.gltf as gltf_utils
     import genesis.utils.mesh as mesh_utils
+    import trimesh
 
     require_pbr_hooks(gs, gltf_utils, mesh_utils)
     original_parse = gltf_utils.parse_mesh_glb
@@ -140,7 +140,7 @@ def _restore_patch() -> None:
     if not _ORIGINALS:
         return
     _ORIGINALS["gltf_utils"].parse_mesh_glb = _ORIGINALS["parse_mesh_glb"]
-    setattr(_ORIGINALS["mesh_class"], "from_trimesh", _ORIGINALS["from_trimesh_descriptor"])
+    _ORIGINALS["mesh_class"].from_trimesh = _ORIGINALS["from_trimesh_descriptor"]
     _ORIGINALS["mesh_utils"].surface_uvs_to_trimesh_visual = _ORIGINALS["surface_uvs_to_trimesh_visual"]
     _ORIGINALS.clear()
 

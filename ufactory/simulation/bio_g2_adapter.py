@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
-import xml.etree.ElementTree as ET
 
 import numpy as np
 
 from ufactory.simulation.bio_g2_controller import (
+    DEFAULT_SERVO_PARAMETERS,
     BioG2ControlOutput,
     BioGripperG2Controller,
     ServoParameters,
@@ -20,6 +21,13 @@ from ufactory.simulation.bio_g2_model import (
     RIGHT_JOINT,
     BioGripperG2Model,
     gap_to_q,
+)
+from ufactory.simulation.gripper_protocol import (
+    ContinuousGripperCommand,
+    GripperSimCapabilities,
+    GripperSimCommand,
+    GripperSimSample,
+    sim_capabilities_for,
 )
 
 DT = BIO_G2_DT
@@ -81,7 +89,7 @@ def _resolve_joint(robot: Any, name: str) -> Any:
 
 def configure_bio_g2_drive(
     robot: Any,
-    parameters: ServoParameters = ServoParameters(),
+    parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
     *,
     damping: float = 0.0,
     frictionloss: float = 0.0,
@@ -105,7 +113,7 @@ def configure_bio_g2_drive(
 class BioG2GenesisAdapter:
     """Low-level Genesis adapter for Bio Gripper G2 symmetric split-drive servo."""
 
-    def __init__(self, entity: Any, parameters: ServoParameters = ServoParameters()) -> None:
+    def __init__(self, entity: Any, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
         self.entity, self.parameters = entity, parameters
         drive_idx, indices = configure_bio_g2_drive(entity, parameters)
         self.right = indices[0]
@@ -160,7 +168,7 @@ class BioG2GenesisController:
         robot: Any,
         *,
         initial_position_mm: float = 150.0,
-        parameters: ServoParameters = ServoParameters(),
+        parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
     ) -> None:
         self.robot = robot
         self.model = BioGripperG2Model.load()
@@ -171,12 +179,38 @@ class BioG2GenesisController:
         self.output: BioG2ControlOutput | None = None
         self.reset(initial_position_mm)
 
+    @property
+    def capabilities(self) -> GripperSimCapabilities:
+        """Static lead-screw parallel simulation capability descriptor."""
+        return sim_capabilities_for("bio_gripper_g2")
+
     def gap_mm(self) -> float:
         return float(self.controller.telemetry()["gap_mm"])
 
-    def reset(self, position_mm: float = 150.0) -> None:
-        self.controller.reset(position_mm)
+    def reset(self, position_mm: float | GripperSimCommand | None = 150.0) -> None:
+        if position_mm is None:
+            gap_mm = 150.0
+        elif isinstance(position_mm, ContinuousGripperCommand):
+            gap_mm = float(position_mm.gap_mm)
+        elif isinstance(position_mm, (int, float)) and not isinstance(position_mm, bool):
+            gap_mm = float(position_mm)
+        else:
+            raise TypeError(
+                f"BioG2GenesisController.reset expects gap_mm or ContinuousGripperCommand, got {type(position_mm).__name__}"
+            )
+        self.controller.reset(gap_mm)
         self.output = None
+
+    def send_command(self, cmd: GripperSimCommand) -> None:
+        if not isinstance(cmd, ContinuousGripperCommand):
+            raise TypeError(f"{type(self).__name__} requires ContinuousGripperCommand, got {type(cmd).__name__}")
+        # Route through self.command so fault-injection tests monkeypatching .command() continue working.
+        self.command(
+            cmd.gap_mm,
+            speed_percent=cmd.speed_percent,
+            force_percent=cmd.force_percent,
+            speed_mm_s=cmd.speed_mm_s,
+        )
 
     def command(
         self,
@@ -207,6 +241,15 @@ class BioG2GenesisController:
 
     def telemetry(self) -> dict:
         return self.controller.telemetry()
+
+    def sample_state(self) -> GripperSimSample:
+        """Read current simulated Bio G2 gap and servo telemetry."""
+        telemetry = self.telemetry()
+        return GripperSimSample(
+            actuation_kind=self.capabilities.actuation_kind,
+            gap_mm=float(telemetry["gap_mm"]),
+            extra=telemetry,
+        )
 
 
 def quaternion_rotation(quat: Any) -> np.ndarray:
@@ -276,7 +319,7 @@ def signed_plate_gaps_mm(
     )
     corners = corners @ quaternion_rotation(plate_quat).T + np.asarray(plate_pos, dtype=np.float64)
     gaps = []
-    for (point, normal), (position, quat) in zip(planes, finger_poses):
+    for (point, normal), (position, quat) in zip(planes, finger_poses, strict=True):
         rotation = quaternion_rotation(quat)
         world_point = rotation @ point + position
         gaps.append(float(np.min((corners - world_point) @ (rotation @ normal))) * 1000.0)

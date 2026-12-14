@@ -6,10 +6,9 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from ufactory.simulation.g2_controller import G2Controller
-from ufactory.simulation.g2_model import G2Model
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive, gripper_g2_sim_drive_to_gap_m
-from ufactory.simulation.g2_model import REFERENCE_GAP_MM
+from ufactory.simulation.g2_controller import G2Controller
+from ufactory.simulation.g2_model import REFERENCE_GAP_MM, G2Model
 
 # Trajectories recorded from the v0.3.1 scalar controller before it was merged
 # into the Torch implementation (inputs: joint state and measured gap).

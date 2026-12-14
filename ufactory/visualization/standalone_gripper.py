@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import argparse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import count
 
-import genesis as gs
-
+from ufactory.robots.assembly import get_mounting_plate
+from ufactory.robots.capabilities import GripperActuationKind, get_end_effector_capability
 from ufactory.robots.paths import (
     bio_gripper_g2_movable_visual_urdf,
     ft_sensor_ai1500_urdf,
@@ -25,7 +24,6 @@ from ufactory.robots.paths import (
 )
 from ufactory.simulation import make_rigid_options
 from ufactory.simulation.collision import configure_lite6_collision_filters
-from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.visualization.viewer import start_deferred_viewer
 
@@ -76,9 +74,9 @@ def _gripper_g2_controller(robot: object) -> Callable[[int], None]:
 
 def _bio_gripper_g2_controller(robot: object) -> Callable[[int], None]:
     from ufactory.grippers.bio_g2 import BioGripperG2
+    from ufactory.visualization.gripper_demo_cycle import setup_bio_g2_pd
 
-    gripper = BioGripperG2(robot)
-    gripper.setup_pd()
+    gripper = setup_bio_g2_pd(robot, BioGripperG2(robot))
     return lambda _step: gripper.control_pose(gripper.step_demo_target()[0])
 
 
@@ -126,30 +124,60 @@ def _robotiq_controller(variant: str) -> Callable[[object], Callable[[int], None
     return _setup
 
 
+def _ee_tool_spec(
+    name: str,
+    description: str,
+    urdf_loader: Callable[[], str],
+    base_pos: tuple[float, float, float],
+    controller: Callable[[object], Callable[[int], None]] | None = None,
+) -> StandaloneToolSpec:
+    cap = get_end_effector_capability(name)
+    return StandaloneToolSpec(
+        name=name,
+        description=description,
+        urdf_loader=urdf_loader,
+        base_pos=base_pos,
+        controller=controller,
+        calibrated_g2=bool(cap.calibrated_adaptive and cap.sim_section == "g2"),
+        calibrated_bio_g2=cap.actuation_kind is GripperActuationKind.LEAD_SCREW_PARALLEL,
+        calibrated_robotiq=cap.name if cap.calibrated_adaptive and cap.sim_section == "robotiq" else None,
+    )
+
+
+def _plate_tool_spec(name: str, description: str, urdf_loader: Callable[[], str]) -> StandaloneToolSpec:
+    plate = get_mounting_plate(name)
+    return StandaloneToolSpec(
+        name=name,
+        description=description,
+        urdf_loader=urdf_loader,
+        base_pos=(0.0, 0.0, plate.thickness_m),
+        base_quat=UPRIGHT_QUAT_WXYZ,
+        camera_pos=PLATE_CAMERA_POS,
+        camera_lookat=PLATE_CAMERA_LOOKAT,
+    )
+
+
 STANDALONE_TOOL_SPECS: dict[str, StandaloneToolSpec] = {
-    "gripper_g2": StandaloneToolSpec(
-        name="gripper_g2",
-        description="Gripper G2 open/close demo (standalone)",
-        urdf_loader=gripper_g2_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.35),
-        controller=_gripper_g2_controller,
-        calibrated_g2=True,
+    "gripper_g2": _ee_tool_spec(
+        "gripper_g2",
+        "Gripper G2 open/close demo (standalone)",
+        gripper_g2_movable_visual_urdf,
+        (0.0, 0.0, 0.35),
+        _gripper_g2_controller,
     ),
-    "robotiq_2f_85": StandaloneToolSpec(
-        name="robotiq_2f_85",
-        description="Robotiq 2F-85 open/close demo (standalone)",
-        urdf_loader=robotiq_2f_85_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.35),
-        controller=_robotiq_controller("robotiq_2f_85"),
-        calibrated_robotiq="robotiq_2f_85",
+    "robotiq_2f_85": _ee_tool_spec(
+        "robotiq_2f_85",
+        "Robotiq 2F-85 open/close demo (standalone)",
+        robotiq_2f_85_movable_visual_urdf,
+        (0.0, 0.0, 0.35),
+        _robotiq_controller("robotiq_2f_85"),
     ),
-    "robotiq_2f_140": StandaloneToolSpec(
-        name="robotiq_2f_140",
-        description="Robotiq 2F-140 open/close demo (standalone)",
-        urdf_loader=robotiq_2f_140_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.40),
-        controller=_robotiq_controller("robotiq_2f_140"),
-        calibrated_robotiq="robotiq_2f_140",
+    "robotiq_2f_140": _ee_tool_spec(
+        "robotiq_2f_140",
+        "Robotiq 2F-140 open/close demo (standalone)",
+        robotiq_2f_140_movable_visual_urdf,
+        (0.0, 0.0, 0.40),
+        _robotiq_controller("robotiq_2f_140"),
     ),
     "robotiq_mounting": StandaloneToolSpec(
         name="robotiq_mounting",
@@ -169,59 +197,46 @@ STANDALONE_TOOL_SPECS: dict[str, StandaloneToolSpec] = {
         camera_pos=(0.18, -0.22, 0.14),
         camera_lookat=(0.0, 0.0, 0.03),
     ),
-    "bio_gripper_g2": StandaloneToolSpec(
-        name="bio_gripper_g2",
-        description="Bio Gripper G2 open/close demo (standalone)",
-        urdf_loader=bio_gripper_g2_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.29),
-        controller=_bio_gripper_g2_controller,
-        calibrated_bio_g2=True,
+    "bio_gripper_g2": _ee_tool_spec(
+        "bio_gripper_g2",
+        "Bio Gripper G2 open/close demo (standalone)",
+        bio_gripper_g2_movable_visual_urdf,
+        (0.0, 0.0, 0.29),
+        _bio_gripper_g2_controller,
     ),
-    "lite6_gripper": StandaloneToolSpec(
-        name="lite6_gripper",
-        description="Lite6 gripper open/close demo (standalone)",
-        urdf_loader=lite6_gripper_movable_visual_urdf,
-        base_pos=(0.0, 0.0, 0.30),
-        controller=_lite6_gripper_controller,
+    "lite6_gripper": _ee_tool_spec(
+        "lite6_gripper",
+        "Lite6 gripper open/close demo (standalone)",
+        lite6_gripper_movable_visual_urdf,
+        (0.0, 0.0, 0.30),
+        _lite6_gripper_controller,
     ),
-    "vacuum_gripper": StandaloneToolSpec(
-        name="vacuum_gripper",
-        description="Vacuum gripper static preview (standalone)",
-        urdf_loader=vacuum_gripper_urdf,
-        base_pos=(0.0, 0.0, 0.20),
+    "vacuum_gripper": _ee_tool_spec(
+        "vacuum_gripper",
+        "Vacuum gripper static preview (standalone)",
+        vacuum_gripper_urdf,
+        (0.0, 0.0, 0.20),
     ),
-    "lite6_vacuum_gripper": StandaloneToolSpec(
-        name="lite6_vacuum_gripper",
-        description="Lite6 vacuum gripper static preview (standalone)",
-        urdf_loader=lite6_vacuum_gripper_visual_glb_urdf,
-        base_pos=(0.0, 0.0, 0.17),
+    "lite6_vacuum_gripper": _ee_tool_spec(
+        "lite6_vacuum_gripper",
+        "Lite6 vacuum gripper static preview (standalone)",
+        lite6_vacuum_gripper_visual_glb_urdf,
+        (0.0, 0.0, 0.17),
     ),
-    "xarm_mounting_plate": StandaloneToolSpec(
-        name="xarm_mounting_plate",
-        description="xArm5/6/7 mounting plate static preview (standalone)",
-        urdf_loader=xarm_mounting_plate_urdf,
-        base_pos=(0.0, 0.0, 0.008),
-        base_quat=UPRIGHT_QUAT_WXYZ,
-        camera_pos=PLATE_CAMERA_POS,
-        camera_lookat=PLATE_CAMERA_LOOKAT,
+    "xarm_mounting_plate": _plate_tool_spec(
+        "xarm_mounting_plate",
+        "xArm5/6/7 mounting plate static preview (standalone)",
+        xarm_mounting_plate_urdf,
     ),
-    "uf850_mounting_plate": StandaloneToolSpec(
-        name="uf850_mounting_plate",
-        description="UF850 mounting plate static preview (standalone)",
-        urdf_loader=uf850_mounting_plate_urdf,
-        base_pos=(0.0, 0.0, 0.010),
-        base_quat=UPRIGHT_QUAT_WXYZ,
-        camera_pos=PLATE_CAMERA_POS,
-        camera_lookat=PLATE_CAMERA_LOOKAT,
+    "uf850_mounting_plate": _plate_tool_spec(
+        "uf850_mounting_plate",
+        "UF850 mounting plate static preview (standalone)",
+        uf850_mounting_plate_urdf,
     ),
-    "lite6_mounting_plate": StandaloneToolSpec(
-        name="lite6_mounting_plate",
-        description="Lite 6 mounting plate static preview (standalone)",
-        urdf_loader=lite6_mounting_plate_urdf,
-        base_pos=(0.0, 0.0, 0.005),
-        base_quat=UPRIGHT_QUAT_WXYZ,
-        camera_pos=PLATE_CAMERA_POS,
-        camera_lookat=PLATE_CAMERA_LOOKAT,
+    "lite6_mounting_plate": _plate_tool_spec(
+        "lite6_mounting_plate",
+        "Lite 6 mounting plate static preview (standalone)",
+        lite6_mounting_plate_urdf,
     ),
 }
 
@@ -236,96 +251,6 @@ def _open_viewer(scene) -> None:
     for _ in range(VIEWER_WARMUP_STEPS):
         scene.step()
     start_deferred_viewer(scene)
-
-
-def _add_calibrated_args(parser: argparse.ArgumentParser, *, bio_g2: bool) -> None:
-    parser.add_argument("--position-mm", type=float, default=71 if bio_g2 else 0)
-    parser.add_argument("--speed-percent", type=float, default=50)
-    if bio_g2:
-        parser.add_argument("--speed-mm-s", type=float, default=None)
-    parser.add_argument("--force-percent", type=float, default=50)
-
-
-def _validate_calibrated_args(
-    args: argparse.Namespace,
-    *,
-    calibrated_g2: bool,
-    calibrated_bio_g2: bool,
-    calibrated_robotiq: str | None = None,
-) -> None:
-    if calibrated_g2:
-        from ufactory.simulation.g2_model import checked
-
-        for name, low, high in (("position_mm", 0, 84), ("speed_percent", 0, 100), ("force_percent", 1, 100)):
-            checked(getattr(args, name), low, high, name)
-    elif calibrated_bio_g2:
-        from ufactory.simulation.bio_g2_model import MAX_SPEED_MM_S, MIN_SPEED_MM_S, checked
-
-        for name, low, high in (("position_mm", 71, 150), ("speed_percent", 0, 100), ("force_percent", 1, 100)):
-            checked(getattr(args, name), low, high, name)
-        if args.speed_mm_s is not None:
-            checked(args.speed_mm_s, MIN_SPEED_MM_S, MAX_SPEED_MM_S, "speed_mm_s")
-    elif calibrated_robotiq is not None:
-        from ufactory.grippers.robotiq import get_robotiq_spec
-        from ufactory.simulation.g2_model import checked
-
-        open_mm = get_robotiq_spec(calibrated_robotiq).open_gap_mm
-        for name, low, high in (("position_mm", 0, open_mm), ("speed_percent", 0, 100), ("force_percent", 1, 100)):
-            checked(getattr(args, name), low, high, name)
-
-
-def parse_standalone_tool_args(argv: Sequence[str] | None = None) -> tuple[StandaloneToolSpec, argparse.Namespace]:
-    """Parse CLI arguments for the unified standalone tool viewer and resolve the matching tool spec."""
-    parser = argparse.ArgumentParser(description="View any standalone flange tool or mounting plate in Genesis")
-    parser.add_argument(
-        "--tool",
-        required=True,
-        choices=tuple(STANDALONE_TOOL_SPECS),
-        help="Flange tool (mounted orientation) or mounting plate (upright on floor) to preview",
-    )
-    parser.add_argument("--headless", action="store_true", help="Run without viewer window")
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
-        default="gpu",
-        help="Genesis backend (use cpu without a supported GPU)",
-    )
-    parser.add_argument("--position-mm", type=float, default=None, help="Target jaw opening (mm)")
-    parser.add_argument("--speed-percent", type=float, default=None, help="Gripper speed (%%)")
-    parser.add_argument(
-        "--speed-mm-s",
-        type=float,
-        default=None,
-        help="Bio Gripper G2 speed (mm/s, overrides --speed-percent)",
-    )
-    parser.add_argument("--force-percent", type=float, default=None, help="Gripper force limit (%%)")
-    args = parser.parse_args(argv)
-
-    spec = STANDALONE_TOOL_SPECS[args.tool]
-    gripper_opts = ("--position-mm", "--speed-percent", "--speed-mm-s", "--force-percent")
-    if not (spec.calibrated_g2 or spec.calibrated_bio_g2 or spec.calibrated_robotiq):
-        bad = [flag for flag in gripper_opts if getattr(args, flag.lstrip("-").replace("-", "_")) is not None]
-        if bad:
-            parser.error(f"{', '.join(bad)} not supported for --tool {spec.name}")
-    else:
-        if (spec.calibrated_g2 or spec.calibrated_robotiq) and args.speed_mm_s is not None:
-            parser.error("--speed-mm-s is only supported for --tool bio_gripper_g2")
-        if args.position_mm is None:
-            args.position_mm = 71.0 if spec.calibrated_bio_g2 else 0.0
-        if args.speed_percent is None:
-            args.speed_percent = 50.0
-        if args.force_percent is None:
-            args.force_percent = 50.0
-        try:
-            _validate_calibrated_args(
-                args,
-                calibrated_g2=spec.calibrated_g2,
-                calibrated_bio_g2=spec.calibrated_bio_g2,
-                calibrated_robotiq=spec.calibrated_robotiq,
-            )
-        except ValueError as exc:
-            parser.error(str(exc))
-    return spec, args
 
 
 def _run_standalone_viewer(
@@ -347,11 +272,49 @@ def _run_standalone_viewer(
     camera_pos: tuple[float, float, float] = CAMERA_POS,
     camera_lookat: tuple[float, float, float] = CAMERA_LOOKAT,
 ) -> dict | None:
-    from ufactory.simulation import genesis_backend_constant
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend(backend, logging_level="error", show_viewer=not headless):
+        return _run_standalone_viewer_in_session(
+            urdf_path,
+            controller,
+            headless=headless,
+            headless_steps=headless_steps,
+            calibrated_g2=calibrated_g2,
+            calibrated_bio_g2=calibrated_bio_g2,
+            calibrated_robotiq=calibrated_robotiq,
+            base_pos=base_pos,
+            base_quat=base_quat,
+            position_mm=position_mm,
+            speed_percent=speed_percent,
+            speed_mm_s=speed_mm_s,
+            force_percent=force_percent,
+            camera_pos=camera_pos,
+            camera_lookat=camera_lookat,
+        )
+
+
+def _run_standalone_viewer_in_session(
+    urdf_path: str,
+    controller: Callable[[object], Callable[[int], None]] | None,
+    *,
+    headless: bool,
+    headless_steps: int,
+    calibrated_g2: bool,
+    calibrated_bio_g2: bool,
+    calibrated_robotiq: str | None,
+    base_pos: tuple[float, float, float] | None,
+    base_quat: tuple[float, float, float, float] | None,
+    position_mm: float | None,
+    speed_percent: float,
+    speed_mm_s: float | None,
+    force_percent: float,
+    camera_pos: tuple[float, float, float],
+    camera_lookat: tuple[float, float, float],
+) -> dict | None:
+    import genesis as gs
 
     calibrated = calibrated_g2 or calibrated_bio_g2 or calibrated_robotiq is not None
-    require_genesis_runtime(gs)
-    gs.init(backend=genesis_backend_constant(gs, backend), logging_level="error")
     scene = gs.Scene(
         show_viewer=False,
         sim_options=gs.options.SimOptions(dt=0.02, substeps=32) if calibrated else gs.options.SimOptions(dt=0.01),
@@ -428,65 +391,34 @@ def _run_standalone_viewer(
     return None
 
 
-def run_standalone_tool_viewer(argv: Sequence[str] | None = None, *, headless_steps: int = 600) -> dict | None:
-    """Run the unified standalone tool viewer from CLI flags or ``argv``."""
-    spec, args = parse_standalone_tool_args(argv)
+def run_standalone_tool(
+    tool_name: str,
+    *,
+    backend: str = "gpu",
+    headless: bool = False,
+    headless_steps: int = 600,
+    position_mm: float | None = None,
+    speed_percent: float | None = None,
+    speed_mm_s: float | None = None,
+    force_percent: float | None = None,
+) -> dict | None:
+    """Run the standalone viewer for ``tool_name`` without CLI parsing."""
+    spec = STANDALONE_TOOL_SPECS[tool_name]
     return _run_standalone_viewer(
         spec.urdf_loader(),
         spec.controller,
-        backend=args.backend,
-        headless=args.headless,
+        backend=backend,
+        headless=headless,
         headless_steps=headless_steps,
         calibrated_g2=spec.calibrated_g2,
         calibrated_bio_g2=spec.calibrated_bio_g2,
         calibrated_robotiq=spec.calibrated_robotiq,
         base_pos=spec.base_pos,
         base_quat=spec.base_quat,
-        position_mm=args.position_mm,
-        speed_percent=50.0 if args.speed_percent is None else args.speed_percent,
-        speed_mm_s=args.speed_mm_s,
-        force_percent=50.0 if args.force_percent is None else args.force_percent,
+        position_mm=position_mm,
+        speed_percent=50.0 if speed_percent is None else speed_percent,
+        speed_mm_s=speed_mm_s,
+        force_percent=50.0 if force_percent is None else force_percent,
         camera_pos=spec.camera_pos,
         camera_lookat=spec.camera_lookat,
-    )
-
-
-def run_standalone_gripper_viewer(
-    description: str,
-    urdf_path: str,
-    controller: Callable[[object], Callable[[int], None]] | None = None,
-    *,
-    headless_steps: int = 600,
-    calibrated_g2: bool = False,
-    calibrated_bio_g2: bool = False,
-    base_pos: tuple[float, float, float] | None = None,
-    base_quat: tuple[float, float, float, float] | None = None,
-) -> dict | None:
-    """Run a tool demo, with the URDF root placed at ``base_pos`` / ``base_quat`` (w, x, y, z) when given."""
-    parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("--headless", action="store_true", help="Run without viewer window")
-    parser.add_argument(
-        "--backend",
-        choices=("cpu", "gpu"),
-        default="gpu",
-        help="Genesis backend (use cpu without a supported GPU)",
-    )
-    if calibrated_g2 or calibrated_bio_g2:
-        _add_calibrated_args(parser, bio_g2=calibrated_bio_g2)
-    args = parser.parse_args()
-    _validate_calibrated_args(args, calibrated_g2=calibrated_g2, calibrated_bio_g2=calibrated_bio_g2)
-    return _run_standalone_viewer(
-        urdf_path,
-        controller,
-        backend=args.backend,
-        headless=args.headless,
-        headless_steps=headless_steps,
-        calibrated_g2=calibrated_g2,
-        calibrated_bio_g2=calibrated_bio_g2,
-        base_pos=base_pos,
-        base_quat=base_quat,
-        position_mm=getattr(args, "position_mm", None),
-        speed_percent=getattr(args, "speed_percent", 50.0),
-        speed_mm_s=getattr(args, "speed_mm_s", None),
-        force_percent=getattr(args, "force_percent", 50.0),
     )

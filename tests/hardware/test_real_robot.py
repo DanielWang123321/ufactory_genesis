@@ -81,7 +81,7 @@ def real_robot() -> tuple[str, str]:
 
 @pytest.mark.hardware
 def test_dynamics_verify_real(real_robot):
-    from ufactory.dynamics.cli import cli_hardware_check
+    from ufactory.cli.dynamics import main_hardware_check
 
     ip, robot = real_robot
     args = [
@@ -98,8 +98,8 @@ def test_dynamics_verify_real(real_robot):
     suffix = os.environ.get("XARM_KINEMATICS_SUFFIX")
     if suffix:
         args.extend(["--kinematics-suffix", suffix])
-    rc = cli_hardware_check(args)
-    assert rc == 0, f"cli_hardware_check failed for {robot} (exit {rc})"
+    rc = main_hardware_check(args)
+    assert rc == 0, f"main_hardware_check failed for {robot} (exit {rc})"
 
 
 @pytest.mark.hardware

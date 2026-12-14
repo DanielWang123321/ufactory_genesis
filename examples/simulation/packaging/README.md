@@ -16,15 +16,19 @@ Grasp, transport, release and return-home checks remain in place.
 | Flag | Values / notes |
 |------|----------------|
 | `--robot` | Default `xarm6`; all five families supported in sim / dry-run |
-| `--gripper` | Optional: `default` / `g2` / `lite6` / `robotiq_2f_85` / `robotiq_2f_140` (`robotiq_2f_*`: `sim` / `dry-run` only; Robotiq on a real controller is validated only for pick-place with `robotiq_2f_85` on `xarm6`) |
-| `--mode` | Required for simulation: `sim` (default), `dry-run` (offline preflight) |
+| `--gripper` | Optional: `default` / `gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140` (`robotiq_2f_*`: `sim` / `dry-run` only; Robotiq on a real controller is validated only for pick-place with `robotiq_2f_85` on `xarm6`) |
+| `--mode` | `sim` (default, Genesis physics), `dry-run` (offline preflight), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
 | `--executor` | Default `servo_j`; also `servo_cartesian` |
 | `--backend` | Optional: `cpu` / `gpu`; same meaning as [pick-place](../pick_place/README.md#flags) |
 | `--cycles N` | Exact simulation cycle count (default 1) |
-| `--speed` | Simulation playback multiplier (`>1` is faster) |
+| `--playback-speed` | Simulation playback multiplier (`>1` is faster) |
 | `--table-height` | Simulation display height only; base-frame geometry unchanged |
 | `--visual` | Optional: hold the final viewer frame |
-| `--config` / `--print-config` / `--report` | Same roles as [pick-place](../pick_place/README.md#flags) |
+| `--config` / `--print-config` / `--report` | Same roles as [pick-place](../pick_place/README.md#flags); SDK evidence defaults to `reports/sdk_sim_<robot>_packaging.json` |
+| `--csv` / `--sim-report` | `sim` only: per-step execution samples (CSV) / execution report (JSON) |
+| `--position-mm` / `--speed-percent` / `--force-percent` | `sim` only: Gripper G2 / Robotiq command (target gap in mm, default 0; speed and force in %, default 50), overriding `simulation.g2.*` / `simulation.robotiq.*` |
+| `--allow-approx-motion` / `--sim-rate-hz` / `--arm-servo-delay` / `--arm-feedforward` | Same as [pick-place](../pick_place/README.md#flags) |
+| `--ip` / `--calibration` / `--confirm-real` | `sdk-sim` / `real`; see [Real robot](#real-robot) |
 
 ## Commands
 
@@ -49,7 +53,7 @@ python examples/simulation/packaging/run.py \
 
 # xArm7 + Gripper G2: packaging offline trajectory and collision preflight
 python examples/simulation/packaging/run.py \
-  --robot xArm7 --mode dry-run --executor servo_j
+  --robot xarm7 --mode dry-run --executor servo_j
 
 # xArm6 + Gripper G2: packaging physics simulation with partial configuration overlay
 python examples/simulation/packaging/run.py \

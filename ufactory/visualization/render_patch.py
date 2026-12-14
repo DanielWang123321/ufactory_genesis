@@ -26,7 +26,6 @@ from typing import Any, Callable
 
 from ufactory.simulation.compat import require_present_hold_hooks
 
-
 _HOLD_FLAG = "_uf_hold_present"
 _DRAWN_FLAG = "_uf_scene_drawn"
 _READY_FLAG = "_uf_frame_ready"

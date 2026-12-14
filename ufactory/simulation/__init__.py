@@ -11,8 +11,10 @@ from ufactory.simulation.bio_g2_model import (
     BioGripperG2Model,
     bio_g2_physics_summary,
 )
+from ufactory.simulation.compat import (
+    forward_kinematics,
+)
 from ufactory.simulation.g2_model import G2Model, g2_physics_summary
-from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
 from ufactory.simulation.physics import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -23,13 +25,14 @@ from ufactory.simulation.physics import (
     make_rigid_options,
     validate_rigid_physics,
 )
-from ufactory.simulation.compat import (
-    forward_kinematics,
-)
+from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
 from ufactory.simulation.runtime import (
     BACKEND_INIT_HINT,
+    SIMULATION_CACHE_ENV_VARS,
     GenesisRuntimeError,
     GenesisRuntimeManager,
+    configure_cache_environment,
+    default_simulation_cache_root,
     genesis_backend_constant,
     override_simulation_backend,
 )
@@ -37,6 +40,15 @@ from ufactory.simulation.runtime import (
 # Torch-dependent exports are loaded on first access so that importing this
 # package (e.g. for ``physics`` or ``runtime``) works without the ``sim`` extra.
 _LAZY_EXPORTS = {
+    "BinaryGripperCommand": "ufactory.simulation.gripper_protocol",
+    "ContinuousGripperCommand": "ufactory.simulation.gripper_protocol",
+    "GripperActuationKind": "ufactory.simulation.gripper_protocol",
+    "GripperSimCapabilities": "ufactory.simulation.gripper_protocol",
+    "GripperSimCommand": "ufactory.simulation.gripper_protocol",
+    "GripperSimSample": "ufactory.simulation.gripper_protocol",
+    "SimGripperProtocol": "ufactory.simulation.gripper_protocol",
+    "SuctionCommand": "ufactory.simulation.gripper_protocol",
+    "sim_capabilities_for": "ufactory.simulation.gripper_protocol",
     "BioG2ControlOutput": "ufactory.simulation.bio_g2_controller",
     "BioGripperG2Controller": "ufactory.simulation.bio_g2_controller",
     "BioG2GenesisAdapter": "ufactory.simulation.bio_g2_adapter",
@@ -55,6 +67,8 @@ _LAZY_EXPORTS = {
     "JointServoDrive": "ufactory.simulation.joint_servo",
     "JointServoLagSpec": "ufactory.simulation.joint_servo",
     "JointServoOutput": "ufactory.simulation.joint_servo",
+    "Lite6PneumaticSimGripper": "ufactory.simulation.pneumatic_gripper",
+    "VacuumSuctionSimGripper": "ufactory.simulation.pneumatic_gripper",
     "reset_arm_servo": "ufactory.simulation.joint_servo",
     "step_arm_servo": "ufactory.simulation.joint_servo",
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
@@ -82,6 +96,17 @@ if TYPE_CHECKING:
         validate_g2_contact_substeps,
     )
     from ufactory.simulation.g2_controller import ControlOutput, G2Controller
+    from ufactory.simulation.gripper_protocol import (
+        BinaryGripperCommand,
+        ContinuousGripperCommand,
+        GripperActuationKind,
+        GripperSimCapabilities,
+        GripperSimCommand,
+        GripperSimSample,
+        SimGripperProtocol,
+        SuctionCommand,
+        sim_capabilities_for,
+    )
     from ufactory.simulation.joint_servo import (
         JOINT_SERVO_LAG_PRESETS,
         JointServoConfig,
@@ -91,6 +116,7 @@ if TYPE_CHECKING:
         reset_arm_servo,
         step_arm_servo,
     )
+    from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
@@ -119,7 +145,17 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "BinaryGripperCommand",
+    "ContinuousGripperCommand",
+    "GripperActuationKind",
+    "GripperSimCapabilities",
+    "GripperSimCommand",
+    "GripperSimSample",
+    "SimGripperProtocol",
+    "SuctionCommand",
+    "sim_capabilities_for",
     "BACKEND_INIT_HINT",
+    "SIMULATION_CACHE_ENV_VARS",
     "BIO_G2_CONTACT_SOL_PARAMS",
     "BIO_G2_MIMIC_SOL_PARAMS",
     "BIO_G2_PHYSICS_PROFILE",
@@ -146,6 +182,8 @@ __all__ = [
     "JointServoDrive",
     "JointServoLagSpec",
     "JointServoOutput",
+    "Lite6PneumaticSimGripper",
+    "VacuumSuctionSimGripper",
     "reset_arm_servo",
     "step_arm_servo",
     "GenesisRuntimeError",
@@ -153,7 +191,9 @@ __all__ = [
     "bio_g2_physics_summary",
     "configure_bio_g2_drive",
     "configure_bio_g2_mimic_constraints",
+    "configure_cache_environment",
     "configure_g2_mimic_constraints",
+    "default_simulation_cache_root",
     "g2_physics_summary",
     "forward_kinematics",
     "genesis_backend_constant",

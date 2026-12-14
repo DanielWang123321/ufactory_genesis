@@ -18,6 +18,7 @@ from ufactory.dynamics.analysis import (
     analyze_genesis_internal,
     analyze_mass_matrices,
     analyze_pin_vs_real,
+    build_dynamics_sample,
     build_static_pose_analysis,
     estimate_pd_residual,
     motor_current_to_torque,
@@ -30,7 +31,6 @@ from ufactory.dynamics.report import (
     SafePose,
     ValidationStatus,
 )
-from ufactory.dynamics.analysis import build_dynamics_sample
 from ufactory.robots.runtime import get_robot_runtime_profile
 
 

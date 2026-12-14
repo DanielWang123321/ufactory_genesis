@@ -40,12 +40,14 @@ class Segment:
     # ``joint_lspb_samples``: row 0 is the first target after ``q_start`` and
     # the final row equals ``q_end``.
     q_samples: FloatArray | None = None
-    # MoveL (link6 base-frame xyz, m; orientation fixed gripper-down)
+    # MoveL (link6 base-frame xyz, m; optional explicit N x 3 or N x 7 [xyz + xyzw] samples)
     pose_start: FloatArray | None = None
     pose_end: FloatArray | None = None
+    pose_samples: FloatArray | None = None
     # Gripper (physical two-finger gap, m)
     gap_start: float | None = None
     gap_end: float | None = None
+    gap_samples: FloatArray | None = None
     samples_count: int = 0
 
     def length(self) -> str:
@@ -85,6 +87,13 @@ class Segment:
             )
             return q, n
         if self.kind == "movel":
+            if self.pose_samples is not None:
+                p = np.asarray(self.pose_samples, dtype=np.float64)
+                if p.ndim != 2 or p.shape[0] < 1 or p.shape[1] not in (3, 7) or not np.all(np.isfinite(p)):
+                    raise ValueError(
+                        f"MoveL segment {self.label!r} pose_samples must be a finite non-empty (N, 3) or (N, 7) array"
+                    )
+                return p.copy(), int(p.shape[0])
             assert self.pose_start is not None and self.pose_end is not None
             p, n, _ = P.linear_cartesian_samples(
                 self.pose_start,
@@ -95,6 +104,15 @@ class Segment:
             )
             return p, n
         if self.kind == "gripper":
+            if self.gap_samples is not None:
+                g = np.asarray(self.gap_samples, dtype=np.float64)
+                if g.ndim == 1:
+                    g = g.reshape(-1, 1)
+                if g.ndim != 2 or g.shape[0] < 1 or g.shape[1] != 1 or not np.all(np.isfinite(g)):
+                    raise ValueError(
+                        f"Gripper segment {self.label!r} gap_samples must be a finite non-empty (N, 1) array"
+                    )
+                return g.copy(), int(g.shape[0])
             assert self.gap_start is not None and self.gap_end is not None
             g, n, _ = P.gap_lspb_samples(
                 self.gap_start,
@@ -123,16 +141,16 @@ class JointLimits:
         speed_rad_s: float,
         mvacc_rad_s2: float,
         *,
-        reach_m: float = P._DEFAULT_LINK_LINEAR_REACH_M,
+        reach_m: float = P.DEFAULT_LINK_LINEAR_REACH_M,
         linear_speed_m_s: float | None = None,
         linear_acc_m_s2: float | None = None,
     ) -> JointLimits:
         v_j, a_j = P.joint_limits(speed_rad_s, mvacc_rad_s2)
         v_l, a_l = P.linear_limits_from_joint(speed_rad_s, mvacc_rad_s2, reach_m=reach_m)
         if linear_speed_m_s is not None:
-            v_l = float(linear_speed_m_s) if float(linear_speed_m_s) > 0.0 else P._EPS
+            v_l = float(linear_speed_m_s) if float(linear_speed_m_s) > 0.0 else P.LSPB_EPS
         if linear_acc_m_s2 is not None:
-            a_l = float(linear_acc_m_s2) if float(linear_acc_m_s2) > 0.0 else P._EPS
+            a_l = float(linear_acc_m_s2) if float(linear_acc_m_s2) > 0.0 else P.LSPB_EPS
         return cls(v_j, a_j, v_l, a_l)
 
 

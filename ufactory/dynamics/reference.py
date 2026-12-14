@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 # Align with the common Genesis scene gravity magnitude (m/s^2).
 DEFAULT_GRAVITY_VECTOR = (0.0, 0.0, -9.81)
@@ -24,7 +25,7 @@ class PinocchioReference:
         self,
         urdf_path: str | Any,
         *,
-        gravity_vector: Sequence[float] | None = None,
+        gravity_vector: Sequence[float] | npt.NDArray[Any] | None = None,
     ):
         try:
             import pinocchio as pin
@@ -39,16 +40,21 @@ class PinocchioReference:
         g = np.asarray(gravity_vector if gravity_vector is not None else DEFAULT_GRAVITY_VECTOR, dtype=np.float64)
         self.model.gravity.linear = g
 
-    def mass_matrix(self, q: Sequence[float]) -> np.ndarray:
+    def mass_matrix(self, q: Sequence[float] | npt.NDArray[Any]) -> np.ndarray:
         q_np = np.asarray(q, dtype=np.float64)
         mat = self.pin.crba(self.model, self.data, q_np)
         return np.asarray((mat + mat.T) * 0.5, dtype=np.float64)
 
-    def gravity(self, q: Sequence[float]) -> np.ndarray:
+    def gravity(self, q: Sequence[float] | npt.NDArray[Any]) -> np.ndarray:
         q_np = np.asarray(q, dtype=np.float64)
         return np.asarray(self.pin.computeGeneralizedGravity(self.model, self.data, q_np), dtype=np.float64)
 
-    def rnea(self, q: Sequence[float], qd: Sequence[float], qdd: Sequence[float]) -> np.ndarray:
+    def rnea(
+        self,
+        q: Sequence[float] | npt.NDArray[Any],
+        qd: Sequence[float] | npt.NDArray[Any],
+        qdd: Sequence[float] | npt.NDArray[Any],
+    ) -> np.ndarray:
         return np.asarray(
             self.pin.rnea(
                 self.model,

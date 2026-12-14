@@ -3,20 +3,28 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
+from pathlib import Path
 
 from ufactory.config import load_runtime_config
 from ufactory.training import REACH_RL_ROBOTS, build_reach_task_configs, load_training_recipe
 
-from .runtime import DEFAULT_RECIPE, OUTPUT_ROOT, REACH_BACKENDS, ROOT, configure_runtime, resolve_reach_backend
+from .runtime import (
+    DEFAULT_RECIPE,
+    OUTPUT_ROOT,
+    REACH_BACKENDS,
+    REACH_FRAMEWORKS,
+    ROOT,
+    configure_runtime,
+    resolve_reach_backend,
+)
 
 
 def write_json(path: Path, value: dict) -> None:
@@ -162,6 +170,7 @@ def record_source_hashes(output: Path, args: argparse.Namespace) -> None:
         {
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
             "robot": runtime.robot.key,
+            "framework": getattr(args, "framework", "rsl_rl"),
             "backend": getattr(args, "backend", "gpu"),
             "recipe": str(args.recipe),
             "runtime_config": None if args.runtime_config is None else str(args.runtime_config),
@@ -175,14 +184,23 @@ def common_options(args: argparse.Namespace) -> list[str]:
     options = ["--robot", str(args.robot), "--recipe", str(args.recipe)]
     if args.runtime_config is not None:
         options += ["--runtime-config", str(args.runtime_config)]
+    framework = getattr(args, "framework", "rsl_rl")
+    if framework != "rsl_rl":
+        options += ["--framework", str(framework)]
     backend = getattr(args, "backend", None)
     if backend is not None:
         options += ["--backend", str(backend)]
     return options
 
 
+def _checkpoint_glob_and_iter(framework: str) -> tuple[str, str]:
+    ext = ".zip" if framework == "sb3" else ".pt"
+    return f"model_*{ext}", ext
+
+
 def smoke(output: Path, args: argparse.Namespace) -> None:
     common = common_options(args)
+    _pattern, ckpt_ext = _checkpoint_glob_and_iter(getattr(args, "framework", "rsl_rl"))
     run(
         output,
         "smoke-train",
@@ -216,7 +234,7 @@ def smoke(output: Path, args: argparse.Namespace) -> None:
             "--seed",
             str(args.seeds[0]),
             "--resume",
-            str(output / "smoke/model_1.pt"),
+            str(output / f"smoke/model_1{ckpt_ext}"),
         ],
     )
     run(
@@ -227,7 +245,7 @@ def smoke(output: Path, args: argparse.Namespace) -> None:
             "examples.rl.reach.evaluate",
             *common,
             "--checkpoint",
-            str(output / "smoke-resume/model_2.pt"),
+            str(output / f"smoke-resume/model_2{ckpt_ext}"),
             "-B",
             "64",
             "--episodes",
@@ -245,7 +263,8 @@ def select_checkpoint(output: Path, directory: Path, seed: int, args: argparse.N
     selection = directory / "checkpoint-selection.json"
     if selection.exists():
         raise FileExistsError(f"checkpoint selection already exists: {selection}")
-    checkpoints = sorted(directory.glob("model_*.pt"), key=lambda path: int(path.stem.split("_")[1]))
+    pattern, _ext = _checkpoint_glob_and_iter(getattr(args, "framework", "rsl_rl"))
+    checkpoints = sorted(directory.glob(pattern), key=lambda path: int(path.stem.split("_")[1]))
     if not checkpoints:
         raise FileNotFoundError(f"no checkpoints to select in {directory}")
     reports = [directory / (checkpoint.stem + "-development.json") for checkpoint in checkpoints]
@@ -349,6 +368,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-iterations", type=int)
     parser.add_argument("--seeds", type=int, nargs="+", default=[7])
     parser.add_argument(
+        "--framework",
+        choices=REACH_FRAMEWORKS,
+        default="rsl_rl",
+        help="RL framework: rsl_rl (default) or sb3",
+    )
+    parser.add_argument(
         "--backend",
         choices=REACH_BACKENDS,
         default=None,
@@ -398,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "stop_reason": "running",
         "robot": args.robot,
+        "framework": args.framework,
         "backend": args.backend,
         "stage": args.stage,
         "training_seeds": args.seeds,

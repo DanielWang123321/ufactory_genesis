@@ -5,9 +5,9 @@ from __future__ import annotations
 import contextlib
 import copy
 import os
-from pathlib import Path
 import random
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -19,9 +19,9 @@ pytest.importorskip("rsl_rl")
 pytest.importorskip("pyglet")
 
 from examples.rl.reach import visualize as vis_realtime
+from examples.rl.reach.env import XArm6ReachEnv
 from examples.rl.reach.realtime_env import RealtimeReachEnv
 from examples.rl.reach.realtime_viewer import RealtimeClock, warmup
-from examples.rl.reach.env import XArm6ReachEnv
 
 
 def test_visualize_import_does_not_force_glx() -> None:
@@ -162,14 +162,16 @@ def test_one_arm_holds_for_50_ticks_while_other_commands_keep_updating(env):
     env.target_pos[0] = 0
     actions = torch.ones(4, 6)
     actions[0] = 0
-    _, _, done, info = env.step(actions)
+    _, _, terminated, truncated, info = env.step(actions)
+    done = terminated | truncated
     assert done.tolist() == [True, False, False, False]
     assert info["reach_done_steps"].tolist() == [1]
     assert env.hold_steps_left.tolist() == [50, 0, 0, 0]
     arrival_command = env.position_command[0].clone()
     for tick in range(50):
         previous = env.position_command[1:].clone()
-        _, reward, done, info = env.step(torch.ones(4, 6))
+        _, reward, terminated, truncated, info = env.step(torch.ones(4, 6))
+        done = terminated | truncated
         assert env.scene.ticks == tick + 2
         assert not done.any()
         assert reward[0] == 0
@@ -194,7 +196,7 @@ def test_staggered_successes_reset_independently_without_duplicate_reports(env):
     for tick in range(62):
         if tick == 10:
             env.target_pos[1] = 0
-        _, _, _, info = env.step(torch.zeros(4, 6))
+        _, _, _, _, info = env.step(torch.zeros(4, 6))
         reported.extend(info.get("reach_done_envs_idx", torch.tensor([])).tolist())
         if tick == 50:
             assert env.hold_steps_left.tolist() == [0, 10, 0, 0]
@@ -208,12 +210,14 @@ def test_staggered_successes_reset_independently_without_duplicate_reports(env):
 
 def test_all_arms_success_together_counts_once_and_steps_once_per_call(env):
     env.target_pos[:] = 0
-    _, reward, done, info = env.step(torch.zeros(4, 6))
+    _, reward, terminated, truncated, info = env.step(torch.zeros(4, 6))
+    done = terminated | truncated
     assert done.tolist() == [True] * 4
     assert info["reach_done_envs_idx"].tolist() == [0, 1, 2, 3]
     assert torch.allclose(reward, torch.full((4,), 2.02))
     for _ in range(50):
-        _, reward, done, _ = env.step(torch.ones(4, 6))
+        _, reward, terminated, truncated, _ = env.step(torch.ones(4, 6))
+        done = terminated | truncated
         assert not done.any()
         assert not reward.any()
     assert env.scene.ticks == 51
@@ -223,10 +227,12 @@ def test_all_arms_success_together_counts_once_and_steps_once_per_call(env):
 def test_timeout_resets_immediately_and_success_takes_precedence(env):
     env.target_pos[0] = 0
     env.episode_length_buf[:2] = 249
-    _, _, done, info = env.step(torch.zeros(4, 6))
+    _, _, terminated, truncated, info = env.step(torch.zeros(4, 6))
+    done = terminated | truncated
     assert done.tolist() == [True, True, False, False]
     assert info["reach_done_success"].tolist() == [True, False]
-    assert info["time_outs"].tolist() == [0, 1, 0, 0]
+    assert terminated.tolist() == [True, False, False, False]
+    assert truncated.tolist() == [False, True, False, False]
     assert env.hold_steps_left.tolist() == [50, 0, 0, 0]
     assert env.episode_length_buf.tolist() == [250, 0, 1, 1]
     assert env.scene.ticks == 1
@@ -234,15 +240,15 @@ def test_timeout_resets_immediately_and_success_takes_precedence(env):
 
 def test_success_threshold_remains_strictly_below_5mm(env):
     env.target_pos[:3] = torch.tensor([[0.0049, 0, 0], [0.005, 0, 0], [0.0051, 0, 0]])
-    _, _, done, _ = env.step(torch.zeros(4, 6))
-    assert done.tolist() == [True, False, False, False]
+    _, _, terminated, truncated, _ = env.step(torch.zeros(4, 6))
+    assert (terminated | truncated).tolist() == [True, False, False, False]
 
 
 def test_zero_hold_resets_on_arrival(env):
     env.hold_steps = 0
     env.target_pos[0] = 0
-    _, _, done, _ = env.step(torch.zeros(4, 6))
-    assert done[0]
+    _, _, terminated, truncated, _ = env.step(torch.zeros(4, 6))
+    assert (terminated | truncated)[0]
     assert env.hold_steps_left[0] == 0
     assert env.episode_length_buf[0] == 0
     assert torch.all(env.target_pos[0] >= 1)
@@ -259,13 +265,13 @@ def test_active_transition_matches_training_environment(env):
     # Switch the same fixture between both implementations, with no completion.
     state = env.training_state_dict()
     actions = torch.tensor([[2.0, -2.0, 0.1, -0.1, 0.0, 0.5]]).expand(4, -1)
-    expected_obs, expected_reward, expected_done, _ = XArm6ReachEnv.step(env, actions)
+    expected_obs, expected_reward, expected_term, expected_trunc, _ = XArm6ReachEnv.step(env, actions)
     expected_state = env.training_state_dict()
     env.load_training_state_dict(state)
-    obs, reward, done, _ = env.step(actions)
-    assert torch.equal(obs["policy"], expected_obs["policy"])
+    obs, reward, term, trunc, _ = env.step(actions)
+    assert torch.equal(obs, expected_obs)
     assert torch.equal(reward, expected_reward)
-    assert torch.equal(done, expected_done)
+    assert torch.equal(term | trunc, expected_term | expected_trunc)
     for key in ("position_command", "episode_length_buf", "metric_steps"):
         assert torch.equal(env.training_state_dict()[key], expected_state[key])
 
@@ -361,6 +367,7 @@ class _StopAfterInit(RuntimeError):
 @pytest.mark.parametrize("backend", ["cpu", "cuda", "amdgpu", "metal"])
 def test_reach_cli_entries_forward_selected_backend_to_gs_init(entry, backend, tmp_path, monkeypatch):
     from importlib import import_module
+
     from examples.rl.reach.runtime import reach_backend_constant
 
     module = import_module("examples.rl.reach." + entry)
@@ -445,6 +452,7 @@ def test_evaluate_rejects_mismatched_summary_json_count_before_gs_init(tmp_path,
 
 def test_evaluate_batches_multiple_checkpoints_and_seeds_on_single_env(tmp_path, monkeypatch):
     import json
+
     from examples.rl.reach import evaluate
     from ufactory.training import load_training_config, write_checkpoint_manifest
 

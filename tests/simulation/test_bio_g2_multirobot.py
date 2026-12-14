@@ -10,9 +10,9 @@ import pytest
 
 from ufactory.trajectory import bio_g2_replay as replay
 from ufactory.trajectory.bio_g2_frames import (
-    BioG2TaskFrames,
     HOME_GRASP_XYZ_M,
     SUPPORTED_ROBOTS,
+    BioG2TaskFrames,
     pose_components,
     pose_matrix,
     quaternion_slerp,
@@ -22,8 +22,6 @@ from ufactory.trajectory.bio_g2_frames import (
 
 @pytest.fixture
 def cli_module():
-    pytest.importorskip("torch")
-    pytest.importorskip("genesis")
     from ufactory.cli import pick_place
 
     return pick_place
@@ -98,29 +96,70 @@ def test_slerp_handles_antipodal_and_half_turn_quaternions():
     np.testing.assert_allclose(q, [2**-0.5, 0, 0, 2**-0.5])
 
 
-@pytest.mark.parametrize("robot", SUPPORTED_ROBOTS)
-def test_bio_cli_accepts_four_robots_and_defaults_to_cartesian(monkeypatch, robot, cli_module):
+@pytest.mark.parametrize(
+    ("robot", "executor"),
+    [
+        ("xarm5", "servo_j"),
+        ("xarm6", "servo_cartesian"),
+        ("xarm6", "servo_j"),
+        ("xarm7", "servo_cartesian"),
+        ("uf850", "servo_j"),
+    ],
+)
+def test_bio_cli_accepts_four_robots_and_passes_safety_gate(monkeypatch, robot, executor, cli_module, tmp_path):
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
     pick_place = cli_module
     calls = []
     monkeypatch.setattr(
         replay, "run_bio_g2_pick_place", lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}
     )
-    assert pick_place.main(["--robot", robot, "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
+    report_path = tmp_path / f"{robot}_{executor}_preflight.json"
+    assert (
+        pick_place.main(
+            [
+                "--robot",
+                robot,
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sim",
+                "--executor",
+                executor,
+                "--report",
+                str(report_path),
+            ]
+        )
+        == 0
+    )
     assert calls[0]["robot"] == robot
-    assert calls[0]["executor"] == "servo_cartesian"
+    assert calls[0]["executor"] == executor
+    assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True
 
 
-def test_other_grippers_still_require_executor_and_lite6_rejects_bio(cli_module):
+def test_other_grippers_default_to_servo_j_and_lite6_rejects_bio(cli_module, monkeypatch):
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.safety.interfaces import CollisionResult
+
+    class _StubCollision:
+        def check(self, q_rad, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
+            return CollisionResult(colliding=False, min_distance_m=0.08)
+
+        def check_all(self, q_rad, *, stage: str, gripper_drive: float | None = None):
+            return (self.check(q_rad, stage=stage, gripper_drive=gripper_drive),)
+
     pick_place = cli_module
-    for argv in (
-        ["--robot", "xarm6", "--mode", "sim"],
-        ["--robot", "lite6", "--mode", "sim", "--gripper", "bio_gripper_g2"],
-    ):
-        with pytest.raises(SystemExit) as exc:
-            pick_place.main(argv)
-        assert exc.value.code == 2
+    with pytest.raises(SystemExit) as exc:
+        pick_place.main(["--robot", "lite6", "--mode", "sim", "--gripper", "bio_gripper_g2"])
+    assert exc.value.code == 2
     with pytest.raises(ValueError, match="robot"):
         BioG2TaskFrames.load("lite6")
+    monkeypatch.setattr(
+        pick_place,
+        "_backends",
+        lambda cfg, path, **_kw: (build_arm_controller(cfg, path), _StubCollision()),
+    )
+    assert pick_place.main(["--robot", "xarm6", "--mode", "dry-run"]) == 0
 
 
 @pytest.mark.parametrize("position,rotation", [(0.5001, 0), (0, 0.001001)])

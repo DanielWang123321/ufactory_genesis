@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import numpy as np
 import pytest
 
@@ -160,10 +159,11 @@ def test_default_pick_place_layout_matches_reference_sequence():
 def test_default_pick_place_program_preflight_passes_servo_j():
     pytest.importorskip("pinocchio")
     pytest.importorskip("genesis")
-    from ufactory.cli.pick_place import _compile_servo_j_program
+    from ufactory.cli.pick_place import _arm_q_from_scene, _build_ik_scene
     from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend, PinocchioKinematicsBackend
     from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
     from ufactory.simulation import GenesisRuntimeManager
+    from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
     from ufactory.trajectory.preflight import create_safety_gate
 
     config = load_runtime_config("xarm6")
@@ -200,7 +200,9 @@ def test_default_pick_place_program_preflight_passes_servo_j():
         relocated_stages=OBJECT_RELOCATED_STAGES,
     )
     with GenesisRuntimeManager(config.simulation):
-        program, _ctx, q_home = _compile_servo_j_program(config, calibration=None)
+        ctx = _build_ik_scene(config, calibration=None)
+        q_home = _arm_q_from_scene(ctx)
+        program = compile_cartesian_program_to_joint_stream(_build_program(config, q_home=q_home), ctx)
     assert program.segments[0].kind == "movej"
     assert program.segments[0].label == "start"
     start_samples, n_start = program.segments[0].samples(program.rate)

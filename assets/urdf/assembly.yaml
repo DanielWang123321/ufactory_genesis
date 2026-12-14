@@ -1,7 +1,7 @@
 # Runtime URDF assembly: arm + mounting plate / camera stand / cameras / end-effector parts.
 #
 # ufactory.robots.assembly composes "arm URDF [+ mounting plate] [+ accessory] [+ end-effector part]" into one
-# deterministic URDF under .cache/ufactory/urdf/composed/ (relative mesh paths, content-addressed file name).
+# deterministic URDF under ~/.cache/ufactory_genesis/urdf/composed/ (resolved POSIX mesh paths, content-addressed file name; overridable via UFACTORY_CACHE_DIR).
 # Arm sources come from the robot registry: visual "glb" uses <key>_visual.glb.urdf, visual "stl" uses the default
 # <key>.urdf.
 #

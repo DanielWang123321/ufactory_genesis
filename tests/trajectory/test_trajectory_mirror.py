@@ -17,23 +17,21 @@ import pytest
 import torch
 
 from ufactory.config import load_runtime_config
+from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
 from ufactory.simulation import GenesisRuntimeManager
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.mirror_executor import (
+    LITE6_MIRROR_VISUAL_GAP_SHRINK_M,
     AsyncMirrorBridge,
     KinematicCarryTracker,
     TrajKinematicMirror,
-)
-from ufactory.trajectory.planner import CartesianWaypoint, TrajectoryPlannerConfig, plan_mixed_waypoints
-from ufactory.trajectory.mirror_executor import (
-    LITE6_MIRROR_VISUAL_GAP_SHRINK_M,
     mirror_grip_drive_for_gap_m,
     resolve_segment_start_arm_q,
     resolve_tick_arm_q,
     resolve_tick_grip_drive,
 )
+from ufactory.trajectory.planner import CartesianWaypoint, TrajectoryPlannerConfig, plan_mixed_waypoints
 from ufactory.trajectory.scene import build_scene, drive_for_gap_m
-from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 

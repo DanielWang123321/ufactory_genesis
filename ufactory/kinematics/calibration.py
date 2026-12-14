@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import math
 import os
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
-from ufactory.robots.paths import PROJECT_ROOT, kinematics_user_dir
+from ufactory.robots.asset_root import default_urdf_cache_dir
+from ufactory.robots.paths import kinematics_user_dir
 from ufactory.robots.registry import get_robot_profile, robot_name_for_controller
 
 # SN positions 3-6 (1-based) = four-digit model code, e.g. XI130506... -> 1305
@@ -105,7 +106,7 @@ def load_kinematics_calibration(
             raise ValueError(
                 f"{yaml_path}: legacy calibration schema with root 'kinematics' is not accepted; "
                 "regenerate this robot-bound file with "
-                "'python scripts/gen_kinematics_params.py <robot-ip>' so it includes "
+                "'ufactory-gen-kinematics-params --ip <robot-ip>' so it includes "
                 "schema_version, robot_key, full serial_number, units and joints"
             )
         raise ValueError(f"{yaml_path}: root fields must be exactly {sorted(expected_root)}, got {sorted(actual_root)}")
@@ -166,7 +167,7 @@ def find_kinematics_yaml(
 
     raise FileNotFoundError(
         f"Cannot find kinematics YAML for {robot_name} suffix '{suffix}'. "
-        f"Run: python scripts/gen_kinematics_params.py <robot_ip> {suffix}"
+        f"Run: ufactory-gen-kinematics-params --ip <robot-ip> --kinematics-suffix {suffix}"
     )
 
 
@@ -245,7 +246,7 @@ def build_calibrated_urdf(
     }
     digest = hashlib.sha256(json.dumps(digest_src, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     if output_dir is None:
-        out_dir = PROJECT_ROOT / ".cache" / "ufactory" / "urdf"
+        out_dir = default_urdf_cache_dir("calibrated")
     else:
         out_dir = Path(output_dir).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -332,6 +333,7 @@ def prepare_robot_model_for_verification(
     if kinematics_yaml is not None:
         yaml_path = Path(kinematics_yaml).expanduser().resolve()
     else:
+        assert kinematics_suffix is not None
         yaml_path = find_kinematics_yaml(kinematics_suffix, kinematics_yaml_dir, robot_name=profile.robot_name)
 
     calibration = load_kinematics_calibration(
@@ -390,7 +392,7 @@ def has_per_unit_kinematics_calibration(sn: str, robot_name: str) -> bool:
     return True
 
 
-def get_robot_sn(arm) -> str:
+def get_robot_sn(arm: Any) -> str:
     """Read robot SN from an XArmAPI instance."""
     code, sn = arm.get_robot_sn()
     if code == 0 and sn:
@@ -579,5 +581,5 @@ def log_kinematics_sn_status(
         if not wants_calib:
             print(
                 "[WARN] No --kinematics-suffix/--kinematics-yaml: URDF may not match "
-                "firmware calibration. Run: python scripts/gen_kinematics_params.py <ip>"
+                "firmware calibration. Run: ufactory-gen-kinematics-params --ip <ip>"
             )

@@ -11,15 +11,19 @@ import pytest
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
+    READY_SETTLE_S,
+    REPORT_STATE_DECEL_STOP,
+    REPORT_STATE_IN_MOTION,
+    REPORT_STATE_PAUSED,
     REPORT_STATE_SLEEPING,
     REPORT_STATE_STOPPING,
     STATE_MOTION,
+    are_motors_enabled,
     assert_motion_ready,
     controller_robot_name,
     prepare_arm_for_motion,
     prime_servo_angle_j,
     verify_controller_robot,
-    wait_for_servo_motion_ready,
 )
 from ufactory.robots.registry import get_robot_profile
 
@@ -38,84 +42,116 @@ def _no_sleep(monkeypatch):
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
 
 
-def test_prepare_arm_for_motion_happy_path(make_arm):
-    arm = make_arm(state=0)
+def test_prepare_arm_for_motion_happy_path_waits_fixed_settle_and_queries_get_state_once(monkeypatch, make_arm):
+    slept: list[float] = []
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda s: slept.append(float(s)))
+    arm = make_arm(state=REPORT_STATE_SLEEPING)
+
     prepare_arm_for_motion(arm, mode=MODE_POSITION)
 
     arm.clean_warn.assert_not_called()
-    arm.motion_enable.assert_called_with(enable=True)
-    arm.set_mode.assert_called_with(MODE_POSITION)
-    arm.set_state.assert_called_with(STATE_MOTION)
+    arm.clean_error.assert_not_called()
+    arm.motion_enable.assert_called_once_with(enable=True)
+    arm.set_mode.assert_called_once_with(MODE_POSITION)
+    arm.set_state.assert_called_once_with(STATE_MOTION)
+    assert slept == [READY_SETTLE_S]
+    arm.get_state.assert_called_once_with()
 
 
-def test_prepare_arm_for_motion_rejects_stop_state_without_recovery(make_arm):
-    arm = make_arm(state=REPORT_STATE_STOPPING)
-    with pytest.raises(RuntimeError, match="not ready"):
-        prepare_arm_for_motion(arm, mode=MODE_SERVO)
+@pytest.mark.parametrize("initial_state", [REPORT_STATE_STOPPING, REPORT_STATE_DECEL_STOP, REPORT_STATE_PAUSED])
+def test_prepare_arm_for_motion_transitions_from_initial_stop_states_when_error_free(make_arm, initial_state):
+    arm = make_arm(state=initial_state)
+
+    def _enter_ready(req_state: int) -> int:
+        if req_state == STATE_MOTION:
+            arm.state = REPORT_STATE_SLEEPING
+            arm.get_state.return_value = (0, REPORT_STATE_SLEEPING)
+        return 0
+
+    arm.set_state.side_effect = _enter_ready
+    prepare_arm_for_motion(arm, mode=MODE_SERVO)
+
+    arm.clean_error.assert_not_called()
+    arm.set_mode.assert_called_once_with(MODE_SERVO)
+    arm.set_state.assert_called_once_with(STATE_MOTION)
+
+
+def test_prepare_arm_for_motion_skips_motion_enable_when_all_joints_already_enabled(make_arm):
+    arm = make_arm(state=REPORT_STATE_STOPPING, axis=6)
+    arm.motor_enable_states = [1, 1, 1, 1, 1, 1, 0, 0]
+    arm.motor_brake_states = [1, 1, 1, 1, 1, 1, 0, 0]
+    arm.get_state.return_value = (0, REPORT_STATE_SLEEPING)
+
+    assert are_motors_enabled(arm) is True
+    prepare_arm_for_motion(arm, mode=MODE_POSITION)
+
     arm.motion_enable.assert_not_called()
-    arm.emergency_stop.assert_not_called()
+    arm.set_mode.assert_called_once_with(MODE_POSITION)
+    arm.set_state.assert_called_once_with(STATE_MOTION)
+
+
+@pytest.mark.parametrize(
+    ("enable", "brake"),
+    [
+        ([1, 1, 1, 1, 1, 0, 0, 0], [1, 1, 1, 1, 1, 1, 0, 0]),
+        ([1, 1, 1, 1, 1, 1, 0, 0], [1, 1, 1, 1, 1, 0, 0, 0]),
+        ([-1] * 8, [-1] * 8),
+    ],
+)
+def test_prepare_arm_for_motion_enables_when_any_joint_or_brake_not_enabled(make_arm, enable, brake):
+    arm = make_arm(state=REPORT_STATE_SLEEPING, axis=6)
+    arm.motor_enable_states = enable
+    arm.motor_brake_states = brake
+
+    assert are_motors_enabled(arm) is False
+    prepare_arm_for_motion(arm, mode=MODE_POSITION)
+    arm.motion_enable.assert_called_once_with(enable=True)
 
 
 def test_prepare_arm_for_motion_rejects_error_without_cleaning(make_arm):
-    arm = make_arm(state=0, error_code=1)
+    arm = make_arm(state=REPORT_STATE_STOPPING, error_code=2)
 
     with pytest.raises(RuntimeError, match="active error"):
+        prepare_arm_for_motion(arm)
+    arm.motion_enable.assert_not_called()
+    arm.clean_error.assert_not_called()
+
+
+@pytest.mark.parametrize("stuck_state", [0, REPORT_STATE_PAUSED, REPORT_STATE_STOPPING, REPORT_STATE_DECEL_STOP])
+def test_prepare_arm_for_motion_fails_when_get_state_is_not_stationary_ready(make_arm, stuck_state):
+    arm = make_arm(state=stuck_state)
+    arm.get_state.return_value = (0, stuck_state)
+
+    with pytest.raises(RuntimeError, match="did not enter ready state 2"):
         prepare_arm_for_motion(arm)
     arm.clean_error.assert_not_called()
 
 
-def test_prepare_arm_for_motion_fails_when_controller_stays_in_stop(make_arm):
-    arm = make_arm(state=0)
-
-    def drop_to_stop(_state):
-        arm.state = REPORT_STATE_STOPPING
-        return 0
-
-    arm.set_state.side_effect = drop_to_stop
-    with pytest.raises(RuntimeError, match="did not confirm motion state"):
-        prepare_arm_for_motion(arm, poll_timeout_s=0.01)
-    arm.clean_error.assert_not_called()
-
-
 def test_prepare_arm_for_motion_stops_on_set_mode_failure(make_arm):
-    arm = make_arm(state=0)
+    arm = make_arm(state=REPORT_STATE_SLEEPING)
     arm.set_mode.return_value = 1
     with pytest.raises(RuntimeError, match="without automatic recovery"):
-        prepare_arm_for_motion(arm, poll_timeout_s=0.01)
+        prepare_arm_for_motion(arm)
     assert arm.set_mode.call_count == 1
     arm.set_state.assert_called_once_with(REPORT_STATE_STOPPING)
 
 
-def test_assert_motion_ready_rejects_stop_state(make_arm):
-    arm = make_arm(state=REPORT_STATE_STOPPING)
+@pytest.mark.parametrize("bad_state", [0, REPORT_STATE_PAUSED, REPORT_STATE_STOPPING, REPORT_STATE_DECEL_STOP])
+def test_assert_motion_ready_rejects_non_ready_states(make_arm, bad_state):
+    arm = make_arm(state=bad_state)
     with pytest.raises(RuntimeError, match="not ready"):
         assert_motion_ready(arm)
+
+
+@pytest.mark.parametrize("ready_state", [REPORT_STATE_IN_MOTION, REPORT_STATE_SLEEPING])
+def test_assert_motion_ready_accepts_motion_and_sleeping(make_arm, ready_state):
+    assert_motion_ready(make_arm(state=ready_state))
 
 
 def test_assert_motion_ready_rejects_error(make_arm):
-    arm = make_arm(state=0, error_code=5)
+    arm = make_arm(state=REPORT_STATE_SLEEPING, error_code=5)
     with pytest.raises(RuntimeError, match="active error"):
         assert_motion_ready(arm)
-
-
-def test_wait_for_servo_motion_ready_accepts_sleeping_state(make_arm):
-    arm = make_arm(state=REPORT_STATE_SLEEPING, mode=MODE_SERVO)
-    arm.get_state.return_value = (0, REPORT_STATE_SLEEPING)
-    wait_for_servo_motion_ready(arm, timeout_s=0.1, poll_s=0.01)
-
-
-def test_wait_for_servo_motion_ready_rejects_stopping(make_arm):
-    arm = make_arm(state=REPORT_STATE_STOPPING, mode=MODE_SERVO)
-    arm.get_state.return_value = (0, REPORT_STATE_STOPPING)
-    with pytest.raises(RuntimeError, match="not ready"):
-        wait_for_servo_motion_ready(arm, timeout_s=0.05, poll_s=0.01)
-
-
-def test_wait_for_servo_motion_ready_times_out_outside_servo_mode(make_arm):
-    arm = make_arm(state=REPORT_STATE_SLEEPING, mode=MODE_POSITION)
-    arm.get_state.return_value = (0, REPORT_STATE_SLEEPING)
-    with pytest.raises(RuntimeError, match="Servo mode not ready"):
-        wait_for_servo_motion_ready(arm, timeout_s=0.01, poll_s=0.0)
 
 
 def test_prime_servo_angle_j_retries_until_accepted(make_arm):
@@ -179,3 +215,15 @@ def test_verify_controller_robot_trusts_declared_model_when_unidentified(make_ar
     assert controller_robot_name(arm) is None
     assert verify_controller_robot(arm, "xarm6_1305") is None
     assert "trusting the declared robot xarm6" in capsys.readouterr().out
+
+
+def test_prepare_arm_for_motion_stops_when_get_state_raises_timeout(make_arm):
+    from unittest.mock import call
+
+    arm = make_arm(state=REPORT_STATE_SLEEPING)
+    arm.get_state.side_effect = TimeoutError("get_state timed out")
+
+    with pytest.raises(TimeoutError, match="get_state timed out"):
+        prepare_arm_for_motion(arm, mode=MODE_SERVO)
+
+    assert arm.set_state.call_args_list == [call(STATE_MOTION), call(REPORT_STATE_STOPPING)]

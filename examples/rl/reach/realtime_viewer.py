@@ -7,10 +7,10 @@ import os
 import random
 import time
 
+import genesis as gs
 import numpy as np
 import torch
 
-import genesis as gs
 from ufactory.simulation.compat import load_deferred_viewer_api
 from ufactory.visualization.render_patch import install_present_hold, should_present_frame
 from ufactory.visualization.viewer import (
@@ -115,7 +115,7 @@ def warmup(env, policy, *, steps: int = 3) -> None:
         env.scene.reset(scene_state)
         env.load_training_state_dict(episode_state)
         env.hold_steps_left.copy_(holds)
-        env.extras = {"observations": {}}
+        env.extras = {}
         random.setstate(rng[0])
         np.random.set_state(rng[1])
         torch.set_rng_state(rng[2])

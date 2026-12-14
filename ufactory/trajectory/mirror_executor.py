@@ -7,19 +7,19 @@ the xArm servo stream without adding measurable tick overrun.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 import threading
 import time
+from collections.abc import Sequence
 
 import numpy as np
 import torch
 
+from ufactory.grippers.lite6 import snap_object_to_lite6_glb_grasp
 from ufactory.kinematics.genesis import solve_link6_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
-from ufactory.trajectory.ik import _ik_damping_for_context
+from ufactory.trajectory.ik import ik_damping_for_context
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
-from ufactory.grippers.lite6 import snap_object_to_lite6_glb_grasp
 
 
 def gap_m_from_drive(drive: float, gripper) -> float:
@@ -106,7 +106,7 @@ def resolve_segment_start_arm_q(
             q = _solve_controller_base_xyz(controller, seg.pose_start, seed=seed)
             ctx._last_ik_qpos = q.copy()
             return q
-        ik_damping = _ik_damping_for_context(ctx) if damping is None else float(damping)
+        ik_damping = ik_damping_for_context(ctx) if damping is None else float(damping)
         pose_world = ctx.base_to_world(seg.pose_start)
         q = solve_link6_ik(
             ctx.robot,
@@ -146,7 +146,7 @@ def resolve_tick_arm_q(
             q = _solve_controller_base_xyz(controller, samples[tick_idx], seed=seed, dt_s=dt_s)
             ctx._last_ik_qpos = q.copy()
             return q
-        ik_damping = _ik_damping_for_context(ctx) if damping is None else float(damping)
+        ik_damping = ik_damping_for_context(ctx) if damping is None else float(damping)
         if tick_idx == 0 and seg.pose_start is not None:
             seed = solve_link6_ik(
                 ctx.robot,

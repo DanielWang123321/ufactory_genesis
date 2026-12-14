@@ -89,6 +89,7 @@ def test_xarm_transport_approx_motion_methods() -> None:
 
 def test_sdk_sim_feedback_syncs_and_restores_approx_motion_on_success_and_failure(monkeypatch) -> None:
     monkeypatch.setattr("ufactory.manipulation.commands.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
     cfg = load_runtime_config("uf850", overrides={"motion.allow_approx_motion": True})
     q0 = np.asarray(cfg.arm.default_qpos_rad, dtype=np.float64)
     seg = Segment(

@@ -14,7 +14,6 @@ from ufactory.config import (
 )
 from ufactory.config.models import G2_NOSLIP_ITERATIONS
 
-
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 
 

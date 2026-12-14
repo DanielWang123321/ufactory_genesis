@@ -10,7 +10,7 @@ import numpy as np
 
 from ufactory.safety import ApprovedProgram, ArmTransport, Clock, FaultClass, SafetyViolation, SystemClock
 from ufactory.safety.gate import program_sha256
-from ufactory.trajectory.segments import Segment
+from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 
 
@@ -32,6 +32,7 @@ class ExecutionFault:
     message: str
     sample_index: int
     state_confirmed: bool
+    cause: Exception | None = None
 
 
 @dataclass(frozen=True)
@@ -110,13 +111,19 @@ def _confirm_fault_state(
     timeout_ns: int = 1_000_000_000,
 ) -> bool:
     expected_state = 3 if fault_class is FaultClass.PAUSE else 4
-    rc = transport.pause() if fault_class is FaultClass.PAUSE else transport.stop()
+    try:
+        rc = transport.pause() if fault_class is FaultClass.PAUSE else transport.stop()
+    except Exception:
+        return False
     if rc != 0:
         return False
     deadline = clock.monotonic_ns() + timeout_ns
     while clock.monotonic_ns() < deadline:
-        state = transport.read_state()
-        if state.state_code == expected_state:
+        try:
+            state = transport.read_state()
+        except Exception:
+            state = None
+        if state is not None and state.state_code == expected_state:
             return True
         clock.wait_until_ns(min(deadline, clock.monotonic_ns() + 10_000_000))
     return False
@@ -132,21 +139,50 @@ def _fault_report(
     sent_samples: int,
     minor_lateness_count: int,
     max_lateness_ns: int,
+    cause: Exception | None = None,
 ) -> ExecutionReport:
     confirmed = _confirm_fault_state(transport, clock, fault_class)
     warnings: list[str] = []
     if not confirmed:
-        transport.disconnect()
+        try:
+            transport.disconnect()
+        except Exception:
+            pass
         warnings.append(
-            "controller did not confirm pause/stop within 1 s; use the physical E-stop and inspect UFACTORY Studio"
+            "controller did not confirm pause/stop within 1 s (stop/pause state unconfirmed); "
+            "use the physical E-stop and inspect UFACTORY Studio"
         )
     return ExecutionReport(
         completed=False,
         sent_samples=sent_samples,
         minor_lateness_count=minor_lateness_count,
         max_lateness_ns=max_lateness_ns,
-        fault=ExecutionFault(fault_class, message, sample_index, confirmed),
+        fault=ExecutionFault(fault_class, message, sample_index, confirmed, cause=cause),
         warnings=tuple(warnings),
+    )
+
+
+def stop_with_fault_report(
+    transport: ArmTransport,
+    message: str,
+    *,
+    sample_index: int = 0,
+    sent_samples: int = 0,
+    cause: Exception | None = None,
+    clock: Clock | None = None,
+) -> ExecutionReport:
+    """Request a real-arm STOP and return a structured uncompleted ExecutionReport."""
+
+    return _fault_report(
+        transport,
+        clock or SystemClock(),
+        FaultClass.STOP,
+        message,
+        sample_index=sample_index,
+        sent_samples=sent_samples,
+        minor_lateness_count=0,
+        max_lateness_ns=0,
+        cause=cause,
     )
 
 
@@ -180,7 +216,20 @@ def execute_real(
         raise ExecutionRejected("real motion requires explicit --confirm-real")
     _validate_bindings(approved, bindings)
     timing = clock or SystemClock()
-    initial = transport.read_state()
+    try:
+        initial = transport.read_state()
+    except Exception as exc:
+        return _fault_report(
+            transport,
+            timing,
+            FaultClass.STOP,
+            f"initial state read raised {type(exc).__name__}: {exc}",
+            sample_index=0,
+            sent_samples=0,
+            minor_lateness_count=0,
+            max_lateness_ns=0,
+            cause=exc,
+        )
     if initial.robot_key and initial.robot_key != bindings.robot_key:
         raise ExecutionRejected("transport robot model does not match approval")
     if initial.serial_number and initial.serial_number != bindings.serial_number:
@@ -214,12 +263,25 @@ def execute_real(
             )
 
         while True:
-            if command.kind == "joint":
-                rc = transport.send_joint_target(command.target)
-            elif command.kind == "cartesian":
-                rc = transport.send_cartesian_target(command.target)
-            else:
-                rc = 0 if gripper_sender is None else int(gripper_sender(float(command.target.reshape(-1)[0])))
+            try:
+                if command.kind == "joint":
+                    rc = transport.send_joint_target(command.target)
+                elif command.kind == "cartesian":
+                    rc = transport.send_cartesian_target(command.target)
+                else:
+                    rc = 0 if gripper_sender is None else int(gripper_sender(float(command.target.reshape(-1)[0])))
+            except Exception as exc:
+                return _fault_report(
+                    transport,
+                    timing,
+                    FaultClass.STOP,
+                    f"SDK send raised {type(exc).__name__}: {exc}",
+                    sample_index=index,
+                    sent_samples=sent,
+                    minor_lateness_count=minor_total,
+                    max_lateness_ns=max_lateness,
+                    cause=exc,
+                )
             now = timing.monotonic_ns()
             if rc == 0:
                 break
@@ -248,7 +310,20 @@ def execute_real(
             timing.wait_until_ns(min(deadline, now + max(1, dt_ns // 20)))
 
         sent += 1
-        state = transport.read_state()
+        try:
+            state = transport.read_state()
+        except Exception as exc:
+            return _fault_report(
+                transport,
+                timing,
+                FaultClass.STOP,
+                f"feedback read raised {type(exc).__name__}: {exc}",
+                sample_index=index,
+                sent_samples=sent,
+                minor_lateness_count=minor_total,
+                max_lateness_ns=max_lateness,
+                cause=exc,
+            )
         now = timing.monotonic_ns()
         feedback_q = np.asarray(state.q_rad, dtype=np.float64).reshape(-1)
         if not np.all(np.isfinite(feedback_q)):
@@ -298,7 +373,20 @@ def execute_real(
                     max_lateness_ns=max_lateness,
                 )
         if runtime_monitor is not None:
-            violation = runtime_monitor(feedback_q, command.stage)
+            try:
+                violation = runtime_monitor(feedback_q, command.stage)
+            except Exception as exc:
+                return _fault_report(
+                    transport,
+                    timing,
+                    FaultClass.STOP,
+                    f"runtime_monitor failed: {type(exc).__name__}: {exc}",
+                    sample_index=index,
+                    sent_samples=sent,
+                    minor_lateness_count=minor_total,
+                    max_lateness_ns=max_lateness,
+                    cause=exc,
+                )
             if violation is not None:
                 return _fault_report(
                     transport,
@@ -323,6 +411,7 @@ def execute_real(
                     sent_samples=sent,
                     minor_lateness_count=minor_total,
                     max_lateness_ns=max_lateness,
+                    cause=exc,
                 )
 
         timing.wait_until_ns(deadline)
@@ -368,7 +457,10 @@ def execute_real(
         else ("normal completion pause was not confirmed; use the physical E-stop and inspect UFACTORY Studio",)
     )
     if not confirmed:
-        transport.disconnect()
+        try:
+            transport.disconnect()
+        except Exception:
+            pass
     return ExecutionReport(
         completed=confirmed,
         sent_samples=sent,
@@ -381,7 +473,7 @@ def execute_real(
 T = TypeVar("T")
 
 
-def execute_sim(approved: ApprovedProgram, runner: Callable[[object], T]) -> T:
+def execute_sim(approved: ApprovedProgram, runner: Callable[[Program], T]) -> T:
     """Run an unchanged approved program through an injected simulator."""
 
     if not isinstance(approved, ApprovedProgram):

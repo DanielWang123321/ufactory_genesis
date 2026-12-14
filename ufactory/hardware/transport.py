@@ -7,14 +7,20 @@ from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 from ufactory.hardware.ft_sensor import XArmFTSensor
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
+    REPORT_READY_STATES,
+    REPORT_STATE_DECEL_STOP,
+    REPORT_STATE_SLEEPING,
+    REPORT_STATE_STOPPING,
+    are_motors_enabled,
     prepare_arm_for_motion,
     prime_servo_angle_j,
-    wait_for_servo_motion_ready,
+    verify_stationary_ready,
 )
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp
@@ -55,8 +61,8 @@ class XArmTransport:
 
     def flange_to_command_pose(
         self,
-        xyz_m: np.ndarray,
-        rpy_rad: Sequence[float] | None = None,
+        xyz_m: Sequence[float] | npt.NDArray[Any],
+        rpy_rad: Sequence[float] | npt.NDArray[Any] | None = None,
     ) -> list[float]:
         """Convert a flange pose (xyz in m) to the controller TCP pose ``[mm, mm, mm, rad, rad, rad]``."""
 
@@ -65,7 +71,7 @@ class XArmTransport:
             raise ValueError("flange position must contain 3 finite values")
         rpy = self.cartesian_orientation_rpy_rad if rpy_rad is None else tuple(map(float, rpy_rad))
         flange = [*(xyz * 1000.0).tolist(), *rpy]
-        return pose_flange_to_tcp(flange, self.tcp_offset).tolist()
+        return [float(v) for v in pose_flange_to_tcp(flange, self.tcp_offset)]
 
     def read_state(self) -> ArmState:
         code, angles = self.arm.get_servo_angle(is_radian=True)
@@ -79,7 +85,7 @@ class XArmTransport:
                 q = q[:axis]
         state_code = int(getattr(self.arm, "state", -1))
         error_code = int(getattr(self.arm, "error_code", -1))
-        ready = bool(getattr(self.arm, "connected", False)) and error_code == 0 and state_code not in (3, 4)
+        ready = bool(getattr(self.arm, "connected", False)) and error_code == 0 and state_code in REPORT_READY_STATES
         return ArmState(
             q_rad=q,
             monotonic_ns=time.monotonic_ns(),
@@ -156,29 +162,31 @@ class XArmTransport:
 
         return XArmFTSensor(self.arm, robot_key=self.robot_key)
 
-    def leave_software_stop(self) -> None:
-        """Exit controller STOP when there is no active error (Studio Enable equivalent).
-
-        Does not call clean_error/clean_warn. A previous software STOP (state=4,
-        error_code=0) is cleared with set_state(0) only.
-        """
-
+    def _assert_no_error_or_warn(self, context: str) -> None:
         state = self.read_state()
         if state.error_code != 0:
-            raise RuntimeError("active controller error must be resolved manually before leaving STOP")
+            raise RuntimeError(f"active controller error must be resolved manually before {context}")
         if int(getattr(self.arm, "warn_code", 0)) != 0:
-            raise RuntimeError("active controller warning must be inspected manually before leaving STOP")
-        if int(state.state_code) != 4:
+            raise RuntimeError(f"active controller warning must be inspected manually before {context}")
+
+    def leave_software_stop(self) -> None:
+        """Exit controller software STOP (state 4 or 5) when there is no active error or warning.
+
+        Does not call clean_error/clean_warn. Enables motors only if not already enabled,
+        sends set_state(0), waits 0.5 s, and verifies get_state() == (0, 2).
+        """
+
+        self._assert_no_error_or_warn("leaving STOP")
+        if int(self.read_state().state_code) not in (REPORT_STATE_STOPPING, REPORT_STATE_DECEL_STOP):
             return
-        code = self.arm.motion_enable(enable=True)
-        if int(code) != 0:
-            raise RuntimeError(f"motion_enable failed with SDK code {code} while leaving STOP")
+        if not are_motors_enabled(self.arm):
+            code = self.arm.motion_enable(enable=True)
+            if int(code) != 0:
+                raise RuntimeError(f"motion_enable failed with SDK code {code} while leaving STOP")
         code = self.arm.set_state(0)
         if int(code) != 0:
             raise RuntimeError(f"set_state(0) failed with SDK code {code} while leaving STOP")
-        state = self.read_state()
-        if int(state.state_code) == 4:
-            raise RuntimeError("controller remained in STOP after set_state(0); inspect UFACTORY Studio")
+        verify_stationary_ready(self.arm)
 
     def preposition_joints(
         self,
@@ -196,12 +204,7 @@ class XArmTransport:
         target = np.asarray(q_rad, dtype=np.float64).reshape(-1)
         if target.size == 0 or not np.all(np.isfinite(target)):
             raise ValueError("preposition joint target must be finite")
-        self.leave_software_stop()
-        state = self.read_state()
-        if state.error_code != 0:
-            raise RuntimeError("active controller error must be resolved manually before preposition")
-        if int(getattr(self.arm, "warn_code", 0)) != 0:
-            raise RuntimeError("active controller warning must be inspected manually before preposition")
+        self._assert_no_error_or_warn("preposition")
         prepare_arm_for_motion(self.arm, mode=MODE_POSITION)
         code = self.arm.set_servo_angle(
             angle=target.tolist(),
@@ -246,12 +249,7 @@ class XArmTransport:
         if target.shape != (3,) or not np.all(np.isfinite(target)):
             raise ValueError("preposition Cartesian target must be finite xyz")
         pose = self.flange_to_command_pose(target, rpy_rad)
-        self.leave_software_stop()
-        state = self.read_state()
-        if state.error_code != 0:
-            raise RuntimeError("active controller error must be resolved manually before preposition")
-        if int(getattr(self.arm, "warn_code", 0)) != 0:
-            raise RuntimeError("active controller warning must be inspected manually before preposition")
+        self._assert_no_error_or_warn("preposition")
         prepare_arm_for_motion(self.arm, mode=MODE_POSITION)
         code = self.arm.set_position(
             *pose,
@@ -290,37 +288,39 @@ class XArmTransport:
     def authorize_motion(self, *, mode: int = 1) -> None:
         """Enable motion only when the caller has already confirmed real mode."""
 
-        self.leave_software_stop()
-        state = self.read_state()
-        if state.error_code != 0:
-            raise RuntimeError("active controller error must be resolved manually before motion")
-        if int(getattr(self.arm, "warn_code", 0)) != 0:
-            raise RuntimeError("active controller warning must be inspected manually before motion")
-        operations = (
-            ("motion_enable", lambda: self.arm.motion_enable(enable=True)),
-            ("set_mode", lambda: self.arm.set_mode(mode)),
-            ("set_state", lambda: self.arm.set_state(0)),
-        )
-        for label, operation in operations:
-            code = operation()
-            if int(code) != 0:
-                self.stop()
-                raise RuntimeError(f"{label} failed with SDK code {code}; controller was stopped")
-        if int(mode) == MODE_SERVO:
-            # Official servoj entry requires the report stream to show mode=1
-            # before set_servo_angle_j; otherwise SDK warns mode: 1 (0).
-            wait_for_servo_motion_ready(self.arm)
+        self._assert_no_error_or_warn("motion")
+        prepare_arm_for_motion(self.arm, mode=mode)
+        if int(mode) == MODE_SERVO and int(getattr(self.arm, "mode", MODE_SERVO)) != MODE_SERVO:
+            raise RuntimeError(f"controller did not report MODE_SERVO ({MODE_SERVO}) after 0.5 s settle")
 
-    def prime_joint_stream(self, q_rad: np.ndarray) -> None:
+    def prime_joint_stream(self, q_rad: np.ndarray, *, stop_on_error: bool = True) -> None:
         """Prime MODE_SERVO with the first joint target before timed streaming."""
 
-        if int(getattr(self.arm, "mode", -1)) != MODE_SERVO:
+        if (
+            int(getattr(self.arm, "mode", -1)) != MODE_SERVO
+            or int(getattr(self.arm, "state", -1)) not in REPORT_READY_STATES
+        ):
             self.authorize_motion(mode=MODE_SERVO)
         target = np.asarray(q_rad, dtype=np.float64).reshape(-1)
-        prime_servo_angle_j(
-            self.arm,
-            target.tolist(),
-            speed=self.speed,
-            mvacc=self.acceleration,
-        )
-        wait_for_servo_motion_ready(self.arm)
+        try:
+            prime_servo_angle_j(
+                self.arm,
+                target.tolist(),
+                speed=self.speed,
+                mvacc=self.acceleration,
+            )
+            code, reported = self.arm.get_state()
+        except Exception:
+            if stop_on_error:
+                try:
+                    self.stop()
+                except Exception:
+                    pass
+            raise
+        if int(code) != 0 or int(reported) not in (REPORT_STATE_SLEEPING, 1):
+            if stop_on_error:
+                try:
+                    self.stop()
+                except Exception:
+                    pass
+            raise RuntimeError(f"controller left ready state after priming servoj (get_state()=({code}, {reported}))")

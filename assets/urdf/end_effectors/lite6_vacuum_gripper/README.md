@@ -22,7 +22,7 @@ lite6_vacuum_gripper/
 
 ```bash
 python examples/visualization/view_tool.py --tool lite6_vacuum_gripper    # standalone (GLB, flange up)
-python examples/visualization/view_robot.py --robot lite6 --lite6-vacuum-gripper
+python examples/visualization/view_robot.py --robot lite6 --gripper lite6_vacuum_gripper
 ```
 
 ## Source / License

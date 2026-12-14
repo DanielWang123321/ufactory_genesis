@@ -2,35 +2,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 import math
 import xml.etree.ElementTree as ET
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from ufactory.config.models import (
-    ArmDynamicsSpec,
     DYNAMICS_PROFILE_COMPENSATED,
+    ArmDynamicsSpec,
     JointDynamicsValues,
 )
-from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names, robot_cli_choices
-from ufactory.grippers.bio_g2 import (
-    BIO_G2_JOINT_NAMES,
-    BIO_GRIPPER_G2_CLOSED_GAP_M,
-    BIO_GRIPPER_G2_OPEN_GAP_M,
-    BIO_GRIPPER_G2_SIM_CLOSED_DRIVE,
-    BIO_GRIPPER_G2_SIM_OPEN_DRIVE,
+from ufactory.robots.capabilities import (
+    END_EFFECTOR_CAPABILITIES,
+    EndEffectorCapability,
+    find_end_effector_capability,
 )
-from ufactory.grippers.g2 import G2_JOINT_NAMES, GRIPPER_G2_SIM_OPEN_DRIVE, GRIPPER_G2_SIM_CLOSE_DRIVE
-from ufactory.grippers.robotiq import (
-    ROBOTIQ_2F_85_JOINT_NAMES,
-    ROBOTIQ_2F_85_OPEN_GAP_M,
-    ROBOTIQ_2F_85_SIM_CLOSE_DRIVE,
-    ROBOTIQ_2F_85_SIM_OPEN_DRIVE,
-    ROBOTIQ_2F_140_JOINT_NAMES,
-    ROBOTIQ_2F_140_OPEN_GAP_M,
-    ROBOTIQ_2F_140_SIM_CLOSE_DRIVE,
-    ROBOTIQ_2F_140_SIM_OPEN_DRIVE,
-)
-
+from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names
 
 FloatTuple = tuple[float, ...]
 NamedPoseTuple = tuple[tuple[str, FloatTuple], ...]
@@ -152,137 +139,49 @@ ABS_ERR_FRACTION = 0.10
 
 _HARDWARE_DYNAMICS_KEYS = frozenset({"xarm5_1305", "xarm6_1305", "uf850", "lite6", "xarm7_1305"})
 
-G2_GRIPPER_PARAMS = GripperControlParams(
-    family="g2",
-    drive_joint="drive_joint",
-    all_joint_names=G2_JOINT_NAMES,
-    finger_link_names=("left_finger", "right_finger"),
-    open_pos=GRIPPER_G2_SIM_OPEN_DRIVE,
-    close_pos=GRIPPER_G2_SIM_CLOSE_DRIVE,
-    closed_gap_m=0.0,
-    open_gap_m=0.084,
-    kp=20.0,
-    kv=5.0,
-    force_lower=-5.0,
-    force_upper=5.0,
-    damping=0.1,
-    frictionloss=0.0,
-    tcp_offset_mm_deg=(0.0, 0.0, 178.6, 0.0, 0.0, 0.0),
-)
 
-LITE6_GRIPPER_PARAMS = GripperControlParams(
-    family="lite6",
-    drive_joint="finger_joint1",
-    all_joint_names=("finger_joint1", "finger_joint2"),
-    finger_link_names=("uflite_finger1", "uflite_finger2"),
-    open_pos=0.0089,
-    close_pos=0.0,
-    closed_gap_m=0.020,
-    open_gap_m=0.038,
-    kp=500.0,
-    kv=50.0,
-    force_lower=-20.0,
-    force_upper=20.0,
-    damping=0.05,
-    frictionloss=0.0,
-    tcp_offset_mm_deg=(0.0, 0.0, 75.3, 0.0, 0.0, 0.0),
-)
-
-ROBOTIQ_2F_85_GRIPPER_PARAMS = GripperControlParams(
-    family="robotiq_2f_85",
-    drive_joint="robotiq_2f_85_drive_joint",
-    all_joint_names=ROBOTIQ_2F_85_JOINT_NAMES,
-    finger_link_names=("robotiq_2f_85_left_finger", "robotiq_2f_85_right_finger"),
-    open_pos=ROBOTIQ_2F_85_SIM_OPEN_DRIVE,
-    close_pos=ROBOTIQ_2F_85_SIM_CLOSE_DRIVE,
-    closed_gap_m=0.0,
-    open_gap_m=ROBOTIQ_2F_85_OPEN_GAP_M,
-    kp=120.0,
-    kv=10.0,
-    force_lower=-30.0,
-    force_upper=30.0,
-    damping=0.1,
-    frictionloss=0.0,
-    tcp_offset_mm_deg=(0.0, 0.0, 173.8, 0.0, 0.0, 0.0),
-)
-
-ROBOTIQ_2F_140_GRIPPER_PARAMS = GripperControlParams(
-    family="robotiq_2f_140",
-    drive_joint="robotiq_2f_140_drive_joint",
-    all_joint_names=ROBOTIQ_2F_140_JOINT_NAMES,
-    finger_link_names=("robotiq_2f_140_left_finger", "robotiq_2f_140_right_finger"),
-    open_pos=ROBOTIQ_2F_140_SIM_OPEN_DRIVE,
-    close_pos=ROBOTIQ_2F_140_SIM_CLOSE_DRIVE,
-    closed_gap_m=0.0,
-    open_gap_m=ROBOTIQ_2F_140_OPEN_GAP_M,
-    kp=120.0,
-    kv=10.0,
-    force_lower=-30.0,
-    force_upper=30.0,
-    damping=0.1,
-    frictionloss=0.0,
-    tcp_offset_mm_deg=(0.0, 0.0, 246.1, 0.0, 0.0, 0.0),
-)
-
-BIO_GRIPPER_G2_GRIPPER_PARAMS = GripperControlParams(
-    family="bio_gripper_g2",
-    drive_joint="bio_gripper_g2_right_finger_joint",
-    all_joint_names=BIO_G2_JOINT_NAMES,
-    finger_link_names=("bio_gripper_g2_left_finger", "bio_gripper_g2_right_finger"),
-    open_pos=BIO_GRIPPER_G2_SIM_OPEN_DRIVE,
-    close_pos=BIO_GRIPPER_G2_SIM_CLOSED_DRIVE,
-    closed_gap_m=BIO_GRIPPER_G2_CLOSED_GAP_M,
-    open_gap_m=BIO_GRIPPER_G2_OPEN_GAP_M,
-    kp=16000.0,
-    kv=40.0,
-    force_lower=-20.0,
-    force_upper=20.0,
-    damping=0.1,
-    frictionloss=0.0,
-    tool_tip_link="bio_gripper_g2_tcp_link",
-    tcp_offset_mm_deg=(157.64, 0.0, 59.5, 0.0, 0.0, 0.0),
-)
-
-VACUUM_GRIPPER_PARAMS = GripperControlParams(
-    family="vacuum_gripper",
-    drive_joint=None,
-    all_joint_names=(),
-    finger_link_names=(),
-    open_pos=0.0,
-    close_pos=0.0,
-    closed_gap_m=0.0,
-    open_gap_m=0.0,
-    kp=0.0,
-    kv=0.0,
-    force_lower=0.0,
-    force_upper=0.0,
-    damping=0.0,
-    frictionloss=0.0,
-    tool_tip_link="vacuum_tcp",
-    tcp_offset_mm_deg=(0.0, 0.0, 126.0, 0.0, 0.0, 0.0),
-)
-
-LITE6_VACUUM_GRIPPER_PARAMS = GripperControlParams(
-    family="lite6_vacuum_gripper",
-    drive_joint=None,
-    all_joint_names=(),
-    finger_link_names=(),
-    open_pos=0.0,
-    close_pos=0.0,
-    closed_gap_m=0.0,
-    open_gap_m=0.0,
-    kp=0.0,
-    kv=0.0,
-    force_lower=0.0,
-    force_upper=0.0,
-    damping=0.0,
-    frictionloss=0.0,
-    tool_tip_link="link_tcp",
-    tcp_offset_mm_deg=(0.0, 0.0, 61.0, 0.0, 0.0, 0.0),
-)
+def _gripper_control_params_from_capability(cap: EndEffectorCapability) -> GripperControlParams:
+    spec = cap.control
+    return GripperControlParams(
+        family=spec.family,
+        drive_joint=spec.drive_joint,
+        all_joint_names=spec.all_joint_names,
+        finger_link_names=spec.finger_link_names,
+        open_pos=spec.open_pos,
+        close_pos=spec.close_pos,
+        closed_gap_m=spec.closed_gap_m,
+        open_gap_m=spec.open_gap_m,
+        kp=spec.kp,
+        kv=spec.kv,
+        force_lower=spec.force_lower,
+        force_upper=spec.force_upper,
+        damping=spec.damping,
+        frictionloss=spec.frictionloss,
+        tool_tip_link=spec.tool_tip_link,
+        tcp_offset_mm_deg=spec.tcp_offset_mm_deg,
+    )
 
 
-def _tuple(values) -> FloatTuple:
+G2_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["gripper_g2"])
+LITE6_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["lite6_gripper"])
+ROBOTIQ_2F_85_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["robotiq_2f_85"])
+ROBOTIQ_2F_140_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["robotiq_2f_140"])
+BIO_GRIPPER_G2_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["bio_gripper_g2"])
+VACUUM_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["vacuum_gripper"])
+LITE6_VACUUM_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["lite6_vacuum_gripper"])
+
+_GRIPPER_CONTROL_PARAMS: dict[str, GripperControlParams] = {
+    "gripper_g2": G2_GRIPPER_PARAMS,
+    "lite6_gripper": LITE6_GRIPPER_PARAMS,
+    "robotiq_2f_85": ROBOTIQ_2F_85_GRIPPER_PARAMS,
+    "robotiq_2f_140": ROBOTIQ_2F_140_GRIPPER_PARAMS,
+    "bio_gripper_g2": BIO_GRIPPER_G2_GRIPPER_PARAMS,
+    "vacuum_gripper": VACUUM_GRIPPER_PARAMS,
+    "lite6_vacuum_gripper": LITE6_VACUUM_GRIPPER_PARAMS,
+}
+
+
+def _tuple(values: Iterable[float]) -> FloatTuple:
     return tuple(map(float, values))
 
 
@@ -296,7 +195,7 @@ def abs_err_limits_from_efforts(
 
 
 def _l2_err_limit_from_abs(abs_limits: FloatTuple) -> float:
-    return max(2.0, sum(v * v for v in abs_limits) ** 0.5)
+    return max(2.0, math.sqrt(sum(v * v for v in abs_limits)))
 
 
 def _fit(values: tuple[float, ...], n: int, *, fill: float = 0.0) -> FloatTuple:
@@ -317,8 +216,9 @@ def _parse_effort_limits(profile: RobotModelSpec) -> FloatTuple:
     for name in joint_names(profile):
         joint = by_name.get(name)
         limit = joint.find("limit") if joint is not None else None
+        effort_attr = limit.get("effort") if limit is not None else None
         try:
-            efforts.append(abs(float(limit.get("effort"))) if limit is not None else fallback[len(efforts)])
+            efforts.append(abs(float(effort_attr)) if effort_attr is not None else fallback[len(efforts)])
         except Exception:
             efforts.append(fallback[len(efforts)])
     return _tuple(efforts)
@@ -405,50 +305,31 @@ def _dynamics_params(profile: RobotModelSpec, arm: ArmControlParams) -> Dynamics
 
 def _task_profile(profile: RobotModelSpec) -> TaskProfile:
     return TaskProfile(
-        pick_place_supported=profile.supports_gripper_g2 or profile.supports_lite6_gripper,
-        showcase_supported=profile.supports_gripper_g2 or profile.supports_lite6_gripper,
+        pick_place_supported=any(
+            "pick_place" in cap.tasks and profile.supports(name) for name, cap in END_EFFECTOR_CAPABILITIES.items()
+        ),
+        showcase_supported=any(
+            "packaging_showcase" in cap.tasks and profile.supports(name)
+            for name, cap in END_EFFECTOR_CAPABILITIES.items()
+        ),
     )
 
 
 def _gripper_params_for(profile: RobotModelSpec, *, gripper: str | None = None) -> GripperControlParams | None:
     choice = None if gripper in (None, "default") else str(gripper)
-    if choice is None:
-        if profile.supports_gripper_g2:
-            return G2_GRIPPER_PARAMS
-        if profile.supports_lite6_gripper:
-            return LITE6_GRIPPER_PARAMS
-        return None
-    if choice in {"g2", "gripper_g2"}:
-        if not profile.supports_gripper_g2:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return G2_GRIPPER_PARAMS
-    if choice == "lite6":
-        if not profile.supports_lite6_gripper:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return LITE6_GRIPPER_PARAMS
-    if choice == "robotiq_2f_85":
-        if not profile.supports_robotiq_2f_85:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return ROBOTIQ_2F_85_GRIPPER_PARAMS
-    if choice == "robotiq_2f_140":
-        if not profile.supports_robotiq_2f_140:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return ROBOTIQ_2F_140_GRIPPER_PARAMS
     if choice == "bare":
         return None
-    if choice in {"bio_gripper_g2", "bio_g2"}:
-        if not profile.supports_bio_gripper_g2:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return BIO_GRIPPER_G2_GRIPPER_PARAMS
-    if choice == "vacuum_gripper":
-        if not profile.supports_vacuum_gripper:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return VACUUM_GRIPPER_PARAMS
-    if choice == "lite6_vacuum_gripper":
-        if not profile.supports_lite6_vacuum_gripper:
-            raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-        return LITE6_VACUUM_GRIPPER_PARAMS
-    raise ValueError(f"Unknown gripper {choice!r} for robot {profile.key}")
+    if choice is None:
+        for name, cap in END_EFFECTOR_CAPABILITIES.items():
+            if cap.is_base_default_adapter and profile.supports(name):
+                return _GRIPPER_CONTROL_PARAMS[name]
+        return None
+    matched_cap = find_end_effector_capability(choice)
+    if matched_cap is None:
+        raise ValueError(f"Unknown gripper {choice!r} for robot {profile.key}")
+    if not profile.supports(matched_cap.name):
+        raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
+    return _GRIPPER_CONTROL_PARAMS[matched_cap.name]
 
 
 def _build_runtime_profile(profile: RobotModelSpec, *, gripper: str | None = None) -> RobotRuntimeProfile:
@@ -465,7 +346,3 @@ def _build_runtime_profile(profile: RobotModelSpec, *, gripper: str | None = Non
 def get_robot_runtime_profile(robot_key: str, *, gripper: str | None = None) -> RobotRuntimeProfile:
     """Resolve a robot key or alias to typed runtime parameters."""
     return _build_runtime_profile(get_robot_profile(robot_key), gripper=gripper)
-
-
-def robot_runtime_cli_choices() -> list[str]:
-    return robot_cli_choices()

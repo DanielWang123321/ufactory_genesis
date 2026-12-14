@@ -3,43 +3,77 @@
 from __future__ import annotations
 
 import argparse
-from copy import deepcopy
 import hashlib
 import json
 import math
-from pathlib import Path
 import sys
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
 
 from .runtime import (
     DEFAULT_RECIPE,
     REACH_BACKENDS,
+    REACH_FRAMEWORKS,
     configure_runtime,
     reach_backend_constant,
     require_backend,
     require_checkpoint,
     require_rsl_runtime,
+    require_sb3_runtime,
     resolve_reach_backend,
     resolve_reach_robot,
 )
 
 configure_runtime()
-require_rsl_runtime()
-
-from rsl_rl.runners import OnPolicyRunner
 
 import genesis as gs
 import torch
+
 from ufactory.config import load_runtime_config
 from ufactory.robots.paths import robot_urdf
 from ufactory.simulation.compat import require_genesis_runtime
 from ufactory.training import (
     REACH_RL_ROBOTS,
     build_reach_task_configs,
+    detect_checkpoint_framework,
     validate_and_load_rsl_checkpoint,
+    validate_checkpoint_artifacts,
 )
 from ufactory.training.reach_evaluation import evaluate_fixed_targets, sample_reach_targets, summarize_reach_reports
 
 from .env import ReachEnv
+
+OnPolicyRunner: Any = None
+
+
+def _build_rsl_policy(env: Any, train_cfg: dict[str, Any], loaded_state: dict[str, Any], *, device: Any) -> Any:
+    if OnPolicyRunner is not None:
+        runner = OnPolicyRunner(env, train_cfg, log_dir=None, device=device)
+        runner.alg.load(loaded_state, None, strict=True)
+        return runner.get_inference_policy(device=device)
+    from rsl_rl.runners import OnPolicyRunner as _Runner
+
+    from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
+
+    runner = _Runner(RslRlVecEnvWrapper(env), train_cfg, log_dir=None, device=device)
+    runner.alg.load(loaded_state, None, strict=True)
+    return rsl_rl_inference_policy(runner.get_inference_policy(device=device))
+
+
+def _build_sb3_policy(bundle: dict[str, Any], *, device: Any) -> Any:
+    from ufactory.training.sb3 import sb3_inference_policy, validate_and_load_sb3_checkpoint
+
+    model, vec_stats, _cfg, _manifest = validate_and_load_sb3_checkpoint(
+        bundle["checkpoint"],
+        bundle["checkpoint"].parent / "config.yaml",
+        env=None,
+        device=device,
+        expected_task="reach",
+        expected_robot_key=bundle["artifact"]["robot_key"],
+        expected_runtime_env=bundle["expected_env"],
+    )
+    return sb3_inference_policy(model, device=device, vec_normalize=vec_stats, deterministic=True)
 
 
 def _parse_args(argv: list[str] | None = None) -> tuple[argparse.ArgumentParser, argparse.Namespace]:
@@ -52,6 +86,12 @@ def _parse_args(argv: list[str] | None = None) -> tuple[argparse.ArgumentParser,
     parser.add_argument("-B", "--num-envs", type=int, default=32)
     parser.add_argument("--episodes", type=int, default=32)
     parser.add_argument("--seed", type=int, nargs="+", default=[17002], help="Fixed target and simulation seeds")
+    parser.add_argument(
+        "--framework",
+        choices=REACH_FRAMEWORKS,
+        default=None,
+        help="RL framework: rsl_rl or sb3 (default: auto-detect from checkpoint manifest or extension)",
+    )
     parser.add_argument(
         "--backend",
         choices=REACH_BACKENDS,
@@ -128,14 +168,30 @@ def _load_checkpoint_bundles(args: argparse.Namespace, seeds: list[int]) -> tupl
                 f"all checkpoints in one evaluation batch must target the same robot: {base_robot} != {robot}"
             )
         assert runtime_config is not None
-        loaded, artifact, manifest = validate_and_load_rsl_checkpoint(
-            checkpoint,
-            config_path,
-            map_location="cpu",
-            expected_task="reach",
-            expected_robot_key=runtime_config.robot.key,
-            expected_runtime_env=expected_env,
-        )
+        framework = detect_checkpoint_framework(checkpoint, config_path)
+        if args.framework is not None and args.framework != framework:
+            raise ValueError(f"--framework {args.framework} does not match checkpoint {checkpoint.name} ({framework})")
+        if framework == "rsl_rl":
+            require_rsl_runtime()
+            loaded, artifact, manifest = validate_and_load_rsl_checkpoint(
+                checkpoint,
+                config_path,
+                map_location="cpu",
+                expected_task="reach",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_env=expected_env,
+            )
+        else:
+            require_sb3_runtime()
+            loaded = None
+            artifact, manifest = validate_checkpoint_artifacts(
+                checkpoint,
+                config_path,
+                expected_task="reach",
+                expected_robot_key=runtime_config.robot.key,
+                expected_runtime_env=expected_env,
+                expected_framework="sb3",
+            )
         env_cfg = deepcopy(artifact["env"])
         reward_cfg = deepcopy(artifact["reward"])
         robot_cfg = deepcopy(artifact["robot"])
@@ -143,13 +199,16 @@ def _load_checkpoint_bundles(args: argparse.Namespace, seeds: list[int]) -> tupl
         env_cfg["num_envs"] = int(args.num_envs)
         robot_cfg["urdf_path"] = robot_urdf(runtime_config.robot.key, runtime_config.robot.urdf)
         train_cfg["seed"] = int(seeds[0])
-        train_cfg["runner"]["max_iterations"] = 0
-        train_cfg["runner"]["resume"] = False
+        if framework == "rsl_rl":
+            train_cfg["runner"]["max_iterations"] = 0
+            train_cfg["runner"]["resume"] = False
         bundle = {
             "checkpoint": checkpoint,
+            "framework": framework,
             "loaded": loaded,
             "artifact": artifact,
             "manifest": manifest,
+            "expected_env": expected_env,
             "env_cfg": env_cfg,
             "reward_cfg": reward_cfg,
             "robot_cfg": robot_cfg,
@@ -192,6 +251,7 @@ def _write_summary_json(
             json.dumps(
                 {
                     "schema_version": 1,
+                    "framework": bundle["framework"],
                     "checkpoint": str(bundle["checkpoint"]),
                     "checkpoint_sha256": bundle["manifest"].checkpoint_sha256,
                     "config_sha256": bundle["artifact"]["config_sha256"],
@@ -247,9 +307,10 @@ def main(argv: list[str] | None = None) -> None:
             show_viewer=False,
         )
         for bundle in bundles:
-            runner = OnPolicyRunner(env, bundle["train_cfg"], log_dir=None, device=gs.device)
-            runner.alg.load(bundle["loaded"], None, strict=True)
-            policy = runner.get_inference_policy(device=gs.device)
+            if bundle["framework"] == "rsl_rl":
+                policy = _build_rsl_policy(env, bundle["train_cfg"], bundle["loaded"], device=gs.device)
+            else:
+                policy = _build_sb3_policy(bundle, device=gs.device)
             with torch.inference_mode():
                 for seed in seeds:
                     targets = targets_by_seed[seed]

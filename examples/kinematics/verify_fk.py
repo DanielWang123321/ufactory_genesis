@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from ufactory.kinematics.validation import cli_fk
-
+from ufactory.cli.kinematics import main_fk
 
 if __name__ == "__main__":
-    sys.exit(cli_fk())
+    raise SystemExit(main_fk(sys.argv[1:]))

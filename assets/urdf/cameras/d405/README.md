@@ -31,7 +31,7 @@ urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="d405")  # visua
 ```
 
 ```bash
-python examples/visualization/view_robot.py --robot xarm6 --gripper-g2 --movable --camera d405
+python examples/visualization/view_robot.py --robot xarm6 --gripper gripper_g2 --camera d405
 ```
 
 ## Source / License

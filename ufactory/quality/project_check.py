@@ -3,30 +3,45 @@
 from __future__ import annotations
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+import contextlib
 import importlib.metadata
+import importlib.util
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Sequence
 import tomllib
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
 
 import yaml
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.quality.evidence_summary import write_evidence_summary
+from ufactory.quality.packaging import (
+    find_built_artifacts,
+    inspect_sdist,
+    inspect_wheel,
+    load_project_metadata,
+    run_clean_venv_smoke,
+)
 from ufactory.safety.gate import sha256_file
 
-
-MODES = ("fast", "sim", "sdk-sim", "hardware", "release", "deep")
+MODES = ("fast", "sim", "sdk-sim", "hardware", "packaging", "release", "deep")
+CLI_MODES = (*MODES, "evidence-summary")
 ROBOT_KEYS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850", "lite6")
+
+FAST_PYTEST_MARKER = "not slow and not gpu and not integration and not display and not hardware"
+SIM_PYTEST_MARKER = "gpu and not slow and not integration and not display and not hardware"
+DEEP_PYTEST_MARKER = "(slow or integration or display) and not hardware"
 
 # Evidence from an earlier commit may be reused when HEAD only touches these paths.
 EVIDENCE_CARRY_PATH_PREFIXES = (
@@ -55,12 +70,23 @@ FAST_CHECK_NAMES = (
     "safety-coverage-threshold",
 )
 
+PACKAGING_CHECK_NAMES = (
+    "twine-check",
+    "wheel-inspect",
+    "sdist-inspect",
+    "wheel-install-smoke",
+    "sdist-install-smoke",
+)
+
 # Validated pins may carry advisories without a compatible fix in this stack.
 # Genesis 1.5.0 dropped moviepy (unlocking pillow>=13.0.0) and upgrading torch to
 # 2.15.0 cleared all legacy pillow 11.3.0 and torch 2.10.0 advisories.
 PIP_AUDIT_IGNORED_VULNS: tuple[str, ...] = ()
 
 UV_EXPORT_EXTRAS = ("sim", "real", "rl", "dynamics", "dev")
+# PASS reports a release needs for its commit (or a docs-only descendant); deep runs the example
+# scripts and the integration / display / slow suites that no other tier executes.
+RELEASE_EVIDENCE = ("sim", "sdk-sim", "hardware", "deep")
 
 
 @dataclass
@@ -73,6 +99,16 @@ class CheckResult:
     reason: str = ""
     output_tail: str = ""
     data: dict[str, Any] = field(default_factory=dict)
+
+
+def _fast_pytest_parallel_args() -> tuple[str, ...]:
+    """Return ``pytest-xdist`` flags for parallel ``pytest-fast`` runs when installed."""
+    if importlib.util.find_spec("xdist") is None:
+        return ()
+    workers = min(8, os.cpu_count() or 1)
+    if workers <= 1:
+        return ()
+    return ("-n", str(workers), "--dist", "worksteal")
 
 
 def _version(distribution: str) -> str | None:
@@ -115,11 +151,30 @@ def commits_differ_only_by_docs(root: Path, base: str, head: str) -> bool:
     return all(_path_allowed_for_evidence_carry(path) for path in paths)
 
 
-def _fast_report_complete(report: dict[str, Any]) -> bool:
-    if report.get("mode") != "fast" or report.get("passed") is not True:
+def _report_complete(report: dict[str, Any], *, mode: str, required_names: Sequence[str]) -> bool:
+    if report.get("mode") != mode or report.get("passed") is not True:
         return False
     names = {item.get("name") for item in report.get("checks", []) if isinstance(item, dict)}
-    return set(FAST_CHECK_NAMES).issubset(names)
+    return set(required_names).issubset(names)
+
+
+def _fast_report_complete(report: dict[str, Any]) -> bool:
+    return _report_complete(report, mode="fast", required_names=FAST_CHECK_NAMES)
+
+
+def _packaging_report_complete(report: dict[str, Any]) -> bool:
+    return _report_complete(report, mode="packaging", required_names=PACKAGING_CHECK_NAMES)
+
+
+def _report_from_clean_worktree(report: dict[str, Any]) -> bool:
+    """Return True iff the report records a valid commit from a clean git worktree."""
+    git = report.get("git")
+    if not isinstance(git, dict):
+        return False
+    commit = git.get("commit")
+    if not isinstance(commit, str) or not commit or commit == "unknown":
+        return False
+    return git.get("dirty") is False
 
 
 def filter_uv_export_lines(text: str) -> list[str]:
@@ -294,13 +349,44 @@ class ProjectCheck:
                 "-m",
                 "mypy",
                 "--strict",
-                "--follow-imports=skip",
+                "--follow-imports=silent",
+                "ufactory/__init__.py",
+                "ufactory/types.py",
                 "ufactory/config",
                 "ufactory/control",
+                "ufactory/robots",
+                "ufactory/cli",
+                "ufactory/hardware",
+                "ufactory/quality",
+                "ufactory/training/__init__.py",
+                "ufactory/training/artifacts.py",
+                "ufactory/training/env_protocol.py",
+                "ufactory/training/pick_place_config.py",
+                "ufactory/training/reach_config.py",
+                "ufactory/training/recipe.py",
+                "ufactory/training/runtime.py",
+                "ufactory/training/tasks.py",
+                "ufactory/training/wrappers.py",
+                "ufactory/grippers/__init__.py",
                 "ufactory/grippers/vacuum.py",
-                "ufactory/hardware/ft_sensor.py",
+                "ufactory/grippers/g2.py",
+                "ufactory/grippers/robotiq.py",
+                "ufactory/grippers/adapters.py",
+                "ufactory/kinematics/__init__.py",
+                "ufactory/kinematics/orientation.py",
                 "ufactory/kinematics/controller_fk.py",
+                "ufactory/kinematics/tcp_offset.py",
+                "ufactory/kinematics/calibration.py",
+                "ufactory/manipulation/__init__.py",
                 "ufactory/manipulation/tcp.py",
+                "ufactory/manipulation/workflow.py",
+                "ufactory/manipulation/commands.py",
+                "ufactory/manipulation/packaging/core.py",
+                "ufactory/dynamics/__init__.py",
+                "ufactory/dynamics/calibration.py",
+                "ufactory/dynamics/analysis.py",
+                "ufactory/dynamics/poses.py",
+                "ufactory/safety/__init__.py",
                 "ufactory/safety/models.py",
                 "ufactory/safety/interfaces.py",
                 "ufactory/safety/statistics.py",
@@ -308,14 +394,27 @@ class ProjectCheck:
                 "ufactory/safety/gate.py",
                 "ufactory/safety/approved.py",
                 "ufactory/safety/clock.py",
+                "ufactory/trajectory/profile.py",
                 "ufactory/trajectory/segments.py",
                 "ufactory/trajectory/planner.py",
                 "ufactory/trajectory/validation.py",
                 "ufactory/trajectory/execution.py",
                 "ufactory/trajectory/preflight.py",
+                "ufactory/trajectory/bio_g2_frames.py",
+                "ufactory/trajectory/g2_confirmation.py",
+                "ufactory/simulation/bio_g2_workstation.py",
+                "ufactory/simulation/gripper_protocol.py",
             ),
         )
-        self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples", "scripts"))
+        self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples"))
+        fast_env = {
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": "",
+            "QD_KERNEL_COVERAGE": "0",
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+        }
         self.command(
             "pytest-fast",
             (
@@ -323,14 +422,15 @@ class ProjectCheck:
                 "-m",
                 "pytest",
                 "-q",
+                *_fast_pytest_parallel_args(),
                 "-m",
-                "not slow and not gpu and not integration and not display and not hardware",
+                FAST_PYTEST_MARKER,
                 "--cov=ufactory",
                 "--cov-branch",
                 "--cov-fail-under=75",
                 "--cov-report=term-missing",
             ),
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "QD_KERNEL_COVERAGE": "0"},
+            env=fast_env,
         )
         self.command(
             "pytest-safety-coverage",
@@ -347,7 +447,7 @@ class ProjectCheck:
                 "--cov-fail-under=0",
                 "--cov-report=term-missing",
             ),
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "QD_KERNEL_COVERAGE": "0"},
+            env=fast_env,
         )
         self.command(
             "safety-coverage-threshold",
@@ -361,22 +461,35 @@ class ProjectCheck:
                 "--fail-under=90",
                 "--show-missing",
             ),
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "QD_KERNEL_COVERAGE": "0"},
+            env=fast_env,
         )
 
     def sim(self) -> None:
-        self.fast()
+        reused = None if self.dirty else self._find_reusable_fast_report()
+        if reused is not None:
+            self.results.append(
+                CheckResult(
+                    "fast",
+                    "PASS",
+                    0.0,
+                    reason="reused same-commit fast report",
+                    data={"reused_from": reused.get("_reused_from")},
+                )
+            )
+        else:
+            self.fast()
         self.command(
             "pytest-sim",
-            (sys.executable, "-m", "pytest", "-q", "-m", "gpu and not slow", "--maxfail=1"),
+            (sys.executable, "-m", "pytest", "-q", "-m", SIM_PYTEST_MARKER, "--maxfail=1"),
         )
 
     def deep(self) -> None:
-        """Optional maintainer heavy suite (run ``project-check fast`` first).
+        """Heavy maintainer suite; release requires its PASS report (run ``project-check fast`` first).
 
-        Collects only GPU / integration / display / slow markers — not the full
-        unmarked unit suite. Five-robot cabinet CLI evidence belongs in
-        ``sdk-sim`` (already parallel by robot IP); in-process GPU stays serial.
+        Collects slow / integration / display markers (excluding hardware) —
+        strictly orthogonal to ``fast`` and ``sim`` so no tests run twice.
+        Five-robot cabinet CLI evidence belongs in ``sdk-sim`` (already
+        parallel by robot IP); in-process GPU stays serial.
         """
         self.command(
             "pytest-deep",
@@ -386,7 +499,7 @@ class ProjectCheck:
                 "pytest",
                 "-q",
                 "-m",
-                "gpu or integration or display or slow",
+                DEEP_PYTEST_MARKER,
                 "--maxfail=1",
             ),
         )
@@ -485,19 +598,25 @@ class ProjectCheck:
 
         self.results = other_results + sorted(inventory_results, key=_sort_key)
 
-    def _find_reusable_fast_report(self) -> dict[str, Any] | None:
+    def _find_reusable_report(
+        self,
+        glob_pattern: str,
+        complete_fn: Callable[[dict[str, Any]], bool],
+    ) -> dict[str, Any] | None:
         evidence_dir = self.root / "reports" / "project-check"
         if not evidence_dir.is_dir():
             return None
         candidates: list[tuple[float, Path, dict[str, Any]]] = []
-        for path in evidence_dir.glob("*_fast.json"):
+        for path in evidence_dir.glob(glob_pattern):
             try:
                 report = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if report.get("git", {}).get("commit") != self.commit:
+            if not _report_from_clean_worktree(report):
                 continue
-            if not _fast_report_complete(report):
+            if report["git"]["commit"] != self.commit:
+                continue
+            if not complete_fn(report):
                 continue
             mtime = path.stat().st_mtime
             candidates.append((mtime, path, report))
@@ -508,6 +627,12 @@ class ProjectCheck:
         report = dict(report)
         report["_reused_from"] = str(path)
         return report
+
+    def _find_reusable_fast_report(self) -> dict[str, Any] | None:
+        return self._find_reusable_report("*_fast.json", _fast_report_complete)
+
+    def _find_reusable_packaging_report(self) -> dict[str, Any] | None:
+        return self._find_reusable_report("*_packaging.json", _packaging_report_complete)
 
     def snapshot_fast(self, *, record: bool = True) -> list[CheckResult]:
         results: list[CheckResult] = []
@@ -579,9 +704,9 @@ class ProjectCheck:
                 continue
             if report.get("passed") is not True:
                 continue
-            evidence_commit = report.get("git", {}).get("commit")
-            if not isinstance(evidence_commit, str) or not evidence_commit:
+            if not _report_from_clean_worktree(report):
                 continue
+            evidence_commit = report["git"]["commit"]
             if evidence_commit == self.commit or commits_differ_only_by_docs(self.root, evidence_commit, self.commit):
                 matches.append(str(path))
         return matches
@@ -655,6 +780,102 @@ class ProjectCheck:
                 )
         return results
 
+    def packaging(self, *, dist_dir: Path | None = None, no_isolation: bool = False) -> None:
+        """Build (unless ``dist_dir`` is given), twine-check, inspect, and clean-venv smoke sdist + wheel."""
+        missing_tools: list[str] = []
+        if dist_dir is None and importlib.util.find_spec("build") is None:
+            missing_tools.append("build")
+        if importlib.util.find_spec("twine") is None:
+            missing_tools.append("twine")
+        if missing_tools:
+            self.results.append(
+                CheckResult(
+                    "packaging-tools",
+                    "FAIL",
+                    0.0,
+                    reason=f"missing packaging tool(s) {missing_tools}; install with `pip install build twine`",
+                )
+            )
+            return
+
+        meta = load_project_metadata(self.root)
+        expected_name = str(meta["name"])
+        expected_version = str(meta["version"])
+        expected_license = meta.get("license") if isinstance(meta.get("license"), str) else None
+
+        with contextlib.ExitStack() as stack:
+            if dist_dir is None:
+                resolved_dist = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ufactory-dist-")))
+                bundled_before = (self.root / "ufactory" / "_bundled").exists()
+                build_cmd = [sys.executable, "-m", "build", "--outdir", str(resolved_dist)]
+                if no_isolation:
+                    build_cmd.append("--no-isolation")
+                build_result = self.command("packaging-build", build_cmd)
+                if not bundled_before and (self.root / "ufactory" / "_bundled").exists():
+                    self.results.append(
+                        CheckResult(
+                            "packaging-source-clean",
+                            "FAIL",
+                            0.0,
+                            reason="build unexpectedly created ufactory/_bundled inside the source tree",
+                        )
+                    )
+                    return
+                if build_result.status != "PASS":
+                    return
+            else:
+                resolved_dist = dist_dir.resolve()
+
+            try:
+                sdist_path, wheel_path = find_built_artifacts(
+                    resolved_dist,
+                    expected_name=expected_name,
+                    expected_version=expected_version,
+                )
+            except (FileNotFoundError, ValueError) as exc:
+                self.results.append(CheckResult("packaging-artifacts", "FAIL", 0.0, reason=str(exc)))
+                return
+
+            self.command(
+                "twine-check",
+                (sys.executable, "-m", "twine", "check", "--strict", str(sdist_path), str(wheel_path)),
+            )
+            self.record("wheel-inspect", lambda: inspect_wheel(wheel_path, expected_license=expected_license))
+            self.record("sdist-inspect", lambda: inspect_sdist(sdist_path))
+            self.record(
+                "wheel-install-smoke",
+                lambda: run_clean_venv_smoke(
+                    wheel_path,
+                    expected_name=expected_name,
+                    expected_version=expected_version,
+                ),
+            )
+            self.record(
+                "sdist-install-smoke",
+                lambda: run_clean_venv_smoke(
+                    sdist_path,
+                    expected_name=expected_name,
+                    expected_version=expected_version,
+                    no_build_isolation=no_isolation,
+                ),
+            )
+
+    def _check_packaging(self) -> list[CheckResult]:
+        reused = self._find_reusable_packaging_report()
+        if reused is not None:
+            return [
+                CheckResult(
+                    "packaging",
+                    "PASS",
+                    0.0,
+                    reason="reused same-commit packaging report",
+                    data={"reused_from": reused.get("_reused_from")},
+                )
+            ]
+        runner = ProjectCheck(self.root, "packaging")
+        runner.packaging()
+        return list(runner.results)
+
     def release(self, version: str | None) -> None:
         expected = package_version(self.root)
         if version != expected:
@@ -681,8 +902,9 @@ class ProjectCheck:
             audit_results = audit_future.result()
         self.results.extend(snapshot_results)
         self.results.extend(audit_results)
+        self.results.extend(self._check_packaging())
 
-        for required in ("sim", "sdk-sim", "hardware"):
+        for required in RELEASE_EVIDENCE:
             matches = self._collect_evidence(required)
             if matches:
                 self.results.append(CheckResult(f"evidence-{required}", "PASS", 0.0, data={"reports": matches}))
@@ -710,14 +932,58 @@ class ProjectCheck:
         }
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="project-check")
-    parser.add_argument("mode", choices=MODES)
+    parser.add_argument("mode", choices=CLI_MODES)
+    parser.add_argument(
+        "reports",
+        nargs="*",
+        type=Path,
+        help="project-check JSON reports (evidence-summary mode)",
+    )
     parser.add_argument("--inventory", type=Path)
     parser.add_argument("--confirm-real", action="store_true")
     parser.add_argument("--version")
+    parser.add_argument("--dist-dir", type=Path, help="pre-built dist directory to verify (packaging mode)")
+    parser.add_argument(
+        "--no-isolation",
+        action="store_true",
+        help="pass --no-isolation/--no-build-isolation during packaging mode",
+    )
     parser.add_argument("--report", type=Path)
+    parser.add_argument(
+        "-o",
+        "--output",
+        type=Path,
+        help="sanitized summary JSON output path (evidence-summary mode)",
+    )
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
     args = parser.parse_args(argv)
+    if args.mode == "evidence-summary":
+        if not args.reports:
+            parser.error("evidence-summary requires one or more report paths")
+        if args.output is None:
+            parser.error("evidence-summary requires -o/--output")
+        if (
+            args.inventory is not None
+            or args.confirm_real
+            or args.version is not None
+            or args.dist_dir is not None
+            or args.no_isolation
+            or args.report is not None
+        ):
+            parser.error("evidence-summary only accepts report paths and -o/--output")
+        document = write_evidence_summary(list(args.reports), args.output)
+        print(f"wrote {args.output} (all_passed={document['all_passed']}, reports={len(document['reports'])})")
+        return 0 if document["all_passed"] else 1
+    if args.reports or args.output is not None:
+        parser.error("report paths and -o/--output are only valid with evidence-summary")
+    if args.mode != "packaging" and (args.dist_dir is not None or args.no_isolation):
+        parser.error("--dist-dir and --no-isolation are only valid with packaging")
     root = RepositoryAssetStore.discover().root
     check = ProjectCheck(root, args.mode)
     if args.mode == "fast":
@@ -730,6 +996,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         check._inventory(args.inventory, "sdk-sim", confirm_real=False)
     elif args.mode == "hardware":
         check._inventory(args.inventory, "hardware", confirm_real=args.confirm_real)
+    elif args.mode == "packaging":
+        check.packaging(dist_dir=args.dist_dir, no_isolation=args.no_isolation)
     else:
         check.release(args.version)
     report = check.report()

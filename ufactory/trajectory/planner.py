@@ -12,6 +12,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import numpy.typing as npt
+
 from ufactory.config import ResolvedRuntimeConfig, load_runtime_config
 from ufactory.trajectory.segments import (
     JointLimits,
@@ -78,14 +80,14 @@ class TrajectoryPlannerConfig:
             raise ValueError("linear_speed_m_s must be positive")
         if self.linear_acc_m_s2 is not None and self.linear_acc_m_s2 <= 0.0:
             raise ValueError("linear_acc_m_s2 must be positive")
-        self.runtime
+        _ = self.runtime
 
 
 @dataclass(frozen=True)
 class JointWaypoint:
     """A joint-space waypoint in radians."""
 
-    q: Sequence[float]
+    q: Sequence[float] | npt.NDArray[Any]
     label: str = ""
 
 
@@ -93,7 +95,7 @@ class JointWaypoint:
 class CartesianWaypoint:
     """A base-frame Cartesian EE waypoint in metres."""
 
-    xyz: Sequence[float]
+    xyz: Sequence[float] | npt.NDArray[Any]
     label: str = ""
 
 
@@ -117,8 +119,8 @@ def _program(config: TrajectoryPlannerConfig, segments: list[Segment], *, kind: 
 
 def plan_joint_waypoints(
     config: TrajectoryPlannerConfig,
-    start_q: Sequence[float],
-    waypoints: Sequence[JointWaypoint | Sequence[float]],
+    start_q: Sequence[float] | npt.NDArray[Any],
+    waypoints: Sequence[JointWaypoint | Sequence[float] | npt.NDArray[Any]],
 ) -> Program:
     """Plan chained MoveJ segments from ``start_q`` through ``waypoints``."""
     config.validate()
@@ -140,8 +142,8 @@ def plan_joint_waypoints(
 
 def plan_cartesian_waypoints(
     config: TrajectoryPlannerConfig,
-    start_xyz: Sequence[float],
-    waypoints: Sequence[CartesianWaypoint | Sequence[float]],
+    start_xyz: Sequence[float] | npt.NDArray[Any],
+    waypoints: Sequence[CartesianWaypoint | Sequence[float] | npt.NDArray[Any]],
 ) -> Program:
     """Plan chained MoveL segments through base-frame Cartesian waypoints."""
     config.validate()
@@ -164,8 +166,8 @@ def plan_mixed_waypoints(
     config: TrajectoryPlannerConfig,
     waypoints: Sequence[JointWaypoint | CartesianWaypoint | Mapping[str, Any]],
     *,
-    start_q: Sequence[float] | None = None,
-    start_xyz: Sequence[float] | None = None,
+    start_q: Sequence[float] | npt.NDArray[Any] | None = None,
+    start_xyz: Sequence[float] | npt.NDArray[Any] | None = None,
 ) -> Program:
     """Plan mixed MoveJ/MoveL/Gripper waypoints.
 

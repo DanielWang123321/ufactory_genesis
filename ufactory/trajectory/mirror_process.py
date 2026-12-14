@@ -3,21 +3,104 @@
 from __future__ import annotations
 
 import multiprocessing as mp
-from pathlib import Path
 import queue
 import sys
 import time
 import traceback
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from ufactory.manipulation.commands import paced_start_hold as _paced_start_hold
 from ufactory.trajectory.segments import Program, Segment
+
+
+def paced_start_hold(mirror: Any, hold_s: float) -> None:
+    """Step ``mirror.hold_step()`` at mirror rate for ``hold_s`` seconds."""
+    if hold_s <= 0.0:
+        return
+    tick_s = 1.0 / float(mirror.rate)
+    steps = max(1, int(round(float(hold_s) / tick_s)))
+    deadline = time.monotonic()
+    for _ in range(steps):
+        mirror.hold_step()
+        deadline += tick_s
+        sleep_s = deadline - time.monotonic()
+        if sleep_s > 0.0:
+            time.sleep(sleep_s)
+
+
+def effective_config_sha256(config: Any) -> str:
+    """Hash of the full resolved payload, including post-load overrides such as ``--backend``."""
+
+    from ufactory.config import runtime_config_dict
+    from ufactory.config.loader import config_sha256
+
+    return config_sha256(runtime_config_dict(config, include_provenance=False))
+
+
+@dataclass(frozen=True)
+class MirrorConfigRequest:
+    """Picklable inputs that re-resolve the executing process's runtime config in the mirror process.
+
+    The resolved config itself holds read-only mappings that do not pickle, so the spawned mirror
+    resolves it again from the same inputs and refuses to start unless the hashes match.
+    """
+
+    robot_key: str
+    task: str
+    gripper: str | None
+    config_path: str | None
+    overrides: tuple[tuple[str, Any], ...]
+    backend: str | None
+    expected_sha256: str
+
+    @classmethod
+    def for_config(
+        cls,
+        config: Any,
+        *,
+        task: str,
+        gripper: str | None,
+        config_path: str | Path | None,
+        overrides: Mapping[str, Any] | None,
+        backend: str | None,
+    ) -> MirrorConfigRequest:
+        return cls(
+            robot_key=str(config.robot.key),
+            task=str(task),
+            gripper=gripper,
+            config_path=None if config_path is None else str(Path(config_path).expanduser().resolve()),
+            overrides=tuple((str(key), value) for key, value in (overrides or {}).items()),
+            backend=backend,
+            expected_sha256=effective_config_sha256(config),
+        )
+
+    def resolve(self) -> Any:
+        from ufactory.config import load_runtime_config
+        from ufactory.simulation import override_simulation_backend
+
+        config = load_runtime_config(
+            self.robot_key,
+            task=self.task,
+            gripper=self.gripper,
+            config_path=self.config_path,
+            overrides=dict(self.overrides),
+        )
+        if self.backend is not None:
+            config = override_simulation_backend(config, self.backend)
+        actual = effective_config_sha256(config)
+        if actual != self.expected_sha256:
+            raise RuntimeError(
+                f"mirror runtime config sha256 {actual} differs from the executing process "
+                f"({self.expected_sha256}); refusing to mirror a different configuration"
+            )
+        return config
 
 
 def _packaging_mirror_worker(
     program: Program,
-    robot_key: str,
-    config_path: str | None,
+    config_request: MirrorConfigRequest,
     urdf_path: str,
     start_hold_s: float,
     commands: Any,
@@ -26,26 +109,21 @@ def _packaging_mirror_worker(
 ) -> None:
     ready_sent = False
     try:
-        from ufactory.cli.packaging import _build_packaging_context
-        from ufactory.config import load_runtime_config
+        from ufactory.manipulation.packaging import packaging_layout
+        from ufactory.manipulation.packaging.simulation import build_packaging_context
         from ufactory.simulation import GenesisRuntimeManager
         from ufactory.trajectory.mirror_executor import KinematicCarryTracker, TrajKinematicMirror
-        from ufactory.manipulation.packaging import packaging_layout
         from ufactory.visualization import start_deferred_viewer
 
-        config = load_runtime_config(
-            robot_key,
-            task="packaging_showcase",
-            config_path=None if config_path is None else Path(config_path),
-        )
+        config = config_request.resolve()
         with GenesisRuntimeManager(config.simulation):
-            ctx = _build_packaging_context(config, Path(urdf_path), show_viewer=False)
+            ctx = build_packaging_context(config, Path(urdf_path), show_viewer=False)
             mirror = TrajKinematicMirror(ctx, program)
             mirror.prime_to_home()
             # This process contains no hardware sender, so retain the scene's
             # full 60 Hz viewer repaint rate.
             start_deferred_viewer(ctx.scene)
-            _paced_start_hold(mirror, start_hold_s)
+            paced_start_hold(mirror, start_hold_s)
             tracker = KinematicCarryTracker(
                 mirror,
                 grasp_gap_m=packaging_layout(config).grasp_gap_m,
@@ -108,13 +186,12 @@ class PackagingMirrorProcess:
         self,
         program: Program,
         *,
-        robot_key: str,
-        config_path: Path | None,
+        config_request: MirrorConfigRequest,
         urdf_path: Path,
         start_hold_s: float = 0.5,
     ) -> None:
         self._program = program
-        self._robot_key = str(robot_key)
+        self._config_request = config_request
         self._segment_indices = {id(segment): idx for idx, segment in enumerate(program.segments)}
         context = mp.get_context("spawn")
         self._commands = context.Queue()
@@ -124,8 +201,7 @@ class PackagingMirrorProcess:
             target=_packaging_mirror_worker,
             args=(
                 program,
-                self._robot_key,
-                None if config_path is None else str(config_path),
+                config_request,
                 str(urdf_path),
                 float(start_hold_s),
                 self._commands,

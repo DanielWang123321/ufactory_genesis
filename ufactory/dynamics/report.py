@@ -104,6 +104,7 @@ class DynamicsRunConfig:
     joint_damping: list[float] | None = None
     # Joint-frictionloss actually applied during this run (per joint, Nm).
     joint_frictionloss: list[float] | None = None
+    path_checks: list[dict[str, Any]] | None = None
     git_sha: str | None = None
     version: str = REPORT_SCHEMA_VERSION
     timestamp_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
@@ -257,11 +258,13 @@ def array_or_nan(size: int = 6) -> np.ndarray:
     return np.full(size, np.nan, dtype=np.float64)
 
 
-def _effort_limits(runtime: RobotRuntimeProfile) -> np.ndarray:
+def effort_limits_for_runtime(runtime: RobotRuntimeProfile) -> np.ndarray:
+    """Return joint effort limits array for a resolved runtime profile."""
     return np.asarray(runtime.arm.effort_limits, dtype=np.float64)
 
 
-def _abs_err_limits(runtime: RobotRuntimeProfile) -> np.ndarray:
+def abs_err_limits_for_runtime(runtime: RobotRuntimeProfile) -> np.ndarray:
+    """Return per-joint absolute torque error threshold array for a runtime profile."""
     return np.asarray(runtime.dynamics.abs_err_limits, dtype=np.float64)
 
 
@@ -548,11 +551,11 @@ def make_run_config(
         firmware = str(getattr(arm, "version", "")) or None
         robot_sn = str(getattr(arm, "sn", "")) or None
         try:
-            tcp_load = list(getattr(arm, "tcp_load"))
+            tcp_load = list(arm.tcp_load)
         except Exception:
             tcp_load = None
         try:
-            gravity_direction = list(getattr(arm, "gravity_direction"))
+            gravity_direction = list(arm.gravity_direction)
         except Exception:
             gravity_direction = None
 

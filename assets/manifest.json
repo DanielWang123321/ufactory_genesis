@@ -1,5 +1,5 @@
 {
-  "manifest_version": "0.3.13",
+  "manifest_version": "0.3.14",
   "required_paths": [
     "assets/configs/runtime/motion/default.yaml",
     "assets/configs/runtime/safety/default.yaml",
@@ -65,7 +65,7 @@
     "assets/configs/runtime/tasks/robots/xarm6_1305_reach.yaml": "2898762a4baa11cbd2e567f69a72ba54b0b3483e47859f41df12ce77615258de",
     "assets/configs/runtime/tasks/robots/xarm7_1305_reach.yaml": "5059ce9b53123689726e2d3846f43c18ba92db7ca8bba7e87f9dccea9c4fc4d7",
     "assets/urdf/accessories/ft_sensor_ai1500/ft_sensor_ai1500.urdf": "55b35db04ac4eebbed383b03ba8326620732b04e97257d5b5597550e1774d162",
-    "assets/urdf/assembly.yaml": "2337ecb8bf1a768f0364f015c8a2c68d8a9ce115425342e46bdecaa019d0f951",
+    "assets/urdf/assembly.yaml": "d50d085a76110b061481767ed6b2ce2e29912a8a09a259e61a5fbcc104a638ad",
     "assets/urdf/end_effectors/gripper_g2/gripper_g2_movable_visual.urdf": "3f83a8d2592343ecef04ec361e2b5e17de18e7ec3f6aa73f6d2c4931c5c717cf",
     "assets/urdf/end_effectors/lite6_gripper/lite6_gripper_movable_visual.urdf": "1d7c7a27c487863b6106fe8558883838e26b08887a8e84b9e1a9d72ec45fe087",
     "assets/urdf/end_effectors/lite6_gripper/meshes/visual/visual_glb/shell.glb": "1ae8f67d1ddfa3b5a7f09265aa680eff72bc05f4c817470ac885333dde1cce57",

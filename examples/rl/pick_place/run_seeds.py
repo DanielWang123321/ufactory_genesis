@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import subprocess
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
 
-from .runtime import OUTPUT_ROOT, ROOT
+from .runtime import OUTPUT_ROOT, PICK_PLACE_FRAMEWORKS, ROOT
 
 
 def run(command: list[str], log: Path) -> None:
@@ -21,6 +21,7 @@ def run(command: list[str], log: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
+    parser.add_argument("--framework", choices=PICK_PLACE_FRAMEWORKS, default="rsl_rl")
     parser.add_argument("-B", "--num-envs", type=int, default=2048)
     parser.add_argument("--max-iterations", type=int, default=2000)
     parser.add_argument("--backend", choices=("gpu", "cpu"), default="gpu")
@@ -45,12 +46,15 @@ def main() -> None:
         name = f"pick_place_e2e_s{seed}"
         directory = OUTPUT_ROOT / name
         prefix = [sys.executable, "-B", "-m"]
-        status = {"passed": False, "experiment": name}
+        framework_flags = [] if args.framework == "rsl_rl" else ["--framework", args.framework]
+        best_name = "model_best.zip" if args.framework == "sb3" else "model_best.pt"
+        status = {"passed": False, "experiment": name, "framework": args.framework}
         try:
             run(
                 prefix
                 + [
                     "examples.rl.pick_place.train",
+                    *framework_flags,
                     "-e",
                     name,
                     "--seed",
@@ -68,9 +72,10 @@ def main() -> None:
                 ],
                 logs / f"s{seed}_train.log",
             )
-            checkpoint = directory / "model_best.pt"
+            checkpoint = directory / best_name
             evaluation_command = prefix + [
                 "examples.rl.pick_place.evaluate",
+                *framework_flags,
                 "--checkpoint",
                 str(checkpoint),
                 "-B",
@@ -100,6 +105,7 @@ def main() -> None:
                 prefix
                 + [
                     "examples.rl.pick_place.visualize",
+                    *framework_flags,
                     "--checkpoint",
                     str(checkpoint),
                     "-B",

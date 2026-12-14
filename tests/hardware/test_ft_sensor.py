@@ -1,17 +1,17 @@
-"""Offline unit tests for ufactory.hardware.ft_sensor and scripts/ft_sensor_check.py."""
+"""Offline unit tests for ufactory.hardware.ft_sensor and ufactory.cli.ft_sensor."""
 
 from __future__ import annotations
 
 import json
 import math
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 
+from ufactory.cli import ft_sensor as ft_sensor_check
 from ufactory.hardware import (
     AI1500_MASS_KG,
     AI1500_OVERLOAD,
@@ -32,13 +32,15 @@ from ufactory.hardware import (
     describe_ft_sensor_error,
 )
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(PROJECT_ROOT))
-from scripts import ft_sensor_check  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def _no_xarm_sleep(monkeypatch):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.ft_sensor.time.sleep", lambda _s: None)
 
 
 def _make_ft_arm(
-    *, state: int = 0, mode: int = 0, error_code: int = 0, warn_code: int = 0, axis: int = 6, device_type: int = 6
+    *, state: int = 2, mode: int = 0, error_code: int = 0, warn_code: int = 0, axis: int = 6, device_type: int = 6
 ) -> MagicMock:
     arm = MagicMock()
     arm.connected = True
@@ -460,3 +462,26 @@ def test_ft_sensor_check_cli_mock(
         == 0
     )
     assert [c.args[0] for c in arm.set_ft_sensor_mode.call_args_list] == [FT_MODE_FORCE, FT_MODE_OFF]
+
+
+def test_ft_sensor_cli_defaults_robot_to_xarm6_and_uses_xarm_ip(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("XARM_IP", "192.0.2.88")
+    seen_ips: list[str] = []
+    arm = _make_ft_arm()
+
+    def _factory(ip: str):
+        seen_ips.append(ip)
+        return arm
+
+    assert ft_sensor_check.main(["status", "--json"], arm_factory=_factory) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["robot_key"] == "xarm6_1305"
+    assert payload["ip"] == "192.0.2.88"
+    assert seen_ips == ["192.0.2.88"]
+
+    monkeypatch.delenv("XARM_IP", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        ft_sensor_check.main(["status"], arm_factory=_factory)
+    assert exc.value.code == 2

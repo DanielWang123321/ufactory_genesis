@@ -9,6 +9,7 @@ enforced by :mod:`ufactory.safety.gate` and :mod:`ufactory.trajectory.execution`
 from __future__ import annotations
 
 import math
+
 import numpy as np
 import numpy.typing as npt
 
@@ -57,9 +58,9 @@ def validate_segment(
 ) -> None:
     """Validate one trajectory segment against the generic trajectory contract."""
     if seg.kind == "movej":
+        if seg.q_start is None or seg.q_end is None:
+            raise ValueError(f"MoveJ segment {seg.label!r} requires q_start and q_end")
         if runtime is None:
-            if seg.q_start is None or seg.q_end is None:
-                raise ValueError(f"MoveJ segment {seg.label!r} requires q_start and q_end")
             q_start = np.asarray(seg.q_start).reshape(-1)
             q_end = np.asarray(seg.q_end).reshape(-1)
             if q_start.shape != q_end.shape:
@@ -92,6 +93,8 @@ def validate_segment(
         return
 
     if seg.kind == "movel":
+        if seg.pose_start is None or seg.pose_end is None:
+            raise ValueError(f"MoveL segment {seg.label!r} requires pose_start and pose_end")
         p0 = validate_cartesian_xyz(seg.pose_start, name=f"{seg.label or 'movel'}.pose_start")
         p1 = validate_cartesian_xyz(seg.pose_end, name=f"{seg.label or 'movel'}.pose_end")
         if z_min_m is not None:

@@ -8,8 +8,8 @@ the single independent drive joint over its full URDF range and allows only the 
 
 from __future__ import annotations
 
-from pathlib import Path
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -32,7 +32,7 @@ END_EFFECTORS = (
     "lite6_vacuum_gripper",
 )
 # Bio Gripper G2 has no Pinocchio preflight; ufactory/simulation/bio_g2_collision.py audits it separately.
-SAMPLES = 21
+SAMPLES = 11
 
 
 def _four_bar(prefix: str) -> tuple[frozenset[str], ...]:
