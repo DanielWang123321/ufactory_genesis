@@ -23,6 +23,7 @@ from ufactory.simulation.physics import (
     DEFAULT_NOSLIP_ITERATIONS,
     DEFAULT_SOLVER_ITERATIONS,
     make_rigid_options,
+    make_rigid_vis_options,
     validate_rigid_physics,
 )
 from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
@@ -198,6 +199,7 @@ __all__ = [
     "forward_kinematics",
     "genesis_backend_constant",
     "make_rigid_options",
+    "make_rigid_vis_options",
     "object_finger_contact_forces_n",
     "override_simulation_backend",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S",

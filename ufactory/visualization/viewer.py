@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
-from typing import Any
+from typing import Any, Callable
 
 from ufactory.simulation.compat import load_deferred_viewer_api
 from ufactory.visualization.render_patch import install_present_hold
@@ -37,6 +38,31 @@ def resolve_default_viewer_res(gs: Any, viewer_api: Any) -> tuple[int, int]:
     return (int(viewer_width), int(viewer_height))
 
 
+def _accepts_keyword_arg(func: Callable[..., Any], name: str) -> bool:
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    param = params.get(name)
+    if param is not None and param.kind is not inspect.Parameter.POSITIONAL_ONLY:
+        return True
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
+def sync_rasterizer_context(context: Any) -> None:
+    """Force-upload current scene poses to the rasterizer across Genesis 1.4.2–1.5.1+."""
+    update = getattr(context, "update", None)
+    if not callable(update):
+        return
+    if _accepts_keyword_arg(update, "force_render"):
+        update(force_render=True)
+        return
+    reset = getattr(context, "reset", None)
+    if callable(reset):
+        reset()
+    update()
+
+
 def prime_visual_states(scene: Any) -> None:
     """Upload current physics poses into the rasterizer before any window exists.
 
@@ -51,9 +77,7 @@ def prime_visual_states(scene: Any) -> None:
     context = getattr(visualizer, "_context", None)
     if context is None:
         return
-    update = getattr(context, "update", None)
-    if callable(update):
-        update(force_render=True)
+    sync_rasterizer_context(context)
 
 
 def start_deferred_viewer(scene, *, kinematic_mirror: bool = False) -> None:

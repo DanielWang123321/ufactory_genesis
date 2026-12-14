@@ -199,7 +199,6 @@ def _add_packaging_robot(scene: gs.Scene, layout: PackagingSceneLayout, urdf_pat
         pos=(layout.robot_xy[0], layout.robot_xy[1], layout.table_top_z),
         euler=(0.0, 0.0, ROBOT_BASE_YAW_DEG),
         fixed=True,
-        requires_jac_and_IK=True,
     )
     # Genesis 1.3.0 otherwise replaces every GLB material with the fallback
     # surface passed to add_entity. Keep this scope on the actual GLB import so

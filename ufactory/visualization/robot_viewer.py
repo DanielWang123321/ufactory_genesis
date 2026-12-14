@@ -217,7 +217,7 @@ def run_glb_diagnose(profile: RobotModelSpec, glb_path: str, *, backend: str = "
                 sim_options=gs.options.SimOptions(dt=0.01),
                 rigid_options=make_rigid_options(gs),
             )
-            morph = gs.morphs.URDF(file=urdf_path, pos=(0.0, 0.0, 0.0), fixed=True, requires_jac_and_IK=True)
+            morph = gs.morphs.URDF(file=urdf_path, pos=(0.0, 0.0, 0.0), fixed=True)
             if use_glb:
                 with glb_pbr_surfaces():
                     robot = scene.add_entity(morph, surface=glb_view_surface())
@@ -509,7 +509,6 @@ def _run_glb_viewer_in_session(
                 file=urdf_path,
                 pos=(0.0, 0.0, 0.0),
                 fixed=True,
-                requires_jac_and_IK=True,
             ),
             surface=glb_view_surface(),
         )

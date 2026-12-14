@@ -7,9 +7,11 @@ the xArm servo stream without adding measurable tick overrun.
 
 from __future__ import annotations
 
+import inspect
 import threading
 import time
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import torch
@@ -20,6 +22,7 @@ from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.trajectory.ik import ik_damping_for_context
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
+from ufactory.visualization.viewer import sync_rasterizer_context
 
 
 def gap_m_from_drive(drive: float, gripper) -> float:
@@ -234,6 +237,25 @@ def _set_kinematic_pose(
         robot.set_dofs_position(grip_target, all_grip_idx, zero_velocity=True)
 
 
+def _notify_viewer_sim_step(pyrender_viewer: Any, *, advanced: bool = False) -> None:
+    update_on_sim_step = getattr(pyrender_viewer, "update_on_sim_step", None)
+    if not callable(update_on_sim_step):
+        return
+    try:
+        params = inspect.signature(update_on_sim_step).parameters
+    except (TypeError, ValueError):
+        update_on_sim_step()
+        return
+    accepts_positional = "advanced" in params or any(
+        param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        for param in params.values()
+    )
+    if accepts_positional:
+        update_on_sim_step(advanced)
+    else:
+        update_on_sim_step()
+
+
 def _update_mirror_entities(context, entities: tuple[object, ...]) -> None:
     """Upload only moving rigid entities to the rasterizer node buffers."""
     visualizer = getattr(context, "visualizer", None)
@@ -241,7 +263,7 @@ def _update_mirror_entities(context, entities: tuple[object, ...]) -> None:
     rigid_nodes = getattr(context, "rigid_nodes", None)
     if not callable(update_visual_states) or rigid_nodes is None:
         # Genesis 1.5+ replaced rigid_nodes with changelog-tracked _sync_shapes().
-        context.update(force_render=True)
+        sync_rasterizer_context(context)
         return
 
     update_visual_states(force_render=True)
@@ -253,7 +275,7 @@ def _update_mirror_entities(context, entities: tuple[object, ...]) -> None:
     for entity in entities:
         if getattr(entity._morph, "enable_custom_vverts", False):
             # Custom per-vertex geometry needs Genesis' complete update path.
-            context.update(force_render=True)
+            sync_rasterizer_context(context)
             return
         solver = entity._solver
         is_visual = entity.surface.vis_mode == "visual"
@@ -272,7 +294,7 @@ def _update_mirror_entities(context, entities: tuple[object, ...]) -> None:
             render_attr = "_vgeoms_render_T" if is_visual else "_geoms_render_T"
             geoms_t = getattr(solver, render_attr, None)
             if geoms_t is None:
-                context.update(force_render=True)
+                sync_rasterizer_context(context)
                 return
             rendered_layout = False
 
@@ -328,9 +350,9 @@ def update_scene_visualizer(scene, *, entities: tuple[object, ...] | None = None
     try:
         if not viewer.is_alive():
             return False
-        pyrender_viewer.update_on_sim_step()
+        _notify_viewer_sim_step(pyrender_viewer, advanced=False)
         if entities is None:
-            context.update(force_render=True)
+            sync_rasterizer_context(context)
         else:
             _update_mirror_entities(context, entities)
         return True

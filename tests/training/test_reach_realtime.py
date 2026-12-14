@@ -554,3 +554,15 @@ def test_realtime_viewer_falls_back_from_zero_display_size(monkeypatch):
     viewer_api = SimpleNamespace(default_aspect_ratio=0.75, default_height_ratio=0.5)
 
     assert resolve_default_viewer_res(realtime_viewer.gs, viewer_api) == (640, 480)
+
+
+def test_set_viewer_save_directory_supports_legacy_and_1_5_1_windows(tmp_path):
+    from examples.rl.reach.realtime_viewer import set_viewer_save_directory
+
+    legacy_window = SimpleNamespace(viewer_flags={})
+    set_viewer_save_directory(legacy_window, tmp_path / "legacy")
+    assert legacy_window.viewer_flags["save_directory"] == str(tmp_path / "legacy")
+
+    modern_window = SimpleNamespace(_save_directory=None)
+    set_viewer_save_directory(modern_window, tmp_path / "modern")
+    assert modern_window._save_directory == str(tmp_path / "modern")

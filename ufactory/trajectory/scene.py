@@ -472,7 +472,6 @@ def build_scene(
         file=robot_urdf_path,
         pos=robot_base,
         fixed=True,
-        requires_jac_and_IK=True,
     )
     if use_glb_visual:
         with glb_pbr_surfaces():

@@ -2,11 +2,12 @@
 
 Genesis 1.4.2 is the minimum supported version with no upper version cap;
 newer releases run and are checked fail-fast against the required runtime
-capabilities and hook signatures. Genesis 1.5.0 is the reference baseline with
+capabilities and hook signatures. Genesis 1.5.1 is the reference baseline with
 maintainer simulation checks. Other versions >= 1.4.2 still run and emit one
 warning; their contact results are not part of that verification. Default runs
-use ``precision="32"``; explicit GPU ``precision="64"`` is rejected while
-Genesis lacks the lower-bound SupportField azimuth wrap near ``-pi`` (see
+use ``precision="32"``; explicit GPU ``precision="64"`` is rejected on Genesis
+releases (1.4.5–1.5.0) lacking the lower-bound SupportField azimuth wrap near
+``-pi``, and allowed on 1.5.1+ where the wrap is restored (see
 ``require_gpu_fp64_support``).
 """
 
@@ -24,7 +25,7 @@ from typing import Any, Callable
 from packaging.version import InvalidVersion, Version
 
 MIN_GENESIS_VERSION = Version("1.4.2")
-VALIDATED_GENESIS_VERSION = Version("1.5.0")  # reference / verified baseline alias
+VALIDATED_GENESIS_VERSION = Version("1.5.1")  # reference / verified baseline alias
 
 _WARNING_LOCK = threading.Lock()
 _WARNED_UNVALIDATED = False
@@ -189,6 +190,7 @@ def patch_mesh_decimate(mesh_cls: Any | None = None) -> bool:
 
 
 def _direction_cell_lacks_lower_wrap(source: str) -> bool:
+    # Genesis 1.5.1+ uses ``elif i < 0:``, which still contains ``"if i < 0:"`` as a substring.
     return "if i >= support_res:" in source and "if i < 0:" not in source
 
 
@@ -255,12 +257,11 @@ def require_genesis_capabilities(
     return gs_module
 
 
-def require_pbr_hooks(gs_module: Any, gltf_utils: Any, mesh_utils: Any) -> None:
+def require_pbr_hooks(gs_module: Any, gltf_utils: Any, mesh_utils: Any = None) -> None:
     """Validate every Genesis hook patched by the scoped GLB PBR integration."""
 
-    require_genesis_version()
+    version = require_genesis_version()
     parse_mesh_glb = _require_callable(gltf_utils, "parse_mesh_glb", "GLB parser")
-    surface_to_visual = _require_callable(mesh_utils, "surface_uvs_to_trimesh_visual", "surface-to-trimesh conversion")
     mesh_class = getattr(gs_module, "Mesh", None)
     from_trimesh = getattr(mesh_class, "from_trimesh", None) if mesh_class is not None else None
     if not callable(from_trimesh) or "from_trimesh" not in getattr(mesh_class, "__dict__", {}):
@@ -285,7 +286,11 @@ def require_pbr_hooks(gs_module: Any, gltf_utils: Any, mesh_utils: Any) -> None:
         },
         "Mesh.from_trimesh",
     )
-    _require_parameters(surface_to_visual, {"surface", "uvs", "n_verts"}, "surface_uvs_to_trimesh_visual")
+    if not isinstance(version, Version) or version < Version("1.5.1"):
+        surface_to_visual = _require_callable(
+            mesh_utils, "surface_uvs_to_trimesh_visual", "surface-to-trimesh conversion"
+        )
+        _require_parameters(surface_to_visual, {"surface", "uvs", "n_verts"}, "surface_uvs_to_trimesh_visual")
 
 
 def require_present_hold_hooks() -> None:
@@ -297,7 +302,15 @@ def require_present_hold_hooks() -> None:
         from genesis.ext.pyrender.viewer import Viewer
     except ImportError as exc:
         raise GenesisCompatibilityError("Genesis pyrender viewer/renderer modules are unavailable.") from exc
-    _require_callable(Viewer, "_render", "present-hold")
+    viewer_render = _require_callable(Viewer, "_render", "present-hold")
+    try:
+        render_params = set(inspect.signature(viewer_render).parameters)
+    except (TypeError, ValueError) as exc:
+        raise GenesisCompatibilityError("Cannot inspect Genesis Viewer._render signature.") from exc
+    if not ({"camera_node", "renderer"} <= render_params or {"renderer", "request"} <= render_params):
+        raise GenesisCompatibilityError(
+            "Genesis Viewer._render is incompatible; expected (camera_node, renderer) or (renderer, request)."
+        )
     _require_callable(Viewer, "flip", "present-hold")
     _require_callable(Viewer, "on_resize", "present-hold")
     _require_callable(Viewer, "set_visible", "present-hold")
@@ -313,11 +326,22 @@ def load_deferred_viewer_api(gs_module: Any) -> DeferredViewerAPI:
     if not isinstance(getattr(gs_module, "_scene_registry", None), list):
         raise GenesisCompatibilityError("Genesis deferred Viewer requires the private _scene_registry list.")
     try:
+        from genesis.vis.rasterizer_context import RasterizerContext
         from genesis.vis.viewer import Viewer
         from genesis.vis.visualizer import VIEWER_DEFAULT_ASPECT_RATIO, VIEWER_DEFAULT_HEIGHT_RATIO
     except ImportError as exc:
         raise GenesisCompatibilityError("Genesis deferred Viewer modules are unavailable.") from exc
     _require_parameters(Viewer, {"options", "context"}, "Viewer")
+    context_update = _require_callable(RasterizerContext, "update", "RasterizerContext")
+    try:
+        update_params = inspect.signature(context_update).parameters
+    except (TypeError, ValueError) as exc:
+        raise GenesisCompatibilityError("Cannot inspect Genesis RasterizerContext.update signature.") from exc
+    accepts_force_render = "force_render" in update_params or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD for param in update_params.values()
+    )
+    if not accepts_force_render:
+        _require_callable(RasterizerContext, "reset", "RasterizerContext")
     try:
         aspect_ratio = float(VIEWER_DEFAULT_ASPECT_RATIO)
         height_ratio = float(VIEWER_DEFAULT_HEIGHT_RATIO)
