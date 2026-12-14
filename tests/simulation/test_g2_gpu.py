@@ -177,9 +177,9 @@ def test_rl_batch_control_and_independent_reset():
         command = env.ee_setpoint.clone()
         gap_command = env.gap_cmd.clone()
         increments = torch.full((num_envs, 4), 0.1, device=gs.device)
-        obs, _, done, _ = env.step(increments)
-        assert not done.any()
-        assert obs["policy"].shape == (num_envs, 70)
+        obs, _, terminated, truncated, _ = env.step(increments)
+        assert not (terminated | truncated).any()
+        assert obs.shape == (num_envs, 70)
         assert not hasattr(env, "phase")
         torch.testing.assert_close(env.ee_setpoint, command + increments[:, :3] * env.action_scale)
         torch.testing.assert_close(env.gap_cmd, gap_command + increments[:, 3] * env.gap_action_scale)
@@ -191,8 +191,8 @@ def test_rl_batch_control_and_independent_reset():
         actions = torch.zeros((num_envs, 4), device=gs.device)
         actions[:, 3] = -1
         for _ in range(40):
-            obs, _, _, _ = env.step(actions)
-            assert torch.isfinite(obs["policy"]).all()
+            obs, _, _, _, _ = env.step(actions)
+            assert torch.isfinite(obs).all()
         lower, upper = env.robot.get_dofs_force_range(env.gripper_dof_idx)
         torch.testing.assert_close(upper.reshape(-1), env.g2_controller.torque_limit_nm)
         torch.testing.assert_close(lower.reshape(-1), -env.g2_controller.torque_limit_nm)
