@@ -11,6 +11,7 @@ rather than GS tensors.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -352,14 +353,24 @@ def check_genesis_path_z(
     z_min_mm: float,
     steps: int = 25,
 ) -> list[str]:
-    start = np.asarray(start_q, dtype=np.float64)
-    target = np.asarray(target_q, dtype=np.float64)
+    start = np.asarray(start_q, dtype=np.float64).reshape(-1)
+    target = np.asarray(target_q, dtype=np.float64).reshape(-1)
+    if (
+        start.shape != target.shape
+        or start.size == 0
+        or not bool(np.all(np.isfinite(start)))
+        or not bool(np.all(np.isfinite(target)))
+    ):
+        return ["path endpoint invalid or contains NaN or infinity"]
     reasons: list[str] = []
     for i in range(steps + 1):
         alpha = i / steps
         q = (1.0 - alpha) * start + alpha * target
         z = genesis_ee_z_mm_at_q(robot, scene, ee_link, dof_idx, q, settle_steps=1)
-        if z < z_min_mm:
+        if not math.isfinite(z):
+            reasons.append(f"Genesis path step {i}: non-finite EE z")
+            break
+        if not (z >= z_min_mm):
             reasons.append(f"Genesis path step {i}: EE z {z:.2f} mm < z_min {z_min_mm:.2f} mm")
             break
     return reasons

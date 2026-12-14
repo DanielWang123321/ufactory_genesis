@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import math
 import sys
@@ -135,12 +136,23 @@ def build_packaging_backends(config: Any, urdf: Path, *, calibrated_g2: bool = F
     )
 
 
+def _supports_kwarg(fn: Callable[..., Any], name: str) -> bool:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return name in sig.parameters or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
+    )
+
+
 def prime_first_movej_sample(
     transport: XArmTransport,
     program: Any,
     *,
     executor: str,
     missing_message: str = "approved servo_j program has no MoveJ sample to prime MODE_SERVO",
+    stop_on_error: bool = True,
 ) -> None:
     first_joint = None
     for segment in program.segments:
@@ -152,7 +164,10 @@ def prime_first_movej_sample(
         first_joint = np.asarray(samples[0], dtype=np.float64)
         break
     if first_joint is not None:
-        transport.prime_joint_stream(first_joint)
+        if not stop_on_error and _supports_kwarg(transport.prime_joint_stream, "stop_on_error"):
+            transport.prime_joint_stream(first_joint, stop_on_error=False)
+        else:
+            transport.prime_joint_stream(first_joint)
     elif executor == "servo_j":
         raise RuntimeError(missing_message)
 
@@ -166,7 +181,16 @@ def prepare_real_gripper_sender(
 ) -> tuple[list[float], Callable[[float], int] | None]:
     gripper_adapter = create_gripper_adapter(gripper_config, hardware_version=hardware_version)
     if gripper_adapter.capabilities.real_command:
-        prepare_code = gripper_adapter.prepare_real(arm)
+        try:
+            prepare_code = gripper_adapter.prepare_real(arm)
+        except Exception:
+            stop = getattr(transport, "stop", None)
+            if callable(stop):
+                try:
+                    stop()
+                except Exception:
+                    pass
+            raise
         if prepare_code != 0:
             transport.stop()
             raise RuntimeError(f"gripper preparation failed with SDK code {prepare_code}; controller stopped")
@@ -289,6 +313,34 @@ def read_q(arm: Any, dof: int) -> np.ndarray:
     return q
 
 
+def _check_expected_joint_drift(
+    current_q: Sequence[float] | np.ndarray,
+    expected_q: Sequence[float] | np.ndarray,
+    *,
+    expected_dof: int | None = None,
+    max_drift_rad: float,
+) -> np.ndarray:
+    """Verify the physical arm has not drifted since ingress preflight."""
+
+    current = np.asarray(current_q, dtype=np.float64).reshape(-1)
+    expected = np.asarray(expected_q, dtype=np.float64).reshape(-1)
+    if (
+        expected.size == 0
+        or not np.all(np.isfinite(expected))
+        or (expected_dof is not None and expected.shape != (expected_dof,))
+    ):
+        raise RuntimeError("invalid expected joint start before program start")
+    if current.size < expected.size or not np.all(np.isfinite(current[: expected.size])):
+        raise RuntimeError("invalid joint feedback before program start")
+    drift = float(np.max(np.abs(current[: expected.size] - expected)))
+    if drift > float(max_drift_rad):
+        raise RuntimeError(
+            f"arm drifted {drift:.4f} rad after ingress preflight (limit {float(max_drift_rad):.4f} rad); "
+            "refusing unpreflighted preposition"
+        )
+    return current[: expected.size].copy()
+
+
 def ensure_program_start(
     transport: XArmTransport,
     q_start: np.ndarray,
@@ -297,13 +349,22 @@ def ensure_program_start(
     speed_rad_s: float = 0.35,
     mvacc_rad_s2: float = 2.0,
     tolerance_rad: float = 0.02,
+    expected_current_q: np.ndarray | None = None,
+    max_drift_rad: float = 0.01,
 ) -> np.ndarray:
     """Require the arm at the planned joint start; optionally preposition with set_servo_angle."""
 
-    current = transport.read_state().q_rad
+    current = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
     target = np.asarray(q_start, dtype=np.float64).reshape(-1)
     if current.size < target.size or not np.all(np.isfinite(current[: target.size])):
         raise RuntimeError("invalid joint feedback before program start")
+    if expected_current_q is not None:
+        _check_expected_joint_drift(
+            current,
+            expected_current_q,
+            expected_dof=target.size,
+            max_drift_rad=max_drift_rad,
+        )
     err = float(np.max(np.abs(current[: target.size] - target)))
     if err <= tolerance_rad:
         print(f"  [preposition] already at program start max_err={err:.4f}rad")
@@ -332,6 +393,8 @@ def ensure_cartesian_program_start(
     mvacc_mm_s2: float = 500.0,
     tolerance_mm: float = 2.0,
     orient_tolerance_rad: float = 0.05,
+    expected_current_q: np.ndarray | None = None,
+    max_drift_rad: float = 0.01,
 ) -> None:
     """Require the arm at Cartesian home (gripper-down); optionally preposition with set_position.
 
@@ -339,6 +402,12 @@ def ensure_cartesian_program_start(
     feedback after applying ``transport.tcp_offset``.
     """
 
+    if expected_current_q is not None:
+        _check_expected_joint_drift(
+            transport.read_state().q_rad,
+            expected_current_q,
+            max_drift_rad=max_drift_rad,
+        )
     code, reported = transport.arm.get_position(is_radian=True)
     target = np.asarray(xyz_m, dtype=np.float64).reshape(3)
     if int(code) != 0:

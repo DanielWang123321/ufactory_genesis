@@ -638,6 +638,54 @@ def test_pick_place_real_rejects_unconfigured_real_gripper_before_connect(
     assert connected is False
 
 
+def _build_mini_program(
+    config: Any,
+    kinematics: Any | None = None,
+    *,
+    q_home: np.ndarray | None = None,
+) -> Any:
+    """Short 4-segment program at the real home pose for fast CLI wiring tests."""
+    from ufactory.trajectory.planner import (
+        CartesianWaypoint,
+        JointWaypoint,
+        TrajectoryPlannerConfig,
+        plan_mixed_waypoints,
+    )
+
+    home_xyz = np.asarray((0.30, 0.00, 0.30), dtype=np.float64)
+    planner = TrajectoryPlannerConfig(
+        robot_key=config.robot.key,
+        rate=config.motion.rate_hz,
+        speed_rad_s=config.motion.joint_speed_rad_s,
+        mvacc_rad_s2=config.motion.joint_acceleration_rad_s2,
+        linear_speed_m_s=config.motion.cartesian_speed_m_s,
+        linear_acc_m_s2=config.motion.cartesian_acceleration_m_s2,
+        z_min_m=config.safety.z_min_m,
+        runtime_config=config,
+    )
+    waypoints: list[Any] = [
+        CartesianWaypoint(home_xyz + np.array([0.0, 0.0, -0.004]), label="home->pregrasp"),
+        {
+            "type": "gripper",
+            "gap_start": float(config.gripper.open_gap_m),
+            "gap_end": float(config.gripper.open_gap_m) - 0.004,
+            "duration": 0.04,
+            "label": "grip",
+        },
+        CartesianWaypoint(home_xyz, label="return-home"),
+    ]
+    start_q: np.ndarray | None = None
+    if q_home is not None:
+        start_q = np.asarray(q_home, dtype=np.float64).reshape(-1)
+    elif kinematics is not None:
+        seed = np.asarray(config.arm.default_qpos_rad, dtype=np.float64).reshape(-1)
+        home_pose = np.concatenate((home_xyz, np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)))
+        start_q = np.asarray(kinematics.inverse(home_pose, seed), dtype=np.float64)
+    if start_q is not None:
+        waypoints.insert(0, JointWaypoint(start_q, label="start"))
+    return plan_mixed_waypoints(planner, waypoints, start_q=start_q, start_xyz=home_xyz)
+
+
 def _prepare_cli_env(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -651,8 +699,12 @@ def _prepare_cli_env(
     fail_on_servo_angle_j: bool = False,
     drift_after_sdk_sim: bool = False,
     fail_on_execute_sample: int | None = None,
+    use_real_program: bool = False,
 ) -> tuple[Any, _FakeControllerArm, _MirrorProbe, Any]:
     module = pick_place if cli_name == "pick_place" else packaging
+    if not use_real_program:
+        prog_attr = "_build_program" if cli_name == "pick_place" else "build_packaging_program"
+        monkeypatch.setattr(module, prog_attr, _build_mini_program)
     config = (
         load_runtime_config(robot)
         if cli_name == "pick_place"
@@ -786,7 +838,13 @@ def test_cli_dry_run_never_connects_and_writes_report(
     executor: str,
 ) -> None:
     events: list[str] = []
-    module, fake_arm, _probe, _ = _prepare_cli_env(monkeypatch, cli_name=cli_name, robot="xarm6", events=events)
+    module, fake_arm, _probe, _ = _prepare_cli_env(
+        monkeypatch,
+        cli_name=cli_name,
+        robot="xarm6",
+        events=events,
+        use_real_program=(executor == "servo_j"),
+    )
     report = tmp_path / f"{cli_name}_{executor}_dry.json"
 
     rc = module.main(["--robot", "xarm6", "--mode", "dry-run", "--executor", executor, "--report", str(report)])
@@ -1261,3 +1319,252 @@ def test_cli_servo_cartesian_sdk_sim_failure_leaves_zero_physical_displacements(
     assert "cli.gate.approve" not in events
     assert "cli.execute_real" not in events
     assert not fake_arm.connected
+
+
+@pytest.mark.parametrize(
+    ("drift_stage", "start_offset"),
+    [
+        ("before_approve", 0.0),
+        ("before_ensure_start", 0.0),
+        ("before_ensure_start", 0.05),
+    ],
+)
+def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    drift_stage: str,
+    start_offset: float,
+) -> None:
+    import json
+
+    from ufactory.manipulation.commands import (
+        ensure_cartesian_program_start,
+        ensure_program_start,
+        plan_ingress_program,
+        prime_first_movej_sample,
+        read_q,
+    )
+    from ufactory.trajectory.execution import execute_real
+    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.segments import Program, Segment
+
+    monkeypatch.setattr("ufactory.hardware.transport.time.monotonic_ns", _FastStepClock().monotonic_ns)
+    config = load_runtime_config("xarm6")
+    urdf = Path(resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir))
+    q_home = np.zeros(6, dtype=np.float64)
+    q_samples = np.stack([q_home + (idx + 1) * 0.0005 for idx in range(3)])
+    program = Program(
+        [
+            Segment(
+                kind="movej",
+                duration=3.0 / 50.0,
+                v_max=1.0,
+                a_max=12.0,
+                label="approach",
+                q_start=q_home,
+                q_end=q_samples[-1],
+                q_samples=q_samples,
+                samples_count=3,
+            )
+        ],
+        rate=50.0,
+        robot_key=config.robot.key,
+    )
+
+    class _UnitKinematics:
+        def forward(self, _q: np.ndarray) -> np.ndarray:
+            return np.asarray([0.30, 0.00, 0.30, *GRIPPER_DOWN_QUAT_XYZW], dtype=np.float64)
+
+        def inverse(self, _pose: np.ndarray, seed: np.ndarray) -> np.ndarray:
+            return np.asarray(seed, dtype=np.float64)
+
+    events: list[str] = []
+    q_initial = q_home.copy()
+    q_initial[0] += start_offset
+    fake_arm = _FakeControllerArm(
+        kinematics=_UnitKinematics(),
+        q_start=q_initial,
+        tcp_offset_mm_rad=np.zeros(6, dtype=np.float64),
+        events=events,
+    )
+    servo_angle_reads = 0
+    drift_read_index = 2 if drift_stage == "before_approve" else 3
+
+    def _drifting_get_servo_angle(is_radian: bool = True) -> tuple[int, list[float]]:
+        nonlocal servo_angle_reads
+        del is_radian
+        servo_angle_reads += 1
+        q = q_initial.copy()
+        if servo_angle_reads >= drift_read_index:
+            q[0] += 0.25
+        return 0, q.tolist()
+
+    monkeypatch.setattr(fake_arm, "get_servo_angle", _drifting_get_servo_angle)
+
+    report_path = tmp_path / f"drift_{drift_stage}_{start_offset}.json"
+    request = ManipulationWorkflowRequest(
+        config=config,
+        task_label="pick-place",
+        mode="real",
+        executor="servo_j",
+        ip="192.0.2.10",
+        calibration=tmp_path / "calib.yaml",
+        report=report_path,
+        default_sdk_evidence_path=tmp_path / "sdk_sim.json",
+        confirm_real=True,
+        sdk_sim_post_sleep_s=0.0,
+    )
+    hooks = ManipulationWorkflowHooks(
+        build_backends=lambda _cfg, _u: (_UnitKinematics(), _StubCollision()),
+        compile_program=lambda _cfg, _kin, _u, _sn: CompiledManipulationProgram(program=program, q_home=q_home),
+        scene_sha256=lambda _cfg: "scene-sha",
+        home_xyz_m=lambda _cfg: np.asarray([0.30, 0.00, 0.30], dtype=np.float64),
+        connect=lambda _ip: fake_arm,
+        get_robot_sn=lambda arm: arm.get_robot_sn()[1],
+        validate_robot_identity=lambda _a, _c, _sn: None,
+        model_and_hashes=lambda _c, _cal, _sn: (urdf, sha256_file(urdf), "cal-sha"),
+        create_safety_gate=create_safety_gate,
+        read_tcp_offset=lambda _arm: np.zeros(6, dtype=np.float64),
+        check_controller_tcp_offset=lambda *_a, **_kw: None,
+        plan_ingress_program=plan_ingress_program,
+        ensure_program_start=ensure_program_start,
+        ensure_cartesian_program_start=ensure_cartesian_program_start,
+        read_q=read_q,
+        prime_first_movej_sample=prime_first_movej_sample,
+        prepare_real_gripper_sender=lambda *_a, **_kw: ([0.0], None),
+        execute_real=execute_real,
+        shutdown_real_gripper=lambda *_a, **_kw: 0,
+    )
+
+    with pytest.raises(RuntimeError, match="drifted|moved after ingress"):
+        run_manipulation_workflow(request, hooks)
+
+    assert not fake_arm.connected
+    assert fake_arm._servo_sample_counter == 0
+    assert "arm.set_servo_angle" not in events
+    assert "arm.disconnect" in events
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert report["passed"] is False
+    assert report["ingress"]["passed"] is False
+    assert report["ingress"]["required"] is (start_offset > 0.0)
+
+
+@pytest.mark.parametrize("stop_confirmed", [True, False])
+def test_cli_servo_prime_get_state_timeout_requests_stop_and_reports_fault(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    stop_confirmed: bool,
+) -> None:
+    events: list[str] = []
+    module, fake_arm, _probe, _ = _prepare_cli_env(
+        monkeypatch,
+        cli_name="pick_place",
+        robot="xarm6",
+        events=events,
+    )
+
+    def _timeout_get_state() -> tuple[int, int]:
+        if fake_arm._servo_sample_counter >= 1:
+            raise TimeoutError("get_state timed out after prime")
+        return 0, fake_arm.state
+
+    monkeypatch.setattr(fake_arm, "get_state", _timeout_get_state)
+    if not stop_confirmed:
+        orig_set_state = fake_arm.set_state
+
+        def _fail_stop_set_state(state: int) -> int:
+            if int(state) == 4:
+                events.append("arm.set_state(4)")
+                raise OSError("controller stop failed")
+            return orig_set_state(state)
+
+        monkeypatch.setattr(fake_arm, "set_state", _fail_stop_set_state)
+
+    rc = module.main(
+        [
+            "--robot",
+            "xarm6",
+            "--mode",
+            "real",
+            "--executor",
+            "servo_j",
+            "--ip",
+            "192.0.2.10",
+            "--calibration",
+            "calib.yaml",
+            "--report",
+            str(tmp_path / f"prime_timeout_{stop_confirmed}.json"),
+            "--confirm-real",
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert fake_arm._servo_sample_counter == 1
+    assert events.count("arm.set_state(4)") == 1
+    assert events.count("arm.disconnect") == 1
+    assert not fake_arm.connected
+    assert "real_execution=FAIL" in out
+    assert f"state_confirmed={stop_confirmed}" in out
+    assert "TimeoutError" in out
+    if not stop_confirmed:
+        assert "unconfirmed" in out.lower()
+
+
+@pytest.mark.parametrize("confirm_stop_read", [True, False])
+def test_cli_execute_real_initial_read_timeout_requests_stop_and_reports_fault(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    confirm_stop_read: bool,
+) -> None:
+    events: list[str] = []
+    module, fake_arm, _probe, _ = _prepare_cli_env(
+        monkeypatch,
+        cli_name="pick_place",
+        robot="xarm6",
+        events=events,
+    )
+    orig_get_servo_angle = fake_arm.get_servo_angle
+    post_prime_reads = 0
+
+    def _timeout_initial_read(is_radian: bool = True) -> tuple[int, list[float]]:
+        nonlocal post_prime_reads
+        if fake_arm._servo_sample_counter >= 1:
+            post_prime_reads += 1
+            if not confirm_stop_read or post_prime_reads == 1:
+                raise TimeoutError("initial read_state timed out before main loop")
+        return orig_get_servo_angle(is_radian=is_radian)
+
+    monkeypatch.setattr(fake_arm, "get_servo_angle", _timeout_initial_read)
+
+    rc = module.main(
+        [
+            "--robot",
+            "xarm6",
+            "--mode",
+            "real",
+            "--executor",
+            "servo_j",
+            "--ip",
+            "192.0.2.10",
+            "--calibration",
+            "calib.yaml",
+            "--report",
+            str(tmp_path / f"init_read_timeout_{confirm_stop_read}.json"),
+            "--confirm-real",
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 1
+    assert fake_arm._servo_sample_counter == 1
+    assert events.count("arm.set_state(4)") == 1
+    assert events.count("arm.disconnect") == 1
+    assert not fake_arm.connected
+    assert "real_execution=FAIL sent_samples=0" in out
+    assert f"state_confirmed={confirm_stop_read}" in out
+    assert "TimeoutError" in out
+    if not confirm_stop_read:
+        assert "unconfirmed" in out.lower()

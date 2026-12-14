@@ -28,10 +28,12 @@ from ufactory.hardware.ft_sensor import (
     describe_ft_sensor_error,
 )
 from ufactory.hardware.session import (
+    DEFAULT_MAX_START_DRIFT_RAD,
     MOVE_STRATEGIES,
     MOVE_STRATEGY_AXIS_SEQUENTIAL,
     MOVE_STRATEGY_DIRECT,
     HoldTimeSeriesSample,
+    PreMotionCheckError,
     RealRobotSample,
     RealRobotSession,
     RobotMotionError,
@@ -51,10 +53,12 @@ from ufactory.hardware.xarm import (
 )
 
 __all__ = [
+    "DEFAULT_MAX_START_DRIFT_RAD",
     "MOVE_STRATEGIES",
     "MOVE_STRATEGY_AXIS_SEQUENTIAL",
     "MOVE_STRATEGY_DIRECT",
     "HoldTimeSeriesSample",
+    "PreMotionCheckError",
     "RealRobotSample",
     "RealRobotSession",
     "RobotMotionError",

@@ -170,12 +170,22 @@ def prepare_arm_for_motion(
             ("set_state(0)", lambda: arm.set_state(STATE_MOTION)),
         )
     )
-    for label, operation in operations:
-        code = int(operation())
-        if code != 0:
-            arm.set_state(REPORT_STATE_STOPPING)
-            raise RuntimeError(f"{label} returned {code}; controller stopped without automatic recovery")
-    verify_stationary_ready(arm, settle_s=settle_s)
+    stopped = False
+    try:
+        for label, operation in operations:
+            code = int(operation())
+            if code != 0:
+                stopped = True
+                arm.set_state(REPORT_STATE_STOPPING)
+                raise RuntimeError(f"{label} returned {code}; controller stopped without automatic recovery")
+        verify_stationary_ready(arm, settle_s=settle_s)
+    except Exception:
+        if not stopped:
+            try:
+                arm.set_state(REPORT_STATE_STOPPING)
+            except Exception:
+                pass
+        raise
 
 
 def prime_servo_angle_j(

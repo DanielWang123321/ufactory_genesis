@@ -350,6 +350,10 @@ def _run_packaging_physics_cycles(robot: str, executor: str, cycles: int) -> Non
                 f"outside box interior {inner_bounds.tolist()}"
             )
             assert report.home_drift_mm < 10.0
+            if config.gripper is not None and config.gripper.adapter == "g2":
+                assert report.confirmations["release"]["next_phase"] == "post-release-settle"
+                assert report.confirmations["release"]["next_action_delay_s"] == 0.02
+                assert any(phase.label == "post-release-settle" and phase.ticks >= 2 for phase in report.phases)
 
 
 @pytest.mark.gpu
@@ -360,14 +364,7 @@ def test_packaging_physics_representative_two_cycles() -> None:
 
 @pytest.mark.gpu
 @pytest.mark.slow
-@pytest.mark.parametrize("robot", ROBOTS)
+@pytest.mark.parametrize("robot", [r for r in ROBOTS if r != "xarm6"])
 def test_multi_robot_packaging_physics_one_cycle(robot: str) -> None:
-    """Deep GPU matrix: five robots, servo_j, one cycle (serial; one GPU)."""
+    """Deep GPU matrix: remaining four robots, servo_j, one cycle (xarm6 2-cycle is in sim)."""
     _run_packaging_physics_cycles(robot, "servo_j", cycles=1)
-
-
-@pytest.mark.gpu
-@pytest.mark.slow
-def test_packaging_physics_servo_cartesian_xarm6_one_cycle() -> None:
-    """Deep keeps one cartesian executor sample; full 5×2 matrix is not required."""
-    _run_packaging_physics_cycles("xarm6", "servo_cartesian", cycles=1)

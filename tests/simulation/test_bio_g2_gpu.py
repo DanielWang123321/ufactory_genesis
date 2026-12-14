@@ -18,82 +18,96 @@ from ufactory.trajectory.bio_g2_replay import compare_substeps
 pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 
 
+def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_path: Path) -> dict:
+    report_path = tmp_path / f"{robot}_{executor}_{substeps}.json"
+    csv_path = report_path.with_suffix(".csv")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "examples/simulation/pick_place/run.py",
+            "--robot",
+            robot,
+            "--gripper",
+            "bio_gripper_g2",
+            "--mode",
+            "sim",
+            "--backend",
+            "gpu",
+            "--executor",
+            executor,
+            "--substeps",
+            str(substeps),
+            "--csv",
+            str(csv_path),
+            "--sim-report",
+            str(report_path),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=900,
+        check=False,
+    )
+    report = json.loads(report_path.read_text()) if report_path.exists() else None
+    assert result.returncode == 0, (report, result.stdout[-3000:], result.stderr[-3000:])
+    assert report["passed"], report
+    assert report["executor"] == executor
+    assert report["robot"] == BioG2TaskFrames.load(robot).runtime.model.key
+    for pose in (report["initial_pose"], report["final_pose"]):
+        assert pose["flange_position_error_mm"] <= 0.5
+        assert pose["flange_rotation_error_rad"] <= 1e-3
+    home = BioG2TaskFrames.load(robot).home_flange()[:3, 3] * 1000
+    np.testing.assert_allclose(report["home_flange_target"]["xyz_mm"], home, atol=1e-9)
+    assert report["max_ik_position_error_mm"] <= 0.1
+    assert report["max_ik_rotation_error_rad"] <= 1e-4
+    assert report["metrics"]["place_xy_error_mm"] <= 5
+    assert report["metrics"]["place_z_error_mm"] <= 2
+    assert report["metrics"]["transport_vertical_slip_mm"] <= 3
+    assert report["metrics"]["total_nest_finger_contacts"] == 0
+    if executor == "servo_cartesian":
+        assert report["preparation_ik_calls"] == 1
+        assert report["runtime_ik_calls"] > 100
+    elif report.get("executed_program_sha256") is not None:
+        assert report["preparation_ik_calls"] == 0
+        assert report["runtime_ik_calls"] == 0
+    else:
+        assert report["preparation_ik_calls"] > 100
+        assert report["runtime_ik_calls"] == 0
+    with csv_path.open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert all(row["executor"] == executor for row in rows)
+    assert len(rows) == report["metrics"]["sample_count"]
+    assert len({row["position_resets"] for row in rows}) == 1
+    assert sum(int(row["ik_solve_count"]) for row in rows) == report["runtime_ik_calls"]
+    assert sum(float(row["compute_ms"]) > 20 for row in rows) == report["steps_over_20ms"]
+    assert np.isfinite([float(row["ee_error_mm"]) for row in rows]).all()
+    joints = json.loads(Path(report["trajectory_files"]["joint_targets"]).read_text())
+    collision_audit = audit_collisions(BioG2TaskFrames.load(robot), joints)
+    report_path.with_suffix(".collision.json").write_text(json.dumps(collision_audit, indent=2) + "\n")
+    assert collision_audit["passed"], collision_audit
+    assert collision_audit["max_mounting_fk_error_mm"] < 1e-8
+    return report
+
+
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
-@pytest.mark.parametrize("robot", SUPPORTED_ROBOTS)
-def test_microplate_executor_physics_and_substep_agreement(robot, executor, tmp_path):
-    reports = []
-    for substeps in (8, 32):
-        report_path = tmp_path / f"{executor}_{substeps}.json"
-        csv_path = report_path.with_suffix(".csv")
-        result = subprocess.run(
-            [
-                sys.executable,
-                "examples/simulation/pick_place/run.py",
-                "--robot",
-                robot,
-                "--gripper",
-                "bio_gripper_g2",
-                "--mode",
-                "sim",
-                "--backend",
-                "gpu",
-                "--executor",
-                executor,
-                "--substeps",
-                str(substeps),
-                "--csv",
-                str(csv_path),
-                "--sim-report",
-                str(report_path),
-            ],
-            cwd=Path(__file__).resolve().parents[2],
-            capture_output=True,
-            text=True,
-            timeout=900,
-            check=False,
-        )
-        report = json.loads(report_path.read_text()) if report_path.exists() else None
-        assert result.returncode == 0, (report, result.stdout[-3000:], result.stderr[-3000:])
-        assert report["passed"], report
-        assert report["executor"] == executor
-        assert report["robot"] == BioG2TaskFrames.load(robot).runtime.model.key
-        for pose in (report["initial_pose"], report["final_pose"]):
-            assert pose["flange_position_error_mm"] <= 0.5
-            assert pose["flange_rotation_error_rad"] <= 1e-3
-        home = BioG2TaskFrames.load(robot).home_flange()[:3, 3] * 1000
-        np.testing.assert_allclose(report["home_flange_target"]["xyz_mm"], home, atol=1e-9)
-        assert report["max_ik_position_error_mm"] <= 0.1
-        assert report["max_ik_rotation_error_rad"] <= 1e-4
-        assert report["metrics"]["place_xy_error_mm"] <= 5
-        assert report["metrics"]["place_z_error_mm"] <= 2
-        assert report["metrics"]["transport_vertical_slip_mm"] <= 3
-        assert report["metrics"]["total_nest_finger_contacts"] == 0
-        if executor == "servo_cartesian":
-            assert report["preparation_ik_calls"] == 1
-            assert report["runtime_ik_calls"] > 100
-        elif report.get("executed_program_sha256") is not None:
-            assert report["preparation_ik_calls"] == 0
-            assert report["runtime_ik_calls"] == 0
-        else:
-            assert report["preparation_ik_calls"] > 100
-            assert report["runtime_ik_calls"] == 0
-        with csv_path.open() as stream:
-            rows = list(csv.DictReader(stream))
-        assert all(row["executor"] == executor for row in rows)
-        assert len(rows) == report["metrics"]["sample_count"]
-        assert len({row["position_resets"] for row in rows}) == 1
-        assert sum(int(row["ik_solve_count"]) for row in rows) == report["runtime_ik_calls"]
-        assert sum(float(row["compute_ms"]) > 20 for row in rows) == report["steps_over_20ms"]
-        assert np.isfinite([float(row["ee_error_mm"]) for row in rows]).all()
-        joints = json.loads(Path(report["trajectory_files"]["joint_targets"]).read_text())
-        collision_audit = audit_collisions(BioG2TaskFrames.load(robot), joints)
-        report_path.with_suffix(".collision.json").write_text(json.dumps(collision_audit, indent=2) + "\n")
-        assert collision_audit["passed"], collision_audit
-        assert collision_audit["max_mounting_fk_error_mm"] < 1e-8
-        reports.append(report)
+def test_microplate_substep_agreement_representative(executor: str, tmp_path: Path) -> None:
+    """Compare 8 vs 32 substeps for both executors on representative xarm6."""
+    reports = [_run_and_verify_microplate("xarm6", executor, substeps, tmp_path) for substeps in (8, 32)]
     comparison = compare_substeps(*reports)
     (tmp_path / "comparison.json").write_text(json.dumps(comparison, indent=2) + "\n")
     assert comparison["passed"], comparison
+
+
+@pytest.mark.parametrize(
+    ("robot", "executor"),
+    [
+        (robot, "servo_j" if idx % 2 == 0 else "servo_cartesian")
+        for idx, robot in enumerate(r for r in SUPPORTED_ROBOTS if r != "xarm6")
+    ],
+)
+def test_microplate_multirobot_default_substeps(robot: str, executor: str, tmp_path: Path) -> None:
+    """Verify remaining Bio G2 robots at default 8 substeps with orthogonal executors."""
+    _run_and_verify_microplate(robot, executor, 8, tmp_path)
 
 
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])

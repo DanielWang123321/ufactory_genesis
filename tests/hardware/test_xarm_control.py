@@ -215,3 +215,15 @@ def test_verify_controller_robot_trusts_declared_model_when_unidentified(make_ar
     assert controller_robot_name(arm) is None
     assert verify_controller_robot(arm, "xarm6_1305") is None
     assert "trusting the declared robot xarm6" in capsys.readouterr().out
+
+
+def test_prepare_arm_for_motion_stops_when_get_state_raises_timeout(make_arm):
+    from unittest.mock import call
+
+    arm = make_arm(state=REPORT_STATE_SLEEPING)
+    arm.get_state.side_effect = TimeoutError("get_state timed out")
+
+    with pytest.raises(TimeoutError, match="get_state timed out"):
+        prepare_arm_for_motion(arm, mode=MODE_SERVO)
+
+    assert arm.set_state.call_args_list == [call(STATE_MOTION), call(REPORT_STATE_STOPPING)]

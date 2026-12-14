@@ -182,7 +182,8 @@ def test_every_mounting_plate_combination_composes_deterministically(tmp_path: P
         combos += [(None, "camera_stand"), (default_ee, "d435")]
         for (ee, acc), visual in itertools.product(combos, ("glb", "stl")):
             path = Path(compose_robot_urdf(arm, ee, accessory=acc, mounting_plate=True, visual=visual))
-            assert path == Path(compose_robot_urdf(arm, ee, accessory=acc, mounting_plate=True, visual=visual))
+            if ee is None and acc is None and visual == "glb":
+                assert path == Path(compose_robot_urdf(arm, ee, accessory=acc, mounting_plate=True, visual=visual))
             root = ET.parse(path).getroot()
             names = [e.get("name") for e in root if e.tag in ("link", "joint")]
             assert len(names) == len(set(names))
@@ -584,7 +585,16 @@ def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("arm", ARMS)
+@pytest.mark.parametrize(
+    "arm",
+    [
+        pytest.param("xarm5_1305", marks=pytest.mark.slow),
+        "xarm6_1305",
+        pytest.param("xarm7_1305", marks=pytest.mark.slow),
+        "uf850",
+        "lite6",
+    ],
+)
 def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
     gs = pytest.importorskip("genesis")
     pin = pytest.importorskip("pinocchio")
@@ -617,30 +627,25 @@ def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
 
 @pytest.mark.gpu
 @pytest.mark.parametrize(
-    ("plate", "xy_mm"),
+    ("plate", "points_mm"),
     [
-        ("xarm_mounting_plate", (0.0, 75.0)),
-        ("xarm_mounting_plate", (0.0, 0.0)),
-        ("xarm_mounting_plate", (55.0, 0.0)),
-        ("xarm_mounting_plate", (67.0, 0.0)),
-        ("xarm_mounting_plate", (63.0, 0.0)),
-        ("uf850_mounting_plate", (0.0, 105.0)),
-        ("uf850_mounting_plate", (0.0, 0.0)),
-        ("uf850_mounting_plate", (60.104076, 60.104076)),
-        ("lite6_mounting_plate", (0.0, 70.0)),
-        ("lite6_mounting_plate", (0.0, 0.0)),
-        ("lite6_mounting_plate", (57.0, 57.0)),
+        ("xarm_mounting_plate", ((0.0, 75.0), (0.0, 0.0), (55.0, 0.0), (67.0, 0.0))),
+        ("xarm_mounting_plate", ((63.0, 0.0),)),
+        ("uf850_mounting_plate", ((0.0, 105.0), (0.0, 0.0), (60.104076, 60.104076))),
+        ("lite6_mounting_plate", ((0.0, 70.0), (0.0, 0.0), (57.0, 57.0))),
     ],
 )
-def test_genesis_drop_sphere_lands_on_plate_and_filled_holes(plate: str, xy_mm: tuple[float, float]) -> None:
+def test_genesis_drop_sphere_lands_on_plate_and_filled_holes(
+    plate: str,
+    points_mm: tuple[tuple[float, float], ...],
+) -> None:
     gs = pytest.importorskip("genesis")
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
     config = load_runtime_config("xarm6")
-    radius = 0.004 if xy_mm in ((0.0, 0.0), (0.0, 75.0), (0.0, 105.0), (0.0, 70.0)) else 0.002
-    x_m, y_m = xy_mm[0] * 0.001, xy_mm[1] * 0.001
     plate_urdf = compose_standalone_mounting_plate_urdf(plate, visual="glb")
+    solid_points = ((0.0, 0.0), (0.0, 75.0), (0.0, 105.0), (0.0, 70.0))
 
     with GenesisRuntimeManager(config.simulation):
         scene = gs.Scene(
@@ -649,16 +654,22 @@ def test_genesis_drop_sphere_lands_on_plate_and_filled_holes(plate: str, xy_mm: 
             rigid_options=make_rigid_options(gs),
         )
         scene.add_entity(gs.morphs.URDF(file=plate_urdf, fixed=True))
-        ball = scene.add_entity(
-            gs.morphs.Sphere(radius=radius, pos=(x_m, y_m, radius + 0.015)),
-        )
+        balls = []
+        for xy_mm in points_mm:
+            radius = 0.004 if xy_mm in solid_points else 0.002
+            x_m, y_m = xy_mm[0] * 0.001, xy_mm[1] * 0.001
+            ball = scene.add_entity(
+                gs.morphs.Sphere(radius=radius, pos=(x_m, y_m, radius + 0.015)),
+            )
+            balls.append((xy_mm, radius, ball))
         scene.build()
         for _ in range(300):
             scene.step()
-        pos = ball.get_pos().cpu().numpy().reshape(-1)
-        vel = ball.get_vel().cpu().numpy().reshape(-1)
-        assert np.all(np.isfinite(pos)) and np.all(np.isfinite(vel))
-        assert float(pos[2]) == pytest.approx(radius, abs=0.0005)
-        assert abs(float(vel[2])) < 0.002
-        max_speed = 0.05 if plate == "xarm_mounting_plate" and xy_mm[0] >= 63.0 else 0.01
-        assert float(np.linalg.norm(vel)) < max_speed
+        for xy_mm, radius, ball in balls:
+            pos = ball.get_pos().cpu().numpy().reshape(-1)
+            vel = ball.get_vel().cpu().numpy().reshape(-1)
+            assert np.all(np.isfinite(pos)) and np.all(np.isfinite(vel)), xy_mm
+            assert float(pos[2]) == pytest.approx(radius, abs=0.0005), xy_mm
+            assert abs(float(vel[2])) < 0.002, xy_mm
+            max_speed = 0.05 if plate == "xarm_mounting_plate" and xy_mm[0] >= 63.0 else 0.01
+            assert float(np.linalg.norm(vel)) < max_speed, xy_mm

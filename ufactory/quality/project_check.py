@@ -39,6 +39,10 @@ MODES = ("fast", "sim", "sdk-sim", "hardware", "packaging", "release", "deep")
 CLI_MODES = (*MODES, "evidence-summary")
 ROBOT_KEYS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850", "lite6")
 
+FAST_PYTEST_MARKER = "not slow and not gpu and not integration and not display and not hardware"
+SIM_PYTEST_MARKER = "gpu and not slow and not integration and not display and not hardware"
+DEEP_PYTEST_MARKER = "(slow or integration or display) and not hardware"
+
 # Evidence from an earlier commit may be reused when HEAD only touches these paths.
 EVIDENCE_CARRY_PATH_PREFIXES = (
     "README.md",
@@ -95,6 +99,16 @@ class CheckResult:
     reason: str = ""
     output_tail: str = ""
     data: dict[str, Any] = field(default_factory=dict)
+
+
+def _fast_pytest_parallel_args() -> tuple[str, ...]:
+    """Return ``pytest-xdist`` flags for parallel ``pytest-fast`` runs when installed."""
+    if importlib.util.find_spec("xdist") is None:
+        return ()
+    workers = min(8, os.cpu_count() or 1)
+    if workers <= 1:
+        return ()
+    return ("-n", str(workers), "--dist", "worksteal")
 
 
 def _version(distribution: str) -> str | None:
@@ -393,6 +407,14 @@ class ProjectCheck:
             ),
         )
         self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples"))
+        fast_env = {
+            **os.environ,
+            "CUDA_VISIBLE_DEVICES": "",
+            "QD_KERNEL_COVERAGE": "0",
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
+        }
         self.command(
             "pytest-fast",
             (
@@ -400,14 +422,15 @@ class ProjectCheck:
                 "-m",
                 "pytest",
                 "-q",
+                *_fast_pytest_parallel_args(),
                 "-m",
-                "not slow and not gpu and not integration and not display and not hardware",
+                FAST_PYTEST_MARKER,
                 "--cov=ufactory",
                 "--cov-branch",
                 "--cov-fail-under=75",
                 "--cov-report=term-missing",
             ),
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "QD_KERNEL_COVERAGE": "0"},
+            env=fast_env,
         )
         self.command(
             "pytest-safety-coverage",
@@ -424,7 +447,7 @@ class ProjectCheck:
                 "--cov-fail-under=0",
                 "--cov-report=term-missing",
             ),
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "QD_KERNEL_COVERAGE": "0"},
+            env=fast_env,
         )
         self.command(
             "safety-coverage-threshold",
@@ -438,22 +461,35 @@ class ProjectCheck:
                 "--fail-under=90",
                 "--show-missing",
             ),
-            env={**os.environ, "CUDA_VISIBLE_DEVICES": "", "QD_KERNEL_COVERAGE": "0"},
+            env=fast_env,
         )
 
     def sim(self) -> None:
-        self.fast()
+        reused = None if self.dirty else self._find_reusable_fast_report()
+        if reused is not None:
+            self.results.append(
+                CheckResult(
+                    "fast",
+                    "PASS",
+                    0.0,
+                    reason="reused same-commit fast report",
+                    data={"reused_from": reused.get("_reused_from")},
+                )
+            )
+        else:
+            self.fast()
         self.command(
             "pytest-sim",
-            (sys.executable, "-m", "pytest", "-q", "-m", "gpu and not slow", "--maxfail=1"),
+            (sys.executable, "-m", "pytest", "-q", "-m", SIM_PYTEST_MARKER, "--maxfail=1"),
         )
 
     def deep(self) -> None:
         """Heavy maintainer suite; release requires its PASS report (run ``project-check fast`` first).
 
-        Collects only GPU / integration / display / slow markers — not the full
-        unmarked unit suite. Five-robot cabinet CLI evidence belongs in
-        ``sdk-sim`` (already parallel by robot IP); in-process GPU stays serial.
+        Collects slow / integration / display markers (excluding hardware) —
+        strictly orthogonal to ``fast`` and ``sim`` so no tests run twice.
+        Five-robot cabinet CLI evidence belongs in ``sdk-sim`` (already
+        parallel by robot IP); in-process GPU stays serial.
         """
         self.command(
             "pytest-deep",
@@ -463,7 +499,7 @@ class ProjectCheck:
                 "pytest",
                 "-q",
                 "-m",
-                "gpu or integration or display or slow",
+                DEEP_PYTEST_MARKER,
                 "--maxfail=1",
             ),
         )

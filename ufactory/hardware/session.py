@@ -9,6 +9,7 @@ Aligns with XArmAPI(is_radian=True) and set_servo_angle(..., is_radian=True).
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ VEL_TOL_RAD_S = 0.01
 SETTLE_TIMEOUT_S = 5.0
 SETTLE_POLL_S = 0.1
 SIMULATION_SWITCH_TIMEOUT_S = 10.0
+DEFAULT_MAX_START_DRIFT_RAD: float = math.radians(1.0)
 
 
 def _check_config_code(label: str, code: Any) -> None:
@@ -99,6 +101,84 @@ def controller_settings_changes(before: ControllerSettings, after: ControllerSet
     return changes
 
 
+def _sdk_fk_z_mm(arm: Any, angles: list[float]) -> tuple[float | None, str | None, int | None]:
+    """Query SDK forward kinematics and return finite EE ``z`` (mm) or an error tag."""
+    fk_raw = arm.get_forward_kinematics(
+        angles=angles,
+        input_is_radian=True,
+        return_is_radian=True,
+    )
+    if (
+        not isinstance(fk_raw, tuple)
+        or len(fk_raw) != 2
+        or not isinstance(fk_raw[0], (int, np.integer))
+        or isinstance(fk_raw[0], bool)
+    ):
+        return None, "invalid_response", None
+    code, sdk_pose = int(fk_raw[0]), fk_raw[1]
+    if code != 0:
+        return None, "sdk_code", code
+    try:
+        z_mm = float(sdk_pose[2])
+    except (TypeError, IndexError, ValueError):
+        return None, "invalid_response", None
+    if not math.isfinite(z_mm):
+        return None, "non_finite", None
+    return z_mm, None, None
+
+
+def sdk_path_z_reasons(
+    session: Any,
+    start_q: Sequence[float] | npt.NDArray[Any],
+    target_q: Sequence[float] | npt.NDArray[Any],
+    *,
+    z_min_mm: float,
+    steps: int = 10,
+) -> list[str]:
+    """Check interpolated joint path against controller SDK forward-kinematics EE height."""
+    start = np.asarray(start_q, dtype=np.float64).reshape(-1)
+    target = np.asarray(target_q, dtype=np.float64).reshape(-1)
+    if (
+        start.shape != target.shape
+        or start.size == 0
+        or not bool(np.all(np.isfinite(start)))
+        or not bool(np.all(np.isfinite(target)))
+    ):
+        return ["path endpoint invalid or contains NaN or infinity"]
+    reasons: list[str] = []
+    for i in range(steps + 1):
+        alpha = i / steps
+        q = (1.0 - alpha) * start + alpha * target
+        z_mm, err_kind, code = _sdk_fk_z_mm(session.arm, q.tolist())
+        if err_kind == "invalid_response":
+            return [f"SDK FK returned invalid response at path step {i}"]
+        if err_kind == "sdk_code":
+            reasons.append(f"SDK FK failed at path step {i}: code={code}")
+            break
+        if err_kind == "non_finite" or z_mm is None:
+            reasons.append(f"SDK FK returned non-finite EE z at path step {i}")
+            break
+        if not (z_mm >= z_min_mm):
+            reasons.append(f"SDK path step {i}: EE z {z_mm:.2f} mm < z_min {z_min_mm:.2f} mm")
+            break
+    return reasons
+
+
+def read_session_q_for_path(session: Any, dof: int) -> tuple[np.ndarray | None, str | None]:
+    """Read joint angles for path preflight, failing closed with a reason on malformed or non-finite values."""
+    try:
+        raw = session.get_joint_states()
+    except Exception as exc:
+        return None, f"get_joint_states failed: {type(exc).__name__}: {exc}"
+    if not isinstance(raw, tuple) or len(raw) != 3:
+        return None, f"invalid get_joint_states response: {type(raw).__name__}"
+    try:
+        q = _validate_joint_vector(raw[0], dof=dof, exact_length=True, label="joint feedback")
+    except RuntimeError as exc:
+        return None, str(exc)
+    return q, None
+
+
 def controller_tool_z_issues(
     arm: Any,
     targets: Sequence[tuple[str, Sequence[float] | npt.NDArray[Any]]],
@@ -123,21 +203,29 @@ def controller_tool_z_issues(
     reasons: list[str] = []
     seen: set[str] = set()
     for name, q in targets:
-        q_arr = np.asarray(q, dtype=np.float64)
+        if q is None or isinstance(q, (str, bytes)):
+            reasons.append(f"{name}: invalid target q ({type(q).__name__})")
+            continue
+        try:
+            q_arr = np.asarray(q, dtype=np.float64).reshape(-1)
+        except (TypeError, ValueError) as exc:
+            reasons.append(f"{name}: invalid target q ({exc})")
+            continue
+        if q_arr.size == 0 or not bool(np.all(np.isfinite(q_arr))):
+            reasons.append(f"{name}: target q contains NaN or infinity")
+            continue
         key = ",".join(f"{float(v):.6f}" for v in q_arr)
         if key in seen:
             continue
         seen.add(key)
-        code, sdk_pose = arm.get_forward_kinematics(
-            angles=q_arr.tolist(),
-            input_is_radian=True,
-            return_is_radian=True,
-        )
-        if code != 0:
+        z_mm, err_kind, code = _sdk_fk_z_mm(arm, q_arr.tolist())
+        if err_kind == "invalid_response":
+            reasons.append(f"{name}: SDK FK returned invalid response")
+        elif err_kind == "sdk_code":
             reasons.append(f"{name}: SDK FK failed (code={code})")
-            continue
-        z_mm = float(sdk_pose[2])
-        if z_mm <= 0.0:
+        elif err_kind == "non_finite" or z_mm is None:
+            reasons.append(f"{name}: SDK FK returned non-finite EE z")
+        elif not (z_mm > 0.0):
             reasons.append(f"{name}: EE z {z_mm:.2f} mm <= 0.00 mm")
     return reasons
 
@@ -180,6 +268,39 @@ class RealRobotSample:
     current_max: np.ndarray | None = None
     n_samples: int = 1
     duration_s: float = 0.0
+
+
+class PreMotionCheckError(RuntimeError):
+    """Raised when pre-motion start-state validation fails before any hardware command is sent."""
+
+    def __init__(self, message: str, *, step_index: int | None = None) -> None:
+        super().__init__(message)
+        self.step_index = step_index
+
+
+def _validate_joint_vector(
+    values: Any,
+    *,
+    dof: int,
+    exact_length: bool,
+    label: str,
+) -> np.ndarray:
+    """Validate and copy a joint-space vector of at least (or exact) ``dof`` finite floats."""
+    if values is None or isinstance(values, (str, bytes)):
+        raise RuntimeError(f"invalid {label}: {type(values).__name__}")
+    try:
+        arr = np.asarray(values, dtype=np.float64).reshape(-1)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError(f"invalid {label}: {exc}") from exc
+    if exact_length:
+        if arr.shape != (dof,):
+            raise RuntimeError(f"invalid {label} shape {arr.shape}, expected ({dof},)")
+    elif arr.size < dof:
+        raise RuntimeError(f"invalid {label} length {arr.size}, expected >= {dof}")
+    q = arr[:dof]
+    if not bool(np.all(np.isfinite(q))):
+        raise RuntimeError(f"invalid {label}: contains NaN or Inf")
+    return q.copy()
 
 
 class RobotMotionError(RuntimeError):
@@ -398,15 +519,20 @@ class RealRobotSession:
             print(f"report_tau_or_i: {tau_or_i} (0=torque Nm)")
 
     def get_joint_states(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        code, states = self.arm.get_joint_states(is_radian=True, num=3)
-        if code != 0:
+        raw = self.arm.get_joint_states(is_radian=True, num=3)
+        if not isinstance(raw, tuple) or len(raw) != 2:
+            raise RuntimeError(f"invalid get_joint_states response: {type(raw).__name__}")
+        code, states = raw
+        if not isinstance(code, (int, np.integer)) or isinstance(code, bool):
+            raise RuntimeError(f"invalid get_joint_states code: {code!r}")
+        if int(code) != 0:
             raise RuntimeError(f"get_joint_states failed with code {code}")
-        pos, vel, effort = states
-        return (
-            np.asarray(pos[: self.dof], dtype=np.float64),
-            np.asarray(vel[: self.dof], dtype=np.float64),
-            np.asarray(effort[: self.dof], dtype=np.float64),
-        )
+        if not isinstance(states, (tuple, list)) or len(states) != 3:
+            raise RuntimeError(f"invalid get_joint_states payload: {type(states).__name__}")
+        pos = _validate_joint_vector(states[0], dof=self.dof, exact_length=False, label="joint positions")
+        vel = _validate_joint_vector(states[1], dof=self.dof, exact_length=False, label="joint velocities")
+        effort = _validate_joint_vector(states[2], dof=self.dof, exact_length=False, label="joint efforts")
+        return pos, vel, effort
 
     def get_joints_torque(self) -> np.ndarray | None:
         """Read direct joint torque API when available.
@@ -569,9 +695,19 @@ class RealRobotSession:
         post_move_wait_s: float = 1.5,
         duration_s: float = 60.0,
         poll_s: float = SETTLE_POLL_S,
+        expected_start_q: Sequence[float] | npt.NDArray[Any] | None = None,
+        max_start_drift_rad: float = DEFAULT_MAX_START_DRIFT_RAD,
     ) -> list[HoldTimeSeriesSample]:
         """Move to ``q``, wait, settle, then record a hold time series."""
-        self.move_to(q, speed_rad_s=speed_rad_s, wait=True, move_strategy=move_strategy)
+        move_kwargs: dict[str, Any] = {
+            "speed_rad_s": speed_rad_s,
+            "wait": True,
+            "move_strategy": move_strategy,
+        }
+        if expected_start_q is not None:
+            move_kwargs["expected_start_q"] = expected_start_q
+            move_kwargs["max_start_drift_rad"] = max_start_drift_rad
+        self.move_to(q, **move_kwargs)
         time.sleep(post_move_wait_s)
         self.wait_until_settled(poll_s=poll_s)
         return self.collect_hold_timeseries(duration_s=duration_s, poll_s=poll_s)
@@ -583,9 +719,42 @@ class RealRobotSession:
         speed_rad_s: float = DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
         wait: bool = True,
         move_strategy: str = MOVE_STRATEGY_DIRECT,
+        expected_start_q: Sequence[float] | npt.NDArray[Any] | None = None,
+        max_start_drift_rad: float = DEFAULT_MAX_START_DRIFT_RAD,
     ) -> int:
-        target = np.asarray(q, dtype=np.float64).reshape(-1)
-        q_start, _, _ = self.get_joint_states()
+        try:
+            target = _validate_joint_vector(q, dof=self.dof, exact_length=True, label="target joint command")
+        except RuntimeError as exc:
+            raise PreMotionCheckError(str(exc)) from exc
+        try:
+            q_start_raw, _, _ = self.get_joint_states()
+            q_start = _validate_joint_vector(
+                q_start_raw,
+                dof=self.dof,
+                exact_length=True,
+                label="secondary joint feedback",
+            )
+        except Exception as exc:
+            raise PreMotionCheckError(f"secondary joint feedback invalid before motion: {exc}") from exc
+        if expected_start_q is not None:
+            try:
+                expected = _validate_joint_vector(
+                    expected_start_q,
+                    dof=self.dof,
+                    exact_length=True,
+                    label="expected start joint pose",
+                )
+            except RuntimeError as exc:
+                raise PreMotionCheckError(str(exc)) from exc
+            limit = float(max_start_drift_rad)
+            if not (math.isfinite(limit) and limit >= 0.0):
+                raise ValueError("max_start_drift_rad must be finite and >= 0")
+            drift = float(np.max(np.abs(q_start - expected)))
+            if not (drift <= limit):
+                raise PreMotionCheckError(
+                    f"arm drifted before motion start: max joint drift {math.degrees(drift):.2f} deg "
+                    f"({drift:.4f} rad) exceeds limit {math.degrees(limit):.2f} deg ({limit:.4f} rad)"
+                )
         waypoints = build_motion_waypoints(q_start, target, strategy=move_strategy)
         if not waypoints:
             return 0
@@ -633,8 +802,18 @@ class RealRobotSession:
         post_move_wait_s: float = 1.5,
         sample_duration_s: float = 3.0,
         sample_poll_s: float = SETTLE_POLL_S,
+        expected_start_q: Sequence[float] | npt.NDArray[Any] | None = None,
+        max_start_drift_rad: float = DEFAULT_MAX_START_DRIFT_RAD,
     ) -> RealRobotSample:
-        self.move_to(q, speed_rad_s=speed_rad_s, wait=True, move_strategy=move_strategy)
+        move_kwargs: dict[str, Any] = {
+            "speed_rad_s": speed_rad_s,
+            "wait": True,
+            "move_strategy": move_strategy,
+        }
+        if expected_start_q is not None:
+            move_kwargs["expected_start_q"] = expected_start_q
+            move_kwargs["max_start_drift_rad"] = max_start_drift_rad
+        self.move_to(q, **move_kwargs)
         time.sleep(post_move_wait_s)
         settled_sample = self.wait_until_settled()
         stats = self.collect_hold_samples(duration_s=sample_duration_s, poll_s=sample_poll_s)
@@ -646,12 +825,19 @@ class RealRobotSession:
         *,
         speed_rad_s: float = DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
         move_strategy: str = MOVE_STRATEGY_DIRECT,
+        expected_start_q: Sequence[float] | npt.NDArray[Any] | None = None,
+        max_start_drift_rad: float = DEFAULT_MAX_START_DRIFT_RAD,
     ) -> None:
-        try:
-            self.move_to(self.home_qpos, speed_rad_s=speed_rad_s, wait=True, move_strategy=move_strategy)
-            time.sleep(1.0)
-        except RuntimeError as exc:
-            print(f"[WARN] return_home failed: {exc}")
+        move_kwargs: dict[str, Any] = {
+            "speed_rad_s": speed_rad_s,
+            "wait": True,
+            "move_strategy": move_strategy,
+        }
+        if expected_start_q is not None:
+            move_kwargs["expected_start_q"] = expected_start_q
+            move_kwargs["max_start_drift_rad"] = max_start_drift_rad
+        self.move_to(self.home_qpos, **move_kwargs)
+        time.sleep(1.0)
 
     def disconnect(self) -> None:
         self.arm.disconnect()

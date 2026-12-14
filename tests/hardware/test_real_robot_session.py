@@ -15,6 +15,7 @@ from ufactory.hardware.session import (
     MOVE_STRATEGY_DIRECT,
     ControllerSettings,
     HoldTimeSeriesSample,
+    PreMotionCheckError,
     RealRobotSession,
     RobotMotionError,
     build_axis_sequential_waypoints,
@@ -424,3 +425,117 @@ def test_finish_simulation_collision_check_skips_writes_when_disabled(make_confi
     assert problems == ["tcp_load: [0.82, 0.0, 0.0, 48.0] -> [0.0, 0.0, 0.0, 0.0]"]
     arm.set_simulation_robot.assert_not_called()
     arm.set_self_collision_detection.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("bad_response", "match"),
+    [
+        ("malformed", "invalid get_joint_states response"),
+        ((9, [[0.0] * 6, [0.0] * 6, [0.0] * 6]), "failed with code 9"),
+        ((0, ([0.0] * 6, [0.0] * 6)), "invalid get_joint_states payload"),
+        ((0, ([0.0] * 4, [0.0] * 6, [0.0] * 6)), "expected >= 6"),
+        ((0, ([None] * 6, [0.0] * 6, [0.0] * 6)), "NaN or Inf"),
+        ((0, ([float("nan")] + [0.0] * 5, [0.0] * 6, [0.0] * 6)), "NaN or Inf"),
+        ((0, ([0.0] * 6, [float("inf")] + [0.0] * 5, [0.0] * 6)), "NaN or Inf"),
+    ],
+)
+def test_get_joint_states_rejects_malformed_short_or_nonfinite_feedback(
+    make_joint_arm, make_session, bad_response, match
+):
+    arm = make_joint_arm(np.zeros(6))
+    arm.get_joint_states.side_effect = None
+    arm.get_joint_states.return_value = bad_response
+    session = make_session(arm)
+
+    with pytest.raises(RuntimeError, match=match):
+        session.get_joint_states()
+
+
+@pytest.mark.parametrize("strategy", [MOVE_STRATEGY_DIRECT, MOVE_STRATEGY_AXIS_SEQUENTIAL])
+def test_move_to_blocks_secondary_drift_above_one_degree(monkeypatch, make_joint_arm, make_session, strategy):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
+    arm = make_joint_arm([math.radians(1.2), 0.0, 0.0, 0.0, 0.0, 0.0])
+    session = make_session(arm)
+
+    with pytest.raises(PreMotionCheckError, match="drifted before motion start"):
+        session.move_to(
+            [0.2, 0.3, 0.0, 0.0, 0.0, 0.0],
+            move_strategy=strategy,
+            expected_start_q=np.zeros(6),
+        )
+
+    arm.motion_enable.assert_not_called()
+    arm.set_mode.assert_not_called()
+    arm.set_servo_angle.assert_not_called()
+
+
+@pytest.mark.parametrize("strategy", [MOVE_STRATEGY_DIRECT, MOVE_STRATEGY_AXIS_SEQUENTIAL])
+def test_move_to_allows_secondary_drift_within_one_degree(monkeypatch, make_joint_arm, make_session, strategy):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
+    arm = make_joint_arm([math.radians(0.5), 0.0, 0.0, 0.0, 0.0, 0.0])
+    session = make_session(arm)
+
+    session.move_to(
+        [0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+        move_strategy=strategy,
+        expected_start_q=np.zeros(6),
+    )
+
+    arm.set_servo_angle.assert_called()
+
+
+@pytest.mark.parametrize(
+    ("secondary_q", "target_q"),
+    [
+        ([float("nan"), 0.0, 0.0, 0.0, 0.0, 0.0], [0.1, 0.0, 0.0, 0.0, 0.0, 0.0]),
+        ([0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.1, float("nan"), 0.0, 0.0, 0.0, 0.0]),
+    ],
+)
+def test_move_to_blocks_nonfinite_secondary_or_target_q(
+    monkeypatch, make_joint_arm, make_session, secondary_q, target_q
+):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
+    arm = make_joint_arm(secondary_q)
+    session = make_session(arm)
+
+    with pytest.raises(PreMotionCheckError):
+        session.move_to(target_q, move_strategy=MOVE_STRATEGY_AXIS_SEQUENTIAL)
+
+    arm.set_servo_angle.assert_not_called()
+
+
+def test_return_home_propagates_drift_and_motion_errors(monkeypatch, make_joint_arm, make_session):
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _: None)
+
+    drifted_arm = make_joint_arm([math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0])
+    drifted_session = make_session(drifted_arm)
+    with pytest.raises(PreMotionCheckError, match="drifted before motion start"):
+        drifted_session.return_home(expected_start_q=np.zeros(6))
+    drifted_arm.set_servo_angle.assert_not_called()
+
+    fault_arm = make_joint_arm([0.2, 0.0, 0.0, 0.0, 0.0, 0.0])
+    fault_arm.set_servo_angle.side_effect = None
+    fault_arm.set_servo_angle.return_value = 9
+    fault_session = make_session(fault_arm)
+    with pytest.raises(RobotMotionError, match="set_servo_angle failed code=9"):
+        fault_session.return_home(expected_start_q=np.array([0.2, 0.0, 0.0, 0.0, 0.0, 0.0]))
+
+
+@pytest.mark.parametrize(
+    ("fk_response", "expected_substr"),
+    [
+        (("bad",), "invalid response"),
+        ((0, [200.0, 0.0, float("nan"), 3.14, 0.0, 0.0]), "non-finite EE z"),
+    ],
+)
+def test_controller_tool_z_issues_fails_closed_on_bad_fk(fk_response, expected_substr):
+    arm = MagicMock()
+    arm.error_code = 0
+    arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
+    arm.get_forward_kinematics.return_value = fk_response
+
+    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)], sdk_version="1.18.4")
+
+    assert len(issues) == 1
+    assert expected_substr in issues[0]

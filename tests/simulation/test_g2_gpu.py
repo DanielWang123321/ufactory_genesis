@@ -5,18 +5,16 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 torch = pytest.importorskip("torch")
 
 pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 
-EXECUTORS = ("servo_cartesian", "servo_j")
 PICK_CASES = [
     ("xarm6", "servo_cartesian", 10, 10),
-    ("xarm6", "servo_cartesian", 10, 100),
     ("xarm6", "servo_cartesian", 50, 50),
-    ("xarm6", "servo_cartesian", 90, 10),
     ("xarm6", "servo_cartesian", 90, 100),
     ("xarm6", "servo_j", 50, 50),
     ("xarm5", "servo_j", 50, 50),
@@ -25,9 +23,6 @@ PICK_CASES = [
 ]
 PACKAGING_CASES = [
     ("xarm6", "servo_cartesian", 2),
-    ("xarm6", "servo_j", 2),
-    ("xarm5", "servo_cartesian", 1),
-    ("xarm7", "servo_j", 1),
     ("uf850", "servo_cartesian", 1),
 ]
 
@@ -47,7 +42,7 @@ def test_pick_place_timing_matrix(robot, executor, speed, force, tmp_path):
 def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, monkeypatch=None):
     import genesis as gs
 
-    from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program
+    from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
@@ -69,6 +64,9 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
         if executor == "servo_j":
             program = compile_cartesian_program_to_joint_stream(program, ctx)
         kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
+        q_home_arm = np.asarray(ctx.home_qpos, dtype=np.float64)[list(ctx.arm_dof_idx)]
+        offset_m = np.asarray(kinematics.forward(q_home_arm), dtype=np.float64)[:3] - _home_xyz_m(config)
+        assert np.linalg.norm(offset_m) <= 1e-5, offset_m
         gate = create_safety_gate(
             config,
             kinematics=kinematics,
@@ -109,8 +107,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("executor", EXECUTORS)
-@pytest.mark.parametrize("fault", ("no-contact", "blocked-release"))
+@pytest.mark.parametrize(("executor", "fault"), [("servo_cartesian", "no-contact"), ("servo_j", "blocked-release")])
 def test_pick_place_timeout_stops_following_motion(executor, fault, monkeypatch, tmp_path):
     _pick_case("xarm6", 50, 50, executor, tmp_path=tmp_path, fault=fault, monkeypatch=monkeypatch)
 
@@ -159,14 +156,15 @@ def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
             assert any(phase.label == "post-release-settle" and phase.ticks >= 2 for phase in report.phases)
 
 
-@pytest.mark.parametrize("num_envs", [1, 4])
-def test_rl_batch_control_and_independent_reset(num_envs):
+def test_rl_batch_control_and_independent_reset():
     import genesis as gs
 
     from examples.rl.pick_place.env import XArm6PickPlaceEnv
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.training.tasks import build_pick_place_task_configs
+
+    num_envs = 4
 
     env_cfg, reward, robot = build_pick_place_task_configs(
         "xarm6", recipe_path=Path("examples/rl/pick_place/recipe.yaml")

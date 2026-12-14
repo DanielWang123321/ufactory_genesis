@@ -127,15 +127,25 @@ def test_view_robot_script_parses_without_genesis():
 
 
 def test_remaining_non_rl_example_scripts_parse_help_without_optional_extras():
-    for script, expected_flag in (
+    cases = (
         ("examples/visualization/view_tool.py", "--tool"),
         ("examples/kinematics/verify_robot.py", "--robot"),
         ("examples/kinematics/verify_fk.py", "--ip"),
         ("examples/kinematics/verify_ik.py", "--samples"),
-    ):
+    )
+
+    def _run_help(case: tuple[str, str]) -> str | None:
+        script, expected_flag = case
         result = _run(script, "--help")
-        assert result.returncode == 0, f"{script}: {result.stderr[-1500:]}"
-        assert expected_flag in result.stdout, script
+        if result.returncode != 0:
+            return f"{script}: {result.stderr[-1500:]}"
+        if expected_flag not in result.stdout:
+            return f"{script}: missing {expected_flag}"
+        return None
+
+    with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+        failures = [failure for failure in pool.map(_run_help, cases) if failure]
+    assert not failures, "\n".join(failures)
 
 
 def test_non_rl_examples_reject_invalid_args_without_optional_extras():
@@ -146,10 +156,17 @@ def test_non_rl_examples_reject_invalid_args_without_optional_extras():
         ("examples/kinematics/verify_fk.py", ()),
         ("examples/kinematics/verify_ik.py", ()),
     )
-    for script, args in cases:
+
+    def _run_invalid(case: tuple[str, tuple[str, ...]]) -> str | None:
+        script, args = case
         result = _run(script, *args)
-        assert result.returncode == 2, f"{script} {args}: exit={result.returncode}\n{result.stderr}"
-        assert "Traceback" not in result.stderr, f"{script} {args}:\n{result.stderr}"
+        if result.returncode != 2 or "Traceback" in result.stderr:
+            return f"{script} {args}: exit={result.returncode}\n{result.stderr}"
+        return None
+
+    with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+        failures = [failure for failure in pool.map(_run_invalid, cases) if failure]
+    assert not failures, "\n".join(failures)
 
 
 def test_console_script_entries_help_and_errors_without_optional_extras():
@@ -166,13 +183,16 @@ def test_console_script_entries_help_and_errors_without_optional_extras():
         "fn = getattr(importlib.import_module(mod_name), attr)\n"
         "raise SystemExit(fn(sys.argv[2:]))\n"
     )
-    for target, argv, expected_code in (
+    cases = (
         ("ufactory.cli.ft_sensor:main", ("--help",), 0),
         ("ufactory.cli.ft_sensor:main", ("status", "--robot", "lite6", "--ip", "192.0.2.1"), 2),
         ("ufactory.cli.kinematics_export:main", ("--help",), 0),
         ("ufactory.cli.kinematics_export:main", ("192.0.2.1",), 2),
         ("ufactory.cli.kinematics_export:main", ("--ip", "::1"), 2),
-    ):
+    )
+
+    def _run_entry(case: tuple[str, tuple[str, ...], int]) -> str | None:
+        target, argv, expected_code = case
         result = subprocess.run(
             [sys.executable, "-c", runner, target, *argv],
             cwd=ROOT,
@@ -182,5 +202,10 @@ def test_console_script_entries_help_and_errors_without_optional_extras():
             timeout=60,
             check=False,
         )
-        assert result.returncode == expected_code, f"{target} {argv}: {result.stderr}"
-        assert "Traceback" not in result.stderr, f"{target} {argv}:\n{result.stderr}"
+        if result.returncode != expected_code or "Traceback" in result.stderr:
+            return f"{target} {argv}: exit={result.returncode}\n{result.stderr}"
+        return None
+
+    with ThreadPoolExecutor(max_workers=len(cases)) as pool:
+        failures = [failure for failure in pool.map(_run_entry, cases) if failure]
+    assert not failures, "\n".join(failures)

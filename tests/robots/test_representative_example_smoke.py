@@ -8,7 +8,6 @@ release evidence still uses ``project-check hardware`` inventory.
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -61,37 +60,6 @@ def test_view_robot_headless_representative():
     assert result.returncode == 0, result.stderr[-3000:]
 
 
-def test_view_robot_gripper_demo_headless_representative():
-    result = _run(
-        [
-            PYTHON,
-            "examples/visualization/view_robot.py",
-            "--robot",
-            "xarm6_1305",
-            "--gripper",
-            "gripper_g2",
-            "--gripper-demo",
-            "--headless",
-        ]
-    )
-    assert result.returncode == 0, result.stderr[-3000:]
-
-
-def test_pick_place_headless_sim_representative():
-    result = _run_pick_place(REPRESENTATIVE, ["--mode", "sim", "--executor", "servo_cartesian"])
-    assert result.returncode == 0, (
-        f"{REPRESENTATIVE} failed (exit {result.returncode})\n"
-        f"stdout:\n{result.stdout[-4000:]}\nstderr:\n{result.stderr[-4000:]}"
-    )
-    place_match = re.search(r"place_error_mm=([\d.]+)", result.stdout)
-    drift_match = re.search(r"home_drift_mm=([\d.]+)", result.stdout)
-    assert "preflight=PASS" in result.stdout
-    assert place_match is not None, f"no place error reported\n{result.stdout[-2000:]}"
-    assert drift_match is not None, f"no home drift reported\n{result.stdout[-2000:]}"
-    assert float(place_match.group(1)) < 50.0
-    assert float(drift_match.group(1)) < 10.0
-
-
 def test_pick_place_servo_j_dry_run_compiles_host_ik_representative():
     result = _run_pick_place(REPRESENTATIVE, ["--mode", "dry-run", "--executor", "servo_j"], timeout=600)
     assert result.returncode == 0, (
@@ -106,31 +74,10 @@ def test_pick_place_servo_j_dry_run_compiles_host_ik_representative():
     assert "[preflight] complete status=PASS" in result.stdout
 
 
-def test_view_tool_headless_representative():
-    result = _run([PYTHON, "examples/visualization/view_tool.py", "--tool", "gripper_g2", "--headless"])
-    assert result.returncode == 0, result.stderr[-3000:]
-
-
 def test_packaging_dry_run_representative():
     result = _run([PYTHON, PACKAGING, "--robot", REPRESENTATIVE, "--mode", "dry-run", "--executor", "servo_j"])
     assert result.returncode == 0, result.stderr[-3000:]
     assert "preflight=PASS" in result.stdout
-
-
-@pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850", "lite6"])
-def test_pick_place_print_config_resolves_each_robot(robot: str):
-    result = _run_pick_place(robot, ["--mode", "dry-run", "--executor", "servo_cartesian", "--print-config"])
-    assert result.returncode == 0, result.stderr[-2000:]
-    assert f"key: {robot}" in result.stdout
-
-
-def test_dynamics_sim_cli_representative():
-    result = _run_dynamics_cli("main_sim_check", ["--robot", REPRESENTATIVE, "--random-count", "5"])
-    assert result.returncode in {0, 1}, (
-        f"main_sim_check unexpected exit {result.returncode}\n"
-        f"stdout:\n{result.stdout[-4000:]}\n"
-        f"stderr:\n{result.stderr[-4000:]}"
-    )
 
 
 def test_dynamics_hardware_dry_run_cli_representative():

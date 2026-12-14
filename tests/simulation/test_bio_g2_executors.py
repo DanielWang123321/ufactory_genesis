@@ -33,12 +33,31 @@ def ik_sim():
     return sim
 
 
+def _stub_bio_g2_collision(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ufactory.safety.interfaces import CollisionResult
+    from ufactory.simulation import bio_g2_collision
+
+    class _StubBioCollision:
+        def __init__(self, _frames=None) -> None:
+            pass
+
+        def check(self, _q_rad, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
+            del stage, gripper_drive
+            return CollisionResult(colliding=False, min_distance_m=0.08)
+
+        def check_all(self, q_rad, *, stage: str, gripper_drive: float | None = None):
+            return (self.check(q_rad, stage=stage, gripper_drive=gripper_drive),)
+
+    monkeypatch.setattr(bio_g2_collision, "BioG2WorkstationCollisionBackend", _StubBioCollision)
+
+
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
     pytest.importorskip("pinocchio")
     pytest.importorskip("coal")
     from ufactory.cli import pick_place
 
+    _stub_bio_g2_collision(monkeypatch)
     calls = []
     report_path = tmp_path / "preflight.json"
     sim_report_path = tmp_path / "sim_report.json"
@@ -170,6 +189,7 @@ def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
 
     pytest.importorskip("pinocchio")
     pytest.importorskip("coal")
+    _stub_bio_g2_collision(monkeypatch)
     seen: list[str] = []
     monkeypatch.setattr(
         replay,

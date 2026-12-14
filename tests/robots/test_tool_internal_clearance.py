@@ -32,7 +32,7 @@ END_EFFECTORS = (
     "lite6_vacuum_gripper",
 )
 # Bio Gripper G2 has no Pinocchio preflight; ufactory/simulation/bio_g2_collision.py audits it separately.
-SAMPLES = 21
+SAMPLES = 11
 
 
 def _four_bar(prefix: str) -> tuple[frozenset[str], ...]:

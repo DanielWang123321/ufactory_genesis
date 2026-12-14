@@ -359,3 +359,64 @@ def test_stop_confirmation_failure_marks_state_unconfirmed_and_warns():
     assert transport.stop_calls == 1
     assert transport.disconnect_calls == 1
     assert any("unconfirmed" in warning.lower() for warning in result.warnings)
+
+
+def test_initial_read_state_exception_stops_and_preserves_cause():
+    approved, bindings = _approved(2)
+
+    clock_confirmed = FakeClock()
+
+    class InitialReadConfirmTimeoutTransport(FakeTransport):
+        def __init__(self, clock: FakeClock):
+            super().__init__(clock)
+            self._reads = 0
+
+        def read_state(self) -> ArmState:
+            self._reads += 1
+            if self._reads == 1:
+                raise TimeoutError("initial state read timed out")
+            return super().read_state()
+
+    confirmed_transport = InitialReadConfirmTimeoutTransport(clock_confirmed)
+    confirmed_result = execute_real(
+        approved,
+        transport=confirmed_transport,
+        bindings=bindings,
+        confirm_real=True,
+        clock=clock_confirmed,
+    )
+    assert not confirmed_result.completed
+    assert confirmed_result.sent_samples == 0
+    assert len(confirmed_transport.send_times) == 0
+    assert confirmed_transport.stop_calls == 1
+    assert confirmed_transport.disconnect_calls == 0
+    assert confirmed_result.fault is not None
+    assert confirmed_result.fault.fault_class is FaultClass.STOP
+    assert confirmed_result.fault.sample_index == 0
+    assert confirmed_result.fault.state_confirmed is True
+    assert isinstance(confirmed_result.fault.cause, TimeoutError)
+
+    clock_unconfirmed = FakeClock()
+
+    class InitialReadAlwaysTimeoutTransport(FakeTransport):
+        def read_state(self) -> ArmState:
+            raise TimeoutError("persistent read timeout")
+
+    unconfirmed_transport = InitialReadAlwaysTimeoutTransport(clock_unconfirmed)
+    unconfirmed_result = execute_real(
+        approved,
+        transport=unconfirmed_transport,
+        bindings=bindings,
+        confirm_real=True,
+        clock=clock_unconfirmed,
+    )
+    assert not unconfirmed_result.completed
+    assert unconfirmed_result.sent_samples == 0
+    assert unconfirmed_transport.stop_calls == 1
+    assert unconfirmed_transport.disconnect_calls == 1
+    assert unconfirmed_result.fault is not None
+    assert unconfirmed_result.fault.fault_class is FaultClass.STOP
+    assert unconfirmed_result.fault.sample_index == 0
+    assert unconfirmed_result.fault.state_confirmed is False
+    assert isinstance(unconfirmed_result.fault.cause, TimeoutError)
+    assert any("unconfirmed" in warning.lower() for warning in unconfirmed_result.warnings)

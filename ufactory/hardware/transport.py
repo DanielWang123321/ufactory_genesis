@@ -293,7 +293,7 @@ class XArmTransport:
         if int(mode) == MODE_SERVO and int(getattr(self.arm, "mode", MODE_SERVO)) != MODE_SERVO:
             raise RuntimeError(f"controller did not report MODE_SERVO ({MODE_SERVO}) after 0.5 s settle")
 
-    def prime_joint_stream(self, q_rad: np.ndarray) -> None:
+    def prime_joint_stream(self, q_rad: np.ndarray, *, stop_on_error: bool = True) -> None:
         """Prime MODE_SERVO with the first joint target before timed streaming."""
 
         if (
@@ -302,12 +302,25 @@ class XArmTransport:
         ):
             self.authorize_motion(mode=MODE_SERVO)
         target = np.asarray(q_rad, dtype=np.float64).reshape(-1)
-        prime_servo_angle_j(
-            self.arm,
-            target.tolist(),
-            speed=self.speed,
-            mvacc=self.acceleration,
-        )
-        code, reported = self.arm.get_state()
+        try:
+            prime_servo_angle_j(
+                self.arm,
+                target.tolist(),
+                speed=self.speed,
+                mvacc=self.acceleration,
+            )
+            code, reported = self.arm.get_state()
+        except Exception:
+            if stop_on_error:
+                try:
+                    self.stop()
+                except Exception:
+                    pass
+            raise
         if int(code) != 0 or int(reported) not in (REPORT_STATE_SLEEPING, 1):
+            if stop_on_error:
+                try:
+                    self.stop()
+                except Exception:
+                    pass
             raise RuntimeError(f"controller left ready state after priming servoj (get_state()=({code}, {reported}))")

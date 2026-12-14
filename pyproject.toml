@@ -44,6 +44,7 @@ Issues = "https://github.com/xArm-Developer/ufactory_genesis/issues"
 dev = [
     "pytest>=8.0",
     "pytest-cov>=6.0",
+    "pytest-xdist>=3.6",
     "ruff==0.17.1",
     "mypy>=1.16",
     "pip-audit>=2.9",

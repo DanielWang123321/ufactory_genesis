@@ -162,6 +162,30 @@ def _fault_report(
     )
 
 
+def stop_with_fault_report(
+    transport: ArmTransport,
+    message: str,
+    *,
+    sample_index: int = 0,
+    sent_samples: int = 0,
+    cause: Exception | None = None,
+    clock: Clock | None = None,
+) -> ExecutionReport:
+    """Request a real-arm STOP and return a structured uncompleted ExecutionReport."""
+
+    return _fault_report(
+        transport,
+        clock or SystemClock(),
+        FaultClass.STOP,
+        message,
+        sample_index=sample_index,
+        sent_samples=sent_samples,
+        minor_lateness_count=0,
+        max_lateness_ns=0,
+        cause=cause,
+    )
+
+
 def execute_real(
     approved: ApprovedProgram,
     *,
@@ -192,7 +216,20 @@ def execute_real(
         raise ExecutionRejected("real motion requires explicit --confirm-real")
     _validate_bindings(approved, bindings)
     timing = clock or SystemClock()
-    initial = transport.read_state()
+    try:
+        initial = transport.read_state()
+    except Exception as exc:
+        return _fault_report(
+            transport,
+            timing,
+            FaultClass.STOP,
+            f"initial state read raised {type(exc).__name__}: {exc}",
+            sample_index=0,
+            sent_samples=0,
+            minor_lateness_count=0,
+            max_lateness_ns=0,
+            cause=exc,
+        )
     if initial.robot_key and initial.robot_key != bindings.robot_key:
         raise ExecutionRejected("transport robot model does not match approval")
     if initial.serial_number and initial.serial_number != bindings.serial_number:

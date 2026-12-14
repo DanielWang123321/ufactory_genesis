@@ -7,6 +7,7 @@ Torch, Pinocchio, or controller dependencies.
 from __future__ import annotations
 
 import ast
+import functools
 from collections import defaultdict
 from pathlib import Path
 
@@ -143,6 +144,7 @@ class _ImportVisitor(ast.NodeVisitor):
         self._record(target, node.lineno, [alias.name for alias in node.names])
 
 
+@functools.cache
 def _scan_ufactory() -> dict[str, object]:
     top_edges: set[tuple[str, str]] = set()
     violations: set[tuple[str, str, str, str]] = set()

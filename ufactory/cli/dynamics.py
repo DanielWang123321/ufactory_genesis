@@ -299,6 +299,12 @@ def _run_genesis_samples(
     return out
 
 
+def _read_session_q_for_path(session: Any, dof: int) -> tuple[np.ndarray | None, str | None]:
+    from ufactory.hardware.session import read_session_q_for_path
+
+    return read_session_q_for_path(session, dof)
+
+
 def _sdk_path_z_reasons(
     session: Any,
     start_q: Sequence[float] | npt.NDArray[Any],
@@ -306,25 +312,9 @@ def _sdk_path_z_reasons(
     z_min_mm: float,
     steps: int = 10,
 ) -> list[str]:
-    reasons: list[str] = []
-    start = np.asarray(start_q, dtype=np.float64)
-    target = np.asarray(target_q, dtype=np.float64)
-    for i in range(steps + 1):
-        alpha = i / steps
-        q = (1.0 - alpha) * start + alpha * target
-        code, sdk_pose = session.arm.get_forward_kinematics(
-            angles=q.tolist(),
-            input_is_radian=True,
-            return_is_radian=True,
-        )
-        if code != 0:
-            reasons.append(f"SDK FK failed at path step {i}: code={code}")
-            break
-        z_mm = float(sdk_pose[2])
-        if z_mm < z_min_mm:
-            reasons.append(f"SDK path step {i}: EE z {z_mm:.2f} mm < z_min {z_min_mm:.2f} mm")
-            break
-    return reasons
+    from ufactory.hardware.session import sdk_path_z_reasons
+
+    return sdk_path_z_reasons(session, start_q, target_q, z_min_mm=z_min_mm, steps=steps)
 
 
 def _check_controller_tcp_offset_z(
@@ -354,29 +344,63 @@ def _hardware_path_reasons_by_waypoint(
 ) -> list[str]:
     from ufactory.hardware.session import build_motion_waypoints
 
-    waypoints = build_motion_waypoints(start_q, target_q, strategy=move_strategy)
+    start_arr = np.asarray(start_q, dtype=np.float64).reshape(-1)
+    target_arr = np.asarray(target_q, dtype=np.float64).reshape(-1)
+    if (
+        start_arr.shape != target_arr.shape
+        or start_arr.size == 0
+        or not bool(np.all(np.isfinite(start_arr)))
+        or not bool(np.all(np.isfinite(target_arr)))
+    ):
+        return ["path endpoint invalid or contains NaN or infinity"]
+    waypoints = build_motion_waypoints(start_arr, target_arr, strategy=move_strategy)
     reasons: list[str] = []
-    segment_start = np.asarray(start_q, dtype=np.float64)
+    segment_start = start_arr
     for i, waypoint in enumerate(waypoints, start=1):
         segment_reasons: list[str] = []
         segment_reasons.extend(check_joint_limit_path(segment_start, waypoint, joint_lower, joint_upper))
-        segment_reasons.extend(
-            check_genesis_path_z(
-                robot,
-                scene,
-                ee_link,
-                dof_idx,
-                segment_start,
-                waypoint,
-                z_min_mm=z_min_mm,
+        if not segment_reasons:
+            segment_reasons.extend(
+                check_genesis_path_z(
+                    robot,
+                    scene,
+                    ee_link,
+                    dof_idx,
+                    segment_start,
+                    waypoint,
+                    z_min_mm=z_min_mm,
+                )
             )
-        )
-        segment_reasons.extend(_sdk_path_z_reasons(session, segment_start, waypoint, z_min_mm))
+            segment_reasons.extend(_sdk_path_z_reasons(session, segment_start, waypoint, z_min_mm))
         if segment_reasons:
             reasons.extend(f"waypoint {i}/{len(waypoints)} [{move_strategy}]: {reason}" for reason in segment_reasons)
             break
         segment_start = waypoint
     return reasons
+
+
+def _make_unsafe_sample(
+    pose: SafePose,
+    genesis_sample: Any,
+    *,
+    skip_reason: str,
+    notes: list[str],
+) -> DynamicsSample:
+    return DynamicsSample(
+        pose=pose.name,
+        q=pose.q,
+        ee_z_mm=pose.ee_z_mm,
+        status=ValidationStatus.UNSAFE,
+        settled=False,
+        saturated=genesis_sample.saturated,
+        q_actual=genesis_sample.q_actual,
+        qvel=genesis_sample.qvel,
+        pd_hold_tau=genesis_sample.pd_hold_tau,
+        actual_dof_force=genesis_sample.actual_dof_force,
+        mass_matrix=genesis_sample.mass_matrix,
+        skip_reason=skip_reason,
+        notes=notes,
+    )
 
 
 def build_hardware_check_parser() -> argparse.ArgumentParser:
@@ -503,7 +527,7 @@ def _run_hold_current_only(*, ip: str, runtime: Any) -> int:
 
 
 def main_hardware_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.hardware.session import RealRobotSession, RobotMotionError
+    from ufactory.hardware.session import PreMotionCheckError, RealRobotSession, RobotMotionError
     from ufactory.kinematics.calibration import (
         get_robot_sn,
         log_kinematics_sn_status,
@@ -717,7 +741,37 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                     if hardware_abort:
                         break
                     for repeat_i in range(args.repeats):
-                        q_now, _, _ = session.get_joint_states()
+                        phase = "ingress" if not motion_started else "transition"
+                        genesis_sample = genesis_data[pose.name]
+                        q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
+                        if q_now is None:
+                            reason_text = q_err or "invalid joint feedback"
+                            path_checks.append(
+                                {
+                                    "phase": phase,
+                                    "from_pose": last_pose_name,
+                                    "to_pose": pose.name,
+                                    "repeat": repeat_i + 1,
+                                    "move_strategy": args.move_strategy,
+                                    "start_q": None,
+                                    "target_q": np.asarray(pose.q, dtype=np.float64).tolist(),
+                                    "passed": False,
+                                    "reasons": [reason_text],
+                                }
+                            )
+                            print(
+                                f"\n[FAIL] {phase} path check failed ({last_pose_name} -> {pose.name}): {reason_text}"
+                            )
+                            results.append(
+                                _make_unsafe_sample(
+                                    pose,
+                                    genesis_sample,
+                                    skip_reason="unsafe",
+                                    notes=[reason_text],
+                                )
+                            )
+                            hardware_abort = True
+                            break
                         unsafe = _hardware_path_reasons_by_waypoint(
                             session=session,
                             robot=robot,
@@ -731,39 +785,31 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             z_min_mm=args.z_min_mm,
                             move_strategy=args.move_strategy,
                         )
-                        path_checks.append(
-                            {
-                                "phase": "ingress" if not motion_started else "transition",
-                                "from_pose": last_pose_name,
-                                "to_pose": pose.name,
-                                "repeat": repeat_i + 1,
-                                "move_strategy": args.move_strategy,
-                                "start_q": np.asarray(q_now, dtype=np.float64).tolist(),
-                                "target_q": np.asarray(pose.q, dtype=np.float64).tolist(),
-                                "passed": not unsafe,
-                                "reasons": list(unsafe),
-                            }
-                        )
-                        genesis_sample = genesis_data[pose.name]
+                        check_entry: dict[str, Any] = {
+                            "phase": phase,
+                            "from_pose": last_pose_name,
+                            "to_pose": pose.name,
+                            "repeat": repeat_i + 1,
+                            "move_strategy": args.move_strategy,
+                            "start_q": np.asarray(q_now, dtype=np.float64).tolist(),
+                            "target_q": np.asarray(pose.q, dtype=np.float64).tolist(),
+                            "passed": not unsafe,
+                            "reasons": list(unsafe),
+                        }
+                        path_checks.append(check_entry)
                         if unsafe:
                             print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; " + "; ".join(unsafe[:2]))
                             results.append(
-                                DynamicsSample(
-                                    pose=pose.name,
-                                    q=pose.q,
-                                    ee_z_mm=pose.ee_z_mm,
-                                    status=ValidationStatus.UNSAFE,
-                                    settled=False,
-                                    saturated=genesis_sample.saturated,
-                                    q_actual=genesis_sample.q_actual,
-                                    qvel=genesis_sample.qvel,
-                                    pd_hold_tau=genesis_sample.pd_hold_tau,
-                                    actual_dof_force=genesis_sample.actual_dof_force,
-                                    mass_matrix=genesis_sample.mass_matrix,
+                                _make_unsafe_sample(
+                                    pose,
+                                    genesis_sample,
                                     skip_reason="unsafe",
                                     notes=unsafe,
                                 )
                             )
+                            if not motion_started:
+                                hardware_abort = True
+                                break
                             continue
                         gate = evaluate_pd_hold_gate(
                             genesis_sample,
@@ -808,29 +854,36 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
                         print(f"  Moving to [{pose.name}] repeat {repeat_i + 1}/{args.repeats} ...")
                         try:
-                            motion_started = True
                             real = session.sample_at_hold(
                                 pose.q,
                                 speed_rad_s=speed_rad_s,
                                 move_strategy=args.move_strategy,
                                 sample_duration_s=args.sample_duration,
                                 sample_poll_s=args.sample_poll,
+                                expected_start_q=q_now,
                             )
+                            motion_started = True
+                        except PreMotionCheckError as exc:
+                            print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; pre-motion check failed: {exc}")
+                            check_entry["passed"] = False
+                            check_entry["reasons"].append(str(exc))
+                            results.append(
+                                _make_unsafe_sample(
+                                    pose,
+                                    genesis_sample,
+                                    skip_reason="pre_motion_check_failed",
+                                    notes=[str(exc)],
+                                )
+                            )
+                            hardware_abort = True
+                            break
                         except RobotMotionError as exc:
+                            motion_started = True
                             print(f"  [{pose.name}] repeat {repeat_i + 1}: UNSAFE; motion failed: {exc}")
                             results.append(
-                                DynamicsSample(
-                                    pose=pose.name,
-                                    q=pose.q,
-                                    ee_z_mm=pose.ee_z_mm,
-                                    status=ValidationStatus.UNSAFE,
-                                    settled=False,
-                                    saturated=genesis_sample.saturated,
-                                    q_actual=genesis_sample.q_actual,
-                                    qvel=genesis_sample.qvel,
-                                    pd_hold_tau=genesis_sample.pd_hold_tau,
-                                    actual_dof_force=genesis_sample.actual_dof_force,
-                                    mass_matrix=genesis_sample.mass_matrix,
+                                _make_unsafe_sample(
+                                    pose,
+                                    genesis_sample,
                                     skip_reason="motion_error",
                                     notes=[str(exc)],
                                 )
@@ -870,23 +923,41 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         results.append(sample)
 
                 if motion_started and not hardware_abort:
-                    q_now, _, _ = session.get_joint_states()
                     home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
-                    home_unsafe = _hardware_path_reasons_by_waypoint(
-                        session=session,
-                        robot=robot,
-                        scene=scene,
-                        ee_link=ee_link,
-                        dof_idx=dof_idx,
-                        start_q=q_now,
-                        target_q=home_q,
-                        joint_lower=joint_lower,
-                        joint_upper=joint_upper,
-                        z_min_mm=args.z_min_mm,
-                        move_strategy=args.move_strategy,
-                    )
-                    path_checks.append(
-                        {
+                    q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
+                    if q_now is None:
+                        home_check: dict[str, Any] = {
+                            "phase": "return_home",
+                            "from_pose": last_pose_name,
+                            "to_pose": "home",
+                            "repeat": None,
+                            "move_strategy": args.move_strategy,
+                            "start_q": None,
+                            "target_q": home_q.tolist(),
+                            "passed": False,
+                            "reasons": [q_err or "invalid joint feedback"],
+                        }
+                        path_checks.append(home_check)
+                        home_return_unsafe = True
+                        print(
+                            "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
+                            + "; ".join(home_check["reasons"][:3])
+                        )
+                    else:
+                        home_unsafe = _hardware_path_reasons_by_waypoint(
+                            session=session,
+                            robot=robot,
+                            scene=scene,
+                            ee_link=ee_link,
+                            dof_idx=dof_idx,
+                            start_q=q_now,
+                            target_q=home_q,
+                            joint_lower=joint_lower,
+                            joint_upper=joint_upper,
+                            z_min_mm=args.z_min_mm,
+                            move_strategy=args.move_strategy,
+                        )
+                        home_check = {
                             "phase": "return_home",
                             "from_pose": last_pose_name,
                             "to_pose": "home",
@@ -897,22 +968,26 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             "passed": not home_unsafe,
                             "reasons": list(home_unsafe),
                         }
-                    )
-                    if home_unsafe:
-                        home_return_unsafe = True
-                        print(
-                            "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
-                            + "; ".join(home_unsafe[:3])
-                        )
-                    else:
-                        try:
-                            print("\n--- Returning to home ---")
-                            session.return_home(
-                                speed_rad_s=speed_rad_s,
-                                move_strategy=args.move_strategy,
+                        path_checks.append(home_check)
+                        if home_unsafe:
+                            home_return_unsafe = True
+                            print(
+                                "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
+                                + "; ".join(home_unsafe[:3])
                             )
-                        except Exception as exc:
-                            print(f"[WARN] return_home failed: {exc}")
+                        else:
+                            try:
+                                print("\n--- Returning to home ---")
+                                session.return_home(
+                                    speed_rad_s=speed_rad_s,
+                                    move_strategy=args.move_strategy,
+                                    expected_start_q=q_now,
+                                )
+                            except Exception as exc:
+                                home_return_unsafe = True
+                                home_check["passed"] = False
+                                home_check["reasons"].append(f"return_home failed: {exc}")
+                                print(f"\n[FAIL] return_home failed: {exc}")
 
         finally:
             if session is not None:

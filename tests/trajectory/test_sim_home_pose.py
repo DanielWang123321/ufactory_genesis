@@ -3,6 +3,9 @@
 ``build_scene`` solves the home pose with ``solve_home_ik``. With Genesis's default IK tolerances it stopped up to
 0.445 mm from the target (xArm5 / xArm6 + Robotiq 2F-140), and preflight read that step into the first MoveL as
 1.40 m/s^2 against the 0.8 m/s^2 Cartesian limit.
+
+G2 and Robotiq 2F-140 (plus xarm6/uf850 + 2F-85) already check the same <= 1e-5 m home-IK bound inline inside
+``test_g2_gpu.py`` and ``test_robotiq_gpu.py``; this module covers the remaining combinations.
 """
 
 from __future__ import annotations
@@ -17,11 +20,8 @@ pytest.importorskip("torch")
 pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 
 CASES = [
-    *(
-        (robot, gripper)
-        for robot in ("xarm5", "xarm6", "xarm7", "uf850")
-        for gripper in ("g2", "robotiq_2f_85", "robotiq_2f_140")
-    ),
+    ("xarm5", "robotiq_2f_85"),
+    ("xarm7", "robotiq_2f_85"),
     ("lite6", "lite6"),
 ]
 

@@ -38,9 +38,12 @@ from ufactory.hardware.observe import (
 from ufactory.hardware.session import (
     MOVE_STRATEGY_DIRECT,
     HoldTimeSeriesSample,
+    PreMotionCheckError,
     RealRobotSession,
     build_motion_waypoints,
     controller_tool_z_issues,
+    read_session_q_for_path,
+    sdk_path_z_reasons,
 )
 from ufactory.kinematics.calibration import (
     get_robot_sn,
@@ -92,14 +95,8 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_session_q_for_path(session: Any, dof: int) -> np.ndarray | None:
-    raw = session.get_joint_states()
-    if not isinstance(raw, tuple) or len(raw) != 3:
-        return None
-    q = np.asarray(raw[0], dtype=np.float64).reshape(-1)
-    if q.shape != (dof,) or not np.all(np.isfinite(q)):
-        return None
-    return q
+def _read_session_q_for_path(session: Any, dof: int) -> tuple[np.ndarray | None, str | None]:
+    return read_session_q_for_path(session, dof)
 
 
 def _sdk_path_z_reasons_observe(
@@ -110,26 +107,7 @@ def _sdk_path_z_reasons_observe(
     z_min_mm: float,
     steps: int = 10,
 ) -> list[str]:
-    reasons: list[str] = []
-    for i in range(steps + 1):
-        alpha = i / steps
-        q = (1.0 - alpha) * start_q + alpha * target_q
-        fk_raw = session.arm.get_forward_kinematics(
-            angles=q.tolist(),
-            input_is_radian=True,
-            return_is_radian=True,
-        )
-        if not isinstance(fk_raw, tuple) or len(fk_raw) != 2 or not isinstance(fk_raw[0], (int, np.integer)):
-            return []
-        code, sdk_pose = int(fk_raw[0]), fk_raw[1]
-        if code != 0:
-            reasons.append(f"SDK FK failed at path step {i}: code={code}")
-            break
-        z_mm = float(sdk_pose[2])
-        if z_mm < z_min_mm:
-            reasons.append(f"SDK path step {i}: EE z {z_mm:.2f} mm < z_min {z_min_mm:.2f} mm")
-            break
-    return reasons
+    return sdk_path_z_reasons(session, start_q, target_q, z_min_mm=z_min_mm, steps=steps)
 
 
 def _check_observe_segment_path(
@@ -273,46 +251,77 @@ def main(argv: Sequence[str] | None = None) -> int:
                 pin_g_j = float(reference.gravity(target_q)[joint_idx])
 
             for context in contexts:
-                q_cursor = _read_session_q_for_path(session, runtime.model.dof)
-                if q_cursor is not None:
-                    planned_steps = [(pose_name, target_q)] if context == "direct" else list(chain)
-                    from_name = last_pose_name
-                    for step_idx, (step_name, step_q) in enumerate(planned_steps):
-                        check_entry = _check_observe_segment_path(
-                            session,
-                            q_cursor,
-                            step_q,
-                            phase="ingress" if (not motion_started and step_idx == 0) else "transition",
-                            from_pose=from_name,
-                            to_pose=step_name,
-                            joint_lower=joint_lower,
-                            joint_upper=joint_upper,
-                            z_min_mm=z_min_mm,
+                planned_steps = [(pose_name, target_q)] if context == "direct" else list(chain)
+                q_cursor, q_err = _read_session_q_for_path(session, runtime.model.dof)
+                if q_cursor is None:
+                    phase = "ingress" if not motion_started else "transition"
+                    reason_text = q_err or "invalid joint feedback"
+                    path_checks.append(
+                        {
+                            "phase": phase,
+                            "from_pose": last_pose_name,
+                            "to_pose": planned_steps[0][0],
+                            "move_strategy": MOVE_STRATEGY_DIRECT,
+                            "start_q": None,
+                            "target_q": np.asarray(planned_steps[0][1], dtype=np.float64).tolist(),
+                            "passed": False,
+                            "reasons": [reason_text],
+                        }
+                    )
+                    path_failed = True
+                    print(
+                        f"\n[FAIL] {phase} path check failed ({last_pose_name} -> {planned_steps[0][0]}): {reason_text}"
+                    )
+                    break
+                q_measured = q_cursor.copy()
+                start_check_idx = len(path_checks)
+                from_name = last_pose_name
+                for step_idx, (step_name, step_q) in enumerate(planned_steps):
+                    check_entry = _check_observe_segment_path(
+                        session,
+                        q_cursor,
+                        step_q,
+                        phase="ingress" if (not motion_started and step_idx == 0) else "transition",
+                        from_pose=from_name,
+                        to_pose=step_name,
+                        joint_lower=joint_lower,
+                        joint_upper=joint_upper,
+                        z_min_mm=z_min_mm,
+                    )
+                    path_checks.append(check_entry)
+                    if not check_entry["passed"]:
+                        path_failed = True
+                        print(
+                            f"\n[FAIL] {check_entry['phase']} path check failed ({from_name} -> {step_name}): "
+                            + "; ".join(check_entry["reasons"][:3])
                         )
-                        path_checks.append(check_entry)
-                        if not check_entry["passed"]:
-                            path_failed = True
-                            print(
-                                f"\n[FAIL] {check_entry['phase']} path check failed ({from_name} -> {step_name}): "
-                                + "; ".join(check_entry["reasons"][:3])
-                            )
-                            break
-                        q_cursor = np.asarray(step_q, dtype=np.float64)
-                        from_name = step_name
+                        break
+                    q_cursor = np.asarray(step_q, dtype=np.float64)
+                    from_name = step_name
                 if path_failed:
                     break
+                try:
+                    samples = run_hold_context(
+                        session,
+                        context=context,
+                        pose_name=pose_name,
+                        target_q=target_q,
+                        chain=chain,
+                        speed_rad_s=speed_rad_s,
+                        post_move_wait_s=args.post_move_wait,
+                        duration_s=args.duration,
+                        poll_s=args.poll,
+                        expected_start_q=q_measured,
+                    )
+                except PreMotionCheckError as exc:
+                    failed_idx = start_check_idx + (exc.step_index if exc.step_index is not None else 0)
+                    if start_check_idx <= failed_idx < len(path_checks):
+                        path_checks[failed_idx]["passed"] = False
+                        path_checks[failed_idx]["reasons"].append(str(exc))
+                    path_failed = True
+                    print(f"\n[FAIL] pre-motion check failed: {exc}")
+                    break
                 motion_started = True
-                samples = run_hold_context(
-                    session,
-                    context=context,
-                    pose_name=pose_name,
-                    target_q=target_q,
-                    chain=chain,
-                    speed_rad_s=speed_rad_s,
-                    post_move_wait_s=args.post_move_wait,
-                    duration_s=args.duration,
-                    poll_s=args.poll,
-                )
                 last_pose_name = pose_name
                 all_rows.append((context, pose_name, samples))
                 summary = analyze_hold_timeseries(
@@ -329,9 +338,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print_summary(summary)
 
         if motion_started and not path_failed:
-            q_now = _read_session_q_for_path(session, runtime.model.dof)
-            if q_now is not None:
-                home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
+            home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
+            q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
+            if q_now is None:
+                home_check: dict[str, Any] = {
+                    "phase": "return_home",
+                    "from_pose": last_pose_name,
+                    "to_pose": "home",
+                    "move_strategy": MOVE_STRATEGY_DIRECT,
+                    "start_q": None,
+                    "target_q": home_q.tolist(),
+                    "passed": False,
+                    "reasons": [q_err or "invalid joint feedback"],
+                }
+            else:
                 home_check = _check_observe_segment_path(
                     session,
                     q_now,
@@ -343,17 +363,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                     joint_upper=joint_upper,
                     z_min_mm=z_min_mm,
                 )
-                path_checks.append(home_check)
-                if not home_check["passed"]:
-                    path_failed = True
-                    print(
-                        "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
-                        + "; ".join(home_check["reasons"][:3])
-                    )
-                else:
-                    session.return_home(speed_rad_s=speed_rad_s)
+            path_checks.append(home_check)
+            if not home_check["passed"]:
+                path_failed = True
+                print(
+                    "\n[FAIL] return_home path check failed; leaving arm stationary without returning home: "
+                    + "; ".join(home_check["reasons"][:3])
+                )
             else:
-                session.return_home(speed_rad_s=speed_rad_s)
+                try:
+                    session.return_home(speed_rad_s=speed_rad_s, expected_start_q=q_now)
+                except Exception as exc:
+                    path_failed = True
+                    home_check["passed"] = False
+                    home_check["reasons"].append(f"return_home failed: {exc}")
+                    print(f"\n[FAIL] return_home failed: {exc}")
     finally:
         session.disconnect()
 

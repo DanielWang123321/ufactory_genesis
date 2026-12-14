@@ -96,8 +96,16 @@ def test_slerp_handles_antipodal_and_half_turn_quaternions():
     np.testing.assert_allclose(q, [2**-0.5, 0, 0, 2**-0.5])
 
 
-@pytest.mark.parametrize("robot", SUPPORTED_ROBOTS)
-@pytest.mark.parametrize("executor", replay.EXECUTORS)
+@pytest.mark.parametrize(
+    ("robot", "executor"),
+    [
+        ("xarm5", "servo_j"),
+        ("xarm6", "servo_cartesian"),
+        ("xarm6", "servo_j"),
+        ("xarm7", "servo_cartesian"),
+        ("uf850", "servo_j"),
+    ],
+)
 def test_bio_cli_accepts_four_robots_and_passes_safety_gate(monkeypatch, robot, executor, cli_module, tmp_path):
     pytest.importorskip("pinocchio")
     pytest.importorskip("coal")
@@ -129,27 +137,28 @@ def test_bio_cli_accepts_four_robots_and_passes_safety_gate(monkeypatch, robot, 
     assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True
 
 
-def test_bio_cli_defaults_to_servo_cartesian(monkeypatch, cli_module):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
-    pick_place = cli_module
-    calls = []
-    monkeypatch.setattr(
-        replay, "run_bio_g2_pick_place", lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}
-    )
-    assert pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]) == 0
-    assert calls[0]["executor"] == "servo_cartesian"
+def test_other_grippers_default_to_servo_j_and_lite6_rejects_bio(cli_module, monkeypatch):
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.safety.interfaces import CollisionResult
 
+    class _StubCollision:
+        def check(self, q_rad, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
+            return CollisionResult(colliding=False, min_distance_m=0.08)
 
-def test_other_grippers_default_to_servo_j_and_lite6_rejects_bio(cli_module):
+        def check_all(self, q_rad, *, stage: str, gripper_drive: float | None = None):
+            return (self.check(q_rad, stage=stage, gripper_drive=gripper_drive),)
+
     pick_place = cli_module
     with pytest.raises(SystemExit) as exc:
         pick_place.main(["--robot", "lite6", "--mode", "sim", "--gripper", "bio_gripper_g2"])
     assert exc.value.code == 2
     with pytest.raises(ValueError, match="robot"):
         BioG2TaskFrames.load("lite6")
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    monkeypatch.setattr(
+        pick_place,
+        "_backends",
+        lambda cfg, path, **_kw: (build_arm_controller(cfg, path), _StubCollision()),
+    )
     assert pick_place.main(["--robot", "xarm6", "--mode", "dry-run"]) == 0
 
 

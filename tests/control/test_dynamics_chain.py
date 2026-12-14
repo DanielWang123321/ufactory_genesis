@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import math
-
 import numpy as np
 import pytest
 
@@ -297,61 +295,52 @@ def test_mode0_and_mode1_overload_protection_and_bypass() -> None:
     # Mode 0 MoveJ + MoveL: normal 0 kg passes, heavy overload trips ERROR_OVERLOAD
     ctrl = ArmController.from_robot("lite6", overload_duration_s=0.0)
     ctrl.reset_state(np.zeros(6))
-    motion_ok = ctrl.plan_move_j([0.2, -0.2, 0.3, 0.0, 0.2, 0.0], speed_rad_s=0.6, acc_rad_s2=3.0)
+    motion_ok = ctrl.plan_move_j([0.1, -0.1, 0.15, 0.0, 0.1, 0.0], speed_rad_s=1.0, acc_rad_s2=5.0)
     assert motion_ok.error_code == ERROR_NONE
     assert motion_ok.torque_samples_nm is not None
     assert motion_ok.peak_torque_nm is not None
 
     # Attach extreme payload on lite6 (joint2 limit is ~18 Nm) -> horizontal arm torque >> 18 Nm
+    q_over_start = np.array([0.0, 1.3, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    q_over_end = [0.0, 1.45, 0.0, 0.0, 0.0, 0.0]
+    ctrl.reset_state(q_over_start)
     ctrl.set_tcp_load(5.0, [0.0, 0.0, 50.0])
-    motion_ov = ctrl.plan_move_j([0.0, math.pi / 2.0 - 0.1, 0.0, 0.0, 0.0, 0.0], speed_rad_s=0.5, acc_rad_s2=2.0)
+    motion_ov = ctrl.plan_move_j(q_over_end, speed_rad_s=1.0, acc_rad_s2=5.0)
     assert motion_ov.error_code == ERROR_OVERLOAD
     assert "C31" in motion_ov.message
     assert motion_ov.overload_joint is not None
 
     # Same via set_servo_angle -> stops and records ERROR_OVERLOAD
-    assert (
-        ctrl.set_servo_angle(
-            [0.0, math.pi / 2.0 - 0.1, 0.0, 0.0, 0.0, 0.0],
-            speed=0.5,
-            mvacc=2.0,
-            is_radian=True,
-        )
-        == ERROR_OVERLOAD
-    )
+    assert ctrl.set_servo_angle(q_over_end, speed=1.0, mvacc=5.0, is_radian=True) == ERROR_OVERLOAD
     assert ctrl.error_code == ERROR_OVERLOAD
     assert ctrl.state == STATE_STOP
     assert ctrl.clean_error() == ERROR_NONE
 
-    # check_torque_limits=False bypasses overload check
-    ctrl_bypass = ArmController.from_robot("lite6", tcp_load_kg=5.0, check_torque_limits=False)
-    assert (
-        ctrl_bypass.set_servo_angle(
-            [0.0, math.pi / 2.0 - 0.1, 0.0, 0.0, 0.0, 0.0],
-            speed=0.5,
-            mvacc=2.0,
-            is_radian=True,
-        )
-        == ERROR_NONE
-    )
+    # check_torque_limits=False bypasses overload check (reuse chain + dynamics to avoid duplicate URDF parse)
+    ctrl_bypass = ArmController(ctrl.chain, dynamics=ctrl.dynamics, check_torque_limits=False)
+    ctrl_bypass.set_tcp_load(5.0, [0.0, 0.0, 50.0])
+    ctrl_bypass.reset_state(q_over_start)
+    assert ctrl_bypass.set_servo_angle(q_over_end, speed=1.0, mvacc=5.0, is_radian=True) == ERROR_NONE
 
     # Mode 0 MoveL overload when moving at extended reach with excessive load
-    ctrl_movel = ArmController.from_robot("lite6", tcp_load_kg=8.0)
+    ctrl_movel = ArmController(ctrl.chain, dynamics=ctrl.dynamics, overload_duration_s=0.0)
+    ctrl_movel.set_tcp_load(8.0, [0.0, 0.0, 0.0])
     q_start = np.array([0.0, 1.1, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
     ctrl_movel.reset_state(q_start)
     t1 = ctrl_movel.chain.forward_matrix(q_start, include_tcp=True)
-    t1[2, 3] -= 0.04
-    movel = ctrl_movel.plan_move_l(t1, speed_m_s=0.12, acc_m_s2=0.6)
+    t1[2, 3] -= 0.02
+    movel = ctrl_movel.plan_move_l(t1, speed_m_s=0.25, acc_m_s2=1.5)
     assert movel.error_code == ERROR_OVERLOAD
 
     # Larger overload_duration_s tolerates brief overload, trips when exceeded
-    ctrl_dur = ArmController.from_robot("lite6", tcp_load_kg=8.0, overload_duration_s=10.0)
-    assert (
-        ctrl_dur.plan_move_j([0.0, 1.4, 0.0, 0.0, 0.0, 0.0], speed_rad_s=1.0, acc_rad_s2=5.0).error_code == ERROR_NONE
-    )
+    ctrl_dur = ArmController(ctrl.chain, dynamics=ctrl.dynamics, overload_duration_s=10.0)
+    ctrl_dur.set_tcp_load(8.0, [0.0, 0.0, 0.0])
+    ctrl_dur.reset_state(q_over_start)
+    assert ctrl_dur.plan_move_j(q_over_end, speed_rad_s=1.0, acc_rad_s2=5.0).error_code == ERROR_NONE
 
     # Mode 1 consecutive overload duration accumulation + reset on non-overload tick
-    ctrl_m1 = ArmController.from_robot("lite6", tcp_load_kg=8.0, overload_duration_s=0.05)
+    ctrl_m1 = ArmController(ctrl.chain, dynamics=ctrl.dynamics, overload_duration_s=0.05)
+    ctrl_m1.set_tcp_load(8.0, [0.0, 0.0, 0.0])
     q_hold = np.array([0.0, 1.4, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
     ctrl_m1.reset_state(q_hold)
     ctrl_m1.set_mode(MODE_SERVO)

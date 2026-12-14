@@ -8,12 +8,15 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
 from ufactory.hardware.session import (
+    DEFAULT_MAX_START_DRIFT_RAD,
     MOVE_STRATEGY_DIRECT,
     HoldTimeSeriesSample,
+    PreMotionCheckError,
     RealRobotSession,
     RobotMotionError,
 )
@@ -293,17 +296,22 @@ def run_hold_context(
     post_move_wait_s: float,
     duration_s: float,
     poll_s: float,
+    expected_start_q: Sequence[float] | np.ndarray | None = None,
+    max_start_drift_rad: float = DEFAULT_MAX_START_DRIFT_RAD,
 ) -> list[HoldTimeSeriesSample]:
     if context == "direct":
         print(f"\n--- [{context}] home -> {pose_name} -> observe {duration_s:.0f}s ---")
-        return session.observe_at_hold(
-            target_q,
-            speed_rad_s=speed_rad_s,
-            move_strategy=MOVE_STRATEGY_DIRECT,
-            post_move_wait_s=post_move_wait_s,
-            duration_s=duration_s,
-            poll_s=poll_s,
-        )
+        observe_kwargs: dict[str, Any] = {
+            "speed_rad_s": speed_rad_s,
+            "move_strategy": MOVE_STRATEGY_DIRECT,
+            "post_move_wait_s": post_move_wait_s,
+            "duration_s": duration_s,
+            "poll_s": poll_s,
+        }
+        if expected_start_q is not None:
+            observe_kwargs["expected_start_q"] = expected_start_q
+            observe_kwargs["max_start_drift_rad"] = max_start_drift_rad
+        return session.observe_at_hold(target_q, **observe_kwargs)
 
     if context != "chain":
         raise ValueError(f"Unknown context: {context}")
@@ -311,12 +319,26 @@ def run_hold_context(
     if chain is None:
         raise ValueError("chain poses required for context=chain")
     print(f"\n--- [{context}] {len(chain)} poses -> {pose_name} -> observe {duration_s:.0f}s ---")
+    step_expected = expected_start_q
     for i, (name, q) in enumerate(chain, start=1):
         print(f"  chain {i}/{len(chain)}: {name}")
         try:
-            session.move_to(q, speed_rad_s=speed_rad_s, wait=True, move_strategy=MOVE_STRATEGY_DIRECT)
+            move_kwargs: dict[str, Any] = {
+                "speed_rad_s": speed_rad_s,
+                "wait": True,
+                "move_strategy": MOVE_STRATEGY_DIRECT,
+            }
+            if step_expected is not None:
+                move_kwargs["expected_start_q"] = step_expected
+                move_kwargs["max_start_drift_rad"] = max_start_drift_rad
+            session.move_to(q, **move_kwargs)
+        except PreMotionCheckError as exc:
+            exc.step_index = i - 1
+            raise
         except RobotMotionError as exc:
             raise RuntimeError(f"chain motion failed at {name}: {exc}") from exc
+        if step_expected is not None:
+            step_expected = q
     time.sleep(post_move_wait_s)
     session.wait_until_settled(poll_s=poll_s)
     return session.collect_hold_timeseries(duration_s=duration_s, poll_s=poll_s)

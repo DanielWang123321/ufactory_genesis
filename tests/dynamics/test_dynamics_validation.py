@@ -1115,3 +1115,291 @@ def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeyp
     first_record = json.loads(ok_jsonl.read_text(encoding="utf-8").splitlines()[0])
     phases = [entry["phase"] for entry in first_record["data"]["path_checks"]]
     assert phases == ["ingress", "return_home"]
+
+
+def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[RealRobotSession, MagicMock]:
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _s: None)
+    arm = MagicMock()
+    arm.connected = True
+    arm.axis = 6
+    arm.device_type = 6
+    arm.error_code = 0
+    arm.warn_code = 0
+    arm.state = 2
+    arm.mode = 0
+    arm.version = "2.5.0"
+    arm.sn = "XI130505L56A01"
+    arm.get_robot_sn.return_value = (0, "XI130505L56A01")
+    arm.get_state.return_value = (0, 2)
+    arm.get_err_warn_code.return_value = (0, [0, 0])
+    arm.motion_enable.return_value = 0
+    arm.set_mode.return_value = 0
+    arm.set_state.return_value = 0
+    arm.motor_enable_states = [1] * 6
+    arm.motor_brake_states = [1] * 6
+    arm.tcp_offset = [0.0] * 6
+    arm.tcp_load = [0.0, [0.0, 0.0, 0.0]]
+    arm.gravity_direction = [0.0, 0.0, -1.0]
+    arm.get_report_tau_or_i.return_value = (0, 0)
+    arm.set_gravity_direction.return_value = 0
+    arm.set_tcp_load.return_value = 0
+    arm.set_report_tau_or_i.return_value = 0
+    arm.set_servo_angle.return_value = 0
+    arm.currents = [0.0] * 7
+    arm.get_joints_torque.return_value = (0, np.ones(7).tolist())
+    arm.get_forward_kinematics.return_value = (0, [300.0, 0.0, 200.0, 3.14, 0.0, 0.0])
+    arm.get_joint_states.side_effect = joint_states_side_effect
+
+    session = object.__new__(RealRobotSession)
+    session.ip = "192.0.2.1"
+    session.robot_key = "xarm6_1305"
+    session.dof = 6
+    session.home_qpos = np.zeros(6)
+    session._motion_mode = 0
+    session.arm = arm
+    return session, arm
+
+
+def test_dynamics_hardware_check_aborts_immediately_on_ingress_failure(monkeypatch, tmp_path: Path):
+    import json
+
+    from ufactory.dynamics.report import GenesisDynamicsSample
+
+    dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
+    fake_sample = GenesisDynamicsSample(
+        q_actual=np.zeros(6, dtype=np.float64),
+        qvel=np.zeros(6, dtype=np.float64),
+        pd_hold_tau=np.ones(6, dtype=np.float64),
+        actual_dof_force=np.ones(6, dtype=np.float64),
+        mass_matrix=np.eye(6, dtype=np.float64),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+        armature=np.zeros(6, dtype=np.float64),
+    )
+    monkeypatch.setattr(dyn_cli, "compute_ee_z_table_from_sim", lambda *_a, **_kw: {"0": 200.0, "1": 300.0})
+    monkeypatch.setattr(dyn_cli, "_run_genesis_samples", lambda *_a, **_kw: {"0": fake_sample, "1": fake_sample})
+
+    session = MagicMock()
+    session.arm.error_code = 0
+    session.arm.tcp_offset = [0.0] * 6
+    session.arm.version = "2.5.0"
+    session.arm.sn = "XI130505L56A01"
+    session.arm.get_robot_sn.return_value = (0, "XI130505L56A01")
+    session.arm.tcp_load = [0.0, [0.0, 0.0, 0.0]]
+    session.arm.gravity_direction = [0.0, 0.0, -1.0]
+    session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr(dyn_cli, "_check_controller_tcp_offset_z", lambda *_a: [])
+    checked_poses: list[np.ndarray] = []
+
+    def _fail_ingress(**kw):
+        checked_poses.append(np.asarray(kw["target_q"], dtype=np.float64))
+        return ["waypoint 1/1 [direct]: EE z -10.00 mm < z_min 50.00 mm"]
+
+    monkeypatch.setattr(dyn_cli, "_hardware_path_reasons_by_waypoint", _fail_ingress)
+    jsonl_path = tmp_path / "ingress_abort.jsonl"
+
+    rc = dyn_cli.main_hardware_check(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--poses",
+            "0,1",
+            "--report",
+            str(tmp_path / "ingress_abort.csv"),
+            "--jsonl-report",
+            str(jsonl_path),
+        ]
+    )
+
+    assert rc == 1
+    assert len(checked_poses) == 1  # aborts on pose 0 without trying pose 1
+    session.sample_at_hold.assert_not_called()
+    session.return_home.assert_not_called()
+    session.disconnect.assert_called_once()
+    header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
+    assert [(entry["phase"], entry["to_pose"], entry["passed"]) for entry in header["path_checks"]] == [
+        ("ingress", "0", False)
+    ]
+
+
+@pytest.mark.parametrize("strategy", ["direct", "axis-sequential"])
+@pytest.mark.parametrize("bad_kind", ["drift", "nan"])
+def test_dynamics_hardware_check_blocks_secondary_read_faults_before_motion(
+    monkeypatch, tmp_path: Path, strategy: str, bad_kind: str
+):
+    import json
+    import math
+
+    dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(dyn_cli, "check_genesis_path_z", lambda *_a, **_kw: [])
+    secondary_q = [math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] if bad_kind == "drift" else [float("nan")] * 7
+    session, arm = _make_stub_dynamics_session(
+        monkeypatch,
+        [
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),
+            (0, (secondary_q, [0.0] * 7, [1.0] * 7)),
+        ],
+    )
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    jsonl_path = tmp_path / f"sec_{strategy}_{bad_kind}.jsonl"
+
+    rc = dyn_cli.main_hardware_check(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--poses",
+            "0",
+            "--move-strategy",
+            strategy,
+            "--report",
+            str(tmp_path / f"sec_{strategy}_{bad_kind}.csv"),
+            "--jsonl-report",
+            str(jsonl_path),
+        ]
+    )
+
+    assert rc == 1
+    arm.set_servo_angle.assert_not_called()
+    arm.disconnect.assert_called_once()
+    header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
+    assert len(header["path_checks"]) == 1
+    assert header["path_checks"][0]["phase"] == "ingress"
+    assert header["path_checks"][0]["passed"] is False
+
+
+def test_dynamics_hardware_check_blocks_return_home_secondary_drift_and_fails(monkeypatch, tmp_path: Path):
+    import json
+    import math
+
+    dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(dyn_cli, "check_genesis_path_z", lambda *_a, **_kw: [])
+    session, arm = _make_stub_dynamics_session(
+        monkeypatch,
+        [
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # preflight q1 for pose 0
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # move_to q2 for pose 0
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # wait_until_settled
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # collect_hold_samples
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # return_home preflight q1
+            (0, ([math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0] * 7, [1.0] * 7)),  # return_home q2 drift
+        ],
+    )
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    csv_path = tmp_path / "rh_drift.csv"
+    jsonl_path = tmp_path / "rh_drift.jsonl"
+
+    rc = dyn_cli.main_hardware_check(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--poses",
+            "0",
+            "--sample-duration",
+            "0.0",
+            "--report",
+            str(csv_path),
+            "--jsonl-report",
+            str(jsonl_path),
+        ]
+    )
+
+    assert rc == 1
+    assert arm.set_servo_angle.call_count == 1  # pose 0 moved; return_home blocked
+    assert csv_path.is_file() and len(read_report_records(csv_path)) == 1
+    header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
+    assert [(entry["phase"], entry["passed"]) for entry in header["path_checks"]] == [
+        ("ingress", True),
+        ("return_home", False),
+    ]
+
+
+def test_dynamics_hardware_check_blocks_nonfinite_first_read_at_ingress(monkeypatch, tmp_path: Path):
+    import json
+
+    dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
+    session, arm = _make_stub_dynamics_session(
+        monkeypatch,
+        [(0, ([float("nan")] * 7, [0.0] * 7, [1.0] * 7))],
+    )
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    jsonl_path = tmp_path / "first_nan.jsonl"
+
+    rc = dyn_cli.main_hardware_check(
+        [
+            "--robot",
+            "xarm6",
+            "--ip",
+            "192.0.2.1",
+            "--confirm-real",
+            "--poses",
+            "0",
+            "--report",
+            str(tmp_path / "first_nan.csv"),
+            "--jsonl-report",
+            str(jsonl_path),
+        ]
+    )
+
+    assert rc == 1
+    arm.set_servo_angle.assert_not_called()
+    arm.disconnect.assert_called_once()
+    header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
+    assert header["path_checks"][0]["phase"] == "ingress"
+    assert header["path_checks"][0]["passed"] is False
+    assert header["path_checks"][0]["start_q"] is None
+
+
+def test_dynamics_path_helpers_fail_closed_on_nan_and_malformed_fk():
+    from ufactory.cli.dynamics import _sdk_path_z_reasons
+    from ufactory.dynamics.poses import check_joint_limit_path
+    from ufactory.dynamics.probe import check_genesis_path_z
+
+    fake_robot = MagicMock()
+    nan_reasons = check_genesis_path_z(
+        fake_robot,
+        MagicMock(),
+        MagicMock(),
+        [0, 1, 2, 3, 4, 5],
+        np.full(6, np.nan),
+        np.zeros(6),
+        z_min_mm=50.0,
+    )
+    assert nan_reasons
+    fake_robot.set_dofs_position.assert_not_called()
+
+    nan_z_reasons = check_genesis_path_z(
+        fake_robot,
+        MagicMock(),
+        MagicMock(
+            get_pos=MagicMock(
+                return_value=MagicMock(
+                    dim=lambda: 1, __getitem__=lambda _s, i: MagicMock(item=lambda i=i: float("nan") if i == 2 else 0.0)
+                )
+            )
+        ),
+        [0, 1, 2, 3, 4, 5],
+        np.zeros(6),
+        np.zeros(6),
+        z_min_mm=50.0,
+    )
+    assert nan_z_reasons and "non-finite EE z" in nan_z_reasons[0]
+
+    bad_sdk_session = MagicMock()
+    bad_sdk_session.arm.get_forward_kinematics.return_value = ("bad",)
+    assert _sdk_path_z_reasons(bad_sdk_session, np.zeros(6), np.zeros(6), 50.0)
+    bad_sdk_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, float("nan"), 3.14, 0.0, 0.0])
+    assert _sdk_path_z_reasons(bad_sdk_session, np.zeros(6), np.zeros(6), 50.0)
+    assert check_joint_limit_path(np.full(6, np.nan), np.zeros(6), np.full(6, -3.0), np.full(6, 3.0))

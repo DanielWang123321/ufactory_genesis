@@ -50,13 +50,13 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 
 | Tier | Command | When |
 |------|---------|------|
-| **fast** (default for PRs / daily) | `project-check fast` | Seconds to ~1 min; no GPU |
-| **sim** (pre-release GPU) | `project-check sim` | `fast` + `-m "gpu and not slow"`; minutes |
+| **fast** (default for PRs / daily) | `project-check fast` | Seconds to ~1 min; parallelized via `pytest-xdist` on CPU |
+| **sim** (pre-release GPU) | `project-check sim` | Reuses clean same-commit `fast` (or runs `fast`) + `-m "gpu and not slow and not integration and not display and not hardware"`; minutes |
 | **sdk-sim** | `project-check sdk-sim --inventory <yaml>` | Five-robot cabinet evidence |
 | **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
 | **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
 | **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + packaging verification + PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep`) + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
-| **deep** (release evidence) | `project-check deep` | Heavy markers only: `gpu or integration or display or slow`, including the example-script smokes (run `fast` first). Target ≤15–20 min |
+| **deep** (release evidence) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |
 | **evidence-summary** | `project-check evidence-summary <reports...> -o <out>` | Build a sanitized GitHub Release attachment from local reports |
 
 ```bash
@@ -68,7 +68,7 @@ project-check sim
 
 # Deep regression; release needs a PASS report for the release commit (run fast first)
 project-check deep
-# equivalent: pytest -m "gpu or integration or display or slow"
+# equivalent: pytest -m "(slow or integration or display) and not hardware"
 
 # Hardware via inventory (preferred) or ad-hoc marker
 # project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real  (template: assets/configs/quality/hardware_inventory.example.yaml)
