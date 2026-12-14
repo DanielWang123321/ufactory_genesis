@@ -6,7 +6,10 @@ xArm6 搭配 Gripper G2，在仿真中抓取随机位置的方块，搬运到固
 
 ## 准备
 
-在项目根目录运行以下命令。需要 Linux、NVIDIA GPU；交互式推理还需要桌面显示环境。请先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[sim,rl]`（见[示例总览](../../README_zh.md)）。
+在项目根目录运行以下命令。先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[sim,rl]`（见[示例总览](../../README_zh.md)）。
+
+- **可选后端（`--backend`）**：`train`、`evaluate`、`visualize` 与 `run_seeds` 均支持 `--backend {gpu,cpu}`（默认 `gpu`，要求可用 CUDA 设备且不静默回退；无 GPU 调试或小批量评估可显式传入 `--backend cpu`）。
+- **已验证平台与硬件建议**：完整规模训练与基准测试已在 **Linux + NVIDIA GPU** 上验证（完整规模 `substeps=32`、`-B 2048` 训练仍强烈建议使用 Linux + NVIDIA GPU；交互式推理需桌面显示环境）。
 
 ```bash
 pip install -e ".[sim,rl]"
@@ -59,11 +62,11 @@ python -m examples.rl.pick_place.evaluate \
   -B 32 --episodes 64 --seed 18001 --min-success-rate 0.98 --max-press-mm 1.0 --quiet-episodes
 ```
 
-`run_seeds.py` 同样支持 `--framework {rsl_rl,sb3}`（默认 `rsl_rl`）；`evaluate.py` 与 `visualize.py` 会从检查点清单或 `.pt` / `.zip` 后缀自动识别框架（亦可通过 `--framework` 显式指定）。
+`run_seeds.py` 同样支持 `--framework {rsl_rl,sb3}`（默认 `rsl_rl`）。`evaluate.py`、`visualize.py` 与 `train.py --resume` 按 **检查点清单（`*.checkpoint_manifest.json`）→ 同目录 `config.yaml` → 文件扩展名（`.pt` / `.zip`）** 的顺序自动识别框架；正式加载一律强制校验清单完整性（显式传入 `--framework` 用于一致性校验，不绕过检测结果）。
 
 ## 基准与预训练结果
 
-在 `v0.3.13`（`JointServoDrive`、Genesis `1.5.0`）的 10 种子 `C10` 基准（`seeds 1..10`，`-B 2048`，上限 `1200` 轮）中，**8/10 (80.0%)** 个种子通过独立盲测（`seed = 18000 + s`，64 回合成功率 ≥98%、最大下压 ≤1.0 mm）与单环境 `GLB` 回放，通过种子合计盲测成功率 **`511/512 (99.80%)`**，全种子 `ik_rejects = 0.00`（其中 7 个种子 `64/64 = 100.0%`，1 个种子 `63/64 = 98.44%`；在简化后的 14 凸包 `gripper_g2` URDF 上全 8/8 种子零样本复测仍达 `511/512`）。
+在 `v0.3.13`（`JointServoDrive`、Genesis `1.5.0`）的 10 种子 `C10` 基准（`seeds 1..10`，`-B 2048`，上限 `1200` 轮）中，**8/10 (80.0%)** 个种子通过独立盲测（`seed = 18000 + s`，64 回合成功率 ≥98%、最大下压 ≤1.0 mm）与单环境 `GLB` 回放，通过种子合计盲测成功率 **`511/512 (99.80%)`**，全种子 `ik_rejects = 0.00`（其中 7 个种子 `64/64 = 100.0%`，1 个种子 `63/64 = 98.44%`；在活动部件简化为 14 凸包、连同底座 10 凸包共 24 个碰撞凸包的 `gripper_g2` URDF 上，全 8/8 种子零样本复测仍达 `511/512`）。
 
 托管于 Hugging Face 的预训练检查点（`pick_place/xarm6-pick-place/seed-1/model_best.pt`，第 `600` 轮早停）在 Colab L4 与本地 **NVIDIA GeForce RTX 4060 Ti (8 GB)** 上实现双验证、盲测与 `GLB B=1` **`257/257 (100%)`** 全通过：
 
@@ -80,7 +83,7 @@ python -m examples.rl.pick_place.evaluate \
 hf download UFACTORY-Developer/ufactory_genesis_rl --include "pick_place/**" --local-dir outputs/rl
 ```
 
-以下命令以下载后的 `outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt` 为例（若使用本地训练结果，将 `--checkpoint` 替换为 `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt` 或传入 `-e pick_place_e2e_s1`）。请先评估检查点，再用于推理。
+以下命令以下载后的 `outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt` 为例（若使用本地训练结果，将 `--checkpoint` 替换为 `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt`）。注意 `evaluate.py` 仅接受 `--checkpoint`（别名 `--ckpt`），`-e` 仅适用于 `train.py` 与 `visualize.py`。请先评估检查点，再用于推理。
 
 ### 评估
 
@@ -110,6 +113,6 @@ python -m examples.rl.pick_place.visualize \
   --record outputs/rl/pick_place/xarm6-pick-place/seed-1/replay.mp4
 ```
 
-`-e` 指定 `outputs/rl/pick_place/` 下的实验名，默认加载对应目录中的 `model_best.pt`；也可使用 `--checkpoint` 显式指定检查点文件。`--headless` 无需桌面窗口，`--record` 指定 MP4 输出路径。检查点、`config.yaml` 与 `model_best.checkpoint_manifest.json` 需放在同一目录。
+`-e` 指定 `outputs/rl/pick_place/` 下的实验名（仅适用于 `train.py` 与 `visualize.py`，`visualize.py` 按 `model_best` → `model_final` → 最新 `model_*` 顺序查找 `.pt` / SB3 `.zip`）；也可使用 `--checkpoint` 显式指定检查点文件。`--headless` 无需桌面窗口，`--record` 指定 MP4 输出路径。检查点、`config.yaml` 与对应的 `*.checkpoint_manifest.json` 须放在同一目录；若清单声明了归一化统计文件（`vec_normalize_file`），还须同时提供同目录对应的 `*.vec_normalize.json` 并通过 SHA-256 哈希校验（Pick & Place 默认配方关闭归一化，自定义配方启用时生效）。
 
 单独运行 `train`、`evaluate` 或 `visualize` 时，可用 `--recipe`、`--runtime-config` 指定训练配方和场景配置。检查点会校验配置；修改任务配置后需重新训练。

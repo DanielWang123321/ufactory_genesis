@@ -121,14 +121,14 @@ python -m examples.rl.reach.train \
   --log-dir outputs/rl/reach/xarm6-reach-sb3/seed-7 \
   --seed 7 -B 4096 --max-iterations 300
 
-# 评估 SB3 检查点（默认根据清单或 .zip 后缀自动识别框架）
+# 评估 SB3 检查点（默认按清单 → config.yaml → 扩展名顺序自动识别框架）
 python -m examples.rl.reach.evaluate \
   --checkpoint outputs/rl/reach/xarm6-reach-sb3/seed-7/model_299.zip \
   -B 128 --episodes 512 --seed 17000 \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 --quiet-episodes
 ```
 
-`run_experiments.py` 同样支持 `--framework {rsl_rl,sb3}`，`evaluate.py` 与 `visualize.py` 会从检查点清单或文件后缀（`.pt` / `.zip`）自动识别框架。
+`run_experiments.py` 同样支持 `--framework {rsl_rl,sb3}`，`evaluate.py`、`visualize.py` 与 `train.py --resume` 按 **检查点清单（`*.checkpoint_manifest.json`）→ 同目录 `config.yaml` → 文件扩展名（`.pt` / `.zip`）** 顺序自动识别框架；正式加载仍须通过清单校验，显式传入 `--framework` 用于一致性校验。
 
 ### 续训（可选）
 
@@ -190,7 +190,7 @@ python -m examples.rl.reach.visualize \
 ```
 
 - 使用 GLB 外观模型显示；每台机械臂成功后独立保持 1 s 再开始下一回合。关闭窗口或按 Ctrl+C 退出。
-- 检查点、`config.yaml` 和对应的 `*.checkpoint_manifest.json` 须在同一目录（训练输出目录默认满足）。
+- 检查点、`config.yaml` 和对应的 `*.checkpoint_manifest.json` 须在同一目录（训练输出目录默认满足）；若清单声明了归一化统计文件（Reach 的 SB3 训练默认开启观测归一化），须同时提供同目录对应的 `*.vec_normalize.json` 并通过 SHA-256 哈希校验。
 
 ## 配置与文件
 

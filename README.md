@@ -8,15 +8,28 @@ UFACTORY robot simulation and reinforcement learning examples built on Genesis.
 
 ## Installation
 
+Before the first public PyPI release, install from a source checkout; once published to PyPI, `pip install "ufactory-genesis[sim]"` applies (verify in a clean environment after release):
+
 ```bash
+git clone https://github.com/xArm-Developer/ufactory_genesis.git
+cd ufactory_genesis
+
 # Pre-install PyTorch >= 2.8 matching your platform (Python 3.14 >= 2.9; Apple Metal >= 2.12)
-pip install torch
+pip install "torch>=2.8"
 
 # Install the library, bundled URDF/mesh assets, and Genesis simulation support
-pip install "ufactory-genesis[sim]"
+pip install -e ".[sim]"
 ```
 
-For headless kinematics/dynamics, safety gating, or bundled assets without Genesis/Torch, run `pip install ufactory-genesis`. Add optional extras (`[sim,rl]`, `[sim,real]`, `[sim,dynamics]`) as needed; vendor CAD meshes without open-source redistribution terms (`gemini_305`, `zed_x_nano`) and standalone scripts under `examples/` require a repository clone (`pip install -e ".[sim]"`). Full setup instructions and platform notes are in the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md).
+Select the base package or optional extras by capability (see [pyproject.toml](https://github.com/xArm-Developer/ufactory_genesis/blob/main/pyproject.toml) and the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md)):
+
+- **Base package (no extra)**: depends only on `numpy`, `packaging`, and `pyyaml`; provides bundled URDF/mesh assets, pure-NumPy kinematics and inverse dynamics (`ArmController`, `ArmDynamicsChain`), runtime configuration, and `SafetyGate` policy core (no collision geometry backend).
+- **`[sim]`**: `genesis-world>=1.4.2` and `trimesh>=4.8.2` (pre-install `torch>=2.8` first) for Genesis physics simulation and visualization.
+- **`[real]`**: `xarm-python-sdk`, `pin==4.0.0`, and `coal==3.0.3`; provides standard collision preflight and `sdk-sim` / `real` controller execution (pick-place and packaging need Pinocchio/Coal in every mode — typically `[sim,real]`).
+- **`[dynamics]`**: `matplotlib>=3.8`, `pin==4.0.0`, and `coal==3.0.3`; provides Pinocchio dynamics references, torque plots, and offline collision preflight without the xArm SDK (typically `[sim,dynamics]`).
+- **`[rl]`**: `rsl-rl-lib`, `stable-baselines3`, `gymnasium`, `tensordict`, and `tensorboard`; pair with `[sim]` as `[sim,rl]`.
+- **`[dev]`**: contributor test and lint/type tools (`pytest`, `ruff`, `mypy`, `pip-audit`).
+- **Source-checkout scope**: vendor CAD camera meshes without open-source redistribution terms (`gemini_305`, `zed_x_nano`), standalone `examples/` scripts, and `project-check` modes other than `evidence-summary` require a source checkout.
 
 ## Simulation
 
@@ -35,7 +48,7 @@ Installation and complete commands are in the [examples guide](https://github.co
 
 [![Reach evaluation demo](https://i.ytimg.com/vi/FRZopwFl-aM/maxresdefault.jpg)](https://youtu.be/FRZopwFl-aM)
 
-Simulation-only training and inference on Linux/NVIDIA GPUs. See the [RL index](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/README.md) for the task progression and guides.
+Simulation-only training and inference, validated on Linux/NVIDIA GPUs (`--backend cpu` is also supported). See the [RL index](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/README.md) for the task progression and guides.
 
 1. **[Reach: target reaching](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/reach/README.md)** — Move the end effector of a bare-arm robot (`xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`) to a target with a success distance strictly below **5 mm**. Supports single-arm and four-arm real-time GLB inference, with [pretrained checkpoints on Hugging Face](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl).
 2. **[Pick & Place: tabletop](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/pick_place/README.md)** — xArm6 + Gripper G2 grasps and transfers a cube sampled uniformly in `x ∈ [300, 500] mm`, `y ∈ [-200, 200] mm` to a fixed target at `(300, 300) mm`, trained from scratch with pure PPO, with a [pretrained checkpoint on Hugging Face](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl).
@@ -49,7 +62,7 @@ Simulation-only training and inference on Linux/NVIDIA GPUs. See the [RL index](
 - [Contributing and project checks](https://github.com/xArm-Developer/ufactory_genesis/blob/main/CONTRIBUTING.md)
 - [Current entry points](https://github.com/xArm-Developer/ufactory_genesis/blob/main/ROADMAP.md#current-entry-points) · [Roadmap](https://github.com/xArm-Developer/ufactory_genesis/blob/main/ROADMAP.md) · [Changelog](https://github.com/xArm-Developer/ufactory_genesis/blob/main/CHANGELOG.md)
 
-Real motion requires per-unit calibration, predictive preflight and explicit confirmation. See the [safety requirements](https://github.com/xArm-Developer/ufactory_genesis/blob/main/SECURITY.md).
+Real pick-place and packaging motion require per-unit calibration (also required for `sdk-sim`), predictive `SafetyGate` preflight, explicit `--confirm-real`, and are capped at 1 cycle; dynamics verification (`dynamics-hardware-check`) and `observe-hold-current` require a bare flange and explicit `--confirm-real` (supporting multiple poses and repeats without the pick-place `SafetyGate`). See the [safety requirements](https://github.com/xArm-Developer/ufactory_genesis/blob/main/SECURITY.md).
 
 ## License and citation
 

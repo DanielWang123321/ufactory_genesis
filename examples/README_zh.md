@@ -6,7 +6,11 @@
 
 已验证 Python 3.12/3.13/3.14、Genesis World 1.5.0（参考基线），Genesis 最低版本为 1.4.2。除 1.5.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
 
-`ufactory` 库、内置 URDF/网格资产与命令行入口可直接通过 PyPI wheel/sdist 安装（先预装 `torch>=2.8`，再执行 `pip install "ufactory-genesis[sim]"`；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。如需运行下述 `examples/` 脚本或使用未打包进轮子的第三方相机 CAD 网格（`gemini_305`、`zed_x_nano`），请克隆本仓库并以源码安装：
+`ufactory` 库、内置 URDF/网格资产与非仓库运维类命令行入口在首次 PyPI 公开发布后可通过 wheel/sdist 安装（先预装 `torch>=2.8`，再执行 `pip install "ufactory-genesis[sim]"`，发布后在干净环境验证；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。当前公开 PyPI 发布前请按下方步骤从源码安装；此外，wheel 安装存在以下限制：
+
+- `project-check` 除 `evidence-summary` 外，其余全部模式（`fast`、`sim`、`sdk-sim`、`hardware`、`packaging`、`release`、`deep`）均需要完整源码仓库。
+- `ufactory-gen-kinematics-params` 在 wheel 安装下应传入 `--output-dir <可写目录>`，避免尝试写入只读的 `site-packages` 内置资产目录。
+- 运行 `examples/` 脚本或使用未打包进轮子的第三方相机 CAD 网格（`gemini_305`、`zed_x_nano`）同样需要克隆源码仓库安装：
 
 1. 克隆本仓库，并在**仓库根目录**运行命令。
 2. 先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`，Apple Metal 需 `>=2.12`；已验证基线 `torch==2.15.0`），再执行 editable install：
@@ -16,22 +20,26 @@ git clone https://github.com/xArm-Developer/ufactory_genesis.git
 cd ufactory_genesis
 
 # 先按硬件平台安装 PyTorch（见 https://pytorch.org/get-started/locally/）：
-#   pip install torch>=2.8                                                      # 默认 PyPI CUDA 轮子（cu132 需驱动 >= 580）
+#   pip install "torch>=2.8"                                                    # 默认 PyPI CUDA 轮子（cu132 需驱动 >= 580）
 #   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128  # 较老 CUDA 12.x 驱动（< 580）
-#   pip install torch>=2.8 --index-url https://download.pytorch.org/whl/cpu       # 纯 CPU / 无支持显卡
+#   pip install "torch>=2.8" --index-url https://download.pytorch.org/whl/cpu     # 纯 CPU / 无支持显卡
 pip install -e ".[sim]"
 
 # 可选：
-#   pip install -e ".[sim,rl]"        # Linux/NVIDIA 到达与抓放（rsl-rl-lib>=5.4.2,<6、stable-baselines3>=2.4,<3）
+#   pip install -e ".[sim,rl]"        # 到达与抓放 RL（已验证 Linux/NVIDIA，亦支持 --backend cpu；含 rsl-rl-lib>=5.4.2,<6、stable-baselines3>=2.4,<3）
 #   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3；抓放、装箱所有模式都需要
 #   pip install -e ".[sim,dynamics]"  # 动力学参考检查（Pinocchio 4.0.0 / Coal 3.0.3）
 ```
 
 `[sim]` 与 `genesis-world` 官方一致，不再声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e ".[sim]"`。`torch==2.10.0`（cu128）是本项目验证过的 CUDA 12 构建，但有已知安全公告（PYSEC-2025-194、PYSEC-2026-139，2.13.0 修复），2.15.0 没有 CUDA 12 构建；`cu129` 索引的 `torch==2.13.0` 无已知公告，但本项目未验证。
 
-抓放与装箱在所有模式（含 `sim`，Bio G2 `sim` 除外）都会运行 Pinocchio/Coal 碰撞预检，需安装 `.[sim,real]`。`pin==4.0.0`、`coal==3.0.3` 的 PyPI 轮子只覆盖 Linux（x86_64/aarch64）与 macOS；Windows 请用 WSL2（conda-forge 有 win-64 构建，本项目未验证）。
+抓放与装箱在所有模式（包含 `sim` 与 Bio G2 `sim`）都会运行 Pinocchio/Coal 碰撞预检，需安装 `.[sim,real]`（离线预检亦可配 `.[sim,dynamics]`）。`pin==4.0.0`、`coal==3.0.3` 的 PyPI 轮子只覆盖 Linux（x86_64/aarch64）与 macOS；Windows 请用 WSL2（conda-forge 有 win-64 构建，本项目未验证）。
 
-3. 依赖 Genesis 的流程现会自动将未设置的缓存目录（`NUMBA_CACHE_DIR`、`GS_CACHE_FILE_PATH`、`QD_OFFLINE_CACHE_FILE_PATH`、`CUDA_CACHE_PATH`、`__GL_SHADER_DISK_CACHE_PATH`、`MPLCONFIGDIR`）默认引导至 `~/.cache/ufactory_genesis`（`setdefault` 语义，不会覆盖已有环境变量）。如需显式指定：
+3. 缓存目录规则区分普通仿真与 RL 示例：
+   - **普通仿真与查看器（`ufactory.simulation`）**：默认将未设置的 6 个缓存变量（`NUMBA_CACHE_DIR`、`GS_CACHE_FILE_PATH`、`QD_OFFLINE_CACHE_FILE_PATH`、`CUDA_CACHE_PATH`、`__GL_SHADER_DISK_CACHE_PATH`、`MPLCONFIGDIR`）引导至 `~/.cache/ufactory_genesis`（依次支持 `UFACTORY_CACHE_DIR`、`XDG_CACHE_HOME` 与 Windows `LOCALAPPDATA`），采用不覆盖已有非空环境变量的语义。
+   - **强化学习示例（`examples/rl/`）**：`ufactory.training.runtime.configure_runtime` 默认使用项目内 `.cache/rl/reach` 与 `.cache/rl/pick_place`（可通过 `REACH_CACHE_DIR` / `PICK_PLACE_CACHE_DIR` 指定项目根目录内路径），并在启动时以 `override=True` 强制覆盖 8 个缓存变量（除上述 6 项外还含 `XDG_CACHE_HOME` 与 `TORCH_HOME`）且设置 `PYTHONDONTWRITEBYTECODE=1`，因此外部手动 `export` 的缓存环境变量对 RL 入口不生效。
+
+   普通仿真如需显式指定缓存目录：
 
 ```bash
 # Linux / macOS
@@ -42,7 +50,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 ```
 
 4. 支持的 `--robot`：`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`。
-5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱、`verify_robot.py` 与 `dynamics-sim-check` / `dynamics-hardware-check` 命令均支持加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。以上均默认 `gpu`，FK/IK 校验默认 `cpu`。`examples/rl/reach` 也支持 `--backend cpu`（以及 `cuda`、`amdgpu`、`metal`），但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
+5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e ".[sim]"`（抓放、装箱还需 `[real]`，原生 Windows 无轮子，见上文）。可视化、抓放、装箱、`verify_robot.py` 与 `dynamics-sim-check` / `dynamics-hardware-check` 命令均支持加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。以上均默认 `gpu`，FK/IK 校验默认 `cpu`。`examples/rl/reach`（`cpu`/`gpu`/`cuda`/`amdgpu`/`metal`）与 `examples/rl/pick_place`（`gpu`/`cpu`）同样支持显式传入 `--backend cpu`，但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
 6. **Windows 下查看器无报错退出：** 若 `view_robot.py` 在 `Building visualizer...` 之后无窗口直接回到提示符：
 
 ```powershell
@@ -60,7 +68,7 @@ python examples/visualization/view_robot.py --robot xarm6
 | `visualization/` | GLB 机型与末端工具查看器，见[可视化](#可视化) |
 | `kinematics/` | FK/IK / 机型校验包装，见[运动学与动力学仿真](#运动学与动力学仿真) |
 | `simulation/` | 轨迹控制任务仿真（[抓放](simulation/pick_place/README_zh.md)、[装箱](simulation/packaging/README_zh.md)），见[仿真索引](simulation/README_zh.md) |
-| `rl/` | 裸臂 Reach → 桌面 Pick & Place → 装箱（待实现）；Linux/NVIDIA，见 [RL 索引](rl/README_zh.md) |
+| `rl/` | 裸臂 Reach → 桌面 Pick & Place → 装箱（待实现）；推荐 Linux/NVIDIA（支持 `--backend cpu`），见 [RL 索引](rl/README_zh.md) |
 
 学习顺序及训练、推理指南见 [RL 索引](rl/README_zh.md)。
 
@@ -85,7 +93,7 @@ python examples/visualization/view_robot.py --robot xarm6
 | `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | 支架 + ZED X Nano 双目相机（75 g；仅源码仓库可用，PyPI 轮子不含） |
 
 - 配置中的 URDF 引用示例：`assembly:gripper_g2+d435`、`assembly:gripper_g2+ft_sensor_ai1500+d435`、`assembly:lite6_gripper+d435`、`assembly:bare+ft_sensor_ai1500`、`assembly:bare+camera_stand`、`assembly:bare+mounting_plate` 或 `assembly:gripper_g2+d435+mounting_plate`。
-- 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，策略训练与当前 v3 检查点契约见[抓放 RL 指南](rl/pick_place/README_zh.md)。
+- 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，策略训练与当前 v4 检查点契约（`cartesian_and_g2_gap_delta_v4`；Reach 保持 v3）见[抓放 RL 指南](rl/pick_place/README_zh.md)。
 
 `xarm5`、`xarm6`、`xarm7` 与 `uf850` 均支持在末端法兰上加装 [AI1500 六维力矩传感器](../assets/urdf/accessories/ft_sensor_ai1500/README.md)（沿法兰 `+Z` 抬升 `58.6 mm`、`0.6 kg`，位于相机支架、转接板及末端执行器之前）。
 
@@ -222,7 +230,7 @@ python examples/simulation/packaging/run.py \
 
 ## 强化学习
 
-Linux/NVIDIA 上的仿真示例按以下顺序运行：
+推荐并已在 Linux/NVIDIA GPU 上验证仿真 RL 示例（亦支持 `--backend cpu`），按以下顺序运行：
 
 1. [Reach](rl/reach/README_zh.md)：多机型（`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`）裸臂到达，成功阈值为 5 mm。
 2. [Pick & Place](rl/pick_place/README_zh.md)：xArm6 + Gripper G2 将方块搬运到桌面目标位置。
@@ -236,12 +244,13 @@ Linux/NVIDIA 上的仿真示例按以下顺序运行：
 > **真机安全规范**：
 >
 > 1. 执行前需安装真机扩展依赖：`pip install -e ".[real]"`（包含 xArm SDK 与 Pinocchio/Coal 碰撞检测）。
-> 2. 真实机械臂物理运动具有碰撞与损坏风险。所有真机运动命令都必须显式传入安全确认门（`--confirm-real`）；抓放与装箱运动还须提供实机逐台标定文件（`--calibration`）。缺少任一项均会在连接前直接拒绝执行。
-> 3. 真机模式单次运行强制限制为 **1 轮（cycle）**。
+> 2. 真实机械臂物理运动具有碰撞与损坏风险。所有真机物理运动命令以及 `dynamics-hardware-check`（含只读 `--hold-current-only`）都必须显式传入 `--confirm-real`。
+> 3. **抓放与装箱**：`sdk-sim` 与 `real` 模式均须提供实机逐台标定文件（`--calibration`）并经过 Pinocchio/Coal `SafetyGate` 碰撞预检；缺少 `--calibration` 或 `real` 下缺少 `--confirm-real` 均会在连接前直接拒绝执行。真机抓放与装箱单次运行强制限制为 **1 轮（cycle）**。
+> 4. **动力学校验（`dynamics-hardware-check`）**：不接受 `--calibration`（可按控制器序列号自动解析用户运动学 YAML，或显式传 `--nominal-urdf`），使用 URDF/路径/工具 Z 轴检查替代抓放 `SafetyGate`；支持通过 `--poses` / `--include-stress` 运行多姿态，并通过 `--repeats` 多次重复采样。
 
 
 
-逐台标定文件（`--calibration`）：`ufactory-gen-kinematics-params --ip <ip>` 通过控制器 FK 辨识该台运动学（只读查询），写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [ROADMAP.md](../ROADMAP.md#current-entry-points)。
+逐台标定文件（`--calibration`）：`ufactory-gen-kinematics-params --ip <ip>` 通过控制器 FK 辨识该台运动学（只读查询），默认写入 `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<后缀>.yaml`（后缀默认取 SN 末 6 位；已被 git 忽略）；在 wheel 安装或只读环境中可传 `--output-dir <可写目录>`（后续配合 `--calibration <路径>` 使用）。留出位姿校验超过 1 mm / 0.5° 时不写文件。详见 [ROADMAP.md](../ROADMAP.md#current-entry-points)。
 
 ### 1. 检查类指令（真实关节不动作）
 
@@ -281,6 +290,13 @@ python examples/simulation/pick_place/run.py \
 
 实际下发目标位姿与轨迹控制指令至真实机械臂：
 
+> [!WARNING]
+> **动力学校验（`dynamics-hardware-check`）前置条件与控制器配置变更**：
+>
+> - 执行前必须拆除末端工具保持**裸法兰**，并清零控制器 `tcp_offset`（`observe-hold-current` 同理）。
+> - `RealRobotSession.configure_for_dynamics()` 会切换到位置模式，并将控制器**重力方向**设为 `[0, 0, -1]`、**TCP 负载**设为 `0` kg、**力矩报告模式**设为 `0`（Nm）。
+> - 退出或断开连接时**不会自动恢复**上述控制器设置；重装末端工具前，请人工恢复对应的负载、重心与偏移设置。
+
 ```bash
 # xArm6：驱动真机运动至验证姿态并对比关节力矩（需 --confirm-real）
 dynamics-hardware-check --robot xarm6 --ip <ip> --confirm-real
@@ -304,5 +320,5 @@ XARM_IP=<ip> python examples/simulation/packaging/run.py \
   --calibration path/to/exact.yaml --confirm-real
 ```
 
-> 注：xArm5、xArm7、UF850 的装箱 `--mode real` 会在连接控制器前自动拦截退出，直到对应机型启用真机夹爪支持。
+> 注：xArm5、xArm7、UF850 的装箱 `--mode real` 会在连接控制器前自动拦截退出，直到对应机型启用真机夹爪支持。真机抓放与装箱不会循环执行。
 

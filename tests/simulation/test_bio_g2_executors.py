@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import sys
 from types import SimpleNamespace
 
 import numpy as np
@@ -99,6 +100,59 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
     assert preflight["passed"] is True
     sim_summary = json.loads(sim_report_path.read_text(encoding="utf-8"))
     assert sim_summary["preflight_program_sha256"] == preflight["program_sha256"]
+
+
+def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatch, tmp_path):
+    pytest.importorskip("pinocchio")
+    pytest.importorskip("coal")
+    from ufactory.cli import pick_place
+
+    _stub_bio_g2_collision(monkeypatch)
+    calls = []
+    report_path = tmp_path / "preflight_only.json"
+
+    def run(**kwargs):
+        calls.append(kwargs)
+        return {"passed": True, "metrics": {"place_xy_error_mm": 0.4, "home_return_error_mm": 0.1}}
+
+    monkeypatch.setattr(replay, "run_bio_g2_pick_place", run)
+    rc = pick_place.main(
+        [
+            "--robot",
+            "xarm6",
+            "--gripper",
+            "bio_gripper_g2",
+            "--mode",
+            "sim",
+            "--report",
+            str(report_path),
+        ]
+    )
+    assert rc == 0
+    assert len(calls) == 1
+    assert calls[0]["summary_path"] is None
+    preflight = json.loads(report_path.read_text(encoding="utf-8"))
+    assert preflight["passed"] is True
+    assert "program_sha256" in preflight
+    assert "metrics" not in preflight
+
+
+@pytest.mark.parametrize("missing_pkg", ("coal", "pinocchio"))
+def test_bio_g2_sim_requires_pinocchio_and_coal(monkeypatch, missing_pkg):
+    from ufactory.cli import pick_place
+
+    monkeypatch.setitem(sys.modules, missing_pkg, None)
+    with pytest.raises(RuntimeError, match=r"Pinocchio 4 and Coal are required.*\.\[sim,real\]"):
+        pick_place.main(
+            [
+                "--robot",
+                "xarm6",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sim",
+            ]
+        )
 
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)

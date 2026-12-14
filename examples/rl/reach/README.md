@@ -121,14 +121,14 @@ python -m examples.rl.reach.train \
   --log-dir outputs/rl/reach/xarm6-reach-sb3/seed-7 \
   --seed 7 -B 4096 --max-iterations 300
 
-# Evaluate an SB3 checkpoint (framework is auto-detected from manifest / .zip)
+# Evaluate an SB3 checkpoint (framework auto-detected via manifest -> config.yaml -> extension)
 python -m examples.rl.reach.evaluate \
   --checkpoint outputs/rl/reach/xarm6-reach-sb3/seed-7/model_299.zip \
   -B 128 --episodes 512 --seed 17000 \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 --quiet-episodes
 ```
 
-`run_experiments.py` also supports `--framework {rsl_rl,sb3}`, and `evaluate.py` / `visualize.py` auto-detect the framework from the checkpoint manifest or extension (`.pt` / `.zip`).
+`run_experiments.py` also supports `--framework {rsl_rl,sb3}`. `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` → file extension (`.pt` / `.zip`)**; formal checkpoint loading still requires manifest verification, and explicit `--framework` checks consistency.
 
 ### Resume training (optional)
 
@@ -190,7 +190,7 @@ python -m examples.rl.reach.visualize \
 ```
 
 - Robots are rendered with GLB visual models. Each arm holds for 1 s after success before starting its next episode. Close the window or press Ctrl+C to exit.
-- Keep the checkpoint, `config.yaml` and its `*.checkpoint_manifest.json` in the same directory (the training output directory already satisfies this).
+- Keep the checkpoint, `config.yaml` and its `*.checkpoint_manifest.json` in the same directory (the training output directory already satisfies this); when the manifest declares normalization stats (default for Reach SB3 runs), the matching `*.vec_normalize.json` must also be kept in that directory and pass SHA-256 verification.
 
 ## Configuration and files
 

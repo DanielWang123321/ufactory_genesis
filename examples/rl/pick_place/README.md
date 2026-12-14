@@ -6,7 +6,10 @@ An xArm6 with Gripper G2 grasps a randomly spawned cube in simulation, transfers
 
 ## Setup
 
-Run the following commands from the repository root. Requires Linux and an NVIDIA GPU; interactive inference also requires a desktop display. Pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) before `.[sim,rl]` (see the [examples overview](../../README.md)).
+Run the following commands from the repository root. Pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) before `.[sim,rl]` (see the [examples overview](../../README.md)).
+
+- **Optional backend (`--backend`)**: `train`, `evaluate`, `visualize`, and `run_seeds` accept `--backend {gpu,cpu}` (default `gpu`, which requires CUDA with no silent CPU fallback; pass `--backend cpu` explicitly for CPU debugging or small evaluations).
+- **Validated platform & hardware recommendation**: full-scale training and benchmarks were validated on **Linux + NVIDIA GPU** (Linux + NVIDIA GPU is still recommended for full-scale `-B 2048` / `substeps=32` training; interactive inference also requires a desktop display).
 
 ```bash
 pip install -e ".[sim,rl]"
@@ -59,11 +62,11 @@ python -m examples.rl.pick_place.evaluate \
   -B 32 --episodes 64 --seed 18001 --min-success-rate 0.98 --max-press-mm 1.0 --quiet-episodes
 ```
 
-`run_seeds.py` also accepts `--framework {rsl_rl,sb3}` (default `rsl_rl`). `evaluate.py` and `visualize.py` auto-detect the framework from the checkpoint manifest or `.pt` / `.zip` extension (or accept `--framework` explicitly).
+`run_seeds.py` also accepts `--framework {rsl_rl,sb3}` (default `rsl_rl`). `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in strict order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` in the same directory → file extension (`.pt` / `.zip`)**. Formal checkpoint loading still enforces manifest verification, and explicit `--framework` checks consistency rather than overriding detection.
 
 ## Benchmark
 
-Across a 10-seed `C10` benchmark (`seeds 1..10`, `-B 2048`, up to `1200` iterations, `v0.3.13` with `JointServoDrive` on Genesis `1.5.0`), **8/10 (80.0%)** seeds passed strict blind evaluation (`seed = 18000 + s`, 64 episodes, ≥98% success rate, ≤1.0 mm max pressing) and single-environment `GLB` replay, achieving **`511/512 (99.80%)`** combined blind success across passing seeds with **`0.00`** IK rejects (seven seeds at `64/64 = 100.0%`, one at `63/64 = 98.44%`; all 8 passing seeds also passed zero-shot re-evaluation at `511/512` on the simplified 14-hull `gripper_g2` URDF).
+Across a 10-seed `C10` benchmark (`seeds 1..10`, `-B 2048`, up to `1200` iterations, `v0.3.13` with `JointServoDrive` on Genesis `1.5.0`), **8/10 (80.0%)** seeds passed strict blind evaluation (`seed = 18000 + s`, 64 episodes, ≥98% success rate, ≤1.0 mm max pressing) and single-environment `GLB` replay, achieving **`511/512 (99.80%)`** combined blind success across passing seeds with **`0.00`** IK rejects (seven seeds at `64/64 = 100.0%`, one at `63/64 = 98.44%`; all 8 passing seeds also passed zero-shot re-evaluation at `511/512` on the simplified `gripper_g2` URDF with 14 moving-link convex hulls — 24 collision convex hulls total including 10 on the base).
 
 The pretrained checkpoint hosted on Hugging Face (`pick_place/xarm6-pick-place/seed-1/model_best.pt`, early-stopped at `600` iterations) achieved **`257/257 (100%)`** across dual holdout, blind evaluation, and `GLB B=1` replay on both Colab L4 and a local **NVIDIA GeForce RTX 4060 Ti (8 GB)**:
 
@@ -80,7 +83,7 @@ If you do not need to train from scratch locally, download the pretrained checkp
 hf download UFACTORY-Developer/ufactory_genesis_rl --include "pick_place/**" --local-dir outputs/rl
 ```
 
-The examples below use the downloaded checkpoint `outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt` (for a locally trained run, replace `--checkpoint` with `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt` or pass `-e pick_place_e2e_s1`). Evaluate the checkpoint before running inference.
+The examples below use the downloaded checkpoint `outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt` (for a locally trained run, replace `--checkpoint` with `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt`). Note that `evaluate.py` accepts `--checkpoint` (`--ckpt`) only, while `-e` applies to `train.py` and `visualize.py`. Evaluate the checkpoint before running inference.
 
 ### Evaluation
 
@@ -110,6 +113,6 @@ python -m examples.rl.pick_place.visualize \
   --record outputs/rl/pick_place/xarm6-pick-place/seed-1/replay.mp4
 ```
 
-`-e` specifies an experiment name under `outputs/rl/pick_place/` and loads `model_best.pt` from that directory by default; use `--checkpoint` to specify any checkpoint path explicitly. `--headless` runs without a desktop window, and `--record` specifies the MP4 output path. Keep `model_best.pt`, `config.yaml`, and `model_best.checkpoint_manifest.json` in the same directory.
+`-e` specifies an experiment name under `outputs/rl/pick_place/` (`train.py` and `visualize.py` only; `visualize.py` resolves `model_best` → `model_final` → latest `model_*` for `.pt` or SB3 `.zip`); use `--checkpoint` to specify any checkpoint path explicitly. `--headless` runs without a desktop window, and `--record` specifies the MP4 output path. Keep the checkpoint, `config.yaml`, and corresponding `*.checkpoint_manifest.json` in the same directory; whenever the manifest declares normalization stats (`vec_normalize_file`), the matching `*.vec_normalize.json` must also reside in that directory and pass SHA-256 verification (disabled by the default Pick & Place recipe unless enabled via custom `--recipe`).
 
 When running `train`, `evaluate`, or `visualize` directly, use `--recipe` and `--runtime-config` to specify custom training recipes and scene configurations. Checkpoints verify the configuration on load; retrain after modifying the task configuration.

@@ -55,7 +55,7 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 | **sdk-sim** | `project-check sdk-sim --inventory <yaml>` | Five-robot cabinet evidence |
 | **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
 | **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
-| **release** | `project-check release --version X.Y.Z` | Snapshot/reuse fast + packaging verification + PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep`) + lock `pip-audit` (`--no-deps`, parallel with snapshot) |
+| **release** | `project-check release --version X.Y.Z` | Requires a clean worktree (`git.dirty == false`). Reuses or runs clean same-commit `fast` + `packaging`, verifies clean PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep` — exact commit or earlier commit differing only in `EVIDENCE_CARRY_PATH_PREFIXES`), and runs lock `pip-audit` (`--no-deps`, parallel with snapshot) |
 | **deep** (release evidence) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |
 | **evidence-summary** | `project-check evidence-summary <reports...> -o <out>` | Build a sanitized GitHub Release attachment from local reports |
 
@@ -66,7 +66,7 @@ project-check fast
 # Pre-release GPU (excludes @pytest.mark.slow)
 project-check sim
 
-# Deep regression; release needs a PASS report for the release commit (run fast first)
+# Deep regression; release requires a clean worktree and clean PASS evidence (`fast` and `packaging` must match the release commit; `sim`/`sdk-sim`/`hardware`/`deep` may reuse an earlier commit when only `EVIDENCE_CARRY_PATH_PREFIXES` docs changed)
 project-check deep
 # equivalent: pytest -m "(slow or integration or display) and not hardware"
 
@@ -74,12 +74,19 @@ project-check deep
 # project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real  (template: assets/configs/quality/hardware_inventory.example.yaml)
 # The ad-hoc marker reads the robot model from the controller; add XARM_ROBOT=<xarm5|xarm6|xarm7|lite6|uf850>
 # only when the controller model cannot be read.
+#
+# Read-only controller FK/IK checks only (no motor enable or controller setting writes):
+XARM_IP=192.168.1.xx pytest -m hardware -k "test_fk_verify or test_ik_verify"
+
+# WARNING — PHYSICAL ROBOT MOTION: the full `hardware` marker also runs `test_dynamics_verify_real`,
+# which passes `--confirm-real` internally, physically moves the robot (bare flange required), and modifies
+# controller gravity direction, TCP load, and torque report mode without restoring them on disconnect.
 XARM_IP=192.168.1.xx pytest -m hardware
 ```
 
 Every real-robot entry point (`dynamics-hardware-check`, `dynamics-sim-collision-check`, `observe-hold-current`, FK/IK verification, pick-place and packaging `sdk-sim`/`real`) compares the controller-reported model with `--robot` before sending any command and refuses a mismatch.
 
-**Parallelism boundary:** `sdk-sim` / `hardware` inventory runs **one worker per robot IP** (cabinet evidence). In-process `@gpu` multi-robot matrices stay **serial** on a single GPU (Genesis one owner per process; 8GB VRAM). Five-robot CLI smoke is **not** re-run in `deep`; use `sdk-sim`.
+**Parallelism boundary:** `sdk-sim` / `hardware` inventory runs **one worker per `robot_key`** (commands within each robot run serially; the scheduler does not parse or deduplicate IP addresses, so maintainers must verify that distinct robot entries in the inventory point to distinct controller IPs). In-process `@gpu` multi-robot matrices stay **serial** on a single GPU (Genesis one owner per process; 8GB VRAM). Five-robot CLI smoke is **not** re-run in `deep`; use `sdk-sim`.
 
 Online real-policy deployment, random-action real modes, and the `ufactory.deploy` package were removed in v0.2.7; see [SECURITY.md](SECURITY.md).
 
@@ -87,7 +94,7 @@ Online real-policy deployment, random-action real modes, and the `ufactory.deplo
 
 | Marker | Meaning |
 |--------|---------|
-| `hardware` | Real UFACTORY robot + xArm SDK (`XARM_IP`) |
+| `hardware` | Real UFACTORY robot + xArm SDK (`XARM_IP`); includes read-only FK/IK checks AND `test_dynamics_verify_real`, which passes `--confirm-real` internally and drives physical motion |
 | `gpu` | In-process Genesis GPU simulation |
 | `integration` | Subprocess smoke tests (`examples/` public entries); xArm6 representative + cheap `--print-config` |
 | `display` | Visual subprocess dry-run (`DISPLAY` required) |
@@ -159,7 +166,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
 | `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries |
-| `examples/rl/` | Linux/NVIDIA Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes |
+| `examples/rl/` | Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes (validated on Linux/NVIDIA; `--backend cpu` supported) |
 | `tests/` | Contributor pytest suite (not required for library use) |
 
 ## Pull Request Process
