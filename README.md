@@ -1,6 +1,6 @@
 # ufactory_genesis
 
-![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue) ![License](https://img.shields.io/badge/license-MIT%20%2F%20BSD--3--Clause%20%2F%20Apache--2.0-green) ![Version](https://img.shields.io/badge/version-0.3.14-orange) ![Genesis](https://img.shields.io/badge/genesis-%3E%3D1.4.2%20(1.5.0)-lightgrey) ![CI](https://github.com/xArm-Developer/ufactory_genesis/actions/workflows/ci.yml/badge.svg)
+![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue) ![License](https://img.shields.io/badge/license-MIT%20%2F%20BSD--3--Clause%20%2F%20Apache--2.0-green) [![PyPI](https://img.shields.io/pypi/v/ufactory-genesis.svg)](https://pypi.org/project/ufactory-genesis/) ![Genesis](https://img.shields.io/badge/genesis-%3E%3D1.4.2%20(1.5.0)-lightgrey) ![CI](https://github.com/xArm-Developer/ufactory_genesis/actions/workflows/ci.yml/badge.svg)
 
 UFACTORY robot simulation and reinforcement learning examples built on Genesis.
 
@@ -8,17 +8,14 @@ UFACTORY robot simulation and reinforcement learning examples built on Genesis.
 
 ## Installation
 
-Before the first public PyPI release, install from a source checkout; once published to PyPI, `pip install "ufactory-genesis[sim]"` applies (verify in a clean environment after release):
+Install directly from [PyPI](https://pypi.org/project/ufactory-genesis/):
 
 ```bash
-git clone https://github.com/xArm-Developer/ufactory_genesis.git
-cd ufactory_genesis
-
 # Pre-install PyTorch >= 2.8 matching your platform (Python 3.14 >= 2.9; Apple Metal >= 2.12)
 pip install "torch>=2.8"
 
 # Install the library, bundled URDF/mesh assets, and Genesis simulation support
-pip install -e ".[sim]"
+pip install "ufactory-genesis[sim]"
 ```
 
 Select the base package or optional extras by capability (see [pyproject.toml](https://github.com/xArm-Developer/ufactory_genesis/blob/main/pyproject.toml) and the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md)):
@@ -29,7 +26,7 @@ Select the base package or optional extras by capability (see [pyproject.toml](h
 - **`[dynamics]`**: `matplotlib>=3.8`, `pin==4.0.0`, and `coal==3.0.3`; provides Pinocchio dynamics references, torque plots, and offline collision preflight without the xArm SDK (typically `[sim,dynamics]`).
 - **`[rl]`**: `rsl-rl-lib`, `stable-baselines3`, `gymnasium`, `tensordict`, and `tensorboard`; pair with `[sim]` as `[sim,rl]`.
 - **`[dev]`**: contributor test and lint/type tools (`pytest`, `ruff`, `mypy`, `pip-audit`).
-- **Source-checkout scope**: vendor CAD camera meshes without open-source redistribution terms (`gemini_305`, `zed_x_nano`), standalone `examples/` scripts, and `project-check` modes other than `evidence-summary` require a source checkout.
+- **Source-checkout scope**: vendor CAD camera meshes without open-source redistribution terms (`gemini_305`, `zed_x_nano`), standalone `examples/` scripts, and `project-check` modes other than `evidence-summary` require a source checkout (`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e ".[sim]"`).
 
 ## Simulation
 

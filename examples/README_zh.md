@@ -6,7 +6,7 @@
 
 已验证 Python 3.12/3.13/3.14、Genesis World 1.5.0（参考基线），Genesis 最低版本为 1.4.2。除 1.5.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
 
-`ufactory` 库、内置 URDF/网格资产与非仓库运维类命令行入口在首次 PyPI 公开发布后可通过 wheel/sdist 安装（先预装 `torch>=2.8`，再执行 `pip install "ufactory-genesis[sim]"`，发布后在干净环境验证；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。当前公开 PyPI 发布前请按下方步骤从源码安装；此外，wheel 安装存在以下限制：
+`ufactory` 库、内置 URDF/网格资产与非仓库运维类命令行入口可直接从 [PyPI](https://pypi.org/project/ufactory-genesis/) 安装（先预装 `torch>=2.8`，再执行 `pip install "ufactory-genesis[sim]"`；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。使用 wheel 安装时存在以下限制：
 
 - `project-check` 除 `evidence-summary` 外，其余全部模式（`fast`、`sim`、`sdk-sim`、`hardware`、`packaging`、`release`、`deep`）均需要完整源码仓库。
 - `ufactory-gen-kinematics-params` 在 wheel 安装下应传入 `--output-dir <可写目录>`，避免尝试写入只读的 `site-packages` 内置资产目录。
