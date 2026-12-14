@@ -1,6 +1,6 @@
 # ufactory_genesis
 
-![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue) ![License](https://img.shields.io/badge/license-MIT%20%2F%20BSD--3--Clause%20%2F%20Apache--2.0-green) ![Version](https://img.shields.io/badge/version-0.3.14-orange) ![Genesis](https://img.shields.io/badge/genesis-%3E%3D1.4.2%20(1.5.0)-lightgrey) ![CI](https://github.com/xArm-Developer/ufactory_genesis/actions/workflows/ci.yml/badge.svg)
+![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue) ![License](https://img.shields.io/badge/license-MIT%20%2F%20BSD--3--Clause%20%2F%20Apache--2.0-green) [![PyPI](https://img.shields.io/pypi/v/ufactory-genesis.svg)](https://pypi.org/project/ufactory-genesis/) ![Genesis](https://img.shields.io/badge/genesis-%3E%3D1.4.2%20(1.5.0)-lightgrey) ![CI](https://github.com/xArm-Developer/ufactory_genesis/actions/workflows/ci.yml/badge.svg)
 
 基于 Genesis 的 UFACTORY 机械臂仿真与强化学习示例。
 
@@ -8,17 +8,14 @@
 
 ## 安装
 
-首次 PyPI 公开发布前，请从源码克隆安装；公开发布后可执行 `pip install "ufactory-genesis[sim]"` 并在干净环境中验证：
+直接从 [PyPI](https://pypi.org/project/ufactory-genesis/) 安装：
 
 ```bash
-git clone https://github.com/xArm-Developer/ufactory_genesis.git
-cd ufactory_genesis
-
 # 先按平台预装 PyTorch >= 2.8（Python 3.14 需 >= 2.9；Apple Metal 需 >= 2.12）
 pip install "torch>=2.8"
 
 # 安装库、内置 URDF/网格资产与 Genesis 仿真支持
-pip install -e ".[sim]"
+pip install "ufactory-genesis[sim]"
 ```
 
 按功能按需选择基础包与可选扩展（详见 [pyproject.toml](pyproject.toml) 与[示例指南](examples/README_zh.md)）：
@@ -29,7 +26,7 @@ pip install -e ".[sim]"
 - **`[dynamics]`**：`matplotlib>=3.8` 与 `pin==4.0.0`、`coal==3.0.3`；提供动力学参考校验、力矩绘图及无 xArm SDK 的离线碰撞预检（常装 `[sim,dynamics]`）。
 - **`[rl]`**：`rsl-rl-lib`、`stable-baselines3`、`gymnasium`、`tensordict`、`tensorboard`；配合仿真使用 `[sim,rl]`。
 - **`[dev]`**：贡献者测试与静态检查工具（`pytest`、`ruff`、`mypy`、`pip-audit` 等）。
-- **源码限制**：未带开源再分发许可的相机 CAD 网格（`gemini_305`、`zed_x_nano`）、`examples/` 示例脚本及除 `evidence-summary` 外的 `project-check` 均需源码仓库 editable 安装。
+- **源码限制**：未带开源再分发许可的相机 CAD 网格（`gemini_305`、`zed_x_nano`）、`examples/` 示例脚本及除 `evidence-summary` 外的 `project-check` 均需源码仓库 editable 安装（`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e ".[sim]"`）。
 
 ## 仿真
 

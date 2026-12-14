@@ -6,7 +6,7 @@
 
 Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.5.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
-Once publicly published to PyPI, the `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed via wheel/sdist (`pip install "ufactory-genesis[sim]"` after pre-installing `torch>=2.8`; verify in a clean environment after release; runtime caches write to `~/.cache/ufactory_genesis`). Prior to the first PyPI release, install from a source checkout below; note also the following wheel limitations:
+The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install "ufactory-genesis[sim]"` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
 
 - `project-check` requires a full source checkout for every mode except `evidence-summary`.
 - When running `ufactory-gen-kinematics-params` from a wheel install, pass `--output-dir <writable-dir>` so exported calibration YAML does not attempt to write inside `site-packages`.
