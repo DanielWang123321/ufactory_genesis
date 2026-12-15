@@ -62,7 +62,7 @@ python -m examples.rl.pick_place.evaluate \
   -B 32 --episodes 64 --seed 18001 --min-success-rate 0.98 --max-press-mm 1.0 --quiet-episodes
 ```
 
-`run_seeds.py` 同样支持 `--framework {rsl_rl,sb3}`（默认 `rsl_rl`）。`evaluate.py`、`visualize.py` 与 `train.py --resume` 按 **检查点清单（`*.checkpoint_manifest.json`）→ 同目录 `config.yaml` → 文件扩展名（`.pt` / `.zip`）** 的顺序自动识别框架；正式加载一律强制校验清单完整性（显式传入 `--framework` 用于一致性校验，不绕过检测结果）。
+`run_seeds.py` 同样支持 `--framework {rsl_rl,sb3}`（默认 `rsl_rl`）。`--framework sb3` 默认使用 Stable-Baselines3 PPO，亦可在自定义 `--recipe` 中配置 `train.sb3.algorithm: SAC`（及可选 `train.sb3.sac` 超参数）切换为 SAC；其余 SB3 算法（`TD3`/`A2C`/`DDPG`）由内置训练入口拒绝，可通过 `Sb3VecEnvWrapper` 直接驱动。`evaluate.py`、`visualize.py` 与 `train.py --resume` 按 **检查点清单（`*.checkpoint_manifest.json`）→ 同目录 `config.yaml` → 文件扩展名（`.pt` / `.zip`）** 的顺序自动识别框架；正式加载一律强制校验清单完整性（显式传入 `--framework` 用于一致性校验，不绕过检测结果；续训时须使用算法匹配的 `--recipe`）。
 
 ## 基准与预训练结果
 

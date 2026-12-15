@@ -8,6 +8,7 @@ from typing import Any, Protocol, runtime_checkable
 
 SUPPORTED_FRAMEWORKS: tuple[str, str] = ("rsl_rl", "sb3")
 SB3_ALGORITHMS: tuple[str, ...] = ("PPO", "SAC", "TD3", "A2C", "DDPG")
+SB3_TRAINABLE_ALGORITHMS: tuple[str, str] = ("PPO", "SAC")
 TERMINAL_OBSERVATIONS_KEY = "terminal_observations"
 TERMINAL_OBS_ENV_IDS_KEY = "terminal_obs_env_ids"
 
@@ -137,6 +138,7 @@ def env_action_bounds(env: Any) -> tuple[tuple[float, ...], tuple[float, ...]]:
 __all__ = [
     "BatchedEnvProtocol",
     "SB3_ALGORITHMS",
+    "SB3_TRAINABLE_ALGORITHMS",
     "SUPPORTED_FRAMEWORKS",
     "TERMINAL_OBSERVATIONS_KEY",
     "TERMINAL_OBS_ENV_IDS_KEY",

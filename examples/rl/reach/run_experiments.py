@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ufactory.config import load_runtime_config
-from ufactory.training import REACH_RL_ROBOTS, build_reach_task_configs, load_training_recipe
+from ufactory.training import REACH_RL_ROBOTS, build_reach_task_configs, build_sb3_train_config, load_training_recipe
 
 from .runtime import (
     DEFAULT_RECIPE,
@@ -404,6 +404,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     runtime_config = load_runtime_config(args.robot, task="reach", config_path=args.runtime_config)
     args.backend = resolve_reach_backend(args.backend, runtime_config)
     build_reach_task_configs(args.robot, recipe_path=args.recipe, runtime_config_path=args.runtime_config)
+    if args.framework == "sb3":
+        build_sb3_train_config(
+            args.recipe,
+            experiment_name=f"{runtime_config.robot.robot_name}-reach",
+            max_iterations=args.max_iterations,
+            num_envs=args.num_envs,
+        )
     return args
 
 

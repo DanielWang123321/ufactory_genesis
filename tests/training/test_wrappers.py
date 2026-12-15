@@ -121,8 +121,10 @@ class _SyntheticBatchedEnv:
         self.closed = True
 
 
-def _training_config(tmp_path: Path, *, obs_dim: int = 6, action_dim: int = 3) -> dict[str, Any]:
-    cfg_path = tmp_path / "config.yaml"
+def _training_config(
+    tmp_path: Path, *, obs_dim: int = 6, action_dim: int = 3, algorithm: str = "PPO"
+) -> dict[str, Any]:
+    cfg_path = tmp_path / f"config_{algorithm.lower()}.yaml"
     write_training_config(
         cfg_path,
         task="reach",
@@ -136,7 +138,7 @@ def _training_config(tmp_path: Path, *, obs_dim: int = 6, action_dim: int = 3) -
         },
         reward={},
         robot={"joint_names": [f"joint{i}" for i in range(1, action_dim + 1)]},
-        train={"framework": "sb3", "algorithm": "PPO", "seed": 1},
+        train={"framework": "sb3", "algorithm": algorithm, "seed": 1},
     )
     return load_training_config(cfg_path)
 
@@ -324,7 +326,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     )
     restored_model, restored_stats, _cfg, manifest = validate_and_load_sb3_checkpoint(
         ckpt_zip,
-        tmp_path / "config.yaml",
+        tmp_path / "config_ppo.yaml",
         env=restored_env,
         device="cpu",
         expected_task="reach",
@@ -342,16 +344,16 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
 
     monkeypatch.setattr(PPO, "load", _forbidden_load)
     with pytest.raises(ArtifactError, match="framework"):
-        validate_and_load_rsl_checkpoint(ckpt_zip, tmp_path / "config.yaml")
+        validate_and_load_rsl_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
 
     vec_json.write_text(vec_json.read_text(encoding="utf-8") + " ", encoding="utf-8")
     with pytest.raises(ArtifactError, match="vec_normalize hash"):
-        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config.yaml")
+        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
 
     with ckpt_zip.open("ab") as stream:
         stream.write(b"tamper")
     with pytest.raises(ArtifactError, match="checkpoint hash"):
-        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config.yaml")
+        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
 
     # Off-policy SAC training over finite-horizon environment (truncated=False)
     sac_base = Sb3VecEnvWrapper(
@@ -373,3 +375,188 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     sac_model.learn(total_timesteps=8)
     sb3_env.close()
     assert env.closed is True
+
+
+def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+    import zipfile
+
+    pytest.importorskip("stable_baselines3")
+    from stable_baselines3 import DDPG, PPO, SAC
+    from stable_baselines3.common.vec_env import VecNormalize
+
+    from ufactory.training.sb3 import (
+        ArtifactCheckpointCallback,
+        Sb3VecEnvWrapper,
+        build_sb3_model,
+        build_sb3_sac_kwargs,
+        save_sb3_checkpoint,
+        sb3_inference_policy,
+        sb3_train_gamma,
+        validate_and_load_sb3_checkpoint,
+    )
+
+    sac_train_cfg = {
+        "framework": "sb3",
+        "algorithm": "SAC",
+        "seed": 3,
+        "n_steps": 4,
+        "save_interval": 1,
+        "vec_normalize": {"norm_obs": True, "norm_reward": False, "clip_obs": 10.0},
+        "policy_kwargs": {
+            "activation": "elu",
+            "net_arch": {"pi": [16], "qf": [16]},
+            "log_std_init": -2.5,
+            "n_critics": 2,
+        },
+        "sac": {
+            "learning_rate": 3e-4,
+            "buffer_size": 256,
+            "learning_starts": 4,
+            "batch_size": 8,
+            "tau": 0.005,
+            "gamma": 0.99,
+            "train_freq": [1, "step"],
+            "gradient_steps": 1,
+            "ent_coef": "auto",
+            "target_update_interval": 1,
+            "target_entropy": "auto",
+            "use_sde": False,
+            "sde_sample_freq": -1,
+            "use_sde_at_warmup": False,
+        },
+    }
+    assert sb3_train_gamma(sac_train_cfg) == pytest.approx(0.99)
+    sac_kwargs = build_sb3_sac_kwargs(sac_train_cfg, num_envs=2, device="cpu")
+    assert sac_kwargs["train_freq"] == (1, "step")
+    assert sac_kwargs["policy_kwargs"]["n_critics"] == 2
+    assert "n_steps" not in sac_kwargs
+
+    raw_env = _SyntheticBatchedEnv(num_envs=2, obs_dim=6, action_dim=3, max_steps=3)
+    vec_norm = VecNormalize(Sb3VecEnvWrapper(raw_env), norm_obs=True, norm_reward=False, clip_obs=10.0, gamma=0.99)
+
+    with pytest.raises(ValueError, match="not supported"):
+        build_sb3_model({"algorithm": "TD3"}, env=vec_norm, num_envs=2, device="cpu")
+
+    sac_model = build_sb3_model(sac_train_cfg, env=vec_norm, num_envs=2, device="cpu")
+    assert isinstance(sac_model, SAC)
+
+    # Mismatch guards on save_sb3_checkpoint must reject before writing any zip.
+    ppo_cfg = _training_config(tmp_path, algorithm="PPO")
+    sac_cfg = _training_config(tmp_path, algorithm="SAC")
+    rejected_zip = tmp_path / "should_not_exist" / "bad.zip"
+    with pytest.raises(ValueError, match="algorithm mismatch"):
+        save_sb3_checkpoint(
+            sac_model,
+            rejected_zip,
+            training_config=sac_cfg,
+            executor_action_contract="normalized_joint_position_delta",
+            algorithm="PPO",
+        )
+    assert not rejected_zip.exists()
+    with pytest.raises(ValueError, match="algorithm mismatch"):
+        save_sb3_checkpoint(
+            sac_model,
+            rejected_zip,
+            training_config=ppo_cfg,
+            executor_action_contract="normalized_joint_position_delta",
+        )
+    assert not rejected_zip.exists()
+
+    # DDPG inherits from TD3; MRO resolver must detect DDPG instead of TD3.
+    ddpg_model = DDPG("MlpPolicy", vec_norm, policy_kwargs={"net_arch": [16]}, device="cpu", verbose=0)
+    with pytest.raises(ValueError, match="model is 'DDPG'"):
+        save_sb3_checkpoint(
+            ddpg_model,
+            rejected_zip,
+            training_config=_training_config(tmp_path, algorithm="DDPG"),
+            executor_action_contract="normalized_joint_position_delta",
+            algorithm="TD3",
+        )
+    assert not rejected_zip.exists()
+
+    # End-to-end SAC learn with iteration_timesteps = num_envs * n_steps = 8 over 2 iterations (16 timesteps).
+    run_dir = tmp_path / "sac_iter_run"
+    cb = ArtifactCheckpointCallback(
+        log_dir=run_dir,
+        training_config=sac_cfg,
+        executor_action_contract="normalized_joint_position_delta",
+        save_interval=1,
+        iteration_timesteps=8,
+        vec_normalize=vec_norm,
+        algorithm="SAC",
+    )
+    sac_model.learn(total_timesteps=16, callback=cb)
+    metrics_lines = (run_dir / "training_metrics.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(metrics_lines) == 2
+    assert [json.loads(line)["iteration"] for line in metrics_lines] == [0, 1]
+    assert (run_dir / "model_0.zip").is_file()
+    assert (run_dir / "model_1.zip").is_file()
+    assert (run_dir / "model_1.vec_normalize.json").is_file()
+    manifest_1 = json.loads((run_dir / "model_1.checkpoint_manifest.json").read_text(encoding="utf-8"))
+    assert manifest_1["algorithm"] == "SAC"
+    with zipfile.ZipFile(run_dir / "model_1.zip") as zf:
+        archive_data = json.loads(zf.read("data").decode("utf-8"))
+    assert "buffer_size" in archive_data and "gae_lambda" not in archive_data
+
+    # Mismatched config vs manifest must fail BEFORE SAC.load() executes.
+    mismatch_zip = run_dir / "mismatch.zip"
+    mismatch_zip.write_bytes((run_dir / "model_1.zip").read_bytes())
+    from ufactory.training import write_checkpoint_manifest
+
+    write_checkpoint_manifest(
+        mismatch_zip,
+        training_config=ppo_cfg,
+        executor_action_contract="normalized_joint_position_delta",
+        framework="sb3",
+        algorithm="SAC",
+    )
+
+    def _forbidden_sac_load(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("SAC.load called despite manifest/config algorithm mismatch")
+
+    monkeypatch.setattr(SAC, "load", _forbidden_sac_load)
+    with pytest.raises(ArtifactError, match="algorithm mismatch between manifest"):
+        validate_and_load_sb3_checkpoint(mismatch_zip, tmp_path / "config_ppo.yaml")
+    monkeypatch.undo()
+
+    # Read-only inference must not mutate obs_rms.count.
+    count_before = float(vec_norm.obs_rms.count)
+    policy = sb3_inference_policy(sac_model, device="cpu", vec_normalize=vec_norm, deterministic=True)
+    assert policy(raw_env.get_observations()).shape == (2, 3)
+    assert float(vec_norm.obs_rms.count) == count_before
+
+    # Reload and resume for 1 more iteration.
+    resume_env = VecNormalize(
+        Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=2, obs_dim=6, action_dim=3, max_steps=3)),
+        norm_obs=True,
+        norm_reward=False,
+        clip_obs=10.0,
+        gamma=0.99,
+    )
+    reloaded, restored_stats, _loaded_cfg, loaded_manifest = validate_and_load_sb3_checkpoint(
+        run_dir / "model_1.zip",
+        tmp_path / "config_sac.yaml",
+        env=resume_env,
+        device="cpu",
+        expected_task="reach",
+        expected_robot_key="xarm6_1305",
+    )
+    assert isinstance(reloaded, SAC)
+    assert loaded_manifest.algorithm == "SAC"
+    assert restored_stats is not None
+    resume_cb = ArtifactCheckpointCallback(
+        log_dir=run_dir / "resumed",
+        training_config=sac_cfg,
+        executor_action_contract="normalized_joint_position_delta",
+        save_interval=1,
+        start_iteration=2,
+        iteration_timesteps=8,
+        vec_normalize=resume_env,
+        algorithm="SAC",
+    )
+    reloaded.learn(total_timesteps=8, reset_num_timesteps=False, callback=resume_cb)
+    assert (run_dir / "resumed" / "model_2.zip").is_file()
+    _ = PPO  # keep import symmetry explicit

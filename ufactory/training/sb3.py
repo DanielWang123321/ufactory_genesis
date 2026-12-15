@@ -27,6 +27,7 @@ from ufactory.training.artifacts import (
 )
 from ufactory.training.env_protocol import (
     SB3_ALGORITHMS,
+    SB3_TRAINABLE_ALGORITHMS,
     TERMINAL_OBS_ENV_IDS_KEY,
     TERMINAL_OBSERVATIONS_KEY,
     BatchedEnvProtocol,
@@ -58,6 +59,16 @@ def resolve_sb3_algorithm(name: str) -> type[BaseAlgorithm]:
     if key not in SB3_ALGORITHMS or key not in _SB3_ALGORITHM_MAP:
         raise ValueError(f"unsupported SB3 algorithm {name!r}; expected one of {SB3_ALGORITHMS}")
     return _SB3_ALGORITHM_MAP[key]
+
+
+def _sb3_model_algorithm_name(model: BaseAlgorithm) -> str:
+    """Resolve the canonical allowlisted algorithm name for a live SB3 model instance."""
+
+    for cls in type(model).__mro__:
+        for name, target in _SB3_ALGORITHM_MAP.items():
+            if cls is target:
+                return name
+    raise ValueError(f"unsupported SB3 model type {type(model).__name__}; expected one of {SB3_ALGORITHMS}")
 
 
 def _extract_obs(obs: Any, obs_key: str | None) -> Any:
@@ -520,19 +531,36 @@ def save_sb3_checkpoint(
     checkpoint = Path(checkpoint_path)
     if checkpoint.suffix.lower() != ".zip":
         raise ValueError(f"SB3 checkpoint path must end with '.zip', got {checkpoint}")
+
+    actual_algo = _sb3_model_algorithm_name(model)
+    if algorithm is not None:
+        requested_algo = str(algorithm).strip().upper()
+        resolve_sb3_algorithm(requested_algo)
+        if requested_algo != actual_algo:
+            raise ValueError(
+                f"SB3 checkpoint algorithm mismatch: requested {requested_algo!r}, "
+                f"but model is {actual_algo!r} ({type(model).__name__})"
+            )
+    cfg_train = training_config.get("train")
+    if isinstance(cfg_train, Mapping) and isinstance(cfg_train.get("algorithm"), str):
+        cfg_algo = cfg_train["algorithm"].strip().upper()
+        if cfg_algo != actual_algo:
+            raise ValueError(
+                f"SB3 checkpoint algorithm mismatch: training_config specifies {cfg_algo!r}, "
+                f"but model is {actual_algo!r} ({type(model).__name__})"
+            )
+
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     model.save(checkpoint)
     vec_norm_path: Path | None = None
     if vec_normalize is not None:
         vec_norm_path = save_vec_normalize_stats(vec_normalize, checkpoint.with_suffix(".vec_normalize.json"))
-    resolved_algo = algorithm or type(model).__name__
-    resolve_sb3_algorithm(resolved_algo)
     write_checkpoint_manifest(
         checkpoint,
         training_config=training_config,
         executor_action_contract=executor_action_contract,
         framework="sb3",
-        algorithm=resolved_algo,
+        algorithm=actual_algo,
         vec_normalize_path=vec_norm_path,
     )
     return checkpoint
@@ -563,7 +591,18 @@ def validate_and_load_sb3_checkpoint(
         expected_runtime_env=expected_runtime_env,
         expected_framework="sb3",
     )
-    algo_name = manifest.algorithm or str(config["train"].get("algorithm", "PPO"))
+    manifest_algo = (
+        manifest.algorithm.strip().upper()
+        if isinstance(manifest.algorithm, str) and manifest.algorithm.strip()
+        else None
+    )
+    raw_cfg_algo = config["train"].get("algorithm")
+    cfg_algo = raw_cfg_algo.strip().upper() if isinstance(raw_cfg_algo, str) and raw_cfg_algo.strip() else None
+    if manifest_algo is not None and cfg_algo is not None and manifest_algo != cfg_algo:
+        raise ArtifactError(
+            f"SB3 checkpoint algorithm mismatch between manifest ({manifest_algo!r}) and config ({cfg_algo!r})"
+        )
+    algo_name = manifest_algo or cfg_algo or "PPO"
     algo_cls = resolve_sb3_algorithm(algo_name)
     vec_stats: dict[str, Any] | None = None
     if manifest.vec_normalize_file is not None:
@@ -572,6 +611,26 @@ def validate_and_load_sb3_checkpoint(
     if vec_stats is not None and isinstance(env, VecNormalize):
         apply_vec_normalize_stats(env, vec_stats)
     return model, vec_stats, config, manifest
+
+
+def _resolve_sb3_activation(policy_spec: Mapping[str, Any]) -> type[torch.nn.Module]:
+    act_name = str(policy_spec.get("activation", "elu")).strip().lower()
+    if act_name not in _ACTIVATION_MAP:
+        raise ValueError(f"unsupported activation {act_name!r}; expected one of {sorted(_ACTIVATION_MAP)}")
+    return _ACTIVATION_MAP[act_name]
+
+
+def sb3_train_gamma(train_cfg: Mapping[str, Any]) -> float:
+    """Return the discount factor from a resolved SB3 training configuration."""
+
+    algo = str(train_cfg.get("algorithm", "PPO")).strip().upper()
+    if algo == "PPO":
+        return float(train_cfg["ppo"]["gamma"])
+    if algo == "SAC":
+        return float(train_cfg["sac"]["gamma"])
+    raise ValueError(
+        f"SB3 algorithm {algo!r} is not supported for built-in training; expected one of {SB3_TRAINABLE_ALGORITHMS}"
+    )
 
 
 def build_sb3_ppo_kwargs(
@@ -583,6 +642,9 @@ def build_sb3_ppo_kwargs(
 ) -> dict[str, Any]:
     """Convert resolved SB3 training configuration into native ``stable_baselines3.PPO`` kwargs."""
 
+    algo = str(train_cfg.get("algorithm", "PPO")).strip().upper()
+    if algo != "PPO":
+        raise ValueError(f"build_sb3_ppo_kwargs requires algorithm 'PPO', got {algo!r}")
     ppo_cfg = train_cfg["ppo"]
     n_steps = int(train_cfg["n_steps"])
     total_rollout = int(num_envs) * n_steps
@@ -594,11 +656,8 @@ def build_sb3_ppo_kwargs(
         batch_size = max(1, target)
 
     policy_spec = train_cfg.get("policy_kwargs", {})
-    act_name = str(policy_spec.get("activation", "elu")).lower()
-    if act_name not in _ACTIVATION_MAP:
-        raise ValueError(f"unsupported activation {act_name!r}; expected one of {sorted(_ACTIVATION_MAP)}")
     policy_kwargs: dict[str, Any] = {
-        "activation_fn": _ACTIVATION_MAP[act_name],
+        "activation_fn": _resolve_sb3_activation(policy_spec),
         "net_arch": policy_spec.get("net_arch", [256, 256]),
     }
     if "log_std_init" in policy_spec:
@@ -625,6 +684,117 @@ def build_sb3_ppo_kwargs(
     }
 
 
+def build_sb3_sac_kwargs(
+    train_cfg: Mapping[str, Any],
+    *,
+    num_envs: int,
+    device: Any,
+    tensorboard_log: str | None = None,
+) -> dict[str, Any]:
+    """Convert resolved SB3 training configuration into native ``stable_baselines3.SAC`` kwargs."""
+
+    algo = str(train_cfg.get("algorithm", "SAC")).strip().upper()
+    if algo != "SAC":
+        raise ValueError(f"build_sb3_sac_kwargs requires algorithm 'SAC', got {algo!r}")
+    sac_cfg = train_cfg["sac"]
+    policy_spec = train_cfg.get("policy_kwargs", {})
+    raw_net_arch = policy_spec.get("net_arch", [256, 256])
+    if isinstance(raw_net_arch, Mapping):
+        if set(raw_net_arch) != {"pi", "qf"}:
+            raise ValueError(
+                f"SAC policy_kwargs.net_arch dict must contain exactly ['pi', 'qf'], got {sorted(raw_net_arch)}"
+            )
+        net_arch: Any = {
+            "pi": [int(dim) for dim in raw_net_arch["pi"]],
+            "qf": [int(dim) for dim in raw_net_arch["qf"]],
+        }
+    else:
+        net_arch = [int(dim) for dim in raw_net_arch]
+
+    policy_kwargs: dict[str, Any] = {
+        "activation_fn": _resolve_sb3_activation(policy_spec),
+        "net_arch": net_arch,
+    }
+    if "log_std_init" in policy_spec:
+        policy_kwargs["log_std_init"] = float(policy_spec["log_std_init"])
+    if "n_critics" in policy_spec:
+        policy_kwargs["n_critics"] = int(policy_spec["n_critics"])
+    if "share_features_extractor" in policy_spec:
+        policy_kwargs["share_features_extractor"] = bool(policy_spec["share_features_extractor"])
+
+    raw_train_freq = sac_cfg.get("train_freq", 1)
+    if isinstance(raw_train_freq, (list, tuple)):
+        if len(raw_train_freq) != 2:
+            raise ValueError(f"SAC train_freq sequence must have length 2, got {raw_train_freq!r}")
+        freq_val = int(raw_train_freq[0])
+        unit = str(raw_train_freq[1]).strip().lower()
+        if unit not in {"step", "episode"} or freq_val < 1:
+            raise ValueError(f"invalid SAC train_freq {raw_train_freq!r}")
+        if unit == "episode" and int(num_envs) > 1:
+            raise ValueError("SB3 SAC episodic train_freq requires num_envs == 1")
+        train_freq: int | tuple[int, str] = (freq_val, unit)
+    else:
+        train_freq = int(raw_train_freq)
+        if train_freq < 1:
+            raise ValueError(f"SAC train_freq must be >= 1, got {train_freq}")
+
+    raw_ent_coef = sac_cfg.get("ent_coef", "auto")
+    ent_coef: str | float = str(raw_ent_coef).strip() if isinstance(raw_ent_coef, str) else float(raw_ent_coef)
+    raw_target_entropy = sac_cfg.get("target_entropy", "auto")
+    target_entropy: str | float = (
+        str(raw_target_entropy).strip() if isinstance(raw_target_entropy, str) else float(raw_target_entropy)
+    )
+
+    return {
+        "policy": "MultiInputPolicy" if bool(train_cfg.get("multi_input", False)) else "MlpPolicy",
+        "learning_rate": float(sac_cfg["learning_rate"]),
+        "buffer_size": int(sac_cfg["buffer_size"]),
+        "learning_starts": int(sac_cfg["learning_starts"]),
+        "batch_size": int(sac_cfg["batch_size"]),
+        "tau": float(sac_cfg["tau"]),
+        "gamma": float(sac_cfg["gamma"]),
+        "train_freq": train_freq,
+        "gradient_steps": int(sac_cfg["gradient_steps"]),
+        "ent_coef": ent_coef,
+        "target_update_interval": int(sac_cfg["target_update_interval"]),
+        "target_entropy": target_entropy,
+        "use_sde": bool(sac_cfg.get("use_sde", False)),
+        "sde_sample_freq": int(sac_cfg.get("sde_sample_freq", -1)),
+        "use_sde_at_warmup": bool(sac_cfg.get("use_sde_at_warmup", False)),
+        "policy_kwargs": policy_kwargs,
+        "tensorboard_log": tensorboard_log,
+        "seed": int(train_cfg["seed"]),
+        "device": device,
+        "verbose": 0,
+    }
+
+
+def build_sb3_model(
+    train_cfg: Mapping[str, Any],
+    *,
+    env: Any,
+    num_envs: int,
+    device: Any,
+    tensorboard_log: str | None = None,
+) -> BaseAlgorithm:
+    """Instantiate a supported Stable-Baselines3 algorithm from resolved training configuration."""
+
+    algo = str(train_cfg.get("algorithm", "PPO")).strip().upper()
+    if algo == "PPO":
+        return PPO(
+            env=env,
+            **build_sb3_ppo_kwargs(train_cfg, num_envs=num_envs, device=device, tensorboard_log=tensorboard_log),
+        )
+    if algo == "SAC":
+        return SAC(
+            env=env,
+            **build_sb3_sac_kwargs(train_cfg, num_envs=num_envs, device=device, tensorboard_log=tensorboard_log),
+        )
+    raise ValueError(
+        f"SB3 algorithm {algo!r} is not supported for built-in training; expected one of {SB3_TRAINABLE_ALGORITHMS}"
+    )
+
+
 def _weighted_episode_summary(samples: Mapping[str, list[tuple[float, int]]]) -> dict[str, float]:
     summary: dict[str, float] = {}
     for key, pairs in samples.items():
@@ -649,7 +819,7 @@ def _scalar_metric(value: Any) -> float | None:
 
 
 class ArtifactCheckpointCallback(BaseCallback):
-    """Write ``training_metrics.jsonl`` and manifest-verified ``model_<it>.zip`` per SB3 rollout."""
+    """Write ``training_metrics.jsonl`` and manifest-verified ``model_<it>.zip`` per training iteration."""
 
     def __init__(
         self,
@@ -659,32 +829,55 @@ class ArtifactCheckpointCallback(BaseCallback):
         executor_action_contract: str,
         save_interval: int = 25,
         start_iteration: int = 0,
+        iteration_timesteps: int | None = None,
         vec_normalize: VecNormalize | None = None,
-        algorithm: str = "PPO",
+        algorithm: str | None = None,
         verbose: int = 0,
     ) -> None:
         super().__init__(verbose=verbose)
+        if iteration_timesteps is not None and (
+            isinstance(iteration_timesteps, bool) or not isinstance(iteration_timesteps, int) or iteration_timesteps < 1
+        ):
+            raise ValueError(f"iteration_timesteps must be a positive integer, got {iteration_timesteps!r}")
         self.log_dir = Path(log_dir)
         self.training_config = training_config
         self.executor_action_contract = executor_action_contract
         self.save_interval = int(save_interval)
         self.current_iteration = int(start_iteration)
         self.last_saved_iteration: int | None = None
+        self.iteration_timesteps = iteration_timesteps
         self.vec_normalize = vec_normalize
-        self.algorithm = algorithm
+        if algorithm is not None:
+            normalized = str(algorithm).strip().upper()
+            resolve_sb3_algorithm(normalized)
+            self.algorithm: str | None = normalized
+        else:
+            self.algorithm = None
+        self._iter_timesteps_start: int | None = None
         self._rollout_start: float | None = None
         self._learn_start: float | None = None
-        self._last_learn_s: float = 0.0
+        self._iter_collection_s: float = 0.0
+        self._iter_learning_s: float = 0.0
         self._completed_episodes = 0
         self._ep_metric_samples: dict[str, list[tuple[float, int]]] = {}
+
+    def _on_training_start(self) -> None:
+        actual_algo = _sb3_model_algorithm_name(self.model)
+        if self.algorithm is not None and self.algorithm != actual_algo:
+            raise ValueError(
+                f"ArtifactCheckpointCallback algorithm {self.algorithm!r} does not match "
+                f"model algorithm {actual_algo!r} ({type(self.model).__name__})"
+            )
+        self.algorithm = actual_algo
+        if self.iteration_timesteps is not None and self._iter_timesteps_start is None:
+            self._iter_timesteps_start = int(self.num_timesteps)
 
     def _on_rollout_start(self) -> None:
         now = time.perf_counter()
         if self._learn_start is not None:
-            self._last_learn_s = max(0.0, now - self._learn_start)
+            self._iter_learning_s += max(0.0, now - self._learn_start)
+            self._learn_start = None
         self._rollout_start = now
-        self._completed_episodes = 0
-        self._ep_metric_samples.clear()
 
     def _on_step(self) -> bool:
         dones = self.locals.get("dones")
@@ -705,9 +898,7 @@ class ArtifactCheckpointCallback(BaseCallback):
                         self._ep_metric_samples.setdefault(str(key), []).append((scalar, done_count))
         return True
 
-    def _on_rollout_end(self) -> None:
-        now = time.perf_counter()
-        collection_s = 0.0 if self._rollout_start is None else max(0.0, now - self._rollout_start)
+    def _emit_iteration(self) -> None:
         episode_summary = _weighted_episode_summary(self._ep_metric_samples)
         for key, value in episode_summary.items():
             self.logger.record(f"episode/{key}", value)
@@ -720,8 +911,8 @@ class ArtifactCheckpointCallback(BaseCallback):
         report = {
             "iteration": int(self.current_iteration),
             "completed_episodes": int(self._completed_episodes),
-            "collection_s": collection_s,
-            "learning_s": self._last_learn_s,
+            "collection_s": self._iter_collection_s,
+            "learning_s": self._iter_learning_s,
             "learning_rate": lr,
             "episode": episode_summary,
         }
@@ -740,7 +931,29 @@ class ArtifactCheckpointCallback(BaseCallback):
             )
         self.last_saved_iteration = self.current_iteration
         self.current_iteration += 1
+        self._iter_collection_s = 0.0
+        self._iter_learning_s = 0.0
+        self._completed_episodes = 0
+        self._ep_metric_samples.clear()
+
+    def _on_rollout_end(self) -> None:
+        now = time.perf_counter()
+        if self._rollout_start is not None:
+            self._iter_collection_s += max(0.0, now - self._rollout_start)
+            self._rollout_start = None
+        if self.iteration_timesteps is None:
+            self._emit_iteration()
+        else:
+            assert self._iter_timesteps_start is not None
+            while self.num_timesteps - self._iter_timesteps_start >= self.iteration_timesteps:
+                self._emit_iteration()
+                self._iter_timesteps_start += self.iteration_timesteps
         self._learn_start = time.perf_counter()
+
+    def _on_training_end(self) -> None:
+        if self._learn_start is not None:
+            self._iter_learning_s += max(0.0, time.perf_counter() - self._learn_start)
+            self._learn_start = None
 
 
 def sb3_inference_policy(
@@ -766,14 +979,18 @@ def sb3_inference_policy(
 __all__ = [
     "ArtifactCheckpointCallback",
     "SB3_ALGORITHMS",
+    "SB3_TRAINABLE_ALGORITHMS",
     "Sb3VecEnvWrapper",
     "apply_vec_normalize_stats",
+    "build_sb3_model",
     "build_sb3_ppo_kwargs",
+    "build_sb3_sac_kwargs",
     "load_vec_normalize_stats",
     "normalize_obs_with_stats",
     "resolve_sb3_algorithm",
     "save_sb3_checkpoint",
     "save_vec_normalize_stats",
     "sb3_inference_policy",
+    "sb3_train_gamma",
     "validate_and_load_sb3_checkpoint",
 ]

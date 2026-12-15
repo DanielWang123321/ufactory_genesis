@@ -210,3 +210,133 @@ def test_build_sb3_train_config_for_reach_and_pick_place(tmp_path: Path) -> None
     assert "sb3" not in rsl_cfg
     assert rsl_cfg["runner"]["max_iterations"] == 1
     assert G2_PHYSICS_PROFILE  # imported cleanly without heavy deps
+
+    # Pick & Place SAC gamma check
+    pp_sac_bad = load_training_recipe(PICK_PLACE_RECIPE)
+    pp_sac_bad["train"]["sb3"] = {"algorithm": "SAC", "sac": {"gamma": 0.99}}
+    pp_sac_bad_path = tmp_path / "pp_sac_bad.yaml"
+    pp_sac_bad_path.write_text(yaml.safe_dump(pp_sac_bad, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="SB3 SAC gamma"):
+        build_pick_place_task_configs("xarm6", recipe_path=pp_sac_bad_path)
+
+    pp_sac_ok = load_training_recipe(PICK_PLACE_RECIPE)
+    pp_sac_ok["train"]["sb3"] = {"algorithm": "SAC", "sac": {"gamma": 0.995}}
+    pp_sac_ok_path = tmp_path / "pp_sac_ok.yaml"
+    pp_sac_ok_path.write_text(yaml.safe_dump(pp_sac_ok, sort_keys=False), encoding="utf-8")
+    pp_env, _, _ = build_pick_place_task_configs("xarm6", recipe_path=pp_sac_ok_path)
+    assert pp_env["reward_gamma"] == pytest.approx(0.995)
+
+
+def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_path: Path) -> None:
+    import yaml
+
+    base = load_training_recipe(REACH_RECIPE)
+
+    def write_recipe(name: str, sb3_cfg: object) -> Path:
+        copy = json.loads(json.dumps(base))
+        copy["train"]["sb3"] = sb3_cfg
+        path = tmp_path / f"{name}.yaml"
+        path.write_text(yaml.safe_dump(copy, sort_keys=False), encoding="utf-8")
+        return path
+
+    # SAC defaults + case/whitespace normalization; batch_size is independent of num_envs * n_steps (7 * 24 = 168).
+    sac_default_path = write_recipe("sac_default", {"algorithm": " sac "})
+    sac_cfg = build_sb3_train_config(
+        sac_default_path,
+        experiment_name="reach-sac",
+        max_iterations=3,
+        num_envs=7,
+        seed=19,
+    )
+    assert sac_cfg["framework"] == "sb3"
+    assert sac_cfg["algorithm"] == "SAC"
+    assert sac_cfg["seed"] == 19
+    assert sac_cfg["n_steps"] == 24
+    assert sac_cfg["batch_size"] == 256
+    assert sac_cfg["total_timesteps"] == 3 * 7 * 24
+    assert "ppo" not in sac_cfg
+    assert sac_cfg["policy_kwargs"] == {
+        "activation": "elu",
+        "net_arch": {"pi": [256, 256, 128], "qf": [256, 256, 128]},
+        "log_std_init": pytest.approx(-3.0),
+        "n_critics": 2,
+    }
+    assert sac_cfg["sac"] == {
+        "learning_rate": pytest.approx(3e-4),
+        "buffer_size": 1_000_000,
+        "learning_starts": 100,
+        "batch_size": 256,
+        "tau": pytest.approx(0.005),
+        "gamma": pytest.approx(0.99),
+        "train_freq": 1,
+        "gradient_steps": 1,
+        "ent_coef": "auto",
+        "target_update_interval": 1,
+        "target_entropy": "auto",
+        "use_sde": False,
+        "sde_sample_freq": -1,
+        "use_sde_at_warmup": False,
+    }
+
+    # Custom SAC overrides
+    sac_custom_path = write_recipe(
+        "sac_custom",
+        {
+            "algorithm": "SAC",
+            "sac": {
+                "buffer_size": 4096,
+                "learning_starts": 16,
+                "batch_size": 32,
+                "train_freq": [4, "STEP"],
+                "ent_coef": "auto_0.2",
+                "target_entropy": -6.0,
+                "n_critics": 3,
+                "net_arch": [128, 128],
+            },
+        },
+    )
+    custom_cfg = build_sb3_train_config(
+        sac_custom_path,
+        experiment_name="reach-sac-custom",
+        max_iterations=2,
+        num_envs=4,
+    )
+    assert custom_cfg["sac"]["train_freq"] == [4, "step"]
+    assert custom_cfg["sac"]["ent_coef"] == "auto_0.2"
+    assert custom_cfg["sac"]["target_entropy"] == pytest.approx(-6.0)
+    assert custom_cfg["policy_kwargs"]["n_critics"] == 3
+    assert custom_cfg["policy_kwargs"]["net_arch"] == [128, 128]
+
+    # Episodic train_freq allowed for num_envs=1, rejected for num_envs>1.
+    ep_freq_path = write_recipe("sac_ep", {"algorithm": "SAC", "sac": {"train_freq": [1, "episode"]}})
+    ep_cfg = build_sb3_train_config(ep_freq_path, experiment_name="ep", max_iterations=1, num_envs=1)
+    assert ep_cfg["sac"]["train_freq"] == [1, "episode"]
+    with pytest.raises(ValueError, match="num_envs == 1"):
+        build_sb3_train_config(ep_freq_path, experiment_name="ep", max_iterations=1, num_envs=2)
+
+    # Unsupported / unimplemented algorithms fail closed.
+    for bad_algo in ("TD3", "A2C", "DDPG", "DQN", " "):
+        bad_path = write_recipe(f"algo_{bad_algo.strip() or 'blank'}", {"algorithm": bad_algo})
+        with pytest.raises(ValueError, match="SB3 algorithm"):
+            build_sb3_train_config(bad_path, experiment_name="x", max_iterations=1, num_envs=2)
+
+    # Cross-algorithm, unknown, and invalid SAC fields fail closed.
+    invalid_cases: list[tuple[dict[str, Any], str]] = [
+        ({"unknown_field": 1}, "unsupported recipe train.sb3 fields"),
+        ({"sac": {"buffer_size": 1000}}, "unsupported recipe train.sb3 fields for PPO"),
+        ({"algorithm": "SAC", "ppo": {"clip_range": 0.2}}, "unsupported recipe train.sb3 fields for SAC"),
+        ({"algorithm": "SAC", "sac": {"unknown_sac_key": 1}}, "unsupported recipe train.sb3.sac fields"),
+        ({"ppo": {"unknown_ppo_key": 1}}, "unsupported recipe train.sb3.ppo fields"),
+        ({"vec_normalize": {"unknown_norm": True}}, "unsupported recipe train.sb3.vec_normalize fields"),
+        ({"algorithm": "SAC", "sac": {"net_arch": {"pi": [64], "vf": [64]}}}, "pi.*qf"),
+        ({"algorithm": "SAC", "sac": {"ent_coef": "auto_bad"}}, "ent_coef"),
+        ({"algorithm": "SAC", "sac": {"ent_coef": "auto_0"}}, "ent_coef"),
+        ({"algorithm": "SAC", "sac": {"tau": 0.0}}, "tau"),
+        ({"algorithm": "SAC", "sac": {"buffer_size": 0}}, "buffer_size"),
+        ({"algorithm": "SAC", "sac": {"gradient_steps": -2}}, "gradient_steps"),
+        ({"algorithm": "SAC", "sac": {"sde_sample_freq": 0}}, "sde_sample_freq"),
+    ]
+    for idx, (sb3_cfg, pattern) in enumerate(invalid_cases):
+        bad_path = write_recipe(f"invalid_{idx}", sb3_cfg)
+        with pytest.raises(ValueError, match=pattern):
+            build_sb3_train_config(bad_path, experiment_name="x", max_iterations=1, num_envs=2)

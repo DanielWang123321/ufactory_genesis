@@ -163,7 +163,7 @@ def main() -> None:
                 expected_runtime_env=env_cfg,
             )
         else:
-            resume_config, _resume_manifest = validate_checkpoint_artifacts(
+            resume_config, resume_manifest = validate_checkpoint_artifacts(
                 args.resume,
                 args.resume.parent / "config.yaml",
                 expected_task="reach",
@@ -171,6 +171,20 @@ def main() -> None:
                 expected_runtime_env=env_cfg,
                 expected_framework="sb3",
             )
+            resume_algo = (
+                (resume_manifest.algorithm or str(resume_config["train"].get("algorithm", "PPO"))).strip().upper()
+            )
+            if resume_algo != str(train_cfg["algorithm"]).strip().upper():
+                parser.error(
+                    f"--resume checkpoint algorithm {resume_algo!r} does not match configured SB3 algorithm "
+                    f"{train_cfg['algorithm']!r}; pass the matching --recipe"
+                )
+            if (resume_manifest.vec_normalize_file is not None) != bool(
+                train_cfg["vec_normalize"].get("norm_obs", False)
+            ):
+                parser.error(
+                    "--resume checkpoint VecNormalize setting does not match configured train.sb3.vec_normalize.norm_obs"
+                )
 
         if int(resume_config["env"]["num_envs"]) != num_envs:
             parser.error("resume requires the original --num-envs; the checkpoint restores every environment state")
@@ -244,6 +258,9 @@ def main() -> None:
             "started_at_utc": datetime.now(timezone.utc).isoformat(),
             "stop_reason": "running",
             "framework": framework,
+            "algorithm": (
+                str(train_cfg["algorithm"]) if framework == "sb3" else str(train_cfg["algorithm"]["class_name"])
+            ),
             "backend": backend,
             "device": str(gs.device),
         }
@@ -282,15 +299,15 @@ def main() -> None:
                 finally:
                     last_iteration = int(runner.current_learning_iteration)
             else:
-                from stable_baselines3 import PPO
                 from stable_baselines3.common.vec_env import VecNormalize
 
                 from ufactory.training.sb3 import (
                     ArtifactCheckpointCallback,
                     Sb3VecEnvWrapper,
                     apply_vec_normalize_stats,
-                    build_sb3_ppo_kwargs,
+                    build_sb3_model,
                     save_sb3_checkpoint,
+                    sb3_train_gamma,
                     validate_and_load_sb3_checkpoint,
                 )
 
@@ -306,7 +323,7 @@ def main() -> None:
                         norm_obs=True,
                         norm_reward=bool(vec_norm_cfg.get("norm_reward", False)),
                         clip_obs=float(vec_norm_cfg.get("clip_obs", 10.0)),
-                        gamma=float(train_cfg["ppo"]["gamma"]),
+                        gamma=sb3_train_gamma(train_cfg),
                     )
                     vec_env: Any = vec_norm
                 else:
@@ -329,13 +346,13 @@ def main() -> None:
                     prev_iter = _checkpoint_iteration(resume_path)
                     start_iteration = prev_iter + 1 if prev_iter >= 0 else 0
                 else:
-                    ppo_kwargs = build_sb3_ppo_kwargs(
+                    model = build_sb3_model(
                         train_cfg,
+                        env=vec_env,
                         num_envs=num_envs,
                         device=gs.device,
                         tensorboard_log=str(log_dir),
                     )
-                    model = PPO(env=vec_env, **ppo_kwargs)
                     start_iteration = 0
 
                 callback = ArtifactCheckpointCallback(
@@ -344,6 +361,7 @@ def main() -> None:
                     executor_action_contract=EXECUTOR_ACTION_CONTRACT,
                     save_interval=int(train_cfg["save_interval"]),
                     start_iteration=start_iteration,
+                    iteration_timesteps=int(num_envs) * int(train_cfg["n_steps"]),
                     vec_normalize=vec_norm,
                     algorithm=str(train_cfg["algorithm"]),
                 )
