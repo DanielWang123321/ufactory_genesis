@@ -93,6 +93,8 @@ class ShowcaseRobotCtx:
     arm_controller: object | None = None
     arm_servo: object | None = None
     arm_feedforward: bool = False
+    left_contact_sensor: object | None = None
+    right_contact_sensor: object | None = None
 
 
 def _scale_steps(steps: int, speed: float) -> int:
@@ -333,6 +335,7 @@ def init_showcase_robot(
         if is_robotiq
         else None
     )
+    left_contact_sensor, right_contact_sensor = getattr(robot, "_ufactory_finger_contact_sensors", (None, None))
     sim_gripper: object | None = adapter or robotiq_adapter
     if sim_gripper is None and cap is not None and cap.actuation_kind is GripperActuationKind.PNEUMATIC_BINARY:
         sim_gripper = Lite6PneumaticSimGripper(
@@ -341,6 +344,8 @@ def init_showcase_robot(
             all_gripper_dof_idx,
             left_finger=left_finger,
             right_finger=right_finger,
+            left_contact_sensor=left_contact_sensor,
+            right_contact_sensor=right_contact_sensor,
             open_pos=float(gripper.open_drive),
             close_pos=float(gripper.closed_drive),
             open_gap_m=float(gripper.open_gap_m),
@@ -379,6 +384,8 @@ def init_showcase_robot(
         arm_controller=arm_controller,
         arm_servo=arm_servo,
         arm_feedforward=bool(arm_feedforward),
+        left_contact_sensor=left_contact_sensor,
+        right_contact_sensor=right_contact_sensor,
     )
 
 
@@ -597,6 +604,8 @@ def trajectory_context(
         arm_controller=getattr(ctx, "arm_controller", None),
         arm_servo=getattr(ctx, "arm_servo", None),
         arm_feedforward=bool(getattr(ctx, "arm_feedforward", False)),
+        left_contact_sensor=getattr(ctx, "left_contact_sensor", None),
+        right_contact_sensor=getattr(ctx, "right_contact_sensor", None),
     )
 
 

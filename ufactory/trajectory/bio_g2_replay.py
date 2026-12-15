@@ -22,6 +22,7 @@ from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_urdf
 from ufactory.safety.gate import program_sha256
+from ufactory.simulation import add_contact_force_sensor, add_contact_sensor
 from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_CONTACT_SOL_PARAMS as CONTACT_SOL_PARAMS,
 )
@@ -929,6 +930,31 @@ class BioG2PickPlaceSimulation:
                     surface=glb_view_surface(),
                 )
 
+            self.left_link = self.robot.get_link("bio_gripper_g2_left_finger")
+            self.right_link = self.robot.get_link("bio_gripper_g2_right_finger")
+            base_link = self.robot.get_link("link_base")
+            self.left_kit_force_sensor = add_contact_force_sensor(
+                self.scene, self.left_link, keep_entities=(self.reagent_kit,), gs_module=gs
+            )
+            self.right_kit_force_sensor = add_contact_force_sensor(
+                self.scene, self.right_link, keep_entities=(self.reagent_kit,), gs_module=gs
+            )
+            self.left_nest_contact_sensor = add_contact_sensor(
+                self.scene, self.left_link, keep_entities=(self.pick_nest, self.place_nest), gs_module=gs
+            )
+            self.right_nest_contact_sensor = add_contact_sensor(
+                self.scene, self.right_link, keep_entities=(self.pick_nest, self.place_nest), gs_module=gs
+            )
+            self.table_robot_contact_sensor = add_contact_sensor(
+                self.scene, self.table.links[0], keep_entities=(self.robot,), exclude_links=(base_link,), gs_module=gs
+            )
+            self.pick_nest_robot_contact_sensor = add_contact_sensor(
+                self.scene, self.pick_nest.links[0], keep_entities=(self.robot,), gs_module=gs
+            )
+            self.place_nest_robot_contact_sensor = add_contact_sensor(
+                self.scene, self.place_nest.links[0], keep_entities=(self.robot,), gs_module=gs
+            )
+
             self.scene.build()
 
             for entity in (self.robot, self.reagent_kit, self.pick_nest, self.place_nest):
@@ -948,16 +974,10 @@ class BioG2PickPlaceSimulation:
             self.controller = GripperController(self.adapter, parameters)
             self.gripper_base_link = self.robot.get_link("bio_gripper_g2_base_link")
             self.flange_link = self.robot.get_link(self.runtime.arm.ee_link)
-            self.left_link = self.robot.get_link("bio_gripper_g2_left_finger")
-            self.right_link = self.robot.get_link("bio_gripper_g2_right_finger")
             self.gripper_link_indices = [
                 link.idx_local for link in (self.gripper_base_link, self.left_link, self.right_link)
             ]
             self.gripper_poses()
-            self.kit_link_idx = self.reagent_kit.links[0].idx
-            self.nest_link_ids = {self.pick_nest.links[0].idx, self.place_nest.links[0].idx}
-            self.table_link_ids = {self.table.links[0].idx}
-            self.base_link_idx = self.robot.get_link("link_base").idx
             self.time_s = 0.0
             self.last_arm_q = self.frames.ik_seed.copy()
         except BaseException:
@@ -1202,52 +1222,20 @@ class BioG2PickPlaceSimulation:
                 f"rotation={pose['flange_rotation_error_rad']:.6g}rad"
             )
 
-    def contact_telemetry(self, base_quat) -> tuple[float, float, int]:
-        """Read bilateral finger-kit normal forces and finger-nest contact count in one call."""
-        contacts = self.robot.get_contacts(exclude_self_contact=True)
-        if not contacts:
-            self.last_environment_contacts = {
-                "robot_table_contacts": 0,
-                "robot_nest_contacts": 0,
-            }
-            return 0.0, 0.0, 0
-        la, lb = numpy(contacts["link_a"]).reshape(-1), numpy(contacts["link_b"]).reshape(-1)
-        raw_fa, raw_fb = contacts.get("force_a"), contacts.get("force_b")
-        fa = np.zeros((la.size, 3), dtype=np.float64) if raw_fa is None else numpy(raw_fa).reshape(-1, 3)
-        fb = np.zeros((lb.size, 3), dtype=np.float64) if raw_fb is None else numpy(raw_fb).reshape(-1, 3)
-        quat = np.asarray(base_quat).reshape(4)
-        quat = quat / np.linalg.norm(quat)
-        w, x, y, z = quat
-        y_axis_world = np.array(
-            [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
-            dtype=np.float64,
-        )
-        forces = []
-        for link in (self.left_link, self.right_link):
-            mask_a = (la == link.idx) & (lb == self.kit_link_idx)
-            mask_b = (lb == link.idx) & (la == self.kit_link_idx)
-            f_world = fa[mask_a].sum(axis=0) + fb[mask_b].sum(axis=0)
-            proj = float(np.dot(f_world, y_axis_world))
-            forces.append(proj * (-1.0 if link == self.left_link else 1.0))
-        finger_ids = {self.left_link.idx, self.right_link.idx}
-        nest_contacts = int(
-            sum(
-                (int(a) in finger_ids and int(b) in self.nest_link_ids)
-                or (int(b) in finger_ids and int(a) in self.nest_link_ids)
-                for a, b in zip(la, lb, strict=True)
-            )
+    def contact_telemetry(self, base_quat=None) -> tuple[float, float, int]:
+        """Read bilateral finger-kit normal forces and environment contact flags from native sensors."""
+        del base_quat
+        left_n = float(-numpy(self.left_kit_force_sensor.read()).reshape(-1)[1])
+        right_n = float(numpy(self.right_kit_force_sensor.read()).reshape(-1)[1])
+        nest_contacts = int(bool(numpy(self.left_nest_contact_sensor.read()).any())) + int(
+            bool(numpy(self.right_nest_contact_sensor.read()).any())
         )
         self.last_environment_contacts = {
-            "robot_table_contacts": sum(
-                (int(a) in self.table_link_ids and int(b) != self.base_link_idx)
-                or (int(b) in self.table_link_ids and int(a) != self.base_link_idx)
-                for a, b in zip(la, lb, strict=True)
-            ),
-            "robot_nest_contacts": sum(
-                int(a) in self.nest_link_ids or int(b) in self.nest_link_ids for a, b in zip(la, lb, strict=True)
-            ),
+            "robot_table_contacts": int(bool(numpy(self.table_robot_contact_sensor.read()).any())),
+            "robot_nest_contacts": int(bool(numpy(self.pick_nest_robot_contact_sensor.read()).any()))
+            + int(bool(numpy(self.place_nest_robot_contact_sensor.read()).any())),
         }
-        return forces[0], forces[1], nest_contacts
+        return left_n, right_n, nest_contacts
 
     def step(self, tick: dict, speed_mm_s: float, force_percent: float, *, next_tick: dict | None = None) -> dict:
         compute_started = time.perf_counter()

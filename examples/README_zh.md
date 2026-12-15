@@ -93,7 +93,7 @@ python examples/visualization/view_robot.py --robot xarm6
 | `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | 支架 + ZED X Nano 双目相机（75 g；仅源码仓库可用，PyPI 轮子不含） |
 
 - 配置中的 URDF 引用示例：`assembly:gripper_g2+d435`、`assembly:gripper_g2+ft_sensor_ai1500+d435`、`assembly:lite6_gripper+d435`、`assembly:bare+ft_sensor_ai1500`、`assembly:bare+camera_stand`、`assembly:bare+mounting_plate` 或 `assembly:gripper_g2+d435+mounting_plate`。
-- 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，策略训练与当前 v4 检查点契约（`cartesian_and_g2_gap_delta_v4`；Reach 保持 v3）见[抓放 RL 指南](rl/pick_place/README_zh.md)。
+- 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，策略训练与当前 v5 检查点契约（`cartesian_and_g2_gap_delta_v5`；Reach 保持 v3）见[抓放 RL 指南](rl/pick_place/README_zh.md)。
 
 `xarm5`、`xarm6`、`xarm7` 与 `uf850` 均支持在末端法兰上加装 [AI1500 六维力矩传感器](../assets/urdf/accessories/ft_sensor_ai1500/README.md)（沿法兰 `+Z` 抬升 `58.6 mm`、`0.6 kg`，位于相机支架、转接板及末端执行器之前）。
 

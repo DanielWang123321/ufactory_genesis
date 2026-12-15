@@ -26,7 +26,7 @@ from ufactory.simulation.pneumatic_gripper import (
     Lite6PneumaticSimGripper,
     VacuumSuctionSimGripper,
     biased_hold_drive,
-    object_finger_contact_link_ids,
+    has_bilateral_contact_force,
 )
 from ufactory.trajectory.mirror_executor import resolve_tick_arm_q, resolve_tick_grip_drive
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
@@ -602,30 +602,17 @@ def _should_weld_grasp(ctx: TrajSceneContext, attach_dist_m: float) -> bool:
     ``attach_dist_m`` is kept for API compatibility with older callers; default
     sim no longer uses distance-based attachment.
     """
-    required = ("left_finger", "right_finger", "obj")
-    if any(getattr(ctx, name, None) is None for name in required):
-        return False
     _ = attach_dist_m
     return _has_bilateral_finger_object_contact(ctx)
 
 
 def _has_bilateral_finger_object_contact(ctx: TrajSceneContext, *, min_force_n: float = 1e-4) -> bool:
     """Return true when the object is physically contacted by both gripper fingers."""
-    required = ("left_finger", "right_finger", "obj", "robot")
-    if any(getattr(ctx, name, None) is None for name in required):
-        return False
-    finger_idx = {int(ctx.left_finger.idx), int(ctx.right_finger.idx)}
-    contact_fingers = _object_finger_contact_links(ctx, finger_idx, min_force_n=min_force_n)
-    return finger_idx.issubset(contact_fingers)
-
-
-def _object_finger_contact_links(
-    ctx: TrajSceneContext,
-    finger_idx: set[int],
-    *,
-    min_force_n: float,
-) -> set[int]:
-    return object_finger_contact_link_ids(ctx.obj, ctx.robot, finger_idx, min_force_n=min_force_n)
+    return has_bilateral_contact_force(
+        getattr(ctx, "left_contact_sensor", None),
+        getattr(ctx, "right_contact_sensor", None),
+        min_force_n=min_force_n,
+    )
 
 
 def _add_grasp_weld(ctx: TrajSceneContext) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import Any
 
 import genesis as gs
@@ -19,9 +20,10 @@ from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
     JointServoDrive,
+    add_contact_force_sensor,
     configure_g2_mimic_constraints,
     make_rigid_options,
-    object_finger_contact_forces_n,
+    reset_scene_sensors,
     validate_g2_contact_substeps,
 )
 from ufactory.simulation.g2_adapter import apply_batch_control, configure_g2_drive, measured_gap_mm, pad_centers
@@ -49,7 +51,6 @@ from ufactory.visualization import start_deferred_viewer
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.visualization.robot_viewer import setup_arm_pd
 
-from .contacts import table_contact_loads
 from .metrics import (
     CUBE_REST_Z,
     CUBE_SIZE,
@@ -84,6 +85,28 @@ PRE_GRASP_GAP_M = 0.050
 CLOSE_FLOOR_GAP_M = 0.012
 
 
+def _has_nonzero_option(value: Any) -> bool:
+    if isinstance(value, (int, float)):
+        return float(value) != 0.0
+    if isinstance(value, (tuple, list)):
+        return any(float(item) != 0.0 for item in value)
+    return bool(value)
+
+
+def _contact_sensor_has_imperfections(opts: Mapping[str, Any] | None) -> bool:
+    if not opts:
+        return False
+    return any(
+        _has_nonzero_option(opts.get(key)) for key in ("delay", "jitter", "noise", "bias", "random_walk", "resolution")
+    )
+
+
+def _contact_sensor_needs_reset(opts: Mapping[str, Any] | None) -> bool:
+    if not opts:
+        return False
+    return any(_has_nonzero_option(opts.get(key)) for key in ("delay", "jitter", "history_length", "random_walk"))
+
+
 class XArm6PickPlaceEnv:
     """Parallel GPU pick-and-place environment with calibrated Gripper G2 control."""
 
@@ -109,7 +132,7 @@ class XArm6PickPlaceEnv:
             or env_cfg.get("control") != PICK_PLACE_CONTROL
         ):
             raise ValueError(
-                "pick-place environment v4 requires 70 observations and 4 continuous increments; retrain the policy"
+                f"pick-place environment v{ENV_VERSION} requires 70 observations and 4 continuous increments; retrain the policy"
             )
         self.num_privileged_obs = None
         self.device = gs.device
@@ -256,14 +279,30 @@ class XArm6PickPlaceEnv:
             else None
         )
 
+        self.left_finger_link = self.robot.get_link("left_finger")
+        self.right_finger_link = self.robot.get_link("right_finger")
+        finger_sensor_opts = dict(env_cfg.get("contact_force_sensor") or {})
+        self._finger_sensor_imperfect = _contact_sensor_has_imperfections(finger_sensor_opts)
+        self._finger_sensor_needs_reset = _contact_sensor_needs_reset(finger_sensor_opts)
+        self.left_contact_sensor = add_contact_force_sensor(
+            self.scene, self.left_finger_link, keep_entities=(self.obj,), gs_module=gs, **finger_sensor_opts
+        )
+        self.right_contact_sensor = add_contact_force_sensor(
+            self.scene, self.right_finger_link, keep_entities=(self.obj,), gs_module=gs, **finger_sensor_opts
+        )
+        self.table_obj_contact_sensor = add_contact_force_sensor(
+            self.scene, self.table.links[0], keep_entities=(self.obj,), gs_module=gs
+        )
+        self.table_robot_contact_sensor = add_contact_force_sensor(
+            self.scene, self.table.links[0], keep_entities=(self.robot,), gs_module=gs
+        )
+
         self.scene.build(n_envs=self.num_envs)
         configure_g2_mimic_constraints(self.robot)
         self.obj.set_mass(self.object_mass_kg)
         self.obj.set_friction(1.0)
         self.table.set_friction(1.0)
 
-        self.left_finger_link = self.robot.get_link("left_finger")
-        self.right_finger_link = self.robot.get_link("right_finger")
         self.left_finger_link.set_friction(1.2)
         self.right_finger_link.set_friction(1.2)
 
@@ -300,6 +339,7 @@ class XArm6PickPlaceEnv:
         self.q_target = self.home_q.repeat(self.num_envs, 1)
         self.gap_cmd = torch.full((self.num_envs,), self.pre_grasp_gap_m, device=self.device, dtype=gs.tc_float)
         self.forces = torch.zeros(self.num_envs, 2, device=self.device, dtype=gs.tc_float)
+        self.obs_forces = torch.zeros_like(self.forces)
         self.table_force = torch.zeros(self.num_envs, device=self.device, dtype=gs.tc_float)
         self.prev_raw_table_force = torch.zeros_like(self.table_force)
         self.robot_table_force = torch.zeros_like(self.table_force)
@@ -354,7 +394,7 @@ class XArm6PickPlaceEnv:
 
     def training_state_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": 4,
+            "schema_version": 5,
             "action_contract": PICK_PLACE_ACTION_CONTRACT,
             "total_env_steps": int(self.total_env_steps),
         }
@@ -362,10 +402,10 @@ class XArm6PickPlaceEnv:
     def load_training_state_dict(self, state: dict[str, Any]) -> None:
         if (
             not isinstance(state, dict)
-            or state.get("schema_version") != 4
+            or state.get("schema_version") != 5
             or state.get("action_contract") != PICK_PLACE_ACTION_CONTRACT
         ):
-            raise ValueError("checkpoint environment state is incompatible with v4; retrain the policy")
+            raise ValueError("checkpoint environment state is incompatible with v5; retrain the policy")
         self.total_env_steps = int(state.get("total_env_steps", 0))
 
     def measured_gap(self) -> torch.Tensor:
@@ -444,6 +484,9 @@ class XArm6PickPlaceEnv:
         self.episode_id[idx] += 1
         self.gap_cmd[idx] = self.pre_grasp_gap_m
         self.forces[idx] = 0.0
+        self.obs_forces[idx] = 0.0
+        if getattr(self, "_finger_sensor_needs_reset", False):
+            reset_scene_sensors(self.scene, idx)
         self.table_force[idx] = 0.0
         self.prev_raw_table_force[idx] = 0.0
         self.robot_table_force[idx] = 0.0
@@ -786,17 +829,21 @@ class XArm6PickPlaceEnv:
         self.total_env_steps += self.num_envs
         self.last_actions = actions.clone()
         ee, obj = self.ee_link.get_pos(), self.obj.get_pos()
-        contacts = self.obj.get_contacts(with_entity=self.robot, exclude_self_contact=True)
-        fl, fr = object_finger_contact_forces_n(
-            contacts,
-            left_link_idx=int(self.left_finger_link.idx),
-            right_link_idx=int(self.right_finger_link.idx),
-        )
-        self.forces = torch.stack([fl, fr], -1).to(self.device)
-        raw_table_force, self.robot_table_force = table_contact_loads(
-            self.table.get_contacts(),
-            table_link_idx=int(self.table.links[0].idx),
-            object_link_idx=int(self.obj.links[0].idx),
+        if getattr(self, "_finger_sensor_imperfect", False):
+            fl_gt = torch.linalg.vector_norm(self.left_contact_sensor.read_ground_truth(), dim=-1)
+            fr_gt = torch.linalg.vector_norm(self.right_contact_sensor.read_ground_truth(), dim=-1)
+            self.forces = torch.stack([fl_gt, fr_gt], -1).to(self.device)
+            fl_obs = torch.linalg.vector_norm(self.left_contact_sensor.read(), dim=-1)
+            fr_obs = torch.linalg.vector_norm(self.right_contact_sensor.read(), dim=-1)
+            self.obs_forces = torch.stack([fl_obs, fr_obs], -1).to(self.device)
+        else:
+            fl = torch.linalg.vector_norm(self.left_contact_sensor.read(), dim=-1)
+            fr = torch.linalg.vector_norm(self.right_contact_sensor.read(), dim=-1)
+            self.forces = torch.stack([fl, fr], -1).to(self.device)
+            self.obs_forces = self.forces
+        raw_table_force = (-self.table_obj_contact_sensor.read()[..., 2]).clamp(min=0.0).to(self.device)
+        self.robot_table_force = torch.linalg.vector_norm(self.table_robot_contact_sensor.read(), dim=-1).to(
+            self.device
         )
         obj_quat = self.obj.get_quat()
         obj_vel = self.obj.get_vel()
@@ -1036,7 +1083,7 @@ class XArm6PickPlaceEnv:
                 self.gap_cmd[:, None] / GRIPPER_G2_OPEN_GAP_M,
                 self.measured_gap()[:, None] / GRIPPER_G2_OPEN_GAP_M,  # 2
                 (self.ee_setpoint - ee) / self.setpoint_leash_m,  # 3
-                (self.forces / 20).clamp(0, 1),
+                (getattr(self, "obs_forces", self.forces) / 20).clamp(0, 1),
                 m.finger_contact.float(),  # 4
                 torch.where(m.ever_lifted_clear, (self.table_force / 20).clamp(0, 1), 0.0)[:, None],
                 (self.robot_table_force / 20).clamp(0, 1)[:, None],  # 2

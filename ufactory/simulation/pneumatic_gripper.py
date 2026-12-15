@@ -36,59 +36,21 @@ def _to_numpy(value: Any) -> np.ndarray:
     return np.asarray(value, dtype=np.float64)
 
 
-def _force_array(contacts: dict[str, Any], name: str, rows: int) -> np.ndarray:
-    raw = contacts.get(name)
-    if raw is None:
-        return np.zeros((rows, 3), dtype=np.float64)
-    arr = _to_numpy(raw)
-    if arr.size == 0:
-        return np.zeros((rows, 3), dtype=np.float64)
-    arr = arr.reshape((-1, arr.shape[-1]))
-    if arr.shape[0] != rows:
-        return np.zeros((rows, 3), dtype=np.float64)
-    return arr
-
-
-def object_finger_contact_link_ids(
-    obj: Any,
-    robot: Any,
-    finger_idx: set[int],
+def has_bilateral_contact_force(
+    left_sensor: Any | None,
+    right_sensor: Any | None,
     *,
     min_force_n: float = 1e-4,
-) -> set[int]:
-    """Return subset of ``finger_idx`` in physical contact with ``obj`` above ``min_force_n``."""
-    try:
-        contacts = obj.get_contacts(with_entity=robot, exclude_self_contact=True)
-    except Exception:
-        return set()
-    if not contacts or contacts.get("link_a") is None or contacts.get("link_b") is None:
-        return set()
-    link_a = _to_numpy(contacts["link_a"]).astype(np.int64, copy=False).reshape(-1)
-    link_b = _to_numpy(contacts["link_b"]).astype(np.int64, copy=False).reshape(-1)
-    if link_a.size == 0 or link_b.size == 0 or link_b.size != link_a.size:
-        return set()
-    raw_valid = contacts.get("valid_mask")
-    if raw_valid is None:
-        valid = np.ones(link_a.shape, dtype=bool)
-    else:
-        valid = _to_numpy(raw_valid).astype(bool).reshape(-1)
-        if valid.size != link_a.size:
-            valid = np.ones(link_a.shape, dtype=bool)
-    force_a = _force_array(contacts, "force_a", link_a.size)
-    force_b = _force_array(contacts, "force_b", link_a.size)
-
-    touched_links: set[int] = set()
-    for a_raw, b_raw, fa, fb, ok in zip(link_a, link_b, force_a, force_b, valid, strict=True):
-        if not bool(ok):
-            continue
-        a, b = int(a_raw), int(b_raw)
-        touched = a if a in finger_idx else b if b in finger_idx else None
-        if touched is None:
-            continue
-        norm = max(float(np.linalg.norm(fa)), float(np.linalg.norm(fb)))
-        if norm >= float(min_force_n):
-            touched_links.add(touched)
-    return touched_links
+) -> bool:
+    """Return true when both finger contact-force sensors read at least ``min_force_n``."""
+    if left_sensor is None or right_sensor is None:
+        return False
+    threshold = float(min_force_n)
+    for sensor in (left_sensor, right_sensor):
+        vec = _to_numpy(sensor.read()).reshape(-1)
+        if vec.size < 3 or float(np.linalg.norm(vec[:3])) < threshold:
+            return False
+    return True
 
 
 def closedness_fraction(drive: float, open_pos: float, close_pos: float) -> float:
@@ -131,6 +93,8 @@ class Lite6PneumaticSimGripper:
         left_finger: Any | None = None,
         right_finger: Any | None = None,
         obj: Any | None = None,
+        left_contact_sensor: Any | None = None,
+        right_contact_sensor: Any | None = None,
         open_pos: float = LITE6_GRIPPER_SIM_OPEN_DRIVE,
         close_pos: float = LITE6_GRIPPER_SIM_CLOSED_DRIVE,
         open_gap_m: float = LITE6_GRIPPER_OPEN_GAP_M,
@@ -149,6 +113,8 @@ class Lite6PneumaticSimGripper:
         self.left_finger = left_finger
         self.right_finger = right_finger
         self.obj = obj
+        self.left_contact_sensor = left_contact_sensor
+        self.right_contact_sensor = right_contact_sensor
         self.open_pos = float(open_pos)
         self.close_pos = float(close_pos)
         self.open_gap_m = float(open_gap_m)
@@ -211,11 +177,11 @@ class Lite6PneumaticSimGripper:
         self.send_command(BinaryGripperCommand(open=float(gap_m) >= midpoint_m))
 
     def has_bilateral_object_contact(self, *, min_force_n: float = 1e-4) -> bool:
-        if self.left_finger is None or self.right_finger is None or self.obj is None:
-            return False
-        finger_idx = {int(self.left_finger.idx), int(self.right_finger.idx)}
-        touched = object_finger_contact_link_ids(self.obj, self.robot, finger_idx, min_force_n=min_force_n)
-        return finger_idx.issubset(touched)
+        return has_bilateral_contact_force(
+            self.left_contact_sensor,
+            self.right_contact_sensor,
+            min_force_n=min_force_n,
+        )
 
     def current_drive(self) -> float:
         q = self.robot.get_dofs_position(self.drive_dof_idx)
@@ -397,5 +363,5 @@ __all__ = [
     "VacuumSuctionSimGripper",
     "biased_hold_drive",
     "closedness_fraction",
-    "object_finger_contact_link_ids",
+    "has_bilateral_contact_force",
 ]

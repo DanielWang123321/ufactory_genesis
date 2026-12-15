@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,7 @@ _PICK_PLACE_RECIPE_FIELDS = frozenset(
         "drag_limit_m",
         "tilt_limit_deg",
         "success_hold_steps",
+        "contact_force_sensor",
     }
 )
 
@@ -280,8 +282,21 @@ def build_pick_place_task_configs(
         env_cfg.get("num_actions"),
         env_cfg.get("control"),
     ) != (PICK_PLACE_ENV_VERSION, PICK_PLACE_NUM_OBS, PICK_PLACE_NUM_ACTIONS, PICK_PLACE_CONTROL):
-        raise ValueError("pick-place v4 requires 70 observations and 4 continuous command increments")
+        raise ValueError(
+            f"pick-place v{PICK_PLACE_ENV_VERSION} requires 70 observations and 4 continuous command increments"
+        )
     env_cfg["task_name"] = "pick_place"
+    raw_sensor_cfg = env_cfg.get("contact_force_sensor")
+    if raw_sensor_cfg is None:
+        env_cfg.pop("contact_force_sensor", None)
+    else:
+        if not isinstance(raw_sensor_cfg, Mapping):
+            raise ValueError("pick-place contact_force_sensor must be a mapping when set")
+        sensor_cfg = dict(raw_sensor_cfg)
+        if sensor_cfg:
+            env_cfg["contact_force_sensor"] = sensor_cfg
+        else:
+            env_cfg.pop("contact_force_sensor", None)
     if float(env_cfg.get("reward_gamma", 0.995)) != float(recipe["train"]["algorithm"]["gamma"]):
         raise ValueError("pick-place reward_gamma must match PPO gamma for potential shaping")
     sb3_cfg = recipe["train"].get("sb3")
@@ -291,7 +306,7 @@ def build_pick_place_task_configs(
             raise ValueError("pick-place reward_gamma must match SB3 PPO gamma for potential shaping")
     for key in ("place_clearance_m", "release_max_height_m", "press_limit_m"):
         if float(env_cfg.get(key, 0.0)) <= 0.0:
-            raise ValueError(f"pick-place v4 requires positive {key}")
+            raise ValueError(f"pick-place v{PICK_PLACE_ENV_VERSION} requires positive {key}")
     env_cfg.update(
         {
             "runtime_config_sha256": config.sha256,

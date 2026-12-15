@@ -73,7 +73,9 @@ _LAZY_EXPORTS = {
     "reset_arm_servo": "ufactory.simulation.joint_servo",
     "step_arm_servo": "ufactory.simulation.joint_servo",
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
-    "object_finger_contact_forces_n": "ufactory.simulation.g2_adapter",
+    "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
+    "add_contact_sensor": "ufactory.simulation.contact_sensors",
+    "reset_scene_sensors": "ufactory.simulation.contact_sensors",
     "validate_g2_contact_substeps": "ufactory.simulation.g2_adapter",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.robotiq_adapter",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.robotiq_adapter",
@@ -88,12 +90,16 @@ _LAZY_EXPORTS = {
 }
 
 if TYPE_CHECKING:
+    from ufactory.simulation.contact_sensors import (
+        add_contact_force_sensor,
+        add_contact_sensor,
+        reset_scene_sensors,
+    )
     from ufactory.simulation.g2_adapter import (
         G2_MAX_RIGID_SUBSTEP_DT_S,
         G2_MIMIC_CONSTRAINT_SOL_PARAMS,
         G2_MIMIC_EQUALITY_NAMES,
         configure_g2_mimic_constraints,
-        object_finger_contact_forces_n,
         validate_g2_contact_substeps,
     )
     from ufactory.simulation.g2_controller import ControlOutput, G2Controller
@@ -189,6 +195,8 @@ __all__ = [
     "step_arm_servo",
     "GenesisRuntimeError",
     "GenesisRuntimeManager",
+    "add_contact_force_sensor",
+    "add_contact_sensor",
     "bio_g2_physics_summary",
     "configure_bio_g2_drive",
     "configure_bio_g2_mimic_constraints",
@@ -200,8 +208,8 @@ __all__ = [
     "genesis_backend_constant",
     "make_rigid_options",
     "make_rigid_vis_options",
-    "object_finger_contact_forces_n",
     "override_simulation_backend",
+    "reset_scene_sensors",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS",
     "ROBOTIQ_RATE_HZ",

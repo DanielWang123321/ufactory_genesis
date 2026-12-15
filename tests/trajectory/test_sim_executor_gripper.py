@@ -160,23 +160,12 @@ class _FakeObj:
         return None
 
 
-class _FakeObjWithContacts(_FakeObj):
-    def __init__(
-        self,
-        *,
-        pos: tuple[float, float, float] = (0.0, 0.0, 0.05),
-        contacts: tuple[int, ...] = (),
-    ) -> None:
-        super().__init__(pos=pos, link_idx=20)
-        self._contacts = tuple(int(link_idx) for link_idx in contacts)
+class _FakeContactSensor:
+    def __init__(self, force: tuple[float, float, float]) -> None:
+        self._force = torch.tensor(force, dtype=torch.float32)
 
-    def get_contacts(self, with_entity=None, exclude_self_contact=False):
-        n = len(self._contacts)
-        return {
-            "link_a": torch.tensor(self._contacts, dtype=torch.int32),
-            "link_b": torch.full((n,), 20, dtype=torch.int32),
-            "force_a": torch.ones((n, 3), dtype=torch.float32),
-        }
+    def read(self):
+        return self._force
 
 
 @dataclass
@@ -190,6 +179,8 @@ class _FakeCtx:
     home_qpos: np.ndarray
     left_finger: _FakeLink | None = None
     right_finger: _FakeLink | None = None
+    left_contact_sensor: _FakeContactSensor | None = None
+    right_contact_sensor: _FakeContactSensor | None = None
     obj_size: tuple[float, float, float] = (0.030, 0.030, 0.030)
     place_xy: tuple[float, float] = (0.30, 0.30)
     place_pos_base: tuple[float, float, float] = (0.30, 0.30, 0.020)
@@ -407,10 +398,12 @@ def test_replay_sim_does_not_weld_by_default_even_with_bilateral_contact(monkeyp
     ctx = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
-        obj=_FakeObjWithContacts(contacts=(10, 11)),
+        obj=_FakeObj(link_idx=20),
         ik_link=_FakeLink(idx=10),
         left_finger=_FakeLink(idx=10, pos=(0.0, -0.02, 0.0)),
         right_finger=_FakeLink(idx=11, pos=(0.0, 0.02, 0.0)),
+        left_contact_sensor=_FakeContactSensor((0.0, -1.0, 0.0)),
+        right_contact_sensor=_FakeContactSensor((0.0, 1.0, 0.0)),
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
@@ -438,10 +431,12 @@ def test_replay_sim_adds_and_deletes_debug_grasp_weld_after_bilateral_contact(mo
     ctx = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
-        obj=_FakeObjWithContacts(contacts=(10, 11)),
+        obj=_FakeObj(link_idx=20),
         ik_link=_FakeLink(idx=30),
         left_finger=_FakeLink(idx=10, pos=(0.0, -0.02, 0.0)),
         right_finger=_FakeLink(idx=11, pos=(0.0, 0.02, 0.0)),
+        left_contact_sensor=_FakeContactSensor((0.0, -1.0, 0.0)),
+        right_contact_sensor=_FakeContactSensor((0.0, 1.0, 0.0)),
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
@@ -463,13 +458,23 @@ def test_replay_sim_adds_and_deletes_debug_grasp_weld_after_bilateral_contact(mo
 
 def test_debug_grasp_weld_requires_bilateral_finger_contact():
     robot = _FakeRobot(contact_limited_drive=0.45)
+    no_sensor = _FakeCtx(
+        robot=robot,
+        scene=_FakeScene(),
+        obj=_FakeObj(link_idx=20),
+        ik_link=_FakeLink(idx=30),
+        arm_dof_idx=[0],
+        gripper_dof_idx=[1],
+        home_qpos=np.zeros(2),
+        gripper=LITE6_GRIPPER_PARAMS,
+    )
     no_contact = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
-        obj=_FakeObjWithContacts(contacts=()),
+        obj=_FakeObj(link_idx=20),
         ik_link=_FakeLink(idx=30),
-        left_finger=_FakeLink(idx=10, pos=(0.0, -0.02, 0.0)),
-        right_finger=_FakeLink(idx=11, pos=(0.0, 0.02, 0.0)),
+        left_contact_sensor=_FakeContactSensor((0.0, 0.0, 0.0)),
+        right_contact_sensor=_FakeContactSensor((0.0, 0.0, 0.0)),
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
@@ -478,10 +483,10 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
     near_left_only = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
-        obj=_FakeObjWithContacts(contacts=(10,)),
+        obj=_FakeObj(link_idx=20),
         ik_link=_FakeLink(idx=30),
-        left_finger=_FakeLink(idx=10, pos=(0.0, -0.02, 0.0)),
-        right_finger=_FakeLink(idx=11, pos=(0.0, 0.02, 0.0)),
+        left_contact_sensor=_FakeContactSensor((0.0, -1.0, 0.0)),
+        right_contact_sensor=_FakeContactSensor((0.0, 0.0, 0.0)),
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
@@ -490,37 +495,36 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
     near_both = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
-        obj=_FakeObjWithContacts(contacts=(10, 11)),
+        obj=_FakeObj(link_idx=20),
         ik_link=_FakeLink(idx=30),
-        left_finger=_FakeLink(idx=10, pos=(0.0, -0.02, 0.0)),
-        right_finger=_FakeLink(idx=11, pos=(0.0, 0.02, 0.0)),
+        left_contact_sensor=_FakeContactSensor((0.0, -1.0, 0.0)),
+        right_contact_sensor=_FakeContactSensor((0.0, 1.0, 0.0)),
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
         gripper=LITE6_GRIPPER_PARAMS,
     )
 
+    assert sim_executor._should_weld_grasp(no_sensor, 0.08) is False
     assert sim_executor._should_weld_grasp(no_contact, 0.08) is False
     assert sim_executor._should_weld_grasp(near_left_only, 0.08) is False
     assert sim_executor._should_weld_grasp(near_both, 0.08) is True
 
 
-def test_object_finger_contact_links_handles_none_contacts_and_forces() -> None:
-    stale_obj = SimpleNamespace(get_contacts=lambda **_kwargs: None)
-    stale_ctx = SimpleNamespace(obj=stale_obj, robot=object())
-    assert sim_executor._object_finger_contact_links(stale_ctx, {10, 11}, min_force_n=0.1) == set()
-
-    no_force_obj = SimpleNamespace(
-        get_contacts=lambda **_kwargs: {
-            "link_a": torch.tensor([10, 11], dtype=torch.int32),
-            "link_b": torch.full((2,), 20, dtype=torch.int32),
-            "force_a": None,
-            "force_b": None,
-        }
+def test_bilateral_finger_contact_respects_force_threshold() -> None:
+    below_threshold = _FakeCtx(
+        robot=_FakeRobot(contact_limited_drive=0.45),
+        scene=_FakeScene(),
+        obj=_FakeObj(link_idx=20),
+        ik_link=_FakeLink(idx=30),
+        left_contact_sensor=_FakeContactSensor((0.0, -0.05, 0.0)),
+        right_contact_sensor=_FakeContactSensor((0.0, 1.0, 0.0)),
+        arm_dof_idx=[0],
+        gripper_dof_idx=[1],
+        home_qpos=np.zeros(2),
     )
-    no_force_ctx = SimpleNamespace(obj=no_force_obj, robot=object())
-    assert sim_executor._object_finger_contact_links(no_force_ctx, {10, 11}, min_force_n=0.0) == {10, 11}
-    assert sim_executor._object_finger_contact_links(no_force_ctx, {10, 11}, min_force_n=0.1) == set()
+    assert sim_executor._has_bilateral_finger_object_contact(below_threshold, min_force_n=0.1) is False
+    assert sim_executor._has_bilateral_finger_object_contact(below_threshold, min_force_n=0.05) is True
 
 
 def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:

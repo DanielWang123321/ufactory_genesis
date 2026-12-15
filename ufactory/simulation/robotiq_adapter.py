@@ -8,7 +8,6 @@ import torch
 
 from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.grippers.robotiq import get_robotiq_spec
-from ufactory.simulation.g2_adapter import pad_normal  # noqa: F401
 from ufactory.simulation.gripper_protocol import sim_capabilities_for
 from ufactory.simulation.linkage_gripper import (
     LINKAGE_MAX_RIGID_SUBSTEP_DT_S,

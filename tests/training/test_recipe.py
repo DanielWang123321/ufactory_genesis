@@ -97,6 +97,32 @@ def test_pick_place_supported_overrides_reach_the_environment(tmp_path) -> None:
     assert not {"table_height", "obj_size", "obj_spawn_lower", "fixed_obj_pos", "default_ee_pos"} & env.keys()
 
 
+def test_pick_place_optional_contact_force_sensor_config(tmp_path) -> None:
+    pytest.importorskip("trimesh")
+    recipe = load_training_recipe(GRASP_RECIPE)
+
+    # Default / empty dict is omitted cleanly.
+    recipe["environment"]["contact_force_sensor"] = {}
+    empty_path = tmp_path / "empty_sensor.yaml"
+    empty_path.write_text(_yaml(recipe), encoding="utf-8")
+    env_empty, _, _ = build_pick_place_task_configs("xarm6", recipe_path=empty_path)
+    assert "contact_force_sensor" not in env_empty
+
+    # Non-empty mapping is preserved.
+    recipe["environment"]["contact_force_sensor"] = {"delay": 0.02, "noise": 0.05}
+    noisy_path = tmp_path / "noisy_sensor.yaml"
+    noisy_path.write_text(_yaml(recipe), encoding="utf-8")
+    env_noisy, _, _ = build_pick_place_task_configs("xarm6", recipe_path=noisy_path)
+    assert env_noisy["contact_force_sensor"] == {"delay": 0.02, "noise": 0.05}
+
+    # Non-mapping is rejected.
+    recipe["environment"]["contact_force_sensor"] = "invalid"
+    bad_path = tmp_path / "bad_sensor.yaml"
+    bad_path.write_text(_yaml(recipe), encoding="utf-8")
+    with pytest.raises(ValueError, match="contact_force_sensor must be a mapping"):
+        build_pick_place_task_configs("xarm6", recipe_path=bad_path)
+
+
 def test_command_line_train_settings_override_recipe() -> None:
     train = build_train_config(GRASP_RECIPE, experiment_name="override", max_iterations=3)
     assert train["runner"]["experiment_name"] == "override"

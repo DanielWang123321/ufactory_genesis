@@ -10,7 +10,6 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from examples.rl.pick_place.contacts import table_contact_loads
 from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.training import (
     ArtifactError,
@@ -279,39 +278,56 @@ def test_identical_clipped_actions_have_a_gradient_out_of_saturation(monkeypatch
     torch.testing.assert_close(penalty[1], 0.001 * raw[1].square().sum())
 
 
-def test_table_contact_forces_filter_padding_pairs_and_side_order():
-    contacts = {
-        "link_a": torch.tensor([[1, 2, 3, 2, 2], [2, 1, 3, 2, 2]]),
-        "link_b": torch.tensor([[2, 1, 2, 3, 1], [1, 2, 2, 3, 1]]),
-        "force_a": torch.tensor(
-            [
-                [[0.0, 0.0, 0.1], [0.0, 0.0, -0.2], [0.0, 0.0, 4.0], [0.0, 0.0, -8.0], [0.0, 0.0, -99.0]],
-                [[0.0, 0.0, -0.3], [0.0, 0.0, 0.4], [0.0, 0.0, 5.0], [0.0, 0.0, -6.0], [0.0, 0.0, -99.0]],
-            ]
-        ),
-        "valid_mask": torch.tensor([[True, True, True, False, False], [True, True, False, True, False]]),
-    }
-    contacts["force_b"] = -contacts["force_a"]
-    support, robot = table_contact_loads(contacts, table_link_idx=2, object_link_idx=1)
-    torch.testing.assert_close(support, torch.tensor([0.3, 0.7]))
-    torch.testing.assert_close(robot, torch.tensor([4.0, 6.0]))
-    unbatched = {k: v[0, :3] for k, v in contacts.items() if k != "valid_mask"}
-    torch.testing.assert_close(table_contact_loads(unbatched, table_link_idx=2, object_link_idx=1)[0], support[:1])
-    empty = {k: v[:, :0] for k, v in contacts.items()}
-    support, robot = table_contact_loads(empty, table_link_idx=2, object_link_idx=1)
-    assert support.tolist() == robot.tolist() == [0.0, 0.0]
+def test_get_observations_uses_obs_forces_without_polluting_ground_truth(monkeypatch):
+    env = controller(monkeypatch)
+    from examples.rl.pick_place import env as module
 
-    with pytest.raises(ValueError, match="table contacts unavailable"):
-        table_contact_loads(None, table_link_idx=2, object_link_idx=1)
-    stale = {
-        "link_a": contacts["link_a"],
-        "link_b": contacts["link_b"],
-        "force_a": None,
-        "force_b": None,
-        "valid_mask": contacts["valid_mask"],
-    }
-    support_stale, robot_stale = table_contact_loads(stale, table_link_idx=2, object_link_idx=1)
-    assert support_stale.tolist() == robot_stale.tolist() == [0.0, 0.0]
+    obj = torch.tensor([[0.3, 0.0, 0.015]]).repeat(2, 1)
+    pads = obj.clone()
+    env.obj = SimpleNamespace(
+        get_pos=lambda: obj,
+        get_quat=lambda: torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(2, 1),
+        get_vel=lambda: torch.zeros(2, 3),
+        get_ang=lambda: torch.zeros(2, 3),
+    )
+    env.robot = SimpleNamespace(
+        get_dofs_position=lambda _idx: torch.zeros(2, 6),
+        get_dofs_velocity=lambda _idx: torch.zeros(2, 6),
+    )
+    env.ee_link = SimpleNamespace(get_pos=lambda: env.ee_setpoint.clone(), get_vel=lambda: torch.zeros(2, 3))
+    monkeypatch.setattr(module, "pad_centers", lambda *args: (pads, pads))
+    env.g2_model, env.left_finger_link, env.right_finger_link = None, None, None
+    env.target_xy = torch.tensor([[0.3, 0.3]])
+    env.measured_gap = lambda: torch.full((2,), 0.03)
+    env.num_obs = 70
+    env.episode_length_buf = torch.zeros(2, dtype=torch.long)
+    env.max_episode_length = 400
+    env.contact_rewarded = torch.zeros(2, dtype=torch.bool)
+    env.place_rewarded = torch.zeros(2, dtype=torch.bool)
+    env.table_force = torch.zeros(2)
+    env.robot_table_force = torch.zeros(2)
+    env.forces = torch.tensor([[0.0, 0.0], [10.0, 10.0]])
+    env.obs_forces = torch.tensor([[4.0, 6.0], [2.0, 8.0]])
+    env.metrics = SimpleNamespace(
+        finger_contact=torch.zeros(2, 2, dtype=torch.bool),
+        max_drag=torch.zeros(2),
+        max_tilt_deg=torch.zeros(2),
+        hold_steps=torch.zeros(2, dtype=torch.long),
+        required_hold_steps=10,
+        ever_carried=torch.zeros(2, dtype=torch.bool),
+        ever_lifted_clear=torch.zeros(2, dtype=torch.bool),
+        max_press=torch.zeros(2),
+        touchdown_seen=torch.zeros(2, dtype=torch.bool),
+        touchdown_ee_z=torch.zeros(2),
+        release_height=torch.zeros(2),
+        release_confirmed=torch.zeros(2, dtype=torch.bool),
+        high_release=torch.zeros(2, dtype=torch.bool),
+        max_held_z=torch.full((2,), 0.015),
+    )
+    obs = env.get_observations()
+    assert obs.shape == (2, 70)
+    # Force observation occupies dims 45..46 (before 2-dim finger_contact at 47..48).
+    torch.testing.assert_close(obs[:, 45:47], (env.obs_forces / 20).clamp(0, 1))
 
 
 def artifact(tmp_path: Path, env: dict, contract: str):
@@ -329,23 +345,32 @@ def test_old_phase_checkpoint_requires_retraining(tmp_path):
     for old_ver, old_obs, old_contract in (
         (2, 42, "phase_guarded_cartesian_and_g2_gap_delta"),
         (3, 70, "cartesian_and_g2_gap_delta_v3"),
+        (4, 70, "cartesian_and_g2_gap_delta_v4"),
     ):
         env = {"env_version": old_ver, "num_obs": old_obs, "num_actions": 4, "physics_profile": G2_PHYSICS_PROFILE}
         checkpoint, config = artifact(tmp_path, env, old_contract)
-        with pytest.raises(ArtifactError, match="v4.*retrain"):
+        with pytest.raises(ArtifactError, match="v5.*retrain"):
             validate_checkpoint_artifacts(
                 checkpoint,
                 config,
                 expected_task="pick_place",
-                expected_runtime_env={"env_version": 4},
+                expected_runtime_env={"env_version": 5},
             )
 
 
-@pytest.mark.parametrize("field,value", [("action_scale", 0.01), ("press_limit_m", 0.002), ("control", "guarded")])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("action_scale", 0.01),
+        ("press_limit_m", 0.002),
+        ("control", "guarded"),
+        ("contact_force_sensor", {"delay": 0.02, "noise": 0.05}),
+    ],
+)
 def test_v3_control_contract_is_validated(tmp_path, field, value):
     env = {
         "task_name": "pick_place",
-        "env_version": 4,
+        "env_version": 5,
         "num_obs": 70,
         "num_actions": 4,
         "action_scale": 0.005,
@@ -363,7 +388,7 @@ def test_v3_control_contract_is_validated(tmp_path, field, value):
 def test_v3_manifest_rejects_wrong_executor(tmp_path):
     env = {
         "task_name": "pick_place",
-        "env_version": 4,
+        "env_version": 5,
         "num_obs": 70,
         "num_actions": 4,
         "physics_profile": G2_PHYSICS_PROFILE,

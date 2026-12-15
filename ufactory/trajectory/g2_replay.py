@@ -13,11 +13,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from ufactory.config.models import G2_PHYSICS_PROFILE, G2SimulationConfig, RobotiqSimulationConfig
-from ufactory.simulation.g2_adapter import (
-    G2GenesisController,
-    object_finger_contact_forces_n,
-    pad_normal,
-)
+from ufactory.simulation.g2_adapter import G2GenesisController
 from ufactory.simulation.g2_model import g2_physics_summary
 from ufactory.simulation.gripper_protocol import ContinuousGripperCommand
 from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
@@ -94,14 +90,12 @@ def _record(ctx, adapter, output, phase: str, time_s: float, previous_gap: float
     gap = adapter.gap_mm()
     q = _scalar(ctx.robot.get_dofs_position(ctx.gripper_dof_idx))
     torque = _scalar(ctx.robot.get_dofs_control_force(ctx.gripper_dof_idx))
-    left, right = object_finger_contact_forces_n(
-        ctx.obj.get_contacts(with_entity=ctx.robot, exclude_self_contact=True),
-        left_link_idx=int(ctx.left_finger.idx),
-        right_link_idx=int(ctx.right_finger.idx),
-        left_normal=pad_normal(ctx.left_finger),
-        right_normal=pad_normal(ctx.right_finger),
-    )
-    left, right = _scalar(left), _scalar(right)
+    left_sensor = getattr(ctx, "left_contact_sensor", None)
+    right_sensor = getattr(ctx, "right_contact_sensor", None)
+    if left_sensor is None or right_sensor is None:
+        raise RuntimeError("g2_replay requires left_contact_sensor and right_contact_sensor on TrajSceneContext")
+    left = _scalar(left_sensor.read()[..., 1].abs())
+    right = _scalar(right_sensor.read()[..., 1].abs())
     raw_counts = int(adapter.sdk_position_counts(position_mm))
     requested_rpm = getattr(c, "requested_speed_rpm", None)
     motor_rpm = 0 if requested_rpm is None else int(_scalar(requested_rpm))

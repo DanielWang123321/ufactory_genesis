@@ -308,14 +308,6 @@ def configure_linkage_mimic_constraints(
     return len(equality_names)
 
 
-def linkage_pad_normal(link: Any) -> torch.Tensor:
-    """World-frame closing normal (local +Y) of one finger link."""
-    from genesis.utils.geom import transform_by_quat
-
-    quat = link.get_quat()
-    return transform_by_quat(quat.new_tensor((0.0, 1.0, 0.0)), quat)
-
-
 def linkage_pad_centers(linkage: Any, left: Any, right: Any) -> tuple[torch.Tensor, torch.Tensor]:
     """Compute world-frame pad center positions for left and right finger links."""
     from genesis.utils.geom import transform_by_quat
