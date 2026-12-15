@@ -21,6 +21,7 @@ from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
     JointServoDrive,
     add_contact_force_sensor,
+    add_contact_sensor,
     configure_g2_mimic_constraints,
     make_rigid_options,
     reset_scene_sensors,
@@ -297,8 +298,12 @@ class XArm6PickPlaceEnv:
         self.table_obj_contact_sensor = add_contact_force_sensor(
             self.scene, self.table.links[0], keep_entities=(self.obj,), gs_module=gs
         )
-        self.table_robot_contact_sensor = add_contact_force_sensor(
-            self.scene, self.table.links[0], keep_entities=(self.robot,), gs_module=gs
+        base_link = self.robot.links[0]
+        self.table_robot_force_sensor = add_contact_force_sensor(
+            self.scene, self.table.links[0], keep_entities=(self.robot,), exclude_links=(base_link,), gs_module=gs
+        )
+        self.table_robot_contact_sensor = add_contact_sensor(
+            self.scene, self.table.links[0], keep_entities=(self.robot,), exclude_links=(base_link,), gs_module=gs
         )
 
         self.scene.build(n_envs=self.num_envs)
@@ -347,6 +352,7 @@ class XArm6PickPlaceEnv:
         self.table_force = torch.zeros(self.num_envs, device=self.device, dtype=gs.tc_float)
         self.prev_raw_table_force = torch.zeros_like(self.table_force)
         self.robot_table_force = torch.zeros_like(self.table_force)
+        self.robot_table_contact = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
         self.last_actions = torch.zeros(self.num_envs, self.num_actions, device=self.device, dtype=gs.tc_float)
         self.metrics = PickPlaceMetrics(
             self.num_envs,
@@ -494,6 +500,7 @@ class XArm6PickPlaceEnv:
         self.table_force[idx] = 0.0
         self.prev_raw_table_force[idx] = 0.0
         self.robot_table_force[idx] = 0.0
+        self.robot_table_contact[idx] = False
         self.last_actions[idx] = 0.0
         self.ee_setpoint[idx] = self.ee_link.get_pos()[idx]
 
@@ -846,8 +853,9 @@ class XArm6PickPlaceEnv:
             self.forces = torch.stack([fl, fr], -1).to(self.device)
             self.obs_forces = self.forces
         raw_table_force = (-self.table_obj_contact_sensor.read()[..., 2]).clamp(min=0.0).to(self.device)
-        self.robot_table_force = torch.linalg.vector_norm(self.table_robot_contact_sensor.read(), dim=-1).to(
-            self.device
+        self.robot_table_force = torch.linalg.vector_norm(self.table_robot_force_sensor.read(), dim=-1).to(self.device)
+        self.robot_table_contact = (
+            self.table_robot_contact_sensor.read().reshape(self.num_envs).to(device=self.device, dtype=torch.bool)
         )
         obj_quat = self.obj.get_quat()
         obj_vel = self.obj.get_vel()
@@ -868,6 +876,7 @@ class XArm6PickPlaceEnv:
             ee_z=ee[:, 2],
             table_force=self.table_force,
             robot_table_force=self.robot_table_force,
+            robot_table_contact=self.robot_table_contact,
         )
         success = status["success"]
         failed = (
@@ -1055,7 +1064,14 @@ class XArm6PickPlaceEnv:
         return self.get_observations(), reward, terminated, truncated, info
 
     def get_observations(self) -> torch.Tensor:
-        """70 policy inputs: measured state, command error, contacts and history."""
+        """70 policy inputs: measured state, command error, contacts and history.
+
+        v5 pure-sim (0.4.0) contract: optional ``contact_force_sensor``
+        imperfections perturb only ``obs_forces`` (dims 45-46); ``finger_contact``
+        (dims 47-48) and episode phase flags remain instant ground-truth
+        privileged observations, so delayed sensor options are not a strict
+        partial-observability delay benchmark.
+        """
         ee, obj = self.ee_link.get_pos(), self.obj.get_pos()
         left, right = pad_centers(self.g2_model, self.left_finger_link, self.right_finger_link)
         target = obj.new_tensor((TARGET_X, TARGET_Y, CUBE_REST_Z)).expand(self.num_envs, 3)

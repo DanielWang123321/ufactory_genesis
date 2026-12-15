@@ -764,6 +764,143 @@ def test_c10_gpu_flange_limits_and_finite_horizon_timeout() -> None:
     assert data["terminal_obs_count"] == 4
 
 
+@pytest.mark.gpu
+def test_pick_place_direct_table_contact_sensor_criteria_gpu() -> None:
+    import json
+    import subprocess
+    import sys
+    import textwrap
+
+    pytest.importorskip("genesis")
+    project_root = Path(__file__).resolve().parents[2]
+    script = textwrap.dedent(
+        """
+        import json
+        import genesis as gs
+        import torch
+
+        from examples.rl.pick_place.env import XArm6PickPlaceEnv
+        from examples.rl.pick_place.runtime import DEFAULT_RECIPE, configure_runtime
+        from ufactory.simulation.compat import require_genesis_runtime
+        from ufactory.training import build_pick_place_task_configs
+
+        configure_runtime()
+        env_cfg, reward_cfg, robot_cfg = build_pick_place_task_configs("xarm6", recipe_path=DEFAULT_RECIPE)
+        env_cfg["num_envs"] = 4
+        require_genesis_runtime(gs)
+        gs.init(backend=gs.gpu, precision="32", logging_level="warning", seed=1)
+        env = XArm6PickPlaceEnv(env_cfg=env_cfg, reward_cfg=reward_cfg, robot_cfg=robot_cfg, show_viewer=False)
+        env.reset()
+
+        # Verify table_robot sensors monitor moving links only (fixed base excluded).
+        expected_robot_links = [lk.idx for lk in env.robot.links[1:]]
+        unfiltered = {}
+        for name, sensor in (
+            ("contact", env.table_robot_contact_sensor),
+            ("force", env.table_robot_force_sensor),
+        ):
+            filtered = {int(i) for i in sensor._shared_metadata.filter_links_idx[sensor._idx].tolist() if i >= 0}
+            unfiltered[name] = [
+                lk.idx for ent in env.scene.entities for lk in ent.links if lk.idx not in filtered
+            ]
+
+        q = env.home_q.repeat(4, 1)
+        pos = torch.tensor(
+            [
+                [0.35, -0.10, 0.175],  # env 0: fingertip light touch
+                [0.35, 0.00, 0.300],   # env 1: overwritten with arm-link table touch
+                [0.35, 0.10, 0.174],   # env 2: bilateral fingers touching & closing on tabletop
+                [0.35, 0.00, 0.184],   # env 3: cube-only contact (fingers above table)
+            ],
+            device=gs.device,
+        )
+        ik = env.robot.inverse_kinematics(
+            link=env.ee_link, pos=pos, quat=env.ee_quat_wxyz, dofs_idx_local=env.arm_dof_idx
+        )[:, env.arm_dof_idx]
+        q[0], q[2], q[3] = ik[0], ik[2], ik[3]
+        q[1] = torch.tensor([0.0, 1.50, -0.45, 0.0, 1.40, 0.0], device=gs.device)
+
+        obj_xy = torch.tensor([[0.45, 0.15], [0.45, 0.15], [0.45, 0.15], [0.35, 0.0]], device=gs.device)
+        env.obj.set_pos(torch.cat([obj_xy, torch.full((4, 1), 0.015, device=gs.device)], dim=-1), zero_velocity=True)
+        env.robot.set_dofs_position(q, env.arm_dof_idx, zero_velocity=True)
+        env1_finger_min_z = float(
+            min(env.left_finger_link.get_pos()[1, 2].item(), env.right_finger_link.get_pos()[1, 2].item())
+        )
+        env.metrics.reset(torch.arange(4, device=gs.device), obj_xy, env.ee_link.get_pos()[:, 2])
+        env.q_target[:] = q
+        env.ee_setpoint[:] = env.ee_link.get_pos()
+        env.pre_lift_flange_floor_z = 0.0
+        if env.arm_servo is not None:
+            env.arm_servo.reset(
+                torch.arange(4, device=gs.device), initial_q=q, initial_tau_i=torch.zeros(4, 6, device=gs.device)
+            )
+
+        act = torch.tensor(
+            [
+                [0.0, 0.0, -0.5, 0.0],
+                [0.0, 0.0, 0.0, 0.0],
+                [0.0, 0.0, -0.5, -1.0],
+                [0.0, 0.0, 0.0, -1.0],
+            ],
+            device=gs.device,
+        )
+        col_seen = torch.zeros(4, dtype=torch.bool, device=gs.device)
+        term_seen = torch.zeros(4, dtype=torch.bool, device=gs.device)
+        obs_shapes = []
+        step_col = []
+        after_reset_contacts = []
+        after_reset_ever = []
+        env3_table_forces = []
+        for _ in range(4):
+            obs, _, term, _, info = env.step(act)
+            obs_shapes.append(list(obs.shape))
+            step_col.append(info["terminal"]["collision_failed"].tolist())
+            col_seen |= info["terminal"]["collision_failed"]
+            term_seen |= term
+            after_reset_contacts.append(env.robot_table_contact.tolist())
+            after_reset_ever.append(env.metrics.ever_robot_table_contact.tolist())
+            env3_table_forces.append(float(env.table_force[3].item()))
+
+        print(
+            json.dumps(
+                {
+                    "expected_links": expected_robot_links,
+                    "unfiltered": unfiltered,
+                    "env1_finger_min_z": env1_finger_min_z,
+                    "col_seen": col_seen.tolist(),
+                    "term_seen": term_seen.tolist(),
+                    "step_col": step_col,
+                    "obs_shapes": obs_shapes,
+                    "after_reset_contacts": after_reset_contacts,
+                    "after_reset_ever": after_reset_ever,
+                    "env3_min_table_force": min(env3_table_forces),
+                }
+            )
+        )
+        gs.destroy()
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=project_root,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert result.returncode == 0, f"stderr:\n{result.stderr}\nstdout:\n{result.stdout}"
+    data = json.loads(result.stdout.strip().splitlines()[-1])
+    assert data["unfiltered"]["contact"] == data["expected_links"]
+    assert data["unfiltered"]["force"] == data["expected_links"]
+    assert data["env1_finger_min_z"] > 0.10
+    assert data["col_seen"] == [True, True, True, False]
+    assert data["term_seen"] == [True, True, True, False]
+    assert data["step_col"][-1] == [False, False, False, False]
+    assert all(shape == [4, 70] for shape in data["obs_shapes"])
+    assert data["after_reset_contacts"][-1] == [False, False, False, False]
+    assert data["after_reset_ever"][-1] == [False, False, False, False]
+    assert data["env3_min_table_force"] > 0.1
+
+
 def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypatch):
     from ufactory.robots.runtime import get_robot_runtime_profile
     from ufactory.simulation import JointServoDrive
