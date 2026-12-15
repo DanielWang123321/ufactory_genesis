@@ -42,13 +42,21 @@ def has_bilateral_contact_force(
     *,
     min_force_n: float = 1e-4,
 ) -> bool:
-    """Return true when both finger contact-force sensors read at least ``min_force_n``."""
+    """Return true when both finger contact-force sensors read finite forces >= ``min_force_n``."""
+    threshold = float(min_force_n)
+    if not math.isfinite(threshold) or threshold < 0.0:
+        raise ValueError("min_force_n must be finite and non-negative")
     if left_sensor is None or right_sensor is None:
         return False
-    threshold = float(min_force_n)
     for sensor in (left_sensor, right_sensor):
         vec = _to_numpy(sensor.read()).reshape(-1)
-        if vec.size < 3 or float(np.linalg.norm(vec[:3])) < threshold:
+        if vec.size < 3:
+            return False
+        force = vec[:3]
+        if not np.all(np.isfinite(force)):
+            return False
+        norm = math.hypot(float(force[0]), float(force[1]), float(force[2]))
+        if not math.isfinite(norm) or norm < threshold:
             return False
     return True
 

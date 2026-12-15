@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from ufactory.simulation.compat import GenesisCompatibilityError
@@ -113,16 +113,44 @@ def add_contact_sensor(
     )
 
 
+def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
+    """Work around Genesis SimpleSensor.reset fancy-indexing copy bug on ``_cur_random_walk``."""
+
+    metadata_map = getattr(manager, "_sensors_metadata", None)
+    if not isinstance(metadata_map, Mapping) or not metadata_map:
+        return
+    sanitize = getattr(sim, "sanitize_envs_idx", None)
+    resolved_idx = sanitize(envs_idx) if callable(sanitize) else envs_idx
+    for metadata in metadata_map.values():
+        cur_rw = getattr(metadata, "_cur_random_walk", None)
+        if cur_rw is None:
+            continue
+        numel = getattr(cur_rw, "numel", None)
+        if callable(numel) and numel() == 0:
+            continue
+        if resolved_idx is None:
+            cur_rw.zero_()
+        else:
+            idx = (
+                resolved_idx.to(device=cur_rw.device)
+                if hasattr(resolved_idx, "to") and hasattr(cur_rw, "device")
+                else resolved_idx
+            )
+            cur_rw[idx] = 0.0
+
+
 def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
     """Reset sensor buffers for ``envs_idx`` without invoking a full ``scene.reset()``."""
 
-    manager = getattr(getattr(scene, "_sim", None), "_sensor_manager", None)
+    sim = getattr(scene, "_sim", None)
+    manager = getattr(sim, "_sensor_manager", None)
     reset_fn = getattr(manager, "reset", None)
     if not callable(reset_fn):
         raise GenesisCompatibilityError(
             "Genesis scene does not expose _sim._sensor_manager.reset for partial sensor reset."
         )
     reset_fn(envs_idx=envs_idx)
+    _clear_sensor_random_walk(sim, manager, envs_idx)
 
 
 __all__ = [

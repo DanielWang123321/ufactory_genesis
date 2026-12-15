@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -19,6 +18,7 @@ from ufactory.training.pick_place_config import (
     PICK_PLACE_NUM_OBS,
     SPAWN_XY_LOWER,
     SPAWN_XY_UPPER,
+    validate_pick_place_contact_force_sensor_config,
 )
 from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M, effective_max_joint_delta_rad
 from ufactory.training.recipe import load_training_recipe
@@ -286,17 +286,14 @@ def build_pick_place_task_configs(
             f"pick-place v{PICK_PLACE_ENV_VERSION} requires 70 observations and 4 continuous command increments"
         )
     env_cfg["task_name"] = "pick_place"
-    raw_sensor_cfg = env_cfg.get("contact_force_sensor")
-    if raw_sensor_cfg is None:
-        env_cfg.pop("contact_force_sensor", None)
+    sensor_cfg = validate_pick_place_contact_force_sensor_config(
+        env_cfg.get("contact_force_sensor"),
+        ctrl_dt=float(params["control_dt_s"]),
+    )
+    if sensor_cfg:
+        env_cfg["contact_force_sensor"] = sensor_cfg
     else:
-        if not isinstance(raw_sensor_cfg, Mapping):
-            raise ValueError("pick-place contact_force_sensor must be a mapping when set")
-        sensor_cfg = dict(raw_sensor_cfg)
-        if sensor_cfg:
-            env_cfg["contact_force_sensor"] = sensor_cfg
-        else:
-            env_cfg.pop("contact_force_sensor", None)
+        env_cfg.pop("contact_force_sensor", None)
     if float(env_cfg.get("reward_gamma", 0.995)) != float(recipe["train"]["algorithm"]["gamma"]):
         raise ValueError("pick-place reward_gamma must match PPO gamma for potential shaping")
     sb3_cfg = recipe["train"].get("sb3")

@@ -195,6 +195,55 @@ def test_reset_scene_sensors_calls_manager_or_fails_fast() -> None:
         reset_scene_sensors(broken_scene, [0])
 
 
+def test_reset_scene_sensors_clears_random_walk_in_place() -> None:
+    torch = pytest.importorskip("torch")
+
+    rw_buf = torch.tensor([[0.25, -0.1, 0.05], [-0.3, 0.4, -0.2]], dtype=torch.float32)
+    empty_buf = torch.zeros((0, 0), dtype=torch.float32)
+    metadata_map = {
+        "ContactForceSensor": SimpleNamespace(_cur_random_walk=rw_buf),
+        "EmptySensor": SimpleNamespace(_cur_random_walk=empty_buf),
+        "CameraSensor": SimpleNamespace(),
+    }
+    calls: list[object] = []
+
+    def sanitize(envs_idx: object) -> torch.Tensor:
+        if envs_idx is None:
+            return torch.tensor([0, 1], dtype=torch.int32)
+        return torch.as_tensor(envs_idx, dtype=torch.int32).reshape(-1)
+
+    def manager_reset(*, envs_idx: object = None) -> None:
+        calls.append(envs_idx)
+        # Replicate Genesis SimpleSensor.reset fancy-indexing copy bug: fill_ does not mutate rw_buf.
+        idx = sanitize(envs_idx)
+        rw_buf[idx, ...].fill_(0.0)
+
+    scene = SimpleNamespace(
+        _sim=SimpleNamespace(
+            sanitize_envs_idx=sanitize,
+            _sensor_manager=SimpleNamespace(reset=manager_reset, _sensors_metadata=metadata_map),
+        )
+    )
+
+    reset_scene_sensors(scene, torch.tensor([0]))
+    torch.testing.assert_close(rw_buf[0], torch.zeros(3))
+    torch.testing.assert_close(rw_buf[1], torch.tensor([-0.3, 0.4, -0.2]))
+
+    reset_scene_sensors(scene, None)
+    torch.testing.assert_close(rw_buf, torch.zeros((2, 3)))
+    assert len(calls) == 2
+
+    # Fallback when sim lacks sanitize_envs_idx and envs_idx is None.
+    rw_buf.copy_(torch.tensor([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]))
+    scene_no_sanitize = SimpleNamespace(
+        _sim=SimpleNamespace(
+            _sensor_manager=SimpleNamespace(reset=lambda *, envs_idx=None: None, _sensors_metadata=metadata_map),
+        )
+    )
+    reset_scene_sensors(scene_no_sanitize, None)
+    torch.testing.assert_close(rw_buf, torch.zeros((2, 3)))
+
+
 @pytest.mark.gpu
 def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None:
     gs = pytest.importorskip("genesis")
@@ -375,6 +424,46 @@ def test_contact_force_sensor_delay_partial_reset_prevents_leak_gpu() -> None:
         assert float(torch.linalg.vector_norm(s_left.read_ground_truth()[0]).item()) == 0.0
         assert float(torch.linalg.vector_norm(s_left.read()[0]).item()) < 1.0
         assert float(torch.linalg.vector_norm(s_left.read()[1]).item()) > 10.0
+
+
+@pytest.mark.gpu
+def test_contact_force_sensor_random_walk_partial_reset_gpu() -> None:
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+
+    from ufactory.config import load_runtime_config
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager(load_runtime_config("xarm6").simulation):
+        scene = gs.Scene(
+            show_viewer=False,
+            sim_options=gs.options.SimOptions(dt=0.02, gravity=(0, 0, 0)),
+        )
+        a = scene.add_entity(gs.morphs.Box(size=(0.1,) * 3, fixed=True))
+        b = scene.add_entity(gs.morphs.Box(size=(0.1,) * 3, pos=(0, 0, 0.5)))
+        sensor = add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.05)
+        add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.01)
+        scene.build(n_envs=2)
+
+        for _ in range(4):
+            scene.step()
+        before = sensor.read().clone()
+        assert float(torch.linalg.vector_norm(before[0]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(before[1]).item()) > 0.0
+
+        env0 = torch.tensor([0], device=gs.device, dtype=torch.long)
+        reset_scene_sensors(scene, env0)
+        torch.testing.assert_close(sensor.read()[0], torch.zeros(3, device=gs.device))
+
+        sensor.set_random_walk(0.0)
+        scene.step()
+        torch.testing.assert_close(sensor.read()[0], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor.read()[1], before[1])
+        torch.testing.assert_close(sensor.read_ground_truth(), torch.zeros((2, 3), device=gs.device))
+
+        reset_scene_sensors(scene, None)
+        scene.step()
+        torch.testing.assert_close(sensor.read(), torch.zeros((2, 3), device=gs.device))
 
 
 @pytest.mark.gpu

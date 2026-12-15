@@ -218,9 +218,19 @@ def test_lite6_pneumatic_adapter_binary_protocol_and_contact_latch() -> None:
     sim_grip.apply()
     assert robot.ctrl_calls[-1][1] == [6]
     assert float(robot.ctrl_calls[-1][0].reshape(-1)[0]) == pytest.approx(0.0)
-    # Single-finger contact must not latch.
+    # Single-finger contact or non-finite force readings must not latch.
     assert sim_grip.observe_and_latch_contact() is None
     assert sim_grip.contact_latched is False
+
+    for invalid_force in (
+        (math.nan, 0.0, 0.0),
+        (0.0, math.inf, 0.0),
+        (0.0, 0.0, -math.inf),
+        (1.5e308, 1.5e308, 0.0),
+    ):
+        left_sensor.force = np.array(invalid_force, dtype=np.float64)
+        assert sim_grip.observe_and_latch_contact() is None
+        assert sim_grip.contact_latched is False
 
     left_sensor.force = np.array((0.0, -1.0, 0.0), dtype=np.float64)
     latched = sim_grip.observe_and_latch_contact()

@@ -527,6 +527,43 @@ def test_bilateral_finger_contact_respects_force_threshold() -> None:
     assert sim_executor._has_bilateral_finger_object_contact(below_threshold, min_force_n=0.05) is True
 
 
+def test_bilateral_finger_contact_rejects_non_finite_forces_and_invalid_threshold() -> None:
+    from ufactory.simulation.pneumatic_gripper import has_bilateral_contact_force
+
+    valid = _FakeContactSensor((0.0, 1.0, 0.0))
+    at_threshold_f64 = SimpleNamespace(read=lambda: np.array([[0.0, 1e-4, 0.0]], dtype=np.float64))
+    above_threshold_f32 = _FakeContactSensor((0.0, 2e-4, 0.0))
+    assert has_bilateral_contact_force(at_threshold_f64, valid) is True
+    assert has_bilateral_contact_force(valid, at_threshold_f64) is True
+    assert has_bilateral_contact_force(above_threshold_f32, valid) is True
+
+    for bad_vec in (
+        (float("nan"), 0.0, 0.0),
+        (0.0, float("inf"), 0.0),
+        (0.0, float("-inf"), 0.0),
+        (1.5e308, 1.5e308, 0.0),
+    ):
+        bad = SimpleNamespace(read=lambda vec=bad_vec: np.array([vec], dtype=np.float64))
+        for left, right in ((bad, valid), (valid, bad)):
+            ctx = _FakeCtx(
+                robot=_FakeRobot(contact_limited_drive=0.45),
+                scene=_FakeScene(),
+                obj=_FakeObj(link_idx=20),
+                ik_link=_FakeLink(idx=30),
+                left_contact_sensor=left,
+                right_contact_sensor=right,
+                arm_dof_idx=[0],
+                gripper_dof_idx=[1],
+                home_qpos=np.zeros(2),
+            )
+            assert has_bilateral_contact_force(left, right) is False
+            assert sim_executor._should_weld_grasp(ctx, 0.0) is False
+
+    for bad_thresh in (-0.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="min_force_n"):
+            has_bilateral_contact_force(valid, valid, min_force_n=bad_thresh)
+
+
 def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
     from ufactory.control import ArmController
     from ufactory.robots.runtime import get_robot_runtime_profile

@@ -99,6 +99,8 @@ def test_pick_place_supported_overrides_reach_the_environment(tmp_path) -> None:
 
 def test_pick_place_optional_contact_force_sensor_config(tmp_path) -> None:
     pytest.importorskip("trimesh")
+    from ufactory.training.pick_place_config import validate_pick_place_contact_force_sensor_config
+
     recipe = load_training_recipe(GRASP_RECIPE)
 
     # Default / empty dict is omitted cleanly.
@@ -108,12 +110,34 @@ def test_pick_place_optional_contact_force_sensor_config(tmp_path) -> None:
     env_empty, _, _ = build_pick_place_task_configs("xarm6", recipe_path=empty_path)
     assert "contact_force_sensor" not in env_empty
 
-    # Non-empty mapping is preserved.
+    # Non-empty valid mapping is preserved and normalized.
     recipe["environment"]["contact_force_sensor"] = {"delay": 0.02, "noise": 0.05}
     noisy_path = tmp_path / "noisy_sensor.yaml"
     noisy_path.write_text(_yaml(recipe), encoding="utf-8")
     env_noisy, _, _ = build_pick_place_task_configs("xarm6", recipe_path=noisy_path)
     assert env_noisy["contact_force_sensor"] == {"delay": 0.02, "noise": 0.05}
+
+    # Signed scalar/3-vector bias, 3-vectors for imperfections, and jitter <= delay <= ctrl_dt are accepted.
+    recipe["environment"]["contact_force_sensor"] = {
+        "delay": 0.02,
+        "jitter": 0.02,
+        "bias": [-0.1, 0.0, 0.2],
+        "noise": [0.01, 0.02, 0.03],
+        "random_walk": 0.005,
+        "resolution": [0.001, 0.001, 0.002],
+    }
+    full_path = tmp_path / "full_sensor.yaml"
+    full_path.write_text(_yaml(recipe), encoding="utf-8")
+    env_full, _, _ = build_pick_place_task_configs("xarm6", recipe_path=full_path)
+    assert env_full["contact_force_sensor"] == {
+        "delay": 0.02,
+        "jitter": 0.02,
+        "bias": [-0.1, 0.0, 0.2],
+        "noise": [0.01, 0.02, 0.03],
+        "random_walk": 0.005,
+        "resolution": [0.001, 0.001, 0.002],
+    }
+    assert validate_pick_place_contact_force_sensor_config({"bias": -0.2}) == {"bias": -0.2}
 
     # Non-mapping is rejected.
     recipe["environment"]["contact_force_sensor"] = "invalid"
@@ -121,6 +145,53 @@ def test_pick_place_optional_contact_force_sensor_config(tmp_path) -> None:
     bad_path.write_text(_yaml(recipe), encoding="utf-8")
     with pytest.raises(ValueError, match="contact_force_sensor must be a mapping"):
         build_pick_place_task_configs("xarm6", recipe_path=bad_path)
+
+
+@pytest.mark.parametrize(
+    "opts,expected_field",
+    [
+        ({"history_length": 2}, "history_length"),
+        ({"max_force": 0.03}, "max_force"),
+        ({"min_force": 0.4}, "min_force"),
+        ({"filter_link_idx": []}, "filter_link_idx"),
+        ({"noise": -0.05}, "noise"),
+        ({"random_walk": -0.01}, "random_walk"),
+        ({"resolution": -0.01}, "resolution"),
+        ({"delay": -0.02}, "delay"),
+        ({"jitter": -0.01}, "jitter"),
+        ({"noise": [0.1, -0.1, 0.1]}, "noise"),
+        ({"noise": [0.1, 0.2]}, "noise"),
+        ({"bias": [0.1, 0.2, 0.3, 0.4]}, "bias"),
+        ({"delay": True}, "delay"),
+        ({"bias": False}, "bias"),
+        ({"noise": [0.1, True, 0.2]}, "noise"),
+        ({"delay": 0.0, "jitter": 0.01}, "jitter"),
+        ({"delay": 0.04, "jitter": 0.03}, "jitter"),
+    ],
+)
+def test_pick_place_rejects_invalid_contact_force_sensor_options(tmp_path, opts, expected_field) -> None:
+    pytest.importorskip("trimesh")
+    recipe = load_training_recipe(GRASP_RECIPE)
+    recipe["environment"]["contact_force_sensor"] = opts
+    path = tmp_path / "invalid_sensor.yaml"
+    path.write_text(_yaml(recipe), encoding="utf-8")
+    with pytest.raises(ValueError, match=expected_field):
+        build_pick_place_task_configs("xarm6", recipe_path=path)
+
+
+@pytest.mark.parametrize(
+    "opts,expected_field",
+    [
+        ({"delay": float("nan")}, "delay"),
+        ({"noise": float("inf")}, "noise"),
+        ({"bias": [0.0, float("-inf"), 0.0]}, "bias"),
+    ],
+)
+def test_pick_place_sensor_validator_rejects_non_finite_values(opts, expected_field) -> None:
+    from ufactory.training.pick_place_config import validate_pick_place_contact_force_sensor_config
+
+    with pytest.raises(ValueError, match=expected_field):
+        validate_pick_place_contact_force_sensor_config(opts, ctrl_dt=0.02)
 
 
 def test_command_line_train_settings_override_recipe() -> None:

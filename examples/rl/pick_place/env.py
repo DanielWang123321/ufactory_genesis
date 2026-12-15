@@ -46,6 +46,7 @@ from ufactory.training.pick_place_config import (
     TARGET_PAD_POS,
     TARGET_PAD_SIZE,
     TOUCHDOWN_REF_MARGIN_Z,
+    validate_pick_place_contact_force_sensor_config,
 )
 from ufactory.visualization import start_deferred_viewer
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
@@ -104,7 +105,7 @@ def _contact_sensor_has_imperfections(opts: Mapping[str, Any] | None) -> bool:
 def _contact_sensor_needs_reset(opts: Mapping[str, Any] | None) -> bool:
     if not opts:
         return False
-    return any(_has_nonzero_option(opts.get(key)) for key in ("delay", "jitter", "history_length", "random_walk"))
+    return any(_has_nonzero_option(opts.get(key)) for key in ("delay", "jitter", "random_walk"))
 
 
 class XArm6PickPlaceEnv:
@@ -153,6 +154,10 @@ class XArm6PickPlaceEnv:
         self.substeps = int(env_cfg.get("substeps", SUBSTEPS))
         substep_dt = validate_g2_contact_substeps(dt=self.ctrl_dt, substeps=self.substeps)
         self.max_episode_length = math.ceil(float(env_cfg.get("episode_length_s", EPISODE_LENGTH_S)) / self.ctrl_dt)
+        finger_sensor_opts = validate_pick_place_contact_force_sensor_config(
+            env_cfg.get("contact_force_sensor"),
+            ctrl_dt=self.ctrl_dt,
+        )
 
         self.action_scale = float(env_cfg.get("action_scale", ACTION_SCALE))
         self.action_clip = float(env_cfg.get("action_clip", 1.0))
@@ -281,7 +286,6 @@ class XArm6PickPlaceEnv:
 
         self.left_finger_link = self.robot.get_link("left_finger")
         self.right_finger_link = self.robot.get_link("right_finger")
-        finger_sensor_opts = dict(env_cfg.get("contact_force_sensor") or {})
         self._finger_sensor_imperfect = _contact_sensor_has_imperfections(finger_sensor_opts)
         self._finger_sensor_needs_reset = _contact_sensor_needs_reset(finger_sensor_opts)
         self.left_contact_sensor = add_contact_force_sensor(
