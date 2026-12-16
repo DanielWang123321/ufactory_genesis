@@ -48,7 +48,6 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
         "examples/simulation/packaging/README.md",
         "examples/simulation/packaging/README_zh.md",
         "examples/rl/pick_place/env.py",
-        "examples/rl/pick_place/contacts.py",
         "examples/rl/pick_place/expert.py",
         "examples/rl/pick_place/evaluate.py",
         "examples/rl/pick_place/metrics.py",
@@ -73,6 +72,7 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
     }
     assert all((PROJECT_ROOT / relative).is_file() for relative in expected)
     for removed in (
+        "examples/rl/pick_place/contacts.py",
         "examples/visualization/view_gripper_g2.py",
         "examples/visualization/view_bio_gripper_g2.py",
         "examples/visualization/view_lite6_gripper.py",

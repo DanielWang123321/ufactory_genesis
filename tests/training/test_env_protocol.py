@@ -219,6 +219,11 @@ def test_build_sb3_train_config_for_reach_and_pick_place(tmp_path: Path) -> None
     with pytest.raises(ValueError, match="SB3 SAC gamma"):
         build_pick_place_task_configs("xarm6", recipe_path=pp_sac_bad_path)
 
+
+def test_build_pick_place_task_configs_accepts_matching_sb3_sac_gamma(tmp_path: Path) -> None:
+    pytest.importorskip("trimesh")
+    import yaml
+
     pp_sac_ok = load_training_recipe(PICK_PLACE_RECIPE)
     pp_sac_ok["train"]["sb3"] = {"algorithm": "SAC", "sac": {"gamma": 0.995}}
     pp_sac_ok_path = tmp_path / "pp_sac_ok.yaml"
