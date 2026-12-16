@@ -22,6 +22,13 @@ import numpy as np
 
 from ufactory.config.assets import AssetStore, discover_asset_store
 from ufactory.config.models import DYNAMICS_PROFILE_RAW
+from ufactory.control.collision_detection import (
+    DEFAULT_COLLISION_SENSITIVITY,
+    MAX_COLLISION_SENSITIVITY,
+    MIN_COLLISION_SENSITIVITY,
+    CollisionCheckResult,
+    CurrentCollisionDetector,
+)
 from ufactory.control.dynamics_chain import (
     DEFAULT_GRAVITY_DIRECTION,
     ArmDynamicsChain,
@@ -65,6 +72,7 @@ ERROR_NONE = 0
 ERROR_IK_FAILED = 21
 ERROR_OVERSPEED = 24
 ERROR_OVERLOAD = 31
+ERROR_COLLISION = ERROR_OVERLOAD
 ERROR_INVALID_MODE = -1
 ERROR_INVALID_ARG = -2
 
@@ -154,6 +162,8 @@ class ArmController:
         joint_speed_limit_rad_s: float = DEFAULT_HARDWARE_JOINT_SPEED_LIMIT_RAD_S,
         check_torque_limits: bool = True,
         overload_duration_s: float = 0.0,
+        collision_sensitivity: int = DEFAULT_COLLISION_SENSITIVITY,
+        collision_rebound: bool = False,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
     ) -> None:
@@ -163,6 +173,8 @@ class ArmController:
             raise ValueError(f"servo_rate_hz must lie in [{MIN_SERVO_RATE_HZ}, {MAX_SERVO_RATE_HZ}] Hz")
         if not isinstance(allow_approx_motion, bool):
             raise TypeError("allow_approx_motion must be a bool")
+        if not isinstance(collision_rebound, bool):
+            raise TypeError("collision_rebound must be a bool")
         if not math.isfinite(joint_speed_limit_rad_s) or joint_speed_limit_rad_s <= 0.0:
             raise ValueError("joint_speed_limit_rad_s must be finite and positive")
         if not math.isfinite(overload_duration_s) or overload_duration_s < 0.0:
@@ -179,10 +191,17 @@ class ArmController:
         self._joint_speed_limit_rad_s = float(joint_speed_limit_rad_s)
         self._check_torque_limits = bool(check_torque_limits)
         self._overload_duration_s = float(overload_duration_s)
+        self._collision_rebound = bool(collision_rebound)
         self._hardware_arm = hardware_arm
 
         self._fallback_tcp_load = TcpLoad()
         self._fallback_gravity_direction: FloatArray = np.asarray(DEFAULT_GRAVITY_DIRECTION, dtype=np.float64)
+        self._collision_detector = CurrentCollisionDetector(
+            chain.robot_key,
+            chain.dof,
+            sensitivity=collision_sensitivity,
+            kt_output_nm_per_a=None if dynamics is None else dynamics.kt_output_nm_per_a,
+        )
 
         self._mode: int = MODE_POSITION
         self._state: int = STATE_READY
@@ -194,6 +213,7 @@ class ArmController:
         self._servo_overload_s: FloatArray = np.zeros(chain.dof, dtype=np.float64)
         self._last_motion: PlannedMotion | None = None
         self._last_step: IKStepResult | None = None
+        self._last_collision_check: CollisionCheckResult | None = None
 
     @classmethod
     def from_robot(
@@ -216,6 +236,8 @@ class ArmController:
         joint_speed_limit_rad_s: float = DEFAULT_HARDWARE_JOINT_SPEED_LIMIT_RAD_S,
         check_torque_limits: bool = True,
         overload_duration_s: float = 0.0,
+        collision_sensitivity: int = DEFAULT_COLLISION_SENSITIVITY,
+        collision_rebound: bool = False,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
         asset_store: AssetStore | None = None,
@@ -254,6 +276,8 @@ class ArmController:
             joint_speed_limit_rad_s=joint_speed_limit_rad_s,
             check_torque_limits=check_torque_limits,
             overload_duration_s=overload_duration_s,
+            collision_sensitivity=collision_sensitivity,
+            collision_rebound=collision_rebound,
             initial_q_rad=initial_q_rad,
             hardware_arm=hardware_arm,
         )
@@ -337,6 +361,22 @@ class ArmController:
     def approx_config(self) -> ApproxMotionConfig:
         return self._approx_config
 
+    @property
+    def collision_sensitivity(self) -> int:
+        return self._collision_detector.sensitivity
+
+    @property
+    def collision_rebound(self) -> bool:
+        return self._collision_rebound
+
+    @property
+    def collision_detector(self) -> CurrentCollisionDetector:
+        return self._collision_detector
+
+    @property
+    def last_collision_check(self) -> CollisionCheckResult | None:
+        return self._last_collision_check
+
     # ------------------------------------------------------------------ xArm-SDK-compatible configuration & state
 
     def set_mode(self, mode: int) -> int:
@@ -345,6 +385,7 @@ class ArmController:
         self._mode = int(mode)
         self._qd_rad.fill(0.0)
         self._servo_overload_s.fill(0.0)
+        self._collision_detector.reset()
         if self._hardware_arm is not None:
             return int(self._hardware_arm.set_mode(self._mode))
         return ERROR_NONE
@@ -356,6 +397,7 @@ class ArmController:
         if self._state != STATE_READY:
             self._qd_rad.fill(0.0)
             self._servo_overload_s.fill(0.0)
+            self._collision_detector.reset()
         if self._hardware_arm is not None:
             return int(self._hardware_arm.set_state(self._state))
         return ERROR_NONE
@@ -363,11 +405,47 @@ class ArmController:
     def clean_error(self) -> int:
         self._error_code = ERROR_NONE
         self._servo_overload_s.fill(0.0)
+        self._collision_detector.reset()
+        self._last_collision_check = None
         if self._state == STATE_STOP:
             self._state = STATE_READY
         if self._hardware_arm is not None:
             return int(self._hardware_arm.clean_error())
         return ERROR_NONE
+
+    def set_collision_sensitivity(self, value: int, *, wait: bool = True) -> int:
+        """Set C31 collision sensitivity (0=disabled, 1..5=sensitivity; mirrors ``XArmAPI.set_collision_sensitivity``)."""
+
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            return ERROR_INVALID_ARG
+        iv = int(value)
+        if not (MIN_COLLISION_SENSITIVITY <= iv <= MAX_COLLISION_SENSITIVITY):
+            return ERROR_INVALID_ARG
+        self._collision_detector.set_sensitivity(iv)
+        self._last_collision_check = None
+        if self._hardware_arm is not None:
+            return int(self._hardware_arm.set_collision_sensitivity(iv, wait=wait))
+        return ERROR_NONE
+
+    def get_collision_sensitivity(self) -> tuple[int, int]:
+        """Return ``(0, sensitivity)`` matching xArm controller sensitivity setting."""
+
+        return (ERROR_NONE, self._collision_detector.sensitivity)
+
+    def set_collision_rebound(self, on: bool) -> int:
+        """Enable/disable post-collision rebound (mirrors ``XArmAPI.set_collision_rebound``)."""
+
+        if not isinstance(on, bool):
+            raise TypeError("on must be a bool")
+        self._collision_rebound = bool(on)
+        if self._hardware_arm is not None:
+            return int(self._hardware_arm.set_collision_rebound(self._collision_rebound))
+        return ERROR_NONE
+
+    def get_collision_rebound(self) -> tuple[int, int]:
+        """Return ``(0, 1 if enabled else 0)`` for collision rebound state."""
+
+        return (ERROR_NONE, 1 if self._collision_rebound else 0)
 
     def set_allow_approx_motion(self, on_off: bool) -> int:
         """Enable/disable singularity approximate DLS motion (mirrors ``XArmAPI.set_allow_approx_motion``)."""
@@ -407,6 +485,7 @@ class ArmController:
                 tcp_load=self._dynamics.tcp_load,
                 dynamics_profile=self._dynamics.dynamics_profile,
                 base_mass_kg=self._dynamics.base_mass_kg,
+                kt_output_nm_per_a=self._dynamics.kt_output_nm_per_a,
             )
         if self._hardware_arm is not None:
             return int(self._hardware_arm.set_tcp_offset(offset_rad.tolist(), is_radian=True))
@@ -488,6 +567,8 @@ class ArmController:
             np.zeros(self.dof, dtype=np.float64) if qd_rad_s is None else self._chain.validate_q(qd_rad_s).copy()
         )
         self._servo_overload_s.fill(0.0)
+        self._collision_detector.reset()
+        self._last_collision_check = None
         self._error_code = ERROR_NONE
         self._state = STATE_READY
 
@@ -572,6 +653,52 @@ class ArmController:
             include_damping=include_damping,
             include_friction=include_friction,
         )
+
+    def check_collision_feedback(
+        self,
+        q_rad: Sequence[float] | FloatArray,
+        qd_rad_s: Sequence[float] | FloatArray,
+        *,
+        currents_a: Sequence[float] | FloatArray | None = None,
+        tau_measured_nm: Sequence[float] | FloatArray | None = None,
+        qdd_rad_s2: Sequence[float] | FloatArray | None = None,
+        target_qd_rad_s: Sequence[float] | FloatArray | None = None,
+        dt_s: float | None = None,
+        include_friction: bool = True,
+    ) -> CollisionCheckResult:
+        """Evaluate one feedback step against model inverse dynamics for C31 collision detection.
+
+        Trips ``error_code = ERROR_COLLISION (31)`` and transitions ``state = STATE_STOP``
+        when any joint credit accumulates to ``GOAL = 30``.
+        """
+
+        if self._dynamics is None:
+            raise RuntimeError("ArmController dynamics chain is not configured")
+        step_dt = (
+            1.0 / (self._servo_rate_hz if self._mode == MODE_SERVO else self._control_rate_hz)
+            if dt_s is None
+            else float(dt_s)
+        )
+        tau_theory = self._dynamics.inverse_dynamics(
+            q_rad,
+            qd_rad_s,
+            qdd_rad_s2,
+            include_friction=include_friction,
+        )
+        result = self._collision_detector.update(
+            tau_theory,
+            qd_rad_s=qd_rad_s,
+            dt_s=step_dt,
+            currents_a=currents_a,
+            tau_measured_nm=tau_measured_nm,
+            target_qd_rad_s=target_qd_rad_s,
+        )
+        self._last_collision_check = result
+        if result.triggered:
+            self._error_code = ERROR_COLLISION
+            self._state = STATE_STOP
+            self._qd_rad.fill(0.0)
+        return result
 
     def _evaluate_trajectory_torques(
         self,

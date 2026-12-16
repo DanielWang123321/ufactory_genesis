@@ -93,6 +93,7 @@ class ShowcaseRobotCtx:
     arm_controller: object | None = None
     arm_servo: object | None = None
     arm_feedforward: bool = False
+    arm_collision_monitor: object | None = None
     left_contact_sensor: object | None = None
     right_contact_sensor: object | None = None
 
@@ -265,9 +266,18 @@ def init_showcase_robot(
     arm_servo_integral: bool = True,
     arm_feedforward: bool = False,
     dynamics_profile: str | None = None,
+    collision_sensitivity: int = 0,
+    collision_rebound: bool = False,
 ) -> ShowcaseRobotCtx:
     """Apply PD gains, set home qpos via IK, and prime finger geometry."""
+    if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
+        raise ValueError("collision_sensitivity must be an integer in [0, 5]")
+    if not (0 <= collision_sensitivity <= 5):
+        raise ValueError(f"collision_sensitivity must lie in [0, 5], got {collision_sensitivity}")
+    if not isinstance(collision_rebound, bool):
+        raise TypeError("collision_rebound must be a bool")
     config = runtime_config or load_runtime_config(layout.robot_key, task="packaging_showcase")
+    resolved_dynamics_profile = dynamics_profile or config.arm.dynamics_profile
     task_layout = packaging_layout(config)
     gripper = config.gripper
     if gripper is None:
@@ -277,7 +287,7 @@ def init_showcase_robot(
         layout,
         config,
         calibrated_g2=calibrated_g2,
-        dynamics_profile=dynamics_profile,
+        dynamics_profile=resolved_dynamics_profile,
     )
     from ufactory.robots.capabilities import GripperActuationKind
     from ufactory.simulation.g2_adapter import G2GenesisController
@@ -312,6 +322,7 @@ def init_showcase_robot(
             urdf_path=urdf_model_path,
             servo_rate_hz=float(config.motion.rate_hz),
             allow_approx_motion=bool(config.motion.allow_approx_motion),
+            dynamics_profile=resolved_dynamics_profile,
         )
     home_qpos_saved = _init_home_qpos(
         robot,
@@ -360,6 +371,21 @@ def init_showcase_robot(
         dtype=gs.tc_float,
     )
     reset_arm_servo(arm_servo, home_qpos_saved[0, arm_dof_idx], arm_controller=arm_controller)
+    arm_collision_monitor = None
+    if collision_sensitivity > 0:
+        if arm_controller is None:
+            raise RuntimeError("collision_sensitivity > 0 requires a robot URDF and ArmController")
+        from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig
+
+        arm_collision_monitor = ArmCollisionMonitor(
+            robot,
+            arm_dof_idx,
+            arm_controller,
+            ArmCollisionMonitorConfig(
+                sensitivity=int(collision_sensitivity),
+                rebound_enabled=bool(collision_rebound),
+            ),
+        )
     return ShowcaseRobotCtx(
         ik_link=ik_link,
         left_finger=left_finger,
@@ -384,6 +410,7 @@ def init_showcase_robot(
         arm_controller=arm_controller,
         arm_servo=arm_servo,
         arm_feedforward=bool(arm_feedforward),
+        arm_collision_monitor=arm_collision_monitor,
         left_contact_sensor=left_contact_sensor,
         right_contact_sensor=right_contact_sensor,
     )
@@ -604,6 +631,7 @@ def trajectory_context(
         arm_controller=getattr(ctx, "arm_controller", None),
         arm_servo=getattr(ctx, "arm_servo", None),
         arm_feedforward=bool(getattr(ctx, "arm_feedforward", False)),
+        arm_collision_monitor=getattr(ctx, "arm_collision_monitor", None),
         left_contact_sensor=getattr(ctx, "left_contact_sensor", None),
         right_contact_sensor=getattr(ctx, "right_contact_sensor", None),
     )
@@ -821,6 +849,8 @@ class PackagingSimulationOptions:
     report: Path | None = None
     arm_servo_delay: bool = False
     arm_feedforward: bool = False
+    collision_sensitivity: int = 0
+    collision_rebound: bool = False
 
 
 def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config) -> int:
@@ -829,6 +859,10 @@ def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config
         raise ValueError("speed must be finite and positive")
     if options.cycles is not None and options.cycles < 1:
         raise ValueError("cycles must be at least 1")
+    if isinstance(options.collision_sensitivity, bool) or not isinstance(options.collision_sensitivity, int):
+        raise ValueError("collision_sensitivity must be an integer in [0, 5]")
+    if not (0 <= options.collision_sensitivity <= 5):
+        raise ValueError("collision_sensitivity must lie in [0, 5]")
     if runtime_config.gripper is None:
         raise ValueError("packaging requires a configured gripper")
     if is_calibrated_adaptive_gripper(runtime_config.gripper.adapter):
@@ -870,6 +904,8 @@ def _run_packaging_sim_body(args: PackagingSimulationOptions, runtime_config) ->
         runtime_config=runtime_config,
         arm_servo_delay=bool(args.arm_servo_delay),
         arm_feedforward=bool(args.arm_feedforward),
+        collision_sensitivity=int(args.collision_sensitivity),
+        collision_rebound=bool(args.collision_rebound),
     )
     hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, args.speed))
 

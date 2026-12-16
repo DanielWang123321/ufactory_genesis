@@ -200,7 +200,7 @@ def _resolve_electromechanical_params(
     dynamics_profile: str,
     dynamics_calibration: Any | None,
     asset_store: AssetStore | None,
-) -> tuple[FloatArray, FloatArray, FloatArray]:
+) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray | None]:
     if dynamics_profile not in VALID_DYNAMICS_PROFILES:
         raise ValueError(f"unknown dynamics_profile: {dynamics_profile!r}; expected one of {VALID_DYNAMICS_PROFILES}")
     zeros: FloatArray = np.zeros(dof, dtype=np.float64)
@@ -209,12 +209,13 @@ def _resolve_electromechanical_params(
     except (KeyError, ValueError):
         loaded = None
     if loaded is None:
-        return zeros, zeros.copy(), zeros.copy()
+        return zeros, zeros.copy(), zeros.copy(), None
     _default_name, spec = loaded
     values = spec.profile(dynamics_profile)
     armature: FloatArray = np.asarray(values.armature, dtype=np.float64).copy()
     damping: FloatArray = np.asarray(values.damping, dtype=np.float64).copy()
     frictionloss: FloatArray = np.asarray(values.frictionloss, dtype=np.float64).copy()
+    kt_output: FloatArray = np.asarray(spec.kt_output_nm_per_a, dtype=np.float64).copy()
     if dynamics_calibration is not None:
         joint_overrides = getattr(dynamics_calibration, "joints", {})
         cal_names = tuple(getattr(dynamics_calibration, "joint_names", ()))
@@ -231,7 +232,7 @@ def _resolve_electromechanical_params(
                 damping[idx] = float(ov_dmp)
             if dynamics_profile == DYNAMICS_PROFILE_RAW and ov_frc is not None:
                 frictionloss[idx] = float(ov_frc)
-    return armature, damping, frictionloss
+    return armature, damping, frictionloss, kt_output
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,7 @@ class ArmDynamicsChain:
     tcp_load: TcpLoad
     dynamics_profile: str = DYNAMICS_PROFILE_RAW
     base_mass_kg: float = 0.0
+    kt_output_nm_per_a: FloatArray | None = None
 
     @property
     def dof(self) -> int:
@@ -279,6 +281,7 @@ class ArmDynamicsChain:
             tcp_load=load,
             dynamics_profile=self.dynamics_profile,
             base_mass_kg=self.base_mass_kg,
+            kt_output_nm_per_a=None if self.kt_output_nm_per_a is None else self.kt_output_nm_per_a.copy(),
         )
 
     def with_gravity_direction(self, direction: Sequence[float] | FloatArray) -> ArmDynamicsChain:
@@ -298,7 +301,28 @@ class ArmDynamicsChain:
             tcp_load=self.tcp_load,
             dynamics_profile=self.dynamics_profile,
             base_mass_kg=self.base_mass_kg,
+            kt_output_nm_per_a=None if self.kt_output_nm_per_a is None else self.kt_output_nm_per_a.copy(),
         )
+
+    def currents_to_torques(self, currents_a: Sequence[float] | FloatArray) -> FloatArray:
+        """Convert per-joint feedback currents (A) to output torques ``Kt * I`` (Nm)."""
+
+        if self.kt_output_nm_per_a is None:
+            raise RuntimeError("ArmDynamicsChain kt_output_nm_per_a is not configured")
+        cur: FloatArray = np.asarray(currents_a, dtype=np.float64).reshape(-1)
+        if cur.shape != (self.dof,) or not np.all(np.isfinite(cur)):
+            raise ValueError(f"currents_a must contain {self.dof} finite values")
+        return np.asarray(self.kt_output_nm_per_a * cur, dtype=np.float64)
+
+    def torques_to_currents(self, torques_nm: Sequence[float] | FloatArray) -> FloatArray:
+        """Convert per-joint output torques (Nm) to equivalent currents ``tau / Kt`` (A)."""
+
+        if self.kt_output_nm_per_a is None:
+            raise RuntimeError("ArmDynamicsChain kt_output_nm_per_a is not configured")
+        tau: FloatArray = np.asarray(torques_nm, dtype=np.float64).reshape(-1)
+        if tau.shape != (self.dof,) or not np.all(np.isfinite(tau)):
+            raise ValueError(f"torques_nm must contain {self.dof} finite values")
+        return np.asarray(tau / self.kt_output_nm_per_a, dtype=np.float64)
 
     def total_moving_mass_kg(self) -> float:
         """Return total mass of moving arm links, attached tools, and ``tcp_load``."""
@@ -677,7 +701,7 @@ def load_dynamics_chain(
         link_inertias.append(folded)
 
     base_mass = sum(iner.mass for name, iner in link_inertials.items() if name not in visited_links)
-    armature, damping, frictionloss = _resolve_electromechanical_params(
+    armature, damping, frictionloss, kt_output = _resolve_electromechanical_params(
         chain.robot_key,
         chain.dof,
         dynamics_profile=dynamics_profile,
@@ -699,6 +723,7 @@ def load_dynamics_chain(
         tcp_load=TcpLoad() if tcp_load is None else tcp_load,
         dynamics_profile=dynamics_profile,
         base_mass_kg=float(base_mass),
+        kt_output_nm_per_a=kt_output,
     )
 
 

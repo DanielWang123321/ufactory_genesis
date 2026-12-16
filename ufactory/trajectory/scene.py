@@ -32,6 +32,8 @@ from ufactory.simulation import (
     DEFAULT_FRICTION_CONE,
     DEFAULT_NOSLIP_ITERATIONS,
     DEFAULT_SOLVER_ITERATIONS,
+    ArmCollisionMonitor,
+    ArmCollisionMonitorConfig,
     GenesisRuntimeManager,
     JointServoDrive,
     add_contact_force_sensor,
@@ -125,6 +127,7 @@ class TrajSceneContext:
     arm_controller: object | None = None
     arm_servo: object | None = None
     arm_feedforward: bool = False
+    arm_collision_monitor: object | None = None
     gripper_dof_multipliers: tuple[float, ...] = ()
     tool_tip_link: object | None = None
     tcp_offset_flange_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -349,6 +352,8 @@ def build_scene(
     arm_servo_integral: bool = True,
     arm_feedforward: bool = False,
     dynamics_profile: str | None = None,
+    collision_sensitivity: int = 0,
+    collision_rebound: bool = False,
 ) -> TrajSceneContext:
     """Build the single-env Genesis scene and configure PD gains + finger offsets.
 
@@ -358,6 +363,13 @@ def build_scene(
     remain supported and use half the configured object height as their table-resting z coordinate.
     """
     runtime = get_robot_runtime_profile(robot_key, gripper=gripper)
+    if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
+        raise ValueError("collision_sensitivity must be an integer in [0, 5]")
+    if not (0 <= collision_sensitivity <= 5):
+        raise ValueError(f"collision_sensitivity must lie in [0, 5], got {collision_sensitivity}")
+    if not isinstance(collision_rebound, bool):
+        raise TypeError("collision_rebound must be a bool")
+    resolved_dynamics_profile = dynamics_profile or runtime.arm.dynamics_profile
     profile = runtime.model
     resolved_gripper = runtime.gripper
     if resolved_gripper is None and gripper != "bare":
@@ -564,7 +576,7 @@ def build_scene(
         robot,
         arm_dof_idx,
         runtime_profile=runtime,
-        dynamics_profile=dynamics_profile,
+        dynamics_profile=resolved_dynamics_profile,
     )
     if has_actuated_joints and gripper_spec is not None:
         robot.set_dofs_kp(
@@ -629,7 +641,11 @@ def build_scene(
     if home_controller is None and profile.dof == 5:
         from ufactory.control import ArmController
 
-        home_controller = ArmController.from_robot(profile.key, urdf_path=robot_urdf_path)
+        home_controller = ArmController.from_robot(
+            profile.key,
+            urdf_path=robot_urdf_path,
+            dynamics_profile=resolved_dynamics_profile,
+        )
     home_qpos_result = solve_home_ik(
         robot,
         ik_link,
@@ -698,6 +714,20 @@ def build_scene(
             profile.key,
             urdf_path=robot_urdf_path,
             check_torque_limits=False,
+            dynamics_profile=resolved_dynamics_profile,
+        )
+    arm_collision_monitor: ArmCollisionMonitor | None = None
+    if collision_sensitivity > 0:
+        if servo_controller is None:
+            raise RuntimeError("collision_sensitivity > 0 requires a configured ArmController")
+        arm_collision_monitor = ArmCollisionMonitor(
+            robot,
+            arm_dof_idx,
+            servo_controller,
+            ArmCollisionMonitorConfig(
+                sensitivity=int(collision_sensitivity),
+                rebound_enabled=bool(collision_rebound),
+            ),
         )
     arm_servo = JointServoDrive.from_runtime_profile(
         runtime,
@@ -761,6 +791,7 @@ def build_scene(
         arm_controller=servo_controller,
         arm_servo=arm_servo,
         arm_feedforward=bool(arm_feedforward),
+        arm_collision_monitor=arm_collision_monitor,
         gripper_dof_multipliers=multipliers,
         tool_tip_link=tool_tip_link,
         tcp_offset_flange_m=(tcp_offset_flange_m[0], tcp_offset_flange_m[1], tcp_offset_flange_m[2]),

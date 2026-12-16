@@ -313,6 +313,8 @@ def _build_ik_scene(
     arm_controller: Any | None = None,
     arm_servo_delay: bool = False,
     arm_feedforward: bool = False,
+    collision_sensitivity: int = 0,
+    collision_rebound: bool = False,
 ) -> Any:
     from ufactory.trajectory.scene import build_scene
 
@@ -343,6 +345,9 @@ def _build_ik_scene(
         home_xy_base=home_xy_base,
         arm_servo_delay=arm_servo_delay,
         arm_feedforward=arm_feedforward,
+        dynamics_profile=config.arm.dynamics_profile,
+        collision_sensitivity=collision_sensitivity,
+        collision_rebound=collision_rebound,
         **_scene_layout_kwargs(config),
     )
 
@@ -472,6 +477,8 @@ _BIO_SIM_UNSUPPORTED_FLAGS = (
     ("sim_rate_hz", "--sim-rate-hz"),
     ("arm_servo_delay", "--arm-servo-delay"),
     ("arm_feedforward", "--arm-feedforward"),
+    ("collision_sensitivity", "--collision-sensitivity"),
+    ("collision_rebound", "--collision-rebound"),
 )
 # Bio G2 replay parameters; other grippers have no equivalent and would silently ignore them.
 _BIO_ONLY_FLAGS = (
@@ -713,7 +720,8 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
 
     _print_summary(config)
     urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, args.calibration, None)
-    arm_controller = build_arm_controller(config, urdf) if urdf.is_file() else None
+    collision_sensitivity = int(args.collision_sensitivity)
+    arm_controller = build_arm_controller(config, urdf) if (urdf.is_file() and collision_sensitivity == 0) else None
     genesis_for_ik = GenesisRuntimeManager(config.simulation)
     genesis_for_ik.__enter__()
     try:
@@ -724,11 +732,14 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
             arm_controller=arm_controller,
             arm_servo_delay=bool(args.arm_servo_delay),
             arm_feedforward=bool(args.arm_feedforward),
+            collision_sensitivity=collision_sensitivity,
+            collision_rebound=bool(args.collision_rebound),
         )
         urdf = Path(ik_ctx.robot_urdf_path)
         sha256_file(urdf)
         kinematics, collision = _backends(config, urdf, calibrated_g2=True)
-        ik_ctx.arm_controller = kinematics
+        if ik_ctx.arm_collision_monitor is None:
+            ik_ctx.arm_controller = kinematics
         q_home = _arm_q_from_scene(ik_ctx)
         program = _build_program(config, q_home=q_home)
         if config.gripper is not None and is_calibrated_adaptive_gripper(config.gripper.adapter):
@@ -783,6 +794,8 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
                 f"completed={sim_report.completed} timing={'PASS' if sim_report.timing_passed else 'FAIL'} "
                 f"transport={'PASS' if sim_report.transport_passed else 'FAIL'}"
             )
+        if sim_report.error_code:
+            print(f"error_code={sim_report.error_code}")
         if sim_report.failure_reason:
             print(sim_report.failure_reason)
         return (
@@ -900,6 +913,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
     )
+    parser.add_argument(
+        "--collision-sensitivity",
+        type=int,
+        choices=range(6),
+        default=0,
+        help="Sim: enable C31 current-dynamics collision detection (0=off, 1..5=sensitivity)",
+    )
+    parser.add_argument(
+        "--collision-rebound",
+        action="store_true",
+        help="Sim: execute post-collision joint rebound when C31 triggers",
+    )
     return parser
 
 
@@ -911,6 +936,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--visual-start-hold-s must be non-negative")
     if args.visual and args.mode in {"dry-run", "sdk-sim"}:
         parser.error("--visual is only supported with --mode sim or --mode real")
+    if args.mode != "sim" and (args.collision_sensitivity > 0 or args.collision_rebound):
+        parser.error("--collision-sensitivity and --collision-rebound require --mode sim")
 
     mode_error = gripper_mode_error("pick_place", robot_name, args.gripper, args.mode)
     if mode_error is not None:

@@ -56,6 +56,9 @@ _LAZY_EXPORTS = {
     "BioG2GenesisController": "ufactory.simulation.bio_g2_adapter",
     "BIO_G2_CONTACT_SOL_PARAMS": "ufactory.simulation.bio_g2_adapter",
     "BIO_G2_MIMIC_SOL_PARAMS": "ufactory.simulation.bio_g2_adapter",
+    "ArmCollisionMonitor": "ufactory.simulation.collision_monitor",
+    "ArmCollisionMonitorConfig": "ufactory.simulation.collision_monitor",
+    "CollisionMonitorError": "ufactory.simulation.collision_monitor",
     "configure_bio_g2_drive": "ufactory.simulation.bio_g2_adapter",
     "configure_bio_g2_mimic_constraints": "ufactory.simulation.bio_g2_adapter",
     "ControlOutput": "ufactory.simulation.g2_controller",
@@ -90,6 +93,19 @@ _LAZY_EXPORTS = {
 }
 
 if TYPE_CHECKING:
+    from ufactory.simulation.bio_g2_adapter import (
+        BIO_G2_CONTACT_SOL_PARAMS,
+        BIO_G2_MIMIC_SOL_PARAMS,
+        BioG2GenesisAdapter,
+        BioG2GenesisController,
+        configure_bio_g2_drive,
+        configure_bio_g2_mimic_constraints,
+    )
+    from ufactory.simulation.collision_monitor import (
+        ArmCollisionMonitor,
+        ArmCollisionMonitorConfig,
+        CollisionMonitorError,
+    )
     from ufactory.simulation.contact_sensors import (
         add_contact_force_sensor,
         add_contact_sensor,
@@ -163,6 +179,8 @@ __all__ = [
     "sim_capabilities_for",
     "BACKEND_INIT_HINT",
     "SIMULATION_CACHE_ENV_VARS",
+    "ArmCollisionMonitor",
+    "ArmCollisionMonitorConfig",
     "BIO_G2_CONTACT_SOL_PARAMS",
     "BIO_G2_MIMIC_SOL_PARAMS",
     "BIO_G2_PHYSICS_PROFILE",
@@ -171,6 +189,7 @@ __all__ = [
     "BioG2GenesisController",
     "BioGripperG2Controller",
     "BioGripperG2Model",
+    "CollisionMonitorError",
     "DEFAULT_CONSTRAINT_SOLVER",
     "DEFAULT_CONSTRAINT_TIMECONST",
     "DEFAULT_CONTACT_RESOLUTION",

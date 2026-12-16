@@ -181,7 +181,7 @@ def _replay_calibrated(
     csv_path=None,
     sim_report_path=None,
 ):
-    from ufactory.simulation import reset_arm_servo, step_arm_servo
+    from ufactory.simulation import CollisionMonitorError, reset_arm_servo, step_arm_servo
     from ufactory.trajectory.g2_confirmation import summarize
     from ufactory.trajectory.mirror_executor import resolve_tick_arm_q
     from ufactory.trajectory.sim_executor import (
@@ -219,6 +219,9 @@ def _replay_calibrated(
     arm_servo = getattr(ctx, "arm_servo", None)
     arm_controller = getattr(ctx, "arm_controller", None)
     arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
+    if arm_collision_monitor is not None:
+        arm_collision_monitor.reset()
     if arm_servo is not None:
         reset_arm_servo(arm_servo, q_arm, arm_controller=arm_controller)
     previous_gap = adapter.gap_mm()
@@ -247,6 +250,16 @@ def _replay_calibrated(
                 )
             output = adapter.apply(sim_dt)
             ctx.scene.step()
+            if arm_collision_monitor is not None:
+                arm_collision_monitor.observe_and_raise(
+                    ctx.scene,
+                    dt_s=sim_dt,
+                    target_qd_rad_s=target_qd,
+                    arm_servo=arm_servo,
+                    arm_feedforward=arm_feedforward,
+                    phase=segment.label or segment.kind,
+                    tick=tick_index,
+                )
         assert_finite_replay_state(ctx, phase=segment.label, tick=tick_index)
         row = _record(
             ctx,
@@ -355,6 +368,16 @@ def _replay_calibrated(
             for t in range(int(math.ceil(final_metric_settle_s * rate))):
                 tick(settle, t)
                 report.metric_settle_ticks += 1
+    except CollisionMonitorError as exc:
+        report.completed = False
+        report.error_code = int(exc.error_code)
+        report.failure_reason = str(exc.result.message)
+        if arm_collision_monitor is not None:
+            report.collision_event = arm_collision_monitor.collision_event_dict(
+                exc.result,
+                phase=exc.phase,
+                tick=exc.tick,
+            )
     except Exception as exc:
         report.completed = False
         report.failure_reason = f"{type(exc).__name__}: {exc}"

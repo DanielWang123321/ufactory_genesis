@@ -185,6 +185,8 @@ def test_bio_sim_honors_config_show_viewer(monkeypatch, tmp_path):
         ["--sim-rate-hz", "250"],
         ["--arm-servo-delay"],
         ["--arm-feedforward"],
+        ["--collision-sensitivity", "3"],
+        ["--collision-rebound"],
     ],
 )
 def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag):
@@ -296,3 +298,12 @@ def test_cli_disconnects_when_identity_validation_fails_after_connect(monkeypatc
         module.main(argv)
 
     fake_arm.disconnect.assert_called_once()
+
+
+@pytest.mark.parametrize("module", [pick_place, packaging])
+@pytest.mark.parametrize("flag", [["--collision-sensitivity", "3"], ["--collision-rebound"]])
+def test_collision_flags_require_sim_mode(capsys, module, flag):
+    with pytest.raises(SystemExit) as exc:
+        module.main(["--robot", "xarm6", "--mode", "dry-run", *flag])
+    assert exc.value.code == 2
+    assert "require --mode sim" in capsys.readouterr().err

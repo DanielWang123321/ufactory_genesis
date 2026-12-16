@@ -1,0 +1,389 @@
+"""Offline unit tests for firmware-aligned C31 current-and-dynamics collision detection."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from ufactory.control import (
+    C31_CREDIT_GOAL,
+    C31_MIN_JOINT_SPEED_RAD_S,
+    C31_SENSITIVITY_TABLE,
+    DEFAULT_COLLISION_SENSITIVITY,
+    ERROR_COLLISION,
+    ERROR_INVALID_ARG,
+    ERROR_NONE,
+    ERROR_OVERLOAD,
+    MODE_POSITION,
+    MODE_SERVO,
+    STATE_PAUSE,
+    STATE_READY,
+    STATE_STOP,
+    ArmController,
+    CurrentCollisionDetector,
+    resolve_joint_coefficients,
+)
+
+ALL_ROBOTS = ("xarm5", "xarm6", "xarm7", "lite6", "uf850")
+CANONICAL_ROBOTS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "lite6", "uf850")
+
+
+class _ForwardingHardwareArm:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, object]] = []
+
+    def set_mode(self, mode: int) -> int:
+        self.calls.append(("set_mode", int(mode)))
+        return 0
+
+    def set_state(self, state: int) -> int:
+        self.calls.append(("set_state", int(state)))
+        return 0
+
+    def clean_error(self) -> int:
+        self.calls.append(("clean_error", None))
+        return 0
+
+    def set_collision_sensitivity(self, value: int, *, wait: bool = True) -> int:
+        self.calls.append(("set_collision_sensitivity", (int(value), bool(wait))))
+        return 0
+
+    def set_collision_rebound(self, on: bool) -> int:
+        self.calls.append(("set_collision_rebound", bool(on)))
+        return 0
+
+    def set_tcp_load(self, weight: float, center_of_gravity: list[float]) -> int:
+        self.calls.append(("set_tcp_load", (float(weight), list(center_of_gravity))))
+        return 0
+
+
+def test_robot_coefficients_and_alias_parity() -> None:
+    expected_dofs = {"xarm5": 5, "xarm6": 6, "xarm7": 7, "lite6": 6, "uf850": 6}
+    for name, dof in expected_dofs.items():
+        coeff = resolve_joint_coefficients(name, dof)
+        assert coeff.torque_scale.shape == (dof,)
+        assert coeff.time_scale.shape == (dof,)
+        assert coeff.is_small_joint.shape == (dof,)
+        assert not np.any(coeff.is_small_joint[: dof - 2])
+        assert np.all(coeff.is_small_joint[dof - 2 :])
+        np.testing.assert_allclose(coeff.time_scale[: dof - 2], 0.5)
+        np.testing.assert_allclose(coeff.time_scale[dof - 2 :], 1.0)
+        np.testing.assert_allclose(coeff.torque_scale[: dof - 2], 1.0)
+        small_t_scale = 0.15 if name == "lite6" else 0.5
+        np.testing.assert_allclose(coeff.torque_scale[dof - 2 :], small_t_scale)
+
+    for canonical, dof in zip(CANONICAL_ROBOTS, (5, 6, 7, 6, 6), strict=True):
+        short = canonical.split("_")[0]
+        c_can = resolve_joint_coefficients(canonical, dof)
+        c_short = resolve_joint_coefficients(short, dof)
+        np.testing.assert_allclose(c_can.torque_scale, c_short.torque_scale)
+        np.testing.assert_allclose(c_can.time_scale, c_short.time_scale)
+
+
+@pytest.mark.parametrize("sensitivity", [1, 2, 3, 4, 5])
+@pytest.mark.parametrize("freq_hz", [250.0, 100.0, 50.0])
+def test_c31_lv1_lv2_lv3_integration_durations_and_clear(sensitivity: int, freq_hz: float) -> None:
+    params = C31_SENSITIVITY_TABLE[sensitivity]
+    dt = 1.0 / freq_hz
+    zero_qd = np.full(6, 0.2, dtype=np.float64)
+
+    # 1. Lv1 on large joint (joint 0 -> torque_scale=1.0, time_scale=0.5)
+    det = CurrentCollisionDetector("xarm6_1305", 6, sensitivity=sensitivity)
+    tau_theory = np.zeros(6, dtype=np.float64)
+    tau_meas = np.zeros(6, dtype=np.float64)
+    tau_meas[0] = -(params.tau_lv1_nm + 0.5)
+    target_ticks_lv1 = int(math.ceil((params.duration_lv1_s * 0.5) * freq_hz - 1e-9))
+    for step in range(target_ticks_lv1):
+        res = det.update(tau_theory, qd_rad_s=zero_qd, dt_s=dt, tau_measured_nm=tau_meas)
+        assert res.active_levels[0] == 1
+        if step < target_ticks_lv1 - 1:
+            assert not res.triggered
+            assert res.error_code == 0
+        else:
+            assert res.triggered
+            assert res.error_code == ERROR_COLLISION == 31
+            assert res.trigger_joint == 0
+            assert res.rebound_joint == 0
+            assert res.rebound_direction == pytest.approx(1.0)
+
+    # 2. Below Lv2 threshold immediately resets credit to 0
+    tau_safe = np.zeros(6, dtype=np.float64)
+    tau_safe[0] = -(params.tau_lv2_nm * 0.9)
+    res_clear = det.update(tau_theory, qd_rad_s=zero_qd, dt_s=dt, tau_measured_nm=tau_safe)
+    assert not res_clear.triggered
+    assert res_clear.credits[0] == 0.0
+    assert res_clear.active_levels[0] == 0
+
+    # 3. Lv2 (> tau_lv2 AND > 2.5 * |tau_theory|) on small joint (joint 4 -> torque_scale=0.5, time_scale=1.0)
+    det.reset()
+    tau_th_small = np.array([0.0, 0.0, 0.0, 0.0, -0.5, 0.0], dtype=np.float64)
+    diff_lv2 = params.tau_lv2_nm * 0.5 + 0.2
+    assert diff_lv2 > 2.5 * abs(tau_th_small[4])
+    tau_meas_lv2 = tau_th_small.copy()
+    tau_meas_lv2[4] += diff_lv2
+    ticks_lv2 = int(math.ceil((params.duration_lv2_s * 1.0) * freq_hz - 1e-9))
+    for step in range(ticks_lv2):
+        res = det.update(tau_th_small, qd_rad_s=zero_qd, dt_s=dt, tau_measured_nm=tau_meas_lv2)
+        assert res.active_levels[4] == 2
+        if step < ticks_lv2 - 1:
+            assert not res.triggered
+        else:
+            assert res.triggered
+            assert res.trigger_joint == 4
+            assert res.rebound_direction == pytest.approx(-1.0)
+
+    # 4. Lv3 (> tau_lv2 but <= 2.5 * |tau_theory|, even when tau_theory is negative!)
+    det.reset()
+    tau_th_neg = np.array([-20.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    diff_lv3 = 0.5 * (params.tau_lv1_nm + params.tau_lv2_nm)
+    assert diff_lv3 <= 2.5 * abs(tau_th_neg[0])
+    tau_meas_lv3 = tau_th_neg.copy()
+    tau_meas_lv3[0] -= diff_lv3
+    ticks_lv3 = int(math.ceil((params.duration_lv3_s * 0.5) * freq_hz - 1e-9))
+    for step in range(ticks_lv3):
+        res = det.update(tau_th_neg, qd_rad_s=zero_qd, dt_s=dt, tau_measured_nm=tau_meas_lv3)
+        assert res.active_levels[0] == 3
+        if step < ticks_lv3 - 1:
+            assert not res.triggered
+        else:
+            assert res.triggered
+            assert res.trigger_joint == 0
+
+
+def test_velocity_gate_suppresses_static_and_low_speed_press_while_catching_stalls() -> None:
+    det = CurrentCollisionDetector("xarm6_1305", 6, sensitivity=3)
+    tau_theory = np.zeros(6, dtype=np.float64)
+    tau_meas = np.array([25.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    dt = 0.004
+
+    # First build partial credit during normal motion
+    for _ in range(10):
+        res = det.update(tau_theory, qd_rad_s=np.full(6, 0.2), dt_s=dt, tau_measured_nm=tau_meas)
+        assert not res.triggered
+    assert det.credits[0] > 0.0
+
+    # Ultra-low-speed pressing (<= 0.01 rad/s) clears credit and never triggers
+    for speed in (0.0, 0.005, C31_MIN_JOINT_SPEED_RAD_S):
+        res_slow = det.update(
+            tau_theory,
+            qd_rad_s=np.full(6, speed),
+            target_qd_rad_s=np.full(6, speed),
+            dt_s=dt,
+            tau_measured_nm=tau_meas,
+        )
+        assert not res_slow.triggered
+        assert res_slow.credits[0] == 0.0
+
+    # Rigid stall: actual velocity drops to 0 while target velocity > 0.01 -> default "max" gate triggers C31
+    det.reset()
+    triggered = False
+    for _ in range(25):
+        res_stall = det.update(
+            tau_theory,
+            qd_rad_s=np.zeros(6),
+            target_qd_rad_s=np.full(6, 0.4),
+            dt_s=dt,
+            tau_measured_nm=tau_meas,
+        )
+        if res_stall.triggered:
+            triggered = True
+            break
+    assert triggered
+
+    # External impact while commanded stationary (|target|=0, |actual|=0.2) -> also triggers
+    det.reset()
+    triggered_ext = False
+    for _ in range(25):
+        res_ext = det.update(
+            tau_theory,
+            qd_rad_s=np.full(6, 0.2),
+            target_qd_rad_s=np.zeros(6),
+            dt_s=dt,
+            tau_measured_nm=tau_meas,
+        )
+        if res_ext.triggered:
+            triggered_ext = True
+            break
+    assert triggered_ext
+
+    # Explicit "actual" gate blocks stall when actual velocity == 0
+    det_actual = CurrentCollisionDetector("xarm6_1305", 6, sensitivity=3, velocity_gate="actual")
+    for _ in range(30):
+        res_act = det_actual.update(
+            tau_theory,
+            qd_rad_s=np.zeros(6),
+            target_qd_rad_s=np.full(6, 0.4),
+            dt_s=dt,
+            tau_measured_nm=tau_meas,
+        )
+        assert not res_act.triggered
+        assert res_act.credits[0] == 0.0
+
+
+def test_rebound_joint_selection_pdf_rule_and_lite6_small_joint_factor() -> None:
+    # Lite6 sensitivity 3: small joint (j4/j5) Lv1 threshold = 15 * 0.15 = 2.25 Nm, time=0.15*1.0=0.15 s.
+    # Large joint (j1) Lv1 threshold = 15 * 1.0 = 15 Nm, time=0.15*0.5=0.075 s.
+    # Case A: Small joint j5 in Lv1 (credit fills in 0.15 s) while large joint j1 has larger tau_diff (14 Nm -> Lv3)
+    # Wait until j5 hits GOAL first while j1 has the global max tau_diff -> must select large joint j1 to rebound!
+    det = CurrentCollisionDetector("lite6", 6, sensitivity=3)
+    tau_theory = np.array([0.0, 20.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    # j1 diff = 14.0 Nm (> Lv2=10, <= Lv1=15, <= 2.5*20=50 -> Lv3, slow credit 0.75 s)
+    # j5 diff = 4.0 Nm (> Lv1=15*0.15=2.25 -> Lv1, fast credit 0.15 s)
+    tau_meas = np.array([0.0, 6.0, 0.0, 0.0, 0.0, -4.0], dtype=np.float64)
+    qd = np.full(6, 0.3, dtype=np.float64)
+    dt = 0.01
+
+    res = None
+    for _ in range(20):
+        res = det.update(tau_theory, qd_rad_s=qd, dt_s=dt, tau_measured_nm=tau_meas)
+        if res.triggered:
+            break
+    assert res is not None and res.triggered
+    assert res.trigger_joint == 5
+    assert res.max_credit_joint == 5
+    assert res.max_tau_diff_joint == 1
+    assert res.rebound_joint == 1
+    assert res.rebound_direction == pytest.approx(1.0)  # tau_theory[1]=20 > tau_meas[1]=6
+
+    # Case B: Small joint hits GOAL first and peak tau_diff is also on a small joint -> pick max credit joint
+    det.reset()
+    tau_theory_b = np.zeros(6, dtype=np.float64)
+    tau_meas_b = np.array([0.0, 0.0, 0.0, 0.0, 3.0, -5.0], dtype=np.float64)
+    # Feed j4 slightly earlier so j4 hits GOAL first while j5 has larger diff (still small joint)
+    for _ in range(5):
+        det.update(tau_theory_b, qd_rad_s=qd, dt_s=dt, tau_measured_nm=np.array([0.0, 0.0, 0.0, 0.0, 3.0, 0.0]))
+    res_b = None
+    for _ in range(15):
+        res_b = det.update(tau_theory_b, qd_rad_s=qd, dt_s=dt, tau_measured_nm=tau_meas_b)
+        if res_b.triggered:
+            break
+    assert res_b is not None and res_b.triggered
+    assert res_b.max_credit_joint == 4
+    assert res_b.max_tau_diff_joint == 5
+    assert res_b.rebound_joint == 4
+    assert res_b.rebound_direction == pytest.approx(-1.0)
+
+
+def test_currents_conversion_and_validation_fail_closed() -> None:
+    ctrl = ArmController.from_robot("xarm6_1305")
+    assert ctrl.dynamics is not None and ctrl.dynamics.kt_output_nm_per_a is not None
+    kt = ctrl.dynamics.kt_output_nm_per_a
+
+    q = np.array([0.0, -0.5, -0.3, 0.0, 0.4, 0.0], dtype=np.float64)
+    qd = np.full(6, 0.2, dtype=np.float64)
+    tau_th = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+
+    # Nominal currents matching tau_th -> zero diff
+    cur_nom = ctrl.dynamics.torques_to_currents(tau_th)
+    np.testing.assert_allclose(ctrl.dynamics.currents_to_torques(cur_nom), tau_th, atol=1e-12)
+
+    det_cur = CurrentCollisionDetector("xarm6_1305", 6, sensitivity=4, kt_output_nm_per_a=kt)
+    det_tau = CurrentCollisionDetector("xarm6_1305", 6, sensitivity=4)
+    cur_col = cur_nom.copy()
+    cur_col[1] -= 20.0 / kt[1]
+    tau_col = tau_th.copy()
+    tau_col[1] -= 20.0
+
+    r_cur = det_cur.update(tau_th, qd_rad_s=qd, dt_s=0.01, currents_a=cur_col)
+    r_tau = det_tau.update(tau_th, qd_rad_s=qd, dt_s=0.01, tau_measured_nm=tau_col)
+    np.testing.assert_allclose(r_cur.tau_diff_nm, r_tau.tau_diff_nm, atol=1e-12)
+    np.testing.assert_allclose(r_cur.credits, r_tau.credits, atol=1e-12)
+
+    # Validation edge cases
+    with pytest.raises(TypeError):
+        CurrentCollisionDetector("xarm6", 6, sensitivity=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        CurrentCollisionDetector("xarm6", 6, sensitivity=6)
+    with pytest.raises(ValueError):
+        CurrentCollisionDetector("xarm6", 6, velocity_gate="bad")
+    with pytest.raises(ValueError):
+        det_cur.update(tau_th, qd_rad_s=qd, dt_s=0.01)  # neither currents nor tau_measured
+    with pytest.raises(ValueError):
+        det_cur.update(tau_th, qd_rad_s=qd, dt_s=0.01, currents_a=cur_nom, tau_measured_nm=tau_col)
+    with pytest.raises(ValueError):
+        det_cur.update(tau_th, qd_rad_s=qd, dt_s=0.0, tau_measured_nm=tau_col)
+    with pytest.raises(ValueError):
+        det_cur.update(tau_th, qd_rad_s=[float("nan")] * 6, dt_s=0.01, tau_measured_nm=tau_col)
+
+
+def test_arm_controller_c31_lifecycle_rebound_and_overload_coexistence() -> None:
+    hw = _ForwardingHardwareArm()
+    ctrl = ArmController.from_robot("xarm6_1305", hardware_arm=hw, check_torque_limits=True)
+    assert ctrl.collision_sensitivity == DEFAULT_COLLISION_SENSITIVITY == 3
+    assert ctrl.get_collision_sensitivity() == (ERROR_NONE, 3)
+    assert ctrl.collision_rebound is False
+    assert ctrl.get_collision_rebound() == (ERROR_NONE, 0)
+    assert ERROR_COLLISION == ERROR_OVERLOAD == 31
+
+    # Invalid sensitivity rejected without mutating state
+    assert ctrl.set_collision_sensitivity(-1) == ERROR_INVALID_ARG
+    assert ctrl.set_collision_sensitivity(6) == ERROR_INVALID_ARG
+    assert ctrl.set_collision_sensitivity(True) == ERROR_INVALID_ARG  # type: ignore[arg-type]
+    assert ctrl.collision_sensitivity == 3
+
+    with pytest.raises(TypeError):
+        ctrl.set_collision_rebound(1)  # type: ignore[arg-type]
+
+    assert ctrl.set_collision_rebound(True) == ERROR_NONE
+    assert ctrl.get_collision_rebound() == (ERROR_NONE, 1)
+    assert ("set_collision_rebound", True) in hw.calls
+
+    assert ctrl.set_collision_sensitivity(4, wait=False) == ERROR_NONE
+    assert ctrl.collision_sensitivity == 4
+    assert ("set_collision_sensitivity", (4, False)) in hw.calls
+
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    ctrl.reset_state(q, qd)
+    assert ctrl.dynamics is not None
+    tau_nom = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+    cur_bad = ctrl.dynamics.torques_to_currents(tau_nom)
+    cur_bad[0] += 25.0 / ctrl.dynamics.kt_output_nm_per_a[0]
+
+    # Sensitivity 0 disables collision triggering
+    assert ctrl.set_collision_sensitivity(0) == ERROR_NONE
+    for _ in range(30):
+        res_off = ctrl.check_collision_feedback(q, qd, currents_a=cur_bad, dt_s=0.02)
+        assert not res_off.triggered
+        assert ctrl.error_code == ERROR_NONE
+
+    # Re-enable sensitivity 4 -> trips C31 & STATE_STOP
+    assert ctrl.set_collision_sensitivity(4) == ERROR_NONE
+    tripped = None
+    for _ in range(10):
+        res = ctrl.check_collision_feedback(q, qd, currents_a=cur_bad, dt_s=0.02)
+        if res.triggered:
+            tripped = res
+            break
+    assert tripped is not None
+    assert tripped.error_code == ERROR_COLLISION == 31
+    assert ctrl.error_code == ERROR_COLLISION == 31
+    assert ctrl.state == STATE_STOP
+    assert ctrl.last_collision_check is tripped
+
+    # clean_error / set_mode / set_state(PAUSE) reset credits and state
+    assert ctrl.clean_error() == ERROR_NONE
+    assert ctrl.error_code == ERROR_NONE
+    assert ctrl.state == STATE_READY
+    assert ctrl.last_collision_check is None
+    assert np.all(ctrl.collision_detector.credits == 0.0)
+
+    # Partial integration cleared by set_mode and set_state(PAUSE)
+    ctrl.check_collision_feedback(q, qd, currents_a=cur_bad, dt_s=0.02)
+    assert ctrl.collision_detector.credits[0] > 0.0
+    assert ctrl.set_mode(MODE_SERVO) == ERROR_NONE
+    assert np.all(ctrl.collision_detector.credits == 0.0)
+    ctrl.check_collision_feedback(q, qd, currents_a=cur_bad, dt_s=0.02)
+    assert ctrl.collision_detector.credits[0] > 0.0
+    assert ctrl.set_state(STATE_PAUSE) == ERROR_NONE
+    assert np.all(ctrl.collision_detector.credits == 0.0)
+    assert ctrl.set_mode(MODE_POSITION) == ERROR_NONE
+    assert ctrl.set_state(STATE_READY) == ERROR_NONE
+
+    # Open-loop overload still works alongside C31
+    ctrl.set_tcp_load(15.0, [0.0, 0.0, 50.0])
+    motion = ctrl.plan_move_j([0.0, 1.3, 0.0, 0.0, 0.0, 0.0], start_q_rad=[0.0, 1.2, 0.0, 0.0, 0.0, 0.0])
+    assert motion.error_code == ERROR_OVERLOAD == 31
+    assert C31_CREDIT_GOAL == 30.0
