@@ -950,7 +950,7 @@ wheels = [
 
 [[package]]
 name = "genesis-world"
-version = "1.5.1"
+version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "av" },
@@ -986,7 +986,7 @@ dependencies = [
     { name = "zstandard" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5b/58/a9ac06cda6888982410d229065a4d27bb64e92dfea2b3c4dca33816d40e0/genesis_world-1.5.1-py3-none-any.whl", hash = "sha256:98dc537070033e6efeee71fc2abfe1e05d1b4e438adbe54ee7e7a5203b97e6da", size = 82220011, upload-time = "2026-12-11T16:51:09.516Z" },
+    { url = "https://files.pythonhosted.org/packages/66/26/2671d68c150443dfd3700eeaf0b83495c346670f1bda5366f6e4c4545266/genesis_world-1.6.0-py3-none-any.whl", hash = "sha256:6fa91155306e14d7c1db0d5b329047e410c80ccaf117937708ca820b1106ea00", size = 82251418, upload-time = "2026-12-15T10:08:06.513Z" },
 ]
 
 [[package]]
@@ -3459,7 +3459,7 @@ wheels = [
 
 [[package]]
 name = "ufactory-genesis"
-version = "0.3.14"
+version = "0.4.0.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "numpy" },

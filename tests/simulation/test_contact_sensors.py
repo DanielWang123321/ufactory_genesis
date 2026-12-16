@@ -244,6 +244,46 @@ def test_reset_scene_sensors_clears_random_walk_in_place() -> None:
     torch.testing.assert_close(rw_buf, torch.zeros((2, 3)))
 
 
+def test_clear_sensor_random_walk_torch_int_and_bool_indices() -> None:
+    torch = pytest.importorskip("torch")
+
+    for dtype in (torch.int64, torch.int32):
+        rw_buf = torch.tensor([[0.25, -0.1, 0.05], [-0.3, 0.4, -0.2], [0.1, 0.2, -0.3]], dtype=torch.float32)
+        scene = SimpleNamespace(
+            _sim=SimpleNamespace(
+                sanitize_envs_idx=lambda envs_idx, _dtype=dtype: torch.as_tensor(envs_idx, dtype=_dtype).reshape(-1),
+                _sensor_manager=SimpleNamespace(
+                    reset=lambda *, envs_idx=None: None,
+                    _sensors_metadata={"ContactForceSensor": SimpleNamespace(_cur_random_walk=rw_buf)},
+                ),
+            )
+        )
+        reset_scene_sensors(scene, [])
+        torch.testing.assert_close(
+            rw_buf,
+            torch.tensor([[0.25, -0.1, 0.05], [-0.3, 0.4, -0.2], [0.1, 0.2, -0.3]], dtype=torch.float32),
+        )
+        reset_scene_sensors(scene, [0, 2])
+        torch.testing.assert_close(rw_buf[0], torch.zeros(3))
+        torch.testing.assert_close(rw_buf[1], torch.tensor([-0.3, 0.4, -0.2]))
+        torch.testing.assert_close(rw_buf[2], torch.zeros(3))
+
+    rw_bool = torch.tensor([[0.5, 0.6], [-0.4, 0.2], [0.7, -0.1]], dtype=torch.float32)
+    scene_bool = SimpleNamespace(
+        _sim=SimpleNamespace(
+            sanitize_envs_idx=lambda envs_idx: envs_idx,
+            _sensor_manager=SimpleNamespace(
+                reset=lambda *, envs_idx=None: None,
+                _sensors_metadata={"ContactForceSensor": SimpleNamespace(_cur_random_walk=rw_bool)},
+            ),
+        )
+    )
+    reset_scene_sensors(scene_bool, torch.tensor([True, False, True], dtype=torch.bool))
+    torch.testing.assert_close(rw_bool[0], torch.zeros(2))
+    torch.testing.assert_close(rw_bool[1], torch.tensor([-0.4, 0.2]))
+    torch.testing.assert_close(rw_bool[2], torch.zeros(2))
+
+
 @pytest.mark.gpu
 def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None:
     gs = pytest.importorskip("genesis")

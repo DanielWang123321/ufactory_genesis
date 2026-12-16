@@ -2,7 +2,7 @@
 
 Genesis 1.4.2 is the minimum supported version with no upper version cap;
 newer releases run and are checked fail-fast against the required runtime
-capabilities and hook signatures. Genesis 1.5.1 is the reference baseline with
+capabilities and hook signatures. Genesis 1.6.0 is the reference baseline with
 maintainer simulation checks. Other versions >= 1.4.2 still run and emit one
 warning; their contact results are not part of that verification. Default runs
 use ``precision="32"``; explicit GPU ``precision="64"`` is rejected on Genesis
@@ -14,6 +14,7 @@ releases (1.4.5–1.5.0) lacking the lower-bound SupportField azimuth wrap near
 from __future__ import annotations
 
 import inspect
+import re
 import textwrap
 import threading
 import warnings
@@ -25,7 +26,7 @@ from typing import Any, Callable
 from packaging.version import InvalidVersion, Version
 
 MIN_GENESIS_VERSION = Version("1.4.2")
-VALIDATED_GENESIS_VERSION = Version("1.5.1")  # reference / verified baseline alias
+VALIDATED_GENESIS_VERSION = Version("1.6.0")  # reference / verified baseline alias
 
 _WARNING_LOCK = threading.Lock()
 _WARNED_UNVALIDATED = False
@@ -189,9 +190,16 @@ def patch_mesh_decimate(mesh_cls: Any | None = None) -> bool:
         return True
 
 
+_DIRECTION_CELL_UPPER_WRAP_RE = re.compile(r"\bif\s+([A-Za-z_]\w*)\s*>=\s*support_res\s*:")
+
+
 def _direction_cell_lacks_lower_wrap(source: str) -> bool:
-    # Genesis 1.5.1+ uses ``elif i < 0:``, which still contains ``"if i < 0:"`` as a substring.
-    return "if i >= support_res:" in source and "if i < 0:" not in source
+    # Match either ``i`` (Genesis 1.4.5-1.5.1) or ``i_theta`` (Genesis 1.6.0+) and require a matching lower-bound wrap.
+    match = _DIRECTION_CELL_UPPER_WRAP_RE.search(source)
+    if match is None:
+        return False
+    var = re.escape(match.group(1))
+    return re.search(rf"\b(?:el)?if\s+{var}\s*<\s*0\s*:", source) is None
 
 
 def require_gpu_fp64_support(
