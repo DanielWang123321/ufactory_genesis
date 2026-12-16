@@ -6,7 +6,7 @@ contact forces and contact preflight.
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any
 
 import torch
 
@@ -25,7 +25,6 @@ from ufactory.simulation.linkage_gripper import (
     configure_linkage_mimic_constraints,
     linkage_measured_gap_mm,
     linkage_pad_centers,
-    linkage_pad_normal,
     validate_linkage_contact_substeps,
 )
 
@@ -50,85 +49,6 @@ G2_MIMIC_EQUALITY_NAMES = frozenset(
 )
 
 
-def object_finger_contact_forces_n(
-    contacts: Mapping[str, Any] | None,
-    *,
-    left_link_idx: int,
-    right_link_idx: int,
-    left_normal: torch.Tensor | None = None,
-    right_normal: torch.Tensor | None = None,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Return the object-only net contact load carried by each finger link.
-
-    ``RigidEntity.get_contacts`` returns dense ``(B, C, ...)`` tensors for a
-    parallel scene and ``(C, ...)`` tensors for one environment.  This helper
-    normalizes both forms to one force value per environment, selects the force
-    applied to the requested finger regardless of whether it is contact side A
-    or B, and vector-sums all of that finger's object contacts before taking the
-    magnitude.  Vector summation avoids overstating the pad load when Genesis
-    emits several nearby contact points for one physical patch.
-
-    Without normals the result is the net force magnitude (used by RL
-    observations).  With world-frame unit pad normals of shape ``(3,)`` or
-    ``(B, 3)`` the result is the absolute normal component, i.e. the clamping
-    force compared against the calibrated static force.
-    """
-
-    contacts = {} if contacts is None else contacts
-    link_a = torch.as_tensor(contacts.get("link_a", torch.empty(0, dtype=torch.int64)))
-    link_b = torch.as_tensor(contacts.get("link_b", torch.empty(0, dtype=torch.int64)), device=link_a.device)
-    unbatched = link_a.ndim == 1
-    if unbatched:
-        link_a = link_a.unsqueeze(0)
-        link_b = link_b.unsqueeze(0)
-    if link_a.ndim != 2 or link_b.shape != link_a.shape:
-        raise ValueError("contact link arrays must have shape (contacts,) or (envs, contacts)")
-
-    raw_force_a = contacts.get("force_a")
-    force_a = (
-        torch.zeros((*link_a.shape, 3), device=link_a.device)
-        if raw_force_a is None
-        else torch.as_tensor(raw_force_a, device=link_a.device)
-    )
-    if unbatched and force_a.ndim == 2:
-        force_a = force_a.unsqueeze(0)
-    if force_a.shape != (*link_a.shape, 3):
-        raise ValueError("contact force array does not match contact link arrays")
-    raw_force_b = contacts.get("force_b")
-    force_b = -force_a if raw_force_b is None else torch.as_tensor(raw_force_b, device=link_a.device)
-    if unbatched and force_b.ndim == 2:
-        force_b = force_b.unsqueeze(0)
-    if force_b.shape != force_a.shape:
-        raise ValueError("contact force_b array does not match contact force_a")
-
-    raw_valid = contacts.get("valid_mask")
-    if raw_valid is None:
-        valid = torch.ones_like(link_a, dtype=torch.bool)
-    else:
-        valid = torch.as_tensor(raw_valid, device=link_a.device, dtype=torch.bool)
-        if unbatched and valid.ndim == 1:
-            valid = valid.unsqueeze(0)
-        if valid.shape != link_a.shape:
-            raise ValueError("contact valid_mask does not match contact link arrays")
-    if (left_normal is None) != (right_normal is None):
-        raise ValueError("left_normal and right_normal must be given together")
-
-    def force_for(link_idx: int, normal: torch.Tensor | None) -> torch.Tensor:
-        mask_a = valid & (link_a == int(link_idx))
-        mask_b = valid & (link_b == int(link_idx))
-        applied = torch.where(mask_a.unsqueeze(-1), force_a, torch.zeros_like(force_a))
-        applied = applied + torch.where(mask_b.unsqueeze(-1), force_b, torch.zeros_like(force_b))
-        net = applied.sum(dim=1)
-        if normal is None:
-            return torch.linalg.vector_norm(net, dim=-1)
-        normal = torch.as_tensor(normal, device=net.device, dtype=net.dtype).reshape(-1, 3)
-        if normal.shape[0] not in (1, net.shape[0]):
-            raise ValueError("pad normal must have shape (3,) or (envs, 3)")
-        return (net * normal).sum(dim=-1).abs()
-
-    return force_for(left_link_idx, left_normal), force_for(right_link_idx, right_normal)
-
-
 def validate_g2_contact_substeps(*, dt: float, substeps: int) -> float:
     """Enforce the project's conservative G2 production-step policy."""
     return validate_linkage_contact_substeps(
@@ -149,11 +69,6 @@ def configure_g2_mimic_constraints(robot: Any) -> int:
         label="G2",
         sol_params=G2_MIMIC_CONSTRAINT_SOL_PARAMS,
     )
-
-
-def pad_normal(link: Any) -> torch.Tensor:
-    """World-frame closing normal (local +Y) of one finger link."""
-    return linkage_pad_normal(link)
 
 
 def pad_centers(model: G2Model, left: Any, right: Any) -> tuple[torch.Tensor, torch.Tensor]:

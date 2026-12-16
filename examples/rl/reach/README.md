@@ -128,7 +128,7 @@ python -m examples.rl.reach.evaluate \
   --min-success-rate 0.95 --max-mean-distance-m 0.010 --quiet-episodes
 ```
 
-`run_experiments.py` also supports `--framework {rsl_rl,sb3}`. `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` → file extension (`.pt` / `.zip`)**; formal checkpoint loading still requires manifest verification, and explicit `--framework` checks consistency.
+`run_experiments.py` also supports `--framework {rsl_rl,sb3}`. `--framework sb3` defaults to Stable-Baselines3 PPO and also supports SAC via `train.sb3.algorithm: SAC` (with optional `train.sb3.sac` hyperparameters) in a custom `--recipe`; other SB3 algorithms (`TD3`/`A2C`/`DDPG`) are rejected by built-in training entry points and can be driven directly via `Sb3VecEnvWrapper`. `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` → file extension (`.pt` / `.zip`)**; formal checkpoint loading still requires manifest verification, and explicit `--framework` checks consistency (resuming also requires a matching `--recipe` algorithm).
 
 ### Resume training (optional)
 

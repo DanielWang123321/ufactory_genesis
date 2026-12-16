@@ -495,3 +495,36 @@ def test_mirror_visual_update_falls_back_to_context_update_for_genesis_1_5():
 
     assert update_scene_visualizer(scene, entities=(SimpleNamespace(),)) is True
     assert fallback_calls == [True]
+
+
+def test_mirror_visual_update_supports_genesis_1_5_1_no_force_render_and_advanced():
+    pytest.importorskip("torch")
+    pytest.importorskip("genesis")
+    from ufactory.trajectory.mirror_executor import update_scene_visualizer
+
+    class FreeLock:
+        def acquire(self, *, blocking: bool) -> bool:
+            return True
+
+        def release(self) -> None:
+            pass
+
+    events: list[tuple[str, object]] = []
+    # Genesis 1.5.1+ removes force_render from RasterizerContext.update and passes advanced to update_on_sim_step.
+    context = SimpleNamespace(
+        visualizer=SimpleNamespace(),
+        reset=lambda: events.append(("reset", None)),
+        update=lambda: events.append(("update", None)),
+    )
+    viewer = SimpleNamespace(
+        _pyrender_viewer=SimpleNamespace(
+            render_lock=FreeLock(),
+            update_on_sim_step=lambda advanced: events.append(("sim_step", advanced)),
+        ),
+        context=context,
+        is_alive=lambda: True,
+    )
+    scene = SimpleNamespace(visualizer=SimpleNamespace(viewer=viewer))
+
+    assert update_scene_visualizer(scene, entities=(SimpleNamespace(),)) is True
+    assert events == [("sim_step", False), ("reset", None), ("update", None)]

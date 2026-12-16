@@ -102,7 +102,7 @@ def build_genesis_robot(urdf_path: str, *, backend: str = "cpu", show_viewer: bo
     GenesisRuntimeManager.active()
 
     scene = gs.Scene(show_viewer=show_viewer, rigid_options=make_rigid_options(gs))
-    robot = scene.add_entity(gs.morphs.URDF(file=urdf_path, fixed=True, requires_jac_and_IK=True))
+    robot = scene.add_entity(gs.morphs.URDF(file=urdf_path, fixed=True))
     scene.build()
     return scene, robot
 
@@ -393,7 +393,7 @@ def run_robot_verification(profile_key: str, urdf_path: str, visual: bool, *, ba
             rigid_options=make_rigid_options(gs),
         )
         robot = scene.add_entity(
-            gs.morphs.URDF(file=urdf_path, fixed=True, requires_jac_and_IK=True),
+            gs.morphs.URDF(file=urdf_path, fixed=True),
         )
         scene.build()
 

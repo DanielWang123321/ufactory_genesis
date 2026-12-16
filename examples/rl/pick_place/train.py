@@ -114,12 +114,12 @@ def _provenance_sources(repo_root: Path) -> list[Path]:
         Path(__file__).resolve(),
         Path(__file__).with_name("env.py"),
         Path(__file__).with_name("metrics.py"),
-        Path(__file__).with_name("contacts.py"),
         Path(__file__).with_name("runtime.py"),
         Path(__file__).with_name("evaluate.py"),
         Path(__file__).with_name("recipe.yaml"),
         repo_root / "ufactory/simulation/__init__.py",
         repo_root / "ufactory/simulation/compat.py",
+        repo_root / "ufactory/simulation/contact_sensors.py",
         repo_root / "ufactory/simulation/g2_adapter.py",
         repo_root / "ufactory/simulation/g2_controller.py",
         repo_root / "ufactory/simulation/g2_model.py",
@@ -259,7 +259,7 @@ def main() -> None:
                 expected_runtime_env=env_cfg,
             )
         else:
-            resume_config, _resume_manifest = validate_checkpoint_artifacts(
+            resume_config, resume_manifest = validate_checkpoint_artifacts(
                 args.resume,
                 args.resume.parent / "config.yaml",
                 expected_task="pick_place",
@@ -268,6 +268,20 @@ def main() -> None:
                 expected_runtime_env=env_cfg,
                 expected_framework="sb3",
             )
+            resume_algo = (
+                (resume_manifest.algorithm or str(resume_config["train"].get("algorithm", "PPO"))).strip().upper()
+            )
+            if resume_algo != str(train_cfg["algorithm"]).strip().upper():
+                parser.error(
+                    f"--resume checkpoint algorithm {resume_algo!r} does not match configured SB3 algorithm "
+                    f"{train_cfg['algorithm']!r}; pass the matching --recipe"
+                )
+            if (resume_manifest.vec_normalize_file is not None) != bool(
+                train_cfg["vec_normalize"].get("norm_obs", False)
+            ):
+                parser.error(
+                    "--resume checkpoint VecNormalize setting does not match configured train.sb3.vec_normalize.norm_obs"
+                )
         if int(resume_config["env"]["num_envs"]) != num_envs:
             parser.error("resume requires the original --num-envs; episodes restart from home")
 
@@ -353,16 +367,16 @@ def main() -> None:
 
         else:
             import numpy as np
-            from stable_baselines3 import PPO
             from stable_baselines3.common.vec_env import VecNormalize
 
             from ufactory.training.sb3 import (
                 ArtifactCheckpointCallback,
                 Sb3VecEnvWrapper,
                 apply_vec_normalize_stats,
-                build_sb3_ppo_kwargs,
+                build_sb3_model,
                 save_sb3_checkpoint,
                 sb3_inference_policy,
+                sb3_train_gamma,
                 validate_and_load_sb3_checkpoint,
             )
 
@@ -375,7 +389,7 @@ def main() -> None:
                     norm_obs=True,
                     norm_reward=bool(vec_norm_cfg.get("norm_reward", False)),
                     clip_obs=float(vec_norm_cfg.get("clip_obs", 10.0)),
-                    gamma=float(train_cfg["ppo"]["gamma"]),
+                    gamma=sb3_train_gamma(train_cfg),
                 )
                 vec_env: Any = vec_norm
             else:
@@ -398,13 +412,13 @@ def main() -> None:
                 prev_iter = _checkpoint_iteration(resume_path)
                 start_iteration = prev_iter + 1 if prev_iter >= 0 else 0
             else:
-                ppo_kwargs = build_sb3_ppo_kwargs(
+                model = build_sb3_model(
                     train_cfg,
+                    env=vec_env,
                     num_envs=num_envs,
                     device=gs.device,
                     tensorboard_log=str(log_dir),
                 )
-                model = PPO(env=vec_env, **ppo_kwargs)
                 start_iteration = 0
 
             callback = ArtifactCheckpointCallback(
@@ -413,6 +427,7 @@ def main() -> None:
                 executor_action_contract=EXECUTOR_ACTION_CONTRACT,
                 save_interval=int(train_cfg["save_interval"]),
                 start_iteration=start_iteration,
+                iteration_timesteps=int(num_envs) * int(train_cfg["n_steps"]),
                 vec_normalize=vec_norm,
                 algorithm=str(train_cfg["algorithm"]),
             )
@@ -435,6 +450,8 @@ def main() -> None:
                 env.fixed_spawns = None
                 model._last_obs = vec_env.reset()
                 model._last_episode_starts = np.ones((env.num_envs,), dtype=bool)
+                if vec_norm is not None:
+                    model._last_original_obs = vec_norm.get_original_obs()
 
         def validate(tag: str) -> dict[str, Any]:
             nonlocal best_score, passing_evaluations
@@ -509,7 +526,8 @@ def main() -> None:
             remaining -= count
             completed += count
             if completed >= args.eval_start_iteration or remaining == 0:
-                validate(f"ppo_{completed}")
+                eval_tag = "ppo" if framework == "rsl_rl" else str(train_cfg["algorithm"]).lower()
+                validate(f"{eval_tag}_{completed}")
             if early_stop_evaluations and passing_evaluations >= early_stop_evaluations:
                 break
             if framework == "rsl_rl" and remaining > 0:
@@ -542,6 +560,9 @@ def main() -> None:
             json.dumps(
                 {
                     "framework": framework,
+                    "algorithm": (
+                        str(train_cfg["algorithm"]) if framework == "sb3" else str(train_cfg["algorithm"]["class_name"])
+                    ),
                     "completed_iterations": completed,
                     "max_iterations": max_iterations,
                     "early_stopped": remaining > 0,

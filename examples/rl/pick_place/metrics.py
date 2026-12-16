@@ -111,6 +111,7 @@ class PickPlaceMetrics:
             "release_confirmed",
             "high_release",
             "prev_any_contact",
+            "ever_robot_table_contact",
         )
         for name in self._float_names:
             setattr(self, name, torch.zeros(n, device=device))
@@ -140,7 +141,10 @@ class PickPlaceMetrics:
         ee_z: torch.Tensor,
         table_force: torch.Tensor,
         robot_table_force: torch.Tensor,
+        robot_table_contact: torch.Tensor,
     ) -> dict[str, torch.Tensor]:
+        if robot_table_contact.shape != (self.n,):
+            raise ValueError(f"robot_table_contact must have shape ({self.n},), got {tuple(robot_table_contact.shape)}")
         self.clearance = cube_clearance(pos, quat)
         # Retain solver penetration for diagnostics; release height is an
         # above-table distance, so micrometre penetration counts as zero.
@@ -220,11 +224,12 @@ class PickPlaceMetrics:
             self.max_held_table_force, torch.where(any_contact | self.prev_any_contact, table_force, 0)
         )
         self.max_robot_table_force = torch.maximum(self.max_robot_table_force, robot_table_force)
+        self.ever_robot_table_contact |= robot_table_contact.to(device=self.device, dtype=torch.bool)
         self.target_error = torch.linalg.vector_norm(pos[:, :2] - self.target_xy, dim=-1)
         in_target_xy = self.target_error <= self.target_tol
         at_target_table = self.ever_lifted_clear & in_target_xy & supported & (tilt <= self.tilt_limit)
         press_failed = self.max_press > self.press_limit + 1e-7
-        collision_failed = self.max_robot_table_force > CONTACT_FORCE_N
+        collision_failed = self.ever_robot_table_contact
         settled = (
             at_target_table
             & released

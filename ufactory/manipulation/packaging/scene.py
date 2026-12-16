@@ -11,6 +11,7 @@ from ufactory.config import load_runtime_config
 from ufactory.manipulation.packaging.core import packaging_layout
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.simulation import (
+    add_contact_force_sensor,
     configure_g2_mimic_constraints,
     configure_robotiq_mimic_constraints,
     make_rigid_options,
@@ -199,7 +200,6 @@ def _add_packaging_robot(scene: gs.Scene, layout: PackagingSceneLayout, urdf_pat
         pos=(layout.robot_xy[0], layout.robot_xy[1], layout.table_top_z),
         euler=(0.0, 0.0, ROBOT_BASE_YAW_DEG),
         fixed=True,
-        requires_jac_and_IK=True,
     )
     # Genesis 1.3.0 otherwise replaces every GLB material with the fallback
     # surface passed to add_entity. Keep this scope on the actual GLB import so
@@ -294,6 +294,13 @@ def build_packaging_scene(
     )
 
     apply_collision_geometry_filters(robot, config.gripper.excluded_geometry_pairs)
+    if config.gripper is not None and len(getattr(config.gripper, "finger_link_names", ())) == 2:
+        left_finger = robot.get_link(config.gripper.finger_link_names[0])
+        right_finger = robot.get_link(config.gripper.finger_link_names[1])
+        robot._ufactory_finger_contact_sensors = (
+            add_contact_force_sensor(scene, left_finger, keep_entities=(block,), gs_module=gs),
+            add_contact_force_sensor(scene, right_finger, keep_entities=(block,), gs_module=gs),
+        )
     if build_scene:
         scene.build(n_envs=1)
         if config.gripper.adapter == "g2":

@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.5.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
+Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.1, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.5.1 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
 The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install "ufactory-genesis[sim]"` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
 
@@ -94,7 +94,7 @@ All robots accept the [camera stand](../assets/urdf/mounts/camera_stand/README.m
 | `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | Stand + ZED X Nano stereo camera (75 g; source checkout only, excluded from PyPI wheels) |
 
 - Configuration URDF references: `assembly:gripper_g2+d435`, `assembly:gripper_g2+ft_sensor_ai1500+d435`, `assembly:lite6_gripper+d435`, `assembly:bare+ft_sensor_ai1500`, `assembly:bare+camera_stand`, `assembly:bare+mounting_plate`, or `assembly:gripper_g2+d435+mounting_plate`.
-- Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; see the [pick-place RL guide](rl/pick_place/README.md) for training and the current v4 checkpoint contract (`cartesian_and_g2_gap_delta_v4`; Reach remains v3).
+- Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; see the [pick-place RL guide](rl/pick_place/README.md) for training and the current v5 checkpoint contract (`cartesian_and_g2_gap_delta_v5`; Reach remains v3).
 
 `xarm5`, `xarm6`, `xarm7`, and `uf850` also accept the [AI1500 six-axis force/torque sensor](../assets/urdf/accessories/ft_sensor_ai1500/README.md) directly on the tool flange (`+58.6 mm` along flange `+Z`, `0.6 kg`), below any camera stand, adapter, or end effector.
 

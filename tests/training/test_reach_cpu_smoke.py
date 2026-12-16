@@ -218,3 +218,187 @@ def test_reach_sb3_cpu_train_resume_evaluate(tmp_path: Path) -> None:
     assert eval_payload["framework"] == "sb3"
     assert eval_payload["backend"] == "cpu"
     assert eval_payload["summary"]["episodes"] == 4
+
+
+def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
+    import zipfile
+
+    pytest.importorskip("genesis")
+    pytest.importorskip("stable_baselines3")
+
+    base_recipe = yaml.safe_load(
+        (PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml").read_text(encoding="utf-8")
+    )
+    sac_recipe = yaml.safe_load(yaml.safe_dump(base_recipe, sort_keys=False))
+    sac_recipe["train"]["sb3"] = {
+        "algorithm": "SAC",
+        "sac": {
+            "buffer_size": 2048,
+            "learning_starts": 8,
+            "batch_size": 16,
+        },
+    }
+    sac_recipe_path = tmp_path / "sac_recipe.yaml"
+    sac_recipe_path.write_text(yaml.safe_dump(sac_recipe, sort_keys=False), encoding="utf-8")
+
+    td3_recipe = yaml.safe_load(yaml.safe_dump(base_recipe, sort_keys=False))
+    td3_recipe["train"]["sb3"] = {"algorithm": "TD3"}
+    td3_recipe_path = tmp_path / "td3_recipe.yaml"
+    td3_recipe_path.write_text(yaml.safe_dump(td3_recipe, sort_keys=False), encoding="utf-8")
+
+    td3_res = _run_cpu(
+        [
+            "-m",
+            "examples.rl.reach.train",
+            "--robot",
+            "xarm6",
+            "--framework",
+            "sb3",
+            "--recipe",
+            str(td3_recipe_path),
+            "--backend",
+            "cpu",
+            "--log-dir",
+            str(tmp_path / "td3_fail"),
+            "-B",
+            "4",
+            "--max-iterations",
+            "1",
+            "--seed",
+            "7",
+        ]
+    )
+    assert td3_res.returncode != 0
+    assert "TD3" in (td3_res.stdout + td3_res.stderr)
+    assert not (tmp_path / "td3_fail").exists()
+
+    train_dir = tmp_path / "sb3_sac_train"
+    train_res = _run_cpu(
+        [
+            "-m",
+            "examples.rl.reach.train",
+            "--robot",
+            "xarm6",
+            "--framework",
+            "sb3",
+            "--recipe",
+            str(sac_recipe_path),
+            "--backend",
+            "cpu",
+            "--log-dir",
+            str(train_dir),
+            "-B",
+            "4",
+            "--max-iterations",
+            "2",
+            "--seed",
+            "7",
+        ]
+    )
+    assert train_res.returncode == 0, train_res.stdout[-3000:] + train_res.stderr[-3000:]
+
+    status = json.loads((train_dir / "training_status.json").read_text(encoding="utf-8"))
+    assert status["framework"] == "sb3"
+    assert status["algorithm"] == "SAC"
+    assert status["backend"] == "cpu"
+    assert status["stop_reason"] == "completed_iterations"
+
+    saved_cfg = yaml.safe_load((train_dir / "config.yaml").read_text(encoding="utf-8"))
+    assert saved_cfg["train"]["algorithm"] == "SAC"
+    assert "sac" in saved_cfg["train"] and "ppo" not in saved_cfg["train"]
+
+    manifest_1 = json.loads((train_dir / "model_1.checkpoint_manifest.json").read_text(encoding="utf-8"))
+    assert manifest_1["algorithm"] == "SAC"
+    assert (train_dir / "model_1.vec_normalize.json").is_file()
+    assert (train_dir / "SAC_1").is_dir()
+    assert not (train_dir / "PPO_1").exists()
+
+    metric_rows = [
+        json.loads(line) for line in (train_dir / "training_metrics.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert [row["iteration"] for row in metric_rows] == [0, 1]
+
+    with zipfile.ZipFile(train_dir / "model_1.zip") as zf:
+        archive_data = json.loads(zf.read("data").decode("utf-8"))
+    assert "SACPolicy" in archive_data["policy_class"][":serialized:"] or "SACPolicy" in str(
+        archive_data["policy_class"]
+    )
+    for key in ("buffer_size", "tau", "target_entropy"):
+        assert key in archive_data
+    for ppo_key in ("gae_lambda", "clip_range", "vf_coef"):
+        assert ppo_key not in archive_data
+
+    # Mismatched recipe on --resume must fail before initializing Genesis.
+    mismatch_resume = _run_cpu(
+        [
+            "-m",
+            "examples.rl.reach.train",
+            "--resume",
+            str(train_dir / "model_1.zip"),
+            "--backend",
+            "cpu",
+            "--log-dir",
+            str(tmp_path / "sb3_sac_mismatch_resume"),
+            "-B",
+            "4",
+            "--max-iterations",
+            "1",
+            "--seed",
+            "7",
+        ]
+    )
+    assert mismatch_resume.returncode != 0
+    assert "SAC" in (mismatch_resume.stdout + mismatch_resume.stderr)
+
+    resume_dir = tmp_path / "sb3_sac_resume"
+    resume_res = _run_cpu(
+        [
+            "-m",
+            "examples.rl.reach.train",
+            "--resume",
+            str(train_dir / "model_1.zip"),
+            "--recipe",
+            str(sac_recipe_path),
+            "--backend",
+            "cpu",
+            "--log-dir",
+            str(resume_dir),
+            "-B",
+            "4",
+            "--max-iterations",
+            "1",
+            "--seed",
+            "7",
+        ]
+    )
+    assert resume_res.returncode == 0, resume_res.stdout[-3000:] + resume_res.stderr[-3000:]
+    assert (resume_dir / "model_2.zip").is_file()
+    assert (resume_dir / "model_2.vec_normalize.json").is_file()
+    manifest_2 = json.loads((resume_dir / "model_2.checkpoint_manifest.json").read_text(encoding="utf-8"))
+    assert manifest_2["algorithm"] == "SAC"
+
+    eval_json = tmp_path / "sb3_sac_eval.json"
+    eval_res = _run_cpu(
+        [
+            "-m",
+            "examples.rl.reach.evaluate",
+            "--checkpoint",
+            str(resume_dir / "model_2.zip"),
+            "--backend",
+            "cpu",
+            "-B",
+            "4",
+            "--episodes",
+            "4",
+            "--seed",
+            "17002",
+            "--quiet-episodes",
+            "--summary-json",
+            str(eval_json),
+        ]
+    )
+    assert eval_res.returncode == 0, eval_res.stdout[-3000:] + eval_res.stderr[-3000:]
+    eval_payload = json.loads(eval_json.read_text(encoding="utf-8"))
+    assert eval_payload["framework"] == "sb3"
+    assert eval_payload["backend"] == "cpu"
+    assert eval_payload["summary"]["episodes"] == 4

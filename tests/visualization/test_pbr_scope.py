@@ -100,13 +100,15 @@ def test_concurrent_scopes_share_patch_but_have_thread_local_queues(monkeypatch)
 def test_glb_pbr_surfaces_preserves_emissive_factor_alongside_metallic(monkeypatch):
     from types import SimpleNamespace
 
+    from packaging.version import Version
+
     np = pytest.importorskip("numpy")
     trimesh = pytest.importorskip("trimesh")
     gs = pytest.importorskip("genesis")
     import genesis.utils.gltf as gltf_utils
     import genesis.utils.mesh as mesh_utils
 
-    monkeypatch.setattr(glb, "require_genesis_version", lambda: None)
+    monkeypatch.setattr(glb, "require_genesis_version", lambda: Version("1.5.0"))
     monkeypatch.setattr(glb, "require_pbr_hooks", lambda *_args: None)
 
     base_tex = SimpleNamespace(color=(0.7, 0.7, 0.7, 1.0), is_black=False)
@@ -130,3 +132,27 @@ def test_glb_pbr_surfaces_preserves_emissive_factor_alongside_metallic(monkeypat
     assert visual.material.roughnessFactor == pytest.approx(0.2)
     assert list(visual.material.emissiveFactor) == pytest.approx([0.1, 0.8, 0.2])
     del gltf_utils
+
+
+def test_glb_pbr_surfaces_skips_surface_visual_patch_on_genesis_1_5_1(monkeypatch):
+    from packaging.version import Version
+
+    gs = pytest.importorskip("genesis")
+    import genesis.utils.gltf as gltf_utils
+    import genesis.utils.mesh as mesh_utils
+
+    original_parse = gltf_utils.parse_mesh_glb
+    original_from_trimesh = gs.Mesh.__dict__["from_trimesh"]
+    original_surface_visual = mesh_utils.surface_uvs_to_trimesh_visual
+
+    monkeypatch.setattr(glb, "require_genesis_version", lambda: Version("1.5.1"))
+    monkeypatch.setattr(glb, "require_pbr_hooks", lambda *_args: None)
+
+    with glb.glb_pbr_surfaces():
+        assert gltf_utils.parse_mesh_glb is not original_parse
+        assert gs.Mesh.__dict__["from_trimesh"] is not original_from_trimesh
+        assert mesh_utils.surface_uvs_to_trimesh_visual is original_surface_visual
+
+    assert gltf_utils.parse_mesh_glb is original_parse
+    assert gs.Mesh.__dict__["from_trimesh"] is original_from_trimesh
+    assert mesh_utils.surface_uvs_to_trimesh_visual is original_surface_visual

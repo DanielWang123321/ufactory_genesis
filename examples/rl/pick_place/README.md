@@ -62,7 +62,7 @@ python -m examples.rl.pick_place.evaluate \
   -B 32 --episodes 64 --seed 18001 --min-success-rate 0.98 --max-press-mm 1.0 --quiet-episodes
 ```
 
-`run_seeds.py` also accepts `--framework {rsl_rl,sb3}` (default `rsl_rl`). `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in strict order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` in the same directory → file extension (`.pt` / `.zip`)**. Formal checkpoint loading still enforces manifest verification, and explicit `--framework` checks consistency rather than overriding detection.
+`run_seeds.py` also accepts `--framework {rsl_rl,sb3}` (default `rsl_rl`). `--framework sb3` defaults to Stable-Baselines3 PPO and also supports SAC via `train.sb3.algorithm: SAC` (with optional `train.sb3.sac` hyperparameters) in a custom `--recipe`; other SB3 algorithms (`TD3`/`A2C`/`DDPG`) are rejected by built-in training entry points and can be driven directly via `Sb3VecEnvWrapper`. `evaluate.py`, `visualize.py`, and `train.py --resume` auto-detect the framework in strict order: **checkpoint manifest (`*.checkpoint_manifest.json`) → `config.yaml` in the same directory → file extension (`.pt` / `.zip`)**. Formal checkpoint loading still enforces manifest verification, and explicit `--framework` checks consistency rather than overriding detection (resuming also requires a matching `--recipe` algorithm).
 
 ## Benchmark
 

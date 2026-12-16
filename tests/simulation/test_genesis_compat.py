@@ -1,4 +1,4 @@
-"""Version and private-hook contract tests for the Genesis 1.5.0 baseline."""
+"""Version and private-hook contract tests for the Genesis 1.5.1 baseline."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def test_version_below_minimum_is_rejected(monkeypatch):
 
 
 def test_validated_version_is_accepted_without_warning(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -45,12 +45,12 @@ def test_older_version_is_rejected(monkeypatch):
 
 @pytest.mark.parametrize(
     "version",
-    ["1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.5.0.post1", "1.5.1", "1.6.0", "2.0.0"],
+    ["1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.5.0", "1.5.0.post1", "1.5.1.post1", "1.6.0", "2.0.0"],
 )
 def test_unvalidated_supported_version_warns_only_once(monkeypatch, version: str):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
 
-    with pytest.warns(RuntimeWarning, match="only 1.5.0 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.5.1 is the project's reference baseline") as caught:
         assert compat.require_genesis_version() == compat.Version(version)
         assert compat.require_genesis_version() == compat.Version(version)
     assert len(caught) == 1
@@ -77,7 +77,7 @@ def test_unvalidated_version_with_complete_capabilities_passes_and_warns(monkeyp
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
     gs = pytest.importorskip("genesis")
 
-    with pytest.warns(RuntimeWarning, match="only 1.5.0 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.5.1 is the project's reference baseline") as caught:
         assert compat.require_genesis_capabilities(gs, pbr=True, deferred_viewer=True) is gs
     assert len(caught) == 1
 
@@ -111,13 +111,24 @@ def _direction_cell_both_wraps(theta, support_res):  # upstream-fixed style
     return i
 
 
+def _direction_cell_elif_lower_wrap(theta, support_res):  # Genesis 1.5.1+ elif style
+    i = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i >= support_res:
+        i = i - support_res
+    elif i < 0:
+        i = i + support_res
+    return i
+
+
 @pytest.mark.parametrize(("backend", "precision"), [("gpu", "32"), ("cpu", "64"), ("cpu", "32")])
 def test_gpu_fp64_guard_ignores_fp32_and_cpu(backend: str, precision: str):
     broken = SimpleNamespace(_func_direction_cell=123)
     compat.require_gpu_fp64_support(backend, precision, support_field=broken)
 
 
-@pytest.mark.parametrize("func", [_direction_cell_modulo_wrap, _direction_cell_both_wraps])
+@pytest.mark.parametrize(
+    "func", [_direction_cell_modulo_wrap, _direction_cell_both_wraps, _direction_cell_elif_lower_wrap]
+)
 def test_gpu_fp64_guard_allows_modulo_wrap_and_restored_lower_wrap(func):
     module = SimpleNamespace(_func_direction_cell=func)
     compat.require_gpu_fp64_support("gpu", "64", support_field=module)
@@ -289,7 +300,26 @@ def test_pbr_hook_contract_accepts_required_signatures(monkeypatch):
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
     mesh = SimpleNamespace(surface_uvs_to_trimesh_visual=_surface_uvs_to_trimesh_visual)
 
-    compat.require_pbr_hooks(gs, gltf, mesh)
+    with pytest.warns(RuntimeWarning, match="only 1.5.1"):
+        compat.require_pbr_hooks(gs, gltf, mesh)
+
+
+def test_pbr_hook_contract_requires_surface_visual_below_1_5_1(monkeypatch):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
+    gs = SimpleNamespace(Mesh=_CompatibleMesh)
+    gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
+
+    with pytest.warns(RuntimeWarning, match="only 1.5.1"):
+        with pytest.raises(compat.GenesisCompatibilityError, match="surface_uvs_to_trimesh_visual"):
+            compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
+
+
+def test_pbr_hook_contract_skips_surface_visual_hook_on_genesis_1_5_1(monkeypatch):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+    gs = SimpleNamespace(Mesh=_CompatibleMesh)
+    gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
+
+    compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
 
 
 def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
@@ -303,11 +333,28 @@ def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
             compat.require_pbr_hooks(gs, gltf, mesh)
 
 
-def test_present_hold_hook_contract_accepts_required_methods(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
+@pytest.mark.parametrize("style", ["legacy", "v1_5_1"])
+def test_present_hold_hook_contract_accepts_required_methods(monkeypatch, style: str):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
 
-    class _Viewer:
+    class _ViewerLegacy:
         def _render(self, camera_node=None, renderer=None, normal=False):
+            return ()
+
+        def flip(self):
+            return None
+
+        def on_resize(self, width, height):
+            return None
+
+        def set_visible(self, visible=True):
+            return None
+
+        def activate(self):
+            return None
+
+    class _Viewer151:
+        def _render(self, renderer, request=None):
             return ()
 
         def flip(self):
@@ -326,17 +373,48 @@ def test_present_hold_hook_contract_accepts_required_methods(monkeypatch):
         def render(self, scene, flags, seg_node_map=None, *, is_first_pass=True, force_skip_shadows=False):
             return ()
 
-    monkeypatch.setitem(__import__("sys").modules, "genesis.ext.pyrender.viewer", SimpleNamespace(Viewer=_Viewer))
-    monkeypatch.setitem(__import__("sys").modules, "genesis.ext.pyrender.renderer", SimpleNamespace(Renderer=_Renderer))
+    viewer_cls = _ViewerLegacy if style == "legacy" else _Viewer151
+    monkeypatch.setitem(sys.modules, "genesis.ext.pyrender.viewer", SimpleNamespace(Viewer=viewer_cls))
+    monkeypatch.setitem(sys.modules, "genesis.ext.pyrender.renderer", SimpleNamespace(Renderer=_Renderer))
 
     compat.require_present_hold_hooks()
 
 
-def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
+def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
 
     class _Viewer:
-        def _render(self, camera_node=None, renderer=None, normal=False):
+        def _render(self, bogus=None):
+            return ()
+
+        def flip(self):
+            return None
+
+        def on_resize(self, width, height):
+            return None
+
+        def set_visible(self, visible=True):
+            return None
+
+        def activate(self):
+            return None
+
+    class _Renderer:
+        def render(self, scene, flags, seg_node_map=None, *, is_first_pass=True):
+            return ()
+
+    monkeypatch.setitem(sys.modules, "genesis.ext.pyrender.viewer", SimpleNamespace(Viewer=_Viewer))
+    monkeypatch.setitem(sys.modules, "genesis.ext.pyrender.renderer", SimpleNamespace(Renderer=_Renderer))
+
+    with pytest.raises(compat.GenesisCompatibilityError, match="Viewer._render"):
+        compat.require_present_hold_hooks()
+
+
+def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+
+    class _Viewer:
+        def _render(self, renderer, request=None):
             return ()
 
         def on_resize(self, width, height):
@@ -352,15 +430,15 @@ def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
         def render(self, scene, flags, seg_node_map=None, *, is_first_pass=True, force_skip_shadows=False):
             return ()
 
-    monkeypatch.setitem(__import__("sys").modules, "genesis.ext.pyrender.viewer", SimpleNamespace(Viewer=_Viewer))
-    monkeypatch.setitem(__import__("sys").modules, "genesis.ext.pyrender.renderer", SimpleNamespace(Renderer=_Renderer))
+    monkeypatch.setitem(sys.modules, "genesis.ext.pyrender.viewer", SimpleNamespace(Viewer=_Viewer))
+    monkeypatch.setitem(sys.modules, "genesis.ext.pyrender.renderer", SimpleNamespace(Renderer=_Renderer))
 
     with pytest.raises(compat.GenesisCompatibilityError, match="flip"):
         compat.require_present_hold_hooks()
 
 
 def test_viewer_contract_rejects_missing_private_registry(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
 
     with pytest.raises(compat.GenesisCompatibilityError, match="_scene_registry"):
         compat.load_deferred_viewer_api(SimpleNamespace())
@@ -466,6 +544,39 @@ def test_start_deferred_viewer_primes_visual_states_before_build(monkeypatch):
     assert calls == ["prime:force_render=True", "build"]
 
 
+def test_start_deferred_viewer_primes_visual_states_for_genesis_1_5_1(monkeypatch):
+    pytest.importorskip("genesis")
+    from ufactory.visualization.viewer import start_deferred_viewer
+
+    calls: list[str] = []
+
+    class DummyContext:
+        def reset(self):
+            calls.append("reset")
+
+        def update(self):
+            calls.append("update")
+
+    class DummyViewer:
+        def __init__(self, opts, ctx):
+            self.lock = "dummy_lock"
+
+        def build(self, scene):
+            calls.append("build")
+
+    monkeypatch.setattr(
+        "ufactory.visualization.viewer.load_deferred_viewer_api",
+        lambda gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=1.33, default_height_ratio=0.8),
+    )
+    viewer_options = SimpleNamespace(res=(800, 600), run_in_thread=True, realtime_factor=1.0, refresh_rate=60)
+    visualizer = SimpleNamespace(viewer=None, _context=DummyContext(), reset=lambda: calls.append("vis_reset"))
+    scene = SimpleNamespace(visualizer=visualizer, options=SimpleNamespace(viewer=viewer_options))
+
+    start_deferred_viewer(scene)
+
+    assert calls == ["reset", "update", "build"]
+
+
 def test_start_deferred_viewer_falls_back_from_zero_display_size(monkeypatch):
     gs = pytest.importorskip("genesis")
     from ufactory.visualization.viewer import start_deferred_viewer
@@ -521,3 +632,48 @@ def test_start_deferred_viewer_disables_update_on_setters_for_kinematic_mirror(m
     assert viewer_options.realtime_factor is None
     assert viewer_options.refresh_rate == 15
     assert viewer_options.update_on_setters is False
+
+
+@pytest.mark.gpu
+def test_gpu_fp64_convex_contact_supported_on_genesis_1_5_1():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.5.1"):
+        pytest.skip(f"Genesis>=1.5.1 required for CUDA FP64; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend("gpu", precision="64", require_gpu_device=True):
+        scene = gs.Scene(show_viewer=False)
+        box = scene.add_entity(gs.morphs.Box(size=(0.05, 0.05, 0.05), pos=(0.0, 0.0, 0.1)))
+        scene.add_entity(gs.morphs.Plane())
+        scene.build()
+        for _ in range(50):
+            scene.step()
+        z = float(box.get_pos()[2])
+        assert 0.02 < z < 0.03
+
+
+@pytest.mark.gpu
+def test_dynamic_performance_mode_switch_in_same_process_on_genesis_1_5_1():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.5.1"):
+        pytest.skip(f"Genesis>=1.5.1 required for dynamic performance_mode switching; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend("gpu", performance_mode=False, require_gpu_device=True):
+        assert gs.use_ndarray is True
+    with GenesisRuntimeManager.for_backend("gpu", performance_mode=True, require_gpu_device=True):
+        assert gs.use_ndarray is False

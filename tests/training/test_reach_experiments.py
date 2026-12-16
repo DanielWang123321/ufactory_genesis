@@ -44,6 +44,25 @@ def test_defaults_and_three_seed_extension(tmp_path):
     sb3_args = experiments.parse_args(["--robot", "xarm6", "--framework", "sb3", "--backend", "cpu"])
     assert sb3_args.framework == "sb3"
     assert "--framework" in experiments.common_options(sb3_args)
+    import yaml
+
+    sac_recipe = yaml.safe_load((experiments.ROOT / "examples/rl/reach/recipe.yaml").read_text(encoding="utf-8"))
+    sac_recipe["train"]["sb3"] = {"algorithm": "SAC"}
+    sac_recipe_path = tmp_path / "sac_recipe.yaml"
+    sac_recipe_path.write_text(yaml.safe_dump(sac_recipe, sort_keys=False), encoding="utf-8")
+    sac_args = experiments.parse_args(
+        ["--robot", "xarm6", "--framework", "sb3", "--recipe", str(sac_recipe_path), "--backend", "cpu"]
+    )
+    assert sac_args.framework == "sb3"
+
+    td3_recipe = yaml.safe_load((experiments.ROOT / "examples/rl/reach/recipe.yaml").read_text(encoding="utf-8"))
+    td3_recipe["train"]["sb3"] = {"algorithm": "TD3"}
+    td3_recipe_path = tmp_path / "td3_recipe.yaml"
+    td3_recipe_path.write_text(yaml.safe_dump(td3_recipe, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="TD3"):
+        experiments.parse_args(
+            ["--robot", "xarm6", "--framework", "sb3", "--recipe", str(td3_recipe_path), "--backend", "cpu"]
+        )
     experiments.record_source_hashes(tmp_path, args)
     recorded = json.loads((tmp_path / "source-sha256.json").read_text())
     assert recorded["robot"] == "lite6"

@@ -167,17 +167,12 @@ def test_lite6_pneumatic_adapter_binary_protocol_and_contact_latch() -> None:
         def __init__(self, idx: int) -> None:
             self.idx = idx
 
-    class _FakeObj:
-        def __init__(self, contacts: tuple[int, ...]) -> None:
-            self.contacts = contacts
+    class _FakeSensor:
+        def __init__(self, force: tuple[float, float, float]) -> None:
+            self.force = np.asarray(force, dtype=np.float64)
 
-        def get_contacts(self, **_kwargs):
-            n = len(self.contacts)
-            return {
-                "link_a": np.array(self.contacts, dtype=np.int64),
-                "link_b": np.full((n,), 20, dtype=np.int64),
-                "force_a": np.ones((n, 3), dtype=np.float64),
-            }
+        def read(self) -> np.ndarray:
+            return self.force
 
     class _FakeRobot:
         def __init__(self) -> None:
@@ -195,14 +190,16 @@ def test_lite6_pneumatic_adapter_binary_protocol_and_contact_latch() -> None:
             self.force_calls.append((np.asarray(target, dtype=np.float64), list(idx)))
 
     robot = _FakeRobot()
-    obj = _FakeObj(contacts=(10, 11))
+    left_sensor = _FakeSensor((0.0, 0.0, 0.0))
+    right_sensor = _FakeSensor((0.0, 1.0, 0.0))
     sim_grip = Lite6PneumaticSimGripper(
         robot,
         drive_dof_idx=[6],
         all_dof_idx=[6, 7],
         left_finger=_FakeLink(10),
         right_finger=_FakeLink(11),
-        obj=obj,
+        left_contact_sensor=left_sensor,
+        right_contact_sensor=right_sensor,
         open_dof_idx=[6, 7],
     )
     assert isinstance(sim_grip, SimGripperProtocol)
@@ -221,7 +218,21 @@ def test_lite6_pneumatic_adapter_binary_protocol_and_contact_latch() -> None:
     sim_grip.apply()
     assert robot.ctrl_calls[-1][1] == [6]
     assert float(robot.ctrl_calls[-1][0].reshape(-1)[0]) == pytest.approx(0.0)
+    # Single-finger contact or non-finite force readings must not latch.
+    assert sim_grip.observe_and_latch_contact() is None
+    assert sim_grip.contact_latched is False
 
+    for invalid_force in (
+        (math.nan, 0.0, 0.0),
+        (0.0, math.inf, 0.0),
+        (0.0, 0.0, -math.inf),
+        (1.5e308, 1.5e308, 0.0),
+    ):
+        left_sensor.force = np.array(invalid_force, dtype=np.float64)
+        assert sim_grip.observe_and_latch_contact() is None
+        assert sim_grip.contact_latched is False
+
+    left_sensor.force = np.array((0.0, -1.0, 0.0), dtype=np.float64)
     latched = sim_grip.observe_and_latch_contact()
     assert latched is not None
     assert sim_grip.contact_latched is True

@@ -733,26 +733,21 @@ def test_playback_resets_debt_after_slow_step_to_prevent_return_fast_forward(mon
     assert sleeps[0] == pytest.approx(0.012)
 
 
-def test_contact_telemetry_handles_none_contacts_and_forces():
+def test_contact_telemetry_reads_native_sensors():
     sim = object.__new__(pick_place.XArm6BioG2PickPlaceSimulation)
-    sim.left_link = SimpleNamespace(idx=10)
-    sim.right_link = SimpleNamespace(idx=11)
-    sim.kit_link_idx = 20
-    sim.nest_link_ids = {21}
-    sim.table_link_ids = {30}
-    sim.base_link_idx = 0
-    sim.robot = SimpleNamespace(get_contacts=lambda **_kwargs: None)
+    sim.left_kit_force_sensor = SimpleNamespace(read=lambda: np.array([0.5, -12.0, 0.1]))
+    sim.right_kit_force_sensor = SimpleNamespace(read=lambda: np.array([-0.3, 11.5, 0.2]))
+    sim.left_nest_contact_sensor = SimpleNamespace(read=lambda: np.array([False]))
+    sim.right_nest_contact_sensor = SimpleNamespace(read=lambda: np.array([False]))
+    sim.table_robot_contact_sensor = SimpleNamespace(read=lambda: np.array([False]))
+    sim.pick_nest_robot_contact_sensor = SimpleNamespace(read=lambda: np.array([False]))
+    sim.place_nest_robot_contact_sensor = SimpleNamespace(read=lambda: np.array([False]))
 
-    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (0.0, 0.0, 0)
+    assert sim.contact_telemetry() == (12.0, 11.5, 0)
     assert sim.last_environment_contacts == {"robot_table_contacts": 0, "robot_nest_contacts": 0}
 
-    sim.robot = SimpleNamespace(
-        get_contacts=lambda **_kwargs: {
-            "link_a": np.array([10, 30]),
-            "link_b": np.array([21, 5]),
-            "force_a": None,
-            "force_b": None,
-        }
-    )
-    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (0.0, 0.0, 1)
+    sim.right_nest_contact_sensor = SimpleNamespace(read=lambda: np.array([True]))
+    sim.table_robot_contact_sensor = SimpleNamespace(read=lambda: np.array([True]))
+    sim.pick_nest_robot_contact_sensor = SimpleNamespace(read=lambda: np.array([True]))
+    assert sim.contact_telemetry([1.0, 0.0, 0.0, 0.0]) == (12.0, 11.5, 1)
     assert sim.last_environment_contacts == {"robot_table_contacts": 1, "robot_nest_contacts": 1}

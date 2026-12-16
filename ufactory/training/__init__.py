@@ -16,6 +16,7 @@ from ufactory.training.artifacts import (
 )
 from ufactory.training.env_protocol import (
     SB3_ALGORITHMS,
+    SB3_TRAINABLE_ALGORITHMS,
     SUPPORTED_FRAMEWORKS,
     TERMINAL_OBS_ENV_IDS_KEY,
     TERMINAL_OBSERVATIONS_KEY,
@@ -42,6 +43,7 @@ __all__ = [
     "BatchedEnvProtocol",
     "CheckpointManifest",
     "SB3_ALGORITHMS",
+    "SB3_TRAINABLE_ALGORITHMS",
     "SUPPORTED_FRAMEWORKS",
     "TERMINAL_OBSERVATIONS_KEY",
     "TERMINAL_OBS_ENV_IDS_KEY",

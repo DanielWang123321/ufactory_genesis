@@ -308,7 +308,7 @@ def test_rl_docs_inline_flags_and_checkpoint_versions() -> None:
     from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT, PICK_PLACE_ENV_VERSION
     from ufactory.training.reach_config import REACH_ENV_VERSION
 
-    assert PICK_PLACE_ENV_VERSION == 4
+    assert PICK_PLACE_ENV_VERSION == 5
     assert REACH_ENV_VERSION == 3
 
     for doc_rel in ("examples/README.md", "examples/README_zh.md"):

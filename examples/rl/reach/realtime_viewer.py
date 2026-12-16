@@ -6,6 +6,8 @@ import math
 import os
 import random
 import time
+from pathlib import Path
+from typing import Any
 
 import genesis as gs
 import numpy as np
@@ -125,6 +127,16 @@ def warmup(env, policy, *, steps: int = 3) -> None:
             torch.mps.set_rng_state(rng[4])
 
 
+def set_viewer_save_directory(window: Any, save_directory: Path | str) -> None:
+    """Configure viewer screenshot/video directory across Genesis 1.4.2–1.5.1+."""
+    path_str = str(save_directory)
+    viewer_flags = getattr(window, "viewer_flags", None)
+    if isinstance(viewer_flags, dict):
+        viewer_flags["save_directory"] = path_str
+    elif hasattr(window, "_save_directory"):
+        window._save_directory = path_str
+
+
 def start_viewer(env):
     """Create one hidden GLX window, fill both buffers, then map it once."""
     from genesis.vis.viewer import Viewer
@@ -167,7 +179,7 @@ def start_viewer(env):
         window = viewer._pyrender_viewer
         save_directory = OUTPUT_ROOT / "visualization"
         save_directory.mkdir(parents=True, exist_ok=True)
-        window.viewer_flags["save_directory"] = str(save_directory)
+        set_viewer_save_directory(window, save_directory)
         presented = 0
         for _ in range(8):
             prime_visual_states(scene)

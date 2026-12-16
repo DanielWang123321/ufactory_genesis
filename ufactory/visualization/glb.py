@@ -6,6 +6,8 @@ import threading
 from contextlib import contextmanager
 from typing import Any, Iterator
 
+from packaging.version import Version
+
 from ufactory.simulation.compat import require_genesis_version, require_pbr_hooks
 
 _LOCK = threading.RLock()
@@ -28,20 +30,25 @@ def _install_patch() -> None:
     import genesis.utils.mesh as mesh_utils
     import trimesh
 
+    version = require_genesis_version()
+    patch_surface_visual = not isinstance(version, Version) or version < Version("1.5.1")
     require_pbr_hooks(gs, gltf_utils, mesh_utils)
     original_parse = gltf_utils.parse_mesh_glb
     original_bound_from_trimesh = gs.Mesh.from_trimesh
     original_from_trimesh_descriptor = gs.Mesh.__dict__["from_trimesh"]
-    original_surface_visual = mesh_utils.surface_uvs_to_trimesh_visual
     _ORIGINALS.update(
         parse_mesh_glb=original_parse,
         from_trimesh_bound=original_bound_from_trimesh,
         from_trimesh_descriptor=original_from_trimesh_descriptor,
-        surface_uvs_to_trimesh_visual=original_surface_visual,
         gltf_utils=gltf_utils,
-        mesh_utils=mesh_utils,
         mesh_class=gs.Mesh,
     )
+    if patch_surface_visual:
+        original_surface_visual = mesh_utils.surface_uvs_to_trimesh_visual
+        _ORIGINALS.update(
+            surface_uvs_to_trimesh_visual=original_surface_visual,
+            mesh_utils=mesh_utils,
+        )
 
     def pbr_factor(texture: Any) -> float | None:
         if texture is None or getattr(texture, "color", None) is None:
@@ -133,7 +140,8 @@ def _install_patch() -> None:
 
     gltf_utils.parse_mesh_glb = parse_mesh_glb
     gs.Mesh.from_trimesh = classmethod(from_trimesh)
-    mesh_utils.surface_uvs_to_trimesh_visual = surface_uvs_to_pbr
+    if patch_surface_visual:
+        mesh_utils.surface_uvs_to_trimesh_visual = surface_uvs_to_pbr
 
 
 def _restore_patch() -> None:
@@ -141,7 +149,8 @@ def _restore_patch() -> None:
         return
     _ORIGINALS["gltf_utils"].parse_mesh_glb = _ORIGINALS["parse_mesh_glb"]
     _ORIGINALS["mesh_class"].from_trimesh = _ORIGINALS["from_trimesh_descriptor"]
-    _ORIGINALS["mesh_utils"].surface_uvs_to_trimesh_visual = _ORIGINALS["surface_uvs_to_trimesh_visual"]
+    if "surface_uvs_to_trimesh_visual" in _ORIGINALS:
+        _ORIGINALS["mesh_utils"].surface_uvs_to_trimesh_visual = _ORIGINALS["surface_uvs_to_trimesh_visual"]
     _ORIGINALS.clear()
 
 

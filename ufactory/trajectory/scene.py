@@ -34,6 +34,7 @@ from ufactory.simulation import (
     DEFAULT_SOLVER_ITERATIONS,
     GenesisRuntimeManager,
     JointServoDrive,
+    add_contact_force_sensor,
     configure_g2_mimic_constraints,
     configure_robotiq_mimic_constraints,
     make_rigid_options,
@@ -127,6 +128,8 @@ class TrajSceneContext:
     gripper_dof_multipliers: tuple[float, ...] = ()
     tool_tip_link: object | None = None
     tcp_offset_flange_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    left_contact_sensor: object | None = None
+    right_contact_sensor: object | None = None
 
     def base_to_world(self, pos_base) -> list[float]:
         """Convert a base-frame xyz (m) to the Genesis world frame (m)."""
@@ -472,7 +475,6 @@ def build_scene(
         file=robot_urdf_path,
         pos=robot_base,
         fixed=True,
-        requires_jac_and_IK=True,
     )
     if use_glb_visual:
         with glb_pbr_surfaces():
@@ -507,12 +509,22 @@ def build_scene(
     apply_collision_geometry_filters(
         robot, defaults["excluded_geometry_pairs"] if excluded_geometry_pairs is None else excluded_geometry_pairs
     )
+    left_finger = robot.get_link(gripper_spec.finger_link_names[0]) if has_finger_links and gripper_spec else None
+    right_finger = robot.get_link(gripper_spec.finger_link_names[1]) if has_finger_links and gripper_spec else None
+    left_contact_sensor = (
+        add_contact_force_sensor(scene, left_finger, keep_entities=(obj,), gs_module=gs)
+        if left_finger is not None
+        else None
+    )
+    right_contact_sensor = (
+        add_contact_force_sensor(scene, right_finger, keep_entities=(obj,), gs_module=gs)
+        if right_finger is not None
+        else None
+    )
     scene.build(n_envs=1)
 
     ee_link_name = profile.ee_link
     ik_link = robot.get_link(ee_link_name)
-    left_finger = robot.get_link(gripper_spec.finger_link_names[0]) if has_finger_links and gripper_spec else None
-    right_finger = robot.get_link(gripper_spec.finger_link_names[1]) if has_finger_links and gripper_spec else None
     tool_tip_link = None
     if gripper_spec is not None and gripper_spec.tool_tip_link:
         try:
@@ -752,6 +764,8 @@ def build_scene(
         gripper_dof_multipliers=multipliers,
         tool_tip_link=tool_tip_link,
         tcp_offset_flange_m=(tcp_offset_flange_m[0], tcp_offset_flange_m[1], tcp_offset_flange_m[2]),
+        left_contact_sensor=left_contact_sensor,
+        right_contact_sensor=right_contact_sensor,
     )
     zero_qd = np.zeros(len(arm_dof_idx), dtype=np.float64)
     if is_calibrated_g2 or is_calibrated_robotiq:
@@ -794,6 +808,8 @@ def build_scene(
             left_finger=left_finger,
             right_finger=right_finger,
             obj=obj,
+            left_contact_sensor=left_contact_sensor,
+            right_contact_sensor=right_contact_sensor,
             open_pos=gripper_spec.open_pos,
             close_pos=gripper_spec.close_pos,
             open_gap_m=gripper_spec.open_gap_m,

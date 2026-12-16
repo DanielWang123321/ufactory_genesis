@@ -87,6 +87,35 @@ def test_render_wrapper_ignores_offscreen_and_unrequested_passes():
     assert getattr(unrequested, "_uf_hold_present", False) is False
 
 
+def test_render_wrapper_supports_genesis_1_5_1_request_contract():
+    class _Viewer151:
+        def _render(self, renderer, request=None):
+            del renderer, request
+            return self._next_render_result
+
+    viewer = _Viewer151()
+    wrapped = render_patch.wrap_render_method(_Viewer151._render)
+
+    viewer._next_render_result = ()
+    assert wrapped(viewer, object(), None) == ()
+    assert viewer._uf_hold_present is True
+    assert viewer._uf_scene_drawn is False
+
+    viewer._next_render_result = None
+    assert wrapped(viewer, object()) is None
+    assert viewer._uf_hold_present is False
+    assert viewer._uf_scene_drawn is True
+
+    # Offscreen request passed either positionally or by keyword must not change on-screen hold state.
+    viewer._next_render_result = ()
+    assert wrapped(viewer, object(), object()) == ()
+    assert viewer._uf_hold_present is False
+    assert viewer._uf_scene_drawn is True
+    assert wrapped(viewer, object(), request=object()) == ()
+    assert viewer._uf_hold_present is False
+    assert viewer._uf_scene_drawn is True
+
+
 def test_refresh_skips_flip_when_present_hold():
     viewer = _Viewer()
     viewer._uf_scene_drawn = True

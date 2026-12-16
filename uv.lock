@@ -950,7 +950,7 @@ wheels = [
 
 [[package]]
 name = "genesis-world"
-version = "1.5.0"
+version = "1.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "av" },
@@ -986,7 +986,7 @@ dependencies = [
     { name = "zstandard" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/62/f8/ae36d4c56335b73c0cc658fc8b8e336f102fdc7649612c3ac91a0bc597f5/genesis_world-1.5.0-py3-none-any.whl", hash = "sha256:a2bc2969ecc6b07b18bfc6b33921a33d9d679edd3b0f3563549ee2166b491a3e", size = 83221715, upload-time = "2026-11-23T02:16:30.536Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/58/a9ac06cda6888982410d229065a4d27bb64e92dfea2b3c4dca33816d40e0/genesis_world-1.5.1-py3-none-any.whl", hash = "sha256:98dc537070033e6efeee71fc2abfe1e05d1b4e438adbe54ee7e7a5203b97e6da", size = 82220011, upload-time = "2026-12-11T16:51:09.516Z" },
 ]
 
 [[package]]
@@ -2883,7 +2883,7 @@ wheels = [
 
 [[package]]
 name = "quadrants"
-version = "1.4.0"
+version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cffi" },
@@ -2895,18 +2895,18 @@ dependencies = [
     { name = "setuptools" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/75/23eb8c90ffb44c8db081c56734d12032a911a4bed812c9930d7b92f005d0/quadrants-1.4.0-cp312-cp312-macosx_13_0_arm64.whl", hash = "sha256:51501939d9c37373a0cc1bca84904e2d42cbd4d264860ac1b9d5435a9f4529f8", size = 26755685, upload-time = "2026-11-04T14:30:11.274Z" },
-    { url = "https://files.pythonhosted.org/packages/2f/04/e25360c433ccd185a4fde122a503bf9960996f62442d5d47ceec71a34b33/quadrants-1.4.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_34_aarch64.whl", hash = "sha256:f5d00f52f8fb47e17d1e6775fa63baeff782e6d81cfee922148da8c12af2ee04", size = 37846772, upload-time = "2026-11-04T14:46:54.455Z" },
-    { url = "https://files.pythonhosted.org/packages/c8/5f/94990194d5864a8e93382e8489b9774c87aa6444c6e8f6e931823e1fe9a7/quadrants-1.4.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:844d60aadcccd8947c8fd14c9fa25932ab2aaae37c0a52a54226b5e1cafeaac5", size = 40537286, upload-time = "2026-11-04T14:46:49.945Z" },
-    { url = "https://files.pythonhosted.org/packages/82/17/d471ffc1c3732e13a03397880dcad50fe6bd1f5c74f6d6cb37c7920be623/quadrants-1.4.0-cp312-cp312-win_amd64.whl", hash = "sha256:e9b9c0fa825451e6232b71ca93735553b4053d145a4102b67a95bedd805fba30", size = 29027378, upload-time = "2026-11-04T14:43:30.204Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/ec/92706db6c528b7509d63ea3763a05685f5cd38670f2459197622a50c20ab/quadrants-1.4.0-cp313-cp313-macosx_13_0_arm64.whl", hash = "sha256:bda15cebb767dcf9546d292f9bb39b2a406c7fea4c4ac274d01f31c080c1092d", size = 26755854, upload-time = "2026-11-04T14:30:34.875Z" },
-    { url = "https://files.pythonhosted.org/packages/0d/40/7cf29fdbb51cb36014ad609699ccb2319263ee284af8efef3985f385f9bb/quadrants-1.4.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_34_aarch64.whl", hash = "sha256:09b3bc83e7dcc0be607d07f791625d75ff6ef16be3088e9404e94903c0ad1bc9", size = 37846532, upload-time = "2026-11-04T14:46:53.288Z" },
-    { url = "https://files.pythonhosted.org/packages/32/94/86d9c6aa2b462a461740f8f6949e747dc8f16b138100b7f4f183c7b004a3/quadrants-1.4.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:100b871b314c449f4f16af1d2e9070171994891c463c3b1a7928b7559f0c91e9", size = 40537785, upload-time = "2026-11-04T14:46:54.758Z" },
-    { url = "https://files.pythonhosted.org/packages/35/ae/4933175102dfc88d8bcda7401399996e1cdf81b0c50ef539ed0b4a7e993f/quadrants-1.4.0-cp313-cp313-win_amd64.whl", hash = "sha256:e459255b0ec96ff688882c8f25d422cb34830f43315c64e3e4d47791915e1f82", size = 29027539, upload-time = "2026-11-04T14:43:36.269Z" },
-    { url = "https://files.pythonhosted.org/packages/b0/42/a512e6fd4c1745126b3f4d058b1ca7637a1e5f4f69e36c079be199fbbfc1/quadrants-1.4.0-cp314-cp314-macosx_13_0_arm64.whl", hash = "sha256:1ec1345e47a52c7ca864f32255c9c8738bb1c2eef6a409ec77c858784a85c7cf", size = 26756491, upload-time = "2026-11-04T14:30:16.194Z" },
-    { url = "https://files.pythonhosted.org/packages/16/8f/1e9c3a0aec66f69b20bf8bdd5df2293d3361bd80300be7239958d6245eb0/quadrants-1.4.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_34_aarch64.whl", hash = "sha256:37fce4bec0600ec764a3dc24cc54b197f6668c862fbad7369d48d593ac102d96", size = 37847538, upload-time = "2026-11-04T14:46:54.013Z" },
-    { url = "https://files.pythonhosted.org/packages/04/49/51ddaba3cdf6a494665867f36c1282786ff077950b16355a6125a3a01893/quadrants-1.4.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:691120b10e101be20b2f5286a0aa31335ffda8d508d8d09100f2ddc69f4c3119", size = 40537592, upload-time = "2026-11-04T14:46:50.498Z" },
-    { url = "https://files.pythonhosted.org/packages/ea/76/45a34e8da5d99952f40b94b4d5fe77e5132c5f0e37f36b0787c79f6b31b6/quadrants-1.4.0-cp314-cp314-win_amd64.whl", hash = "sha256:44ca07cb2253cec8173b39adeeebb262999a6bda4a7644f80f3fc5039670141a", size = 30026231, upload-time = "2026-11-04T14:43:29.508Z" },
+    { url = "https://files.pythonhosted.org/packages/a7/2c/3e31929e35473895ad5669a8dbbd5f58b84e457c0f34f74dc076c7b2f6b9/quadrants-1.5.0-cp312-cp312-macosx_13_0_arm64.whl", hash = "sha256:f994e18faa915de821c244a3755f1e5aacfa0c13783ddf9e530d96840f3793f4", size = 26756304, upload-time = "2026-12-02T13:15:59.783Z" },
+    { url = "https://files.pythonhosted.org/packages/f4/6b/5c2edfea7230c344d4c1f56714e29301f9519fb75ca5fde7b02277ecd0b6/quadrants-1.5.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_34_aarch64.whl", hash = "sha256:46b88a86f4933a8786118daef65f7e5798f7cfb4d6cc72d1e1a05f93c615b5e7", size = 37846121, upload-time = "2026-12-02T14:32:18.062Z" },
+    { url = "https://files.pythonhosted.org/packages/dd/26/71b87d24ac636a44e8ba390df1b65a31df090ea974932e34cb30a54bbe20/quadrants-1.5.0-cp312-cp312-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9b3529ab3167a17fe5ade27a53f4ffecf794d4078c1df4985e83df255287770e", size = 40549178, upload-time = "2026-12-02T14:32:20.07Z" },
+    { url = "https://files.pythonhosted.org/packages/86/b4/ca3fcdcb2189a3a11ff0e35f92da15357d76166904f075ff02f85cb9ecb6/quadrants-1.5.0-cp312-cp312-win_amd64.whl", hash = "sha256:d0dd5ee119214c1809a8fd6b73ca82ddb64c8dda49286c32bb371d8a256ad8b0", size = 28954677, upload-time = "2026-12-02T13:15:27.331Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/da/e63e503151c80d5ad0af996a5fcbb767c7753447d0e50d02e1d4a3dc46e0/quadrants-1.5.0-cp313-cp313-macosx_13_0_arm64.whl", hash = "sha256:d06ca7c1e36071152c32d13af4e11b0b4e120f62b8a0dd634d956e89fa89014d", size = 26758342, upload-time = "2026-12-02T13:15:51.278Z" },
+    { url = "https://files.pythonhosted.org/packages/97/8e/315f11c8c9268e3224ec130742de3925d3848ca88243c8334b4920411132/quadrants-1.5.0-cp313-cp313-manylinux_2_27_aarch64.manylinux_2_34_aarch64.whl", hash = "sha256:c4a6d4bf288f2e80536d031b27517dd45c6803abc357714fa405f643b28a3b8a", size = 37848156, upload-time = "2026-12-02T14:32:19.199Z" },
+    { url = "https://files.pythonhosted.org/packages/40/b5/05742209081ec4b049f0c41347ebf75c2d6873cdc471a1763baa2b7e1f25/quadrants-1.5.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:72a8a80902db8ae9d8844023fd5b385aad01d78e58df17bd955d1a63b14ea595", size = 40550113, upload-time = "2026-12-02T14:32:18.274Z" },
+    { url = "https://files.pythonhosted.org/packages/ab/cf/4fbc3dd22710dc5cdf2d095d897cdefcccf6a3990b954bcb2d136870b8a4/quadrants-1.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:1ce09014cce6b8a1cfbb9d9b2b6bcebdfe58f7e9405dcbd6da509a06cf977b7e", size = 28955047, upload-time = "2026-12-02T13:15:21.294Z" },
+    { url = "https://files.pythonhosted.org/packages/81/d9/cd3e0014b8895c1e7e9675697f24d677323cdedcd1616ce51ac2dbd3dea8/quadrants-1.5.0-cp314-cp314-macosx_13_0_arm64.whl", hash = "sha256:9a45678448a7e70509103acc84603c60d9c8989c55511ecf93827a35ed437fea", size = 26758325, upload-time = "2026-12-02T13:15:55.558Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/b4/c339d2ae7de7e45e35074e7afbd960e1cc25c6ea7d0a1953e208756db912/quadrants-1.5.0-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_34_aarch64.whl", hash = "sha256:f8dae9fcdd282885d7ab9bfbebf3f3f7f09f3ed6f1e7e47b1458cb43befa9b5a", size = 37846505, upload-time = "2026-12-02T14:32:14.6Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/fb/d9164ee54c9da14038fc7cdc605ed60549a15faa7b2c212c2a15671dad81/quadrants-1.5.0-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:92455f93373f5b1349ae498f9c7ccf1476695426deda71ce22a86ef0726aaa36", size = 40550407, upload-time = "2026-12-02T14:32:23.451Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/00/ff65165e21a7897860a54506d86bb4347ede57df230497849a5884c0828e/quadrants-1.5.0-cp314-cp314-win_amd64.whl", hash = "sha256:186f62056898ab739686197c089ec9c58c484de32cbea81c26157fdd5ffad74f", size = 29948912, upload-time = "2026-12-02T13:15:25.693Z" },
 ]
 
 [[package]]
