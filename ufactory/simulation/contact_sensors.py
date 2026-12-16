@@ -160,6 +160,27 @@ def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
                 cur_rw[idx] = 0.0
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"})
+
+
+def _normalize_envs_idx(envs_idx: Any) -> Any:
+    """Convert non-empty Python boolean sequences into ``torch.bool`` masks for Genesis."""
+
+    if (
+        isinstance(envs_idx, (list, tuple))
+        and envs_idx
+        and _is_bool_scalar(envs_idx[0])
+        and all(_is_bool_scalar(v) for v in envs_idx[1:])
+    ):
+        try:
+            import torch
+        except ImportError:
+            return envs_idx
+        return torch.tensor([bool(v) for v in envs_idx], dtype=torch.bool)
+    return envs_idx
+
+
 def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
     """Reset sensor buffers for ``envs_idx`` without invoking a full ``scene.reset()``."""
 
@@ -170,8 +191,9 @@ def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
         raise GenesisCompatibilityError(
             "Genesis scene does not expose _sim._sensor_manager.reset for partial sensor reset."
         )
-    reset_fn(envs_idx=envs_idx)
-    _clear_sensor_random_walk(sim, manager, envs_idx)
+    normalized_idx = _normalize_envs_idx(envs_idx)
+    reset_fn(envs_idx=normalized_idx)
+    _clear_sensor_random_walk(sim, manager, normalized_idx)
 
 
 __all__ = [

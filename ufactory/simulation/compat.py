@@ -13,8 +13,8 @@ releases (1.4.5–1.5.0) lacking the lower-bound SupportField azimuth wrap near
 
 from __future__ import annotations
 
+import ast
 import inspect
-import re
 import textwrap
 import threading
 import warnings
@@ -190,16 +190,68 @@ def patch_mesh_decimate(mesh_cls: Any | None = None) -> bool:
         return True
 
 
-_DIRECTION_CELL_UPPER_WRAP_RE = re.compile(r"\bif\s+([A-Za-z_]\w*)\s*>=\s*support_res\s*:")
+def _is_zero_constant(node: ast.expr) -> bool:
+    return (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+        and node.value == 0
+    )
+
+
+def _extract_upper_wrap_vars(expr: ast.expr) -> set[str]:
+    if isinstance(expr, ast.BoolOp):
+        out: set[str] = set()
+        for value in expr.values:
+            out.update(_extract_upper_wrap_vars(value))
+        return out
+    if not isinstance(expr, ast.Compare):
+        return set()
+    out = set()
+    for op, left, right in zip(expr.ops, [expr.left, *expr.comparators], expr.comparators, strict=False):
+        if (
+            isinstance(op, ast.GtE)
+            and isinstance(left, ast.Name)
+            and isinstance(right, ast.Name)
+            and right.id == "support_res"
+        ):
+            out.add(left.id)
+        elif (
+            isinstance(op, ast.LtE)
+            and isinstance(left, ast.Name)
+            and left.id == "support_res"
+            and isinstance(right, ast.Name)
+        ):
+            out.add(right.id)
+    return out
+
+
+def _has_lower_wrap_check(expr: ast.expr, var_name: str) -> bool:
+    if isinstance(expr, ast.BoolOp):
+        return any(_has_lower_wrap_check(value, var_name) for value in expr.values)
+    if not isinstance(expr, ast.Compare):
+        return False
+    for op, left, right in zip(expr.ops, [expr.left, *expr.comparators], expr.comparators, strict=False):
+        if isinstance(op, ast.Lt) and isinstance(left, ast.Name) and left.id == var_name and _is_zero_constant(right):
+            return True
+        if isinstance(op, ast.Gt) and _is_zero_constant(left) and isinstance(right, ast.Name) and right.id == var_name:
+            return True
+    return False
 
 
 def _direction_cell_lacks_lower_wrap(source: str) -> bool:
-    # Match either ``i`` (Genesis 1.4.5-1.5.1) or ``i_theta`` (Genesis 1.6.0+) and require a matching lower-bound wrap.
-    match = _DIRECTION_CELL_UPPER_WRAP_RE.search(source)
-    if match is None:
+    # Inspect AST if-conditions (ignoring comments/docstrings) for either ``i`` (1.4.5-1.5.1) or ``i_theta`` (1.6.0+).
+    try:
+        tree = ast.parse(textwrap.dedent(source))
+    except SyntaxError:
         return False
-    var = re.escape(match.group(1))
-    return re.search(rf"\b(?:el)?if\s+{var}\s*<\s*0\s*:", source) is None
+    if_nodes = [node for node in ast.walk(tree) if isinstance(node, ast.If)]
+    upper_vars: set[str] = set()
+    for node in if_nodes:
+        upper_vars.update(_extract_upper_wrap_vars(node.test))
+    if not upper_vars:
+        return False
+    return any(not any(_has_lower_wrap_check(node.test, var) for node in if_nodes) for var in upper_vars)
 
 
 def require_gpu_fp64_support(

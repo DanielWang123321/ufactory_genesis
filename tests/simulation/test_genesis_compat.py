@@ -149,6 +149,29 @@ def _direction_cell_i_theta_upper_wrap_only(theta, support_res):  # Hypothetical
     return i_theta
 
 
+def _direction_cell_commented_lower_wrap(theta, support_res):  # Commented-out lower wrap must still be rejected
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i_theta >= support_res:
+        i_theta = i_theta - support_res
+    # elif i_theta < 0:
+    #     i_theta = i_theta + support_res
+    return i_theta
+
+
+def _direction_cell_docstring_lower_wrap(theta, support_res):
+    """Previously used elif i_theta < 0: for lower wrap."""
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i_theta >= support_res:
+        i_theta = i_theta - support_res
+    return i_theta
+
+
+def _direction_cell_commented_upper_wrap_with_modulo(theta, support_res):
+    # Legacy code once used: if bogus >= support_res:
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res)) % support_res
+    return i_theta
+
+
 @pytest.mark.parametrize(("backend", "precision"), [("gpu", "32"), ("cpu", "64"), ("cpu", "32")])
 def test_gpu_fp64_guard_ignores_fp32_and_cpu(backend: str, precision: str):
     broken = SimpleNamespace(_func_direction_cell=123)
@@ -162,6 +185,7 @@ def test_gpu_fp64_guard_ignores_fp32_and_cpu(backend: str, precision: str):
         _direction_cell_both_wraps,
         _direction_cell_elif_lower_wrap,
         _direction_cell_i_theta_elif_lower_wrap,
+        _direction_cell_commented_upper_wrap_with_modulo,
     ],
 )
 def test_gpu_fp64_guard_allows_modulo_wrap_and_restored_lower_wrap(func):
@@ -173,7 +197,15 @@ def test_gpu_fp64_guard_allows_missing_function():
     compat.require_gpu_fp64_support("gpu", "64", support_field=SimpleNamespace())
 
 
-@pytest.mark.parametrize("func", [_direction_cell_upper_wrap_only, _direction_cell_i_theta_upper_wrap_only])
+@pytest.mark.parametrize(
+    "func",
+    [
+        _direction_cell_upper_wrap_only,
+        _direction_cell_i_theta_upper_wrap_only,
+        _direction_cell_commented_lower_wrap,
+        _direction_cell_docstring_lower_wrap,
+    ],
+)
 def test_gpu_fp64_guard_rejects_unpatched_underflow_without_mutating_module(func):
     module = SimpleNamespace(_func_direction_cell=func)
 
@@ -767,13 +799,38 @@ def test_get_contacts_envs_idx_and_weld_partial_reset_on_genesis_1_6_0():
         box_a = scene.add_entity(gs.morphs.Box(size=(0.05, 0.05, 0.05), pos=(0.0, 0.0, 0.025)))
         box_b = scene.add_entity(gs.morphs.Box(size=(0.05, 0.05, 0.05), pos=(0.0, 0.0, 0.075)))
         scene.build(n_envs=3)
+        # Differentiate environments: env 0 grounded at x=0.0, env 1 airborne, env 2 grounded at x=0.5.
+        box_a.set_pos(torch.tensor([[0.25, 0.0, 1.0]], device=gs.device), envs_idx=[1], zero_velocity=True)
+        box_b.set_pos(torch.tensor([[0.25, 0.0, 1.5]], device=gs.device), envs_idx=[1], zero_velocity=True)
+        box_a.set_pos(torch.tensor([[0.5, 0.0, 0.025]], device=gs.device), envs_idx=[2], zero_velocity=True)
+        box_b.set_pos(torch.tensor([[0.5, 0.0, 0.075]], device=gs.device), envs_idx=[2], zero_velocity=True)
         for _ in range(5):
             scene.step()
 
-        c_env0 = box_a.get_contacts(with_entity=plane, envs_idx=[0])
-        c_env12 = box_a.get_contacts(with_entity=plane, envs_idx=[1, 2])
-        assert c_env0 is not None and c_env0["link_a"].shape[0] == 1
-        assert c_env12 is not None and c_env12["link_a"].shape[0] == 2
+        c_rev = box_a.get_contacts(with_entity=plane, envs_idx=[2, 1, 0])
+        assert c_rev is not None and c_rev["link_a"].shape[0] == 3
+        assert c_rev["valid_mask"].any(dim=-1).tolist() == [True, False, True]
+        env_force = (torch.linalg.norm(c_rev["force_a"], dim=-1) * c_rev["valid_mask"]).sum(dim=-1)
+        assert float(env_force[0].item()) > 0.1
+        assert float(env_force[1].item()) == 0.0
+        assert float(env_force[2].item()) > 0.1
+        pos_x_env2 = c_rev["position"][0, c_rev["valid_mask"][0], 0]
+        pos_x_env0 = c_rev["position"][2, c_rev["valid_mask"][2], 0]
+        assert pos_x_env2.numel() > 0 and torch.allclose(pos_x_env2, torch.full_like(pos_x_env2, 0.5), atol=0.05)
+        assert pos_x_env0.numel() > 0 and torch.allclose(pos_x_env0, torch.zeros_like(pos_x_env0), atol=0.05)
+
+        c_air = box_a.get_contacts(with_entity=plane, envs_idx=[1])
+        assert c_air is not None and c_air["valid_mask"].shape[0] == 1
+        assert not bool(c_air["valid_mask"].any().item())
+
+        c_sub = box_a.get_contacts(with_entity=plane, envs_idx=[2, 1])
+        assert c_sub is not None and c_sub["valid_mask"].shape[0] == 2
+        assert c_sub["valid_mask"].any(dim=-1).tolist() == [True, False]
+        sub_force = (torch.linalg.norm(c_sub["force_a"], dim=-1) * c_sub["valid_mask"]).sum(dim=-1)
+        assert float(sub_force[0].item()) > 0.1
+        assert float(sub_force[1].item()) == 0.0
+        sub_pos_x = c_sub["position"][0, c_sub["valid_mask"][0], 0]
+        assert sub_pos_x.numel() > 0 and torch.allclose(sub_pos_x, torch.full_like(sub_pos_x, 0.5), atol=0.05)
 
         solver = scene.rigid_solver
         solver.add_weld_constraint(box_a.links[0].idx, box_b.links[0].idx, envs_idx=[0, 1])

@@ -284,6 +284,81 @@ def test_clear_sensor_random_walk_torch_int_and_bool_indices() -> None:
     torch.testing.assert_close(rw_bool[2], torch.zeros(2))
 
 
+def test_reset_scene_sensors_normalizes_python_bool_sequence_mask() -> None:
+    torch = pytest.importorskip("torch")
+
+    init_vals = torch.tensor([[0.2, -0.1], [-0.4, 0.3], [0.5, -0.6]], dtype=torch.float32)
+    gt_buf = init_vals.clone()
+    rw_buf = init_vals.clone()
+    calls: list[object] = []
+
+    def sanitize(envs_idx: object) -> torch.Tensor:
+        if envs_idx is None:
+            return torch.tensor([0, 1, 2], dtype=torch.int32)
+        if isinstance(envs_idx, torch.Tensor) and envs_idx.dtype == torch.bool:
+            return torch.where(envs_idx)[0].to(dtype=torch.int32)
+        # Replicate Genesis sanitize_index bug: Python bool lists/tuples are cast as integers.
+        return torch.as_tensor(envs_idx, dtype=torch.int32).reshape(-1)
+
+    def manager_reset(*, envs_idx: object = None) -> None:
+        calls.append(envs_idx)
+        gt_buf[sanitize(envs_idx)] = 0.0
+
+    scene = SimpleNamespace(
+        _sim=SimpleNamespace(
+            sanitize_envs_idx=sanitize,
+            _sensor_manager=SimpleNamespace(
+                reset=manager_reset,
+                _sensors_metadata={"ContactForceSensor": SimpleNamespace(_cur_random_walk=rw_buf)},
+            ),
+        )
+    )
+
+    reset_scene_sensors(scene, [True, False, True])
+    assert isinstance(calls[-1], torch.Tensor) and calls[-1].dtype == torch.bool
+    torch.testing.assert_close(gt_buf[0], torch.zeros(2))
+    torch.testing.assert_close(gt_buf[1], init_vals[1])
+    torch.testing.assert_close(gt_buf[2], torch.zeros(2))
+    torch.testing.assert_close(rw_buf, gt_buf)
+
+    gt_buf.copy_(init_vals)
+    rw_buf.copy_(init_vals)
+    reset_scene_sensors(scene, (False, True, False))
+    assert isinstance(calls[-1], torch.Tensor) and calls[-1].dtype == torch.bool
+    torch.testing.assert_close(gt_buf[0], init_vals[0])
+    torch.testing.assert_close(gt_buf[1], torch.zeros(2))
+    torch.testing.assert_close(gt_buf[2], init_vals[2])
+    torch.testing.assert_close(rw_buf, gt_buf)
+
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    if np is not None:
+        gt_buf.copy_(init_vals)
+        rw_buf.copy_(init_vals)
+        reset_scene_sensors(scene, [np.bool_(True), np.bool_(False), np.bool_(True)])
+        assert isinstance(calls[-1], torch.Tensor) and calls[-1].dtype == torch.bool
+        torch.testing.assert_close(gt_buf[0], torch.zeros(2))
+        torch.testing.assert_close(gt_buf[1], init_vals[1])
+        torch.testing.assert_close(gt_buf[2], torch.zeros(2))
+        torch.testing.assert_close(rw_buf, gt_buf)
+
+    gt_buf.copy_(init_vals)
+    rw_buf.copy_(init_vals)
+    reset_scene_sensors(scene, [])
+    assert isinstance(calls[-1], list) and calls[-1] == []
+    torch.testing.assert_close(gt_buf, init_vals)
+    torch.testing.assert_close(rw_buf, init_vals)
+
+    reset_scene_sensors(scene, [0, 2])
+    assert isinstance(calls[-1], list) and calls[-1] == [0, 2]
+    torch.testing.assert_close(gt_buf[0], torch.zeros(2))
+    torch.testing.assert_close(gt_buf[1], init_vals[1])
+    torch.testing.assert_close(gt_buf[2], torch.zeros(2))
+    torch.testing.assert_close(rw_buf, gt_buf)
+
+
 @pytest.mark.gpu
 def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None:
     gs = pytest.importorskip("genesis")
@@ -483,27 +558,43 @@ def test_contact_force_sensor_random_walk_partial_reset_gpu() -> None:
         b = scene.add_entity(gs.morphs.Box(size=(0.1,) * 3, pos=(0, 0, 0.5)))
         sensor = add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.05)
         add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.01)
-        scene.build(n_envs=2)
+        scene.build(n_envs=3)
 
         for _ in range(4):
             scene.step()
         before = sensor.read().clone()
         assert float(torch.linalg.vector_norm(before[0]).item()) > 0.0
         assert float(torch.linalg.vector_norm(before[1]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(before[2]).item()) > 0.0
 
-        env0 = torch.tensor([0], device=gs.device, dtype=torch.long)
-        reset_scene_sensors(scene, env0)
+        reset_scene_sensors(scene, [True, False, True])
         torch.testing.assert_close(sensor.read()[0], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor.read()[2], torch.zeros(3, device=gs.device))
 
         sensor.set_random_walk(0.0)
         scene.step()
         torch.testing.assert_close(sensor.read()[0], torch.zeros(3, device=gs.device))
         torch.testing.assert_close(sensor.read()[1], before[1])
-        torch.testing.assert_close(sensor.read_ground_truth(), torch.zeros((2, 3), device=gs.device))
+        torch.testing.assert_close(sensor.read()[2], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor.read_ground_truth(), torch.zeros((3, 3), device=gs.device))
+
+        env1 = torch.tensor([1], device=gs.device, dtype=torch.long)
+        reset_scene_sensors(scene, env1)
+        scene.step()
+        torch.testing.assert_close(sensor.read(), torch.zeros((3, 3), device=gs.device))
+
+        sensor.set_random_walk(0.05)
+        for _ in range(4):
+            scene.step()
+        after = sensor.read()
+        assert float(torch.linalg.vector_norm(after[0]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(after[1]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(after[2]).item()) > 0.0
 
         reset_scene_sensors(scene, None)
+        sensor.set_random_walk(0.0)
         scene.step()
-        torch.testing.assert_close(sensor.read(), torch.zeros((2, 3), device=gs.device))
+        torch.testing.assert_close(sensor.read(), torch.zeros((3, 3), device=gs.device))
 
 
 @pytest.mark.gpu
