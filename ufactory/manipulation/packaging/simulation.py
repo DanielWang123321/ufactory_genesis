@@ -58,6 +58,7 @@ from ufactory.simulation import (
     reset_arm_servo,
     step_arm_servo,
 )
+from ufactory.simulation.collision_monitor import hold_arm_stopped
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.scene import TrajSceneContext
@@ -418,24 +419,34 @@ def init_showcase_robot(
     )
 
 
-def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx) -> None:
-    blocked = controller_not_ready_error(getattr(ctx, "arm_controller", None))
+def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx, *, robot: Any | None = None) -> None:
+    monitor = getattr(ctx, "arm_collision_monitor", None)
+    effective_ctrl = getattr(ctx, "arm_controller", None) or getattr(monitor, "arm_controller", None)
+    blocked = controller_not_ready_error(effective_ctrl)
     if blocked is not None:
         _code, msg = blocked
-        monitor = getattr(ctx, "arm_collision_monitor", None)
+        arm_servo = getattr(ctx, "arm_servo", None)
         if monitor is not None:
-            monitor.hold_stopped(arm_servo=getattr(ctx, "arm_servo", None))
+            monitor.hold_stopped(arm_servo=arm_servo)
+        elif robot is not None:
+            hold_arm_stopped(
+                robot,
+                ctx.arm_dof_idx,
+                arm_servo=arm_servo,
+                arm_controller=effective_ctrl,
+            )
         raise RuntimeError(msg)
 
 
 def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> None:
-    _ensure_packaging_controller_ready(ctx)
+    _ensure_packaging_controller_ready(ctx, robot=robot)
     target_qpos = ctx.home_qpos_saved
     gripper_open = torch.full((1, 1), ctx.gripper_open_drive, device=gs.device, dtype=gs.tc_float)
     step_dt = float(getattr(ctx, "sim_dt", SIM_DT))
     arm_servo = getattr(ctx, "arm_servo", None)
     arm_controller = getattr(ctx, "arm_controller", None)
     arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
     zero_qd = np.zeros(len(ctx.arm_dof_idx), dtype=np.float64)
     from ufactory.simulation.gripper_protocol import GripperSetpointCommand
     from ufactory.simulation.linkage_gripper import LinkageGenesisController
@@ -443,7 +454,8 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
     sim_gripper = getattr(ctx, "sim_gripper", None) or ctx.g2_controller or ctx.robotiq_controller
     if isinstance(sim_gripper, LinkageGenesisController):
         sim_gripper.send_command(GripperSetpointCommand(gap_mm=sim_gripper.open_gap_mm))
-    for _ in range(steps):
+    for step_idx in range(steps):
+        _ensure_packaging_controller_ready(ctx, robot=robot)
         step_arm_servo(
             robot,
             ctx.arm_dof_idx,
@@ -456,9 +468,23 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
         )
         if isinstance(sim_gripper, LinkageGenesisController):
             sim_gripper.apply(step_dt)
-        else:
+        elif ctx.gripper_dof_idx:
             robot.control_dofs_position(gripper_open, ctx.gripper_dof_idx)
         scene.step()
+        if arm_collision_monitor is not None:
+            arm_collision_monitor.observe_and_raise(
+                scene,
+                dt_s=step_dt,
+                arm_servo=arm_servo,
+                arm_feedforward=arm_feedforward,
+                phase="hold-home",
+                tick=step_idx,
+                substep=1,
+                substeps_per_tick=1,
+                substep_dt_s=step_dt,
+            )
+        else:
+            _ensure_packaging_controller_ready(ctx, robot=robot)
 
 
 def _reset_block(block, layout) -> None:
@@ -484,7 +510,10 @@ def prepare_packaging_cycle(
     speed: float = 1.0,
 ) -> None:
     """Restore the cube and passive release joint, then settle at home."""
-    _ensure_packaging_controller_ready(ctx)
+    _ensure_packaging_controller_ready(ctx, robot=robot)
+    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
+    if arm_collision_monitor is not None:
+        arm_collision_monitor.reset()
     release_only_dof_idx = [idx for idx in ctx.all_gripper_dof_idx if idx not in ctx.gripper_dof_idx]
     robot.control_dofs_force(
         torch.zeros((1, len(release_only_dof_idx)), device=gs.device, dtype=gs.tc_float),
@@ -704,7 +733,7 @@ def run_pick_place_cycle(
         ctx = init_showcase_robot(robot, layout, scene, runtime_config=base_config)
         runtime_config = base_config
     if stop_after_phase0:
-        _ensure_packaging_controller_ready(ctx)
+        _ensure_packaging_controller_ready(ctx, robot=robot)
         hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, speed))
         if capture_hook is not None:
             capture_hook("Home")

@@ -9,7 +9,7 @@ inverse dynamics via :meth:`ArmController.check_collision_feedback`.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -93,6 +93,9 @@ def build_halted_collision_result(
     if arm_controller is None:
         raise ValueError("arm_controller or arm_collision_monitor is required")
     if bool(getattr(arm_controller, "has_latched_collision", False)):
+        latched = getattr(arm_controller, "latched_collision", None)
+        if isinstance(latched, CollisionCheckResult) and latched.triggered:
+            return latched
         last = getattr(arm_controller, "last_collision_check", None)
         if isinstance(last, CollisionCheckResult) and last.triggered:
             return last
@@ -295,6 +298,7 @@ class ArmCollisionMonitor:
         self._prev_qd: FloatArray | None = None
         self._qdd_filt: FloatArray = np.zeros(arm_controller.dof, dtype=np.float64)
         self._triggered_result: CollisionCheckResult | None = None
+        self._rebounded_result: CollisionCheckResult | None = None
 
     @property
     def arm_controller(self) -> ArmController:
@@ -318,10 +322,13 @@ class ArmCollisionMonitor:
 
     def _active_collision_result(self) -> CollisionCheckResult | None:
         ctrl = self._arm_controller
+        ctrl_latched = getattr(ctrl, "latched_collision", None)
+        if ctrl_latched is None:
+            ctrl_latched = ctrl.last_collision_check
         if (
             not ctrl.has_latched_collision
             or self._triggered_result is None
-            or self._triggered_result is not ctrl.last_collision_check
+            or self._triggered_result is not ctrl_latched
         ):
             self._triggered_result = None
             return None
@@ -332,8 +339,12 @@ class ArmCollisionMonitor:
         if active is not None:
             return active
         ctrl = self._arm_controller
-        if ctrl.has_latched_collision and ctrl.last_collision_check is not None:
-            return ctrl.last_collision_check
+        if ctrl.has_latched_collision:
+            ctrl_latched = getattr(ctrl, "latched_collision", None)
+            if isinstance(ctrl_latched, CollisionCheckResult) and ctrl_latched.triggered:
+                return ctrl_latched
+            if ctrl.last_collision_check is not None:
+                return ctrl.last_collision_check
         return _non_collision_halted_result(ctrl)
 
     def reset(self, *, initial_qd: Sequence[float] | FloatArray | None = None) -> None:
@@ -348,6 +359,7 @@ class ArmCollisionMonitor:
             self._prev_qd = arr.copy()
         self._qdd_filt.fill(0.0)
         self._triggered_result = None
+        self._rebounded_result = None
         self._arm_controller.collision_detector.reset()
 
     def observe_step(
@@ -414,6 +426,7 @@ class ArmCollisionMonitor:
         substep: int | None = None,
         substeps_per_tick: int | None = None,
         substep_dt_s: float | None = None,
+        on_trigger: Callable[[CollisionCheckResult], None] | None = None,
     ) -> CollisionCheckResult:
         """Observe one post-step tick and execute stop/rebound + raise ``CollisionMonitorError`` on trigger."""
 
@@ -430,6 +443,8 @@ class ArmCollisionMonitor:
 
         result = self.observe_step(dt_s=dt_s)
         if result.triggered:
+            if on_trigger is not None:
+                on_trigger(result)
             if self.rebound_enabled:
                 self.execute_rebound(
                     scene,
@@ -490,14 +505,17 @@ class ArmCollisionMonitor:
         if not self._arm_controller.has_latched_collision:
             self._triggered_result = None
             return self.hold_stopped(q_now, arm_servo=arm_servo)
-        active_result = self._active_collision_result() if result is None else result
+        active_result = self._active_collision_result()
         if (
             active_result is None
+            or (result is not None and result is not active_result)
+            or self._rebounded_result is active_result
             or not active_result.triggered
             or active_result.rebound_joint is None
             or active_result.rebound_direction == 0.0
         ):
             return self.hold_stopped(q_now, arm_servo=arm_servo)
+        self._rebounded_result = active_result
 
         j = int(active_result.rebound_joint)
         direction = float(active_result.rebound_direction)

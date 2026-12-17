@@ -14,6 +14,7 @@ from ufactory.control import (
     DEFAULT_COLLISION_SENSITIVITY,
     ERROR_COLLISION,
     ERROR_INVALID_ARG,
+    ERROR_INVALID_MODE,
     ERROR_NONE,
     ERROR_OVERLOAD,
     MODE_POSITION,
@@ -651,3 +652,162 @@ def test_lite6_sensitivity2_15nm_current_roundtrip_boundary_no_false_trigger() -
             break
     assert tripped
     assert ctrl.error_code == ERROR_COLLISION == 31
+
+
+def test_latched_collision_survives_sensitivity_change_and_rejects_set_state_before_clean_error() -> None:
+    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, dynamics_profile="raw")
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    ctrl.reset_state(q, qd)
+    assert ctrl.dynamics is not None
+    tau_nom = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+    tau_bad = tau_nom.copy()
+    tau_bad[0] += 25.0
+
+    tripped = None
+    for _ in range(45):
+        res = ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_bad, dt_s=0.004)
+        if res.triggered:
+            tripped = res
+            break
+    assert tripped is not None
+    assert ctrl.has_latched_collision is True
+    assert ctrl.latched_collision is tripped
+    assert ctrl.state == STATE_STOP
+    assert ctrl.error_code == ERROR_COLLISION == 31
+
+    # Changing sensitivity while faulted must NOT erase the active collision latch or allow motion
+    assert ctrl.set_collision_sensitivity(4) == ERROR_NONE
+    assert ctrl.collision_sensitivity == 4
+    assert ctrl.has_latched_collision is True
+    assert ctrl.latched_collision is tripped
+    assert ctrl.last_collision_check is tripped
+    assert ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_nom, dt_s=0.004).triggered is True
+    assert ctrl.set_servo_angle(q) == ERROR_INVALID_MODE
+
+    # Leaving STATE_STOP via set_state(READY / PAUSE) without clean_error must be rejected
+    assert ctrl.set_state(STATE_READY) == ERROR_INVALID_MODE
+    assert ctrl.state == STATE_STOP
+    assert ctrl.has_latched_collision is True
+    assert ctrl.set_state(STATE_PAUSE) == ERROR_INVALID_MODE
+    assert ctrl.state == STATE_STOP
+    assert ctrl.has_latched_collision is True
+
+    # Idempotent STATE_STOP remains valid while faulted
+    assert ctrl.set_state(STATE_STOP) == ERROR_NONE
+    assert ctrl.has_latched_collision is True
+
+    # Only clean_error() clears the collision latch and unlocks READY
+    assert ctrl.clean_error() == ERROR_NONE
+    assert ctrl.error_code == ERROR_NONE
+    assert ctrl.state == STATE_READY
+    assert ctrl.has_latched_collision is False
+    assert ctrl.latched_collision is None
+
+
+def test_hardware_bound_config_getters_read_from_hardware_arm() -> None:
+    from types import SimpleNamespace
+
+    # 1. XArmAPI-style rich report properties + RPC get_allow_approx_motion(), degrees tcp_offset
+    class _RichHardwareArm:
+        def __init__(self) -> None:
+            self.write_calls: list[str] = []
+            self.collision_sensitivity = 1
+            self.is_collision_rebound = True
+            self.tcp_load = [1.5, [1.0, -2.0, 15.0]]
+            self.gravity_direction = [0.0, 1.0, 0.0]
+            self.tcp_offset = [1.0, 2.0, 3.0, 90.0, 0.0, -90.0]
+            self.default_is_radian = False
+
+        def get_allow_approx_motion(self) -> tuple[int, int]:
+            return (0, 1)
+
+        def set_collision_sensitivity(self, *_a, **_kw) -> int:
+            self.write_calls.append("set_collision_sensitivity")
+            return 0
+
+    rich_hw = _RichHardwareArm()
+    ctrl_rich = ArmController.from_robot("xarm6_1305", hardware_arm=rich_hw)
+    assert rich_hw.write_calls == []
+    assert ctrl_rich.get_collision_sensitivity() == (ERROR_NONE, 1)
+    assert ctrl_rich.collision_sensitivity == 1
+    assert ctrl_rich.get_collision_rebound() == (ERROR_NONE, 1)
+    assert ctrl_rich.collision_rebound is True
+    assert ctrl_rich.get_allow_approx_motion() == (ERROR_NONE, 1)
+    assert ctrl_rich.is_approx_motion is True
+    code_load, (mass, com_mm) = ctrl_rich.get_tcp_load()
+    assert code_load == ERROR_NONE
+    assert mass == pytest.approx(1.5)
+    np.testing.assert_allclose(com_mm, [1.0, -2.0, 15.0])
+    assert ctrl_rich.tcp_load[0] == pytest.approx(1.5)
+    np.testing.assert_allclose(ctrl_rich.tcp_load[1], [1.0, -2.0, 15.0])
+    assert ctrl_rich.get_gravity_direction() == (ERROR_NONE, [0.0, 1.0, 0.0])
+    np.testing.assert_allclose(ctrl_rich.gravity_direction, [0.0, 1.0, 0.0])
+    np.testing.assert_allclose(ctrl_rich.tcp_offset, [1.0, 2.0, 3.0, math.pi / 2, 0.0, -math.pi / 2])
+
+    # 2. RPC getters with SDK error propagation
+    class _RpcHardwareArm:
+        def __init__(self) -> None:
+            self.code = 0
+
+        def get_collision_sensitivity(self) -> list[int]:
+            return [self.code, 5]
+
+        def get_collision_rebound(self) -> tuple[int, bool]:
+            return (self.code, True)
+
+        def get_allow_approx_motion(self) -> tuple[int, int]:
+            return (self.code, 1)
+
+        def get_tcp_load(self) -> tuple[int, list[object]]:
+            return (self.code, [2.0, [0.0, 0.0, 20.0]])
+
+        def get_gravity_direction(self) -> tuple[int, list[float]]:
+            return (self.code, [0.0, 0.0, 1.0])
+
+        def get_tcp_offset(self) -> tuple[int, list[float]]:
+            return (self.code, [10.0, 0.0, 0.0, 0.0, 0.5, 0.0])
+
+    rpc_hw = _RpcHardwareArm()
+    ctrl_rpc = ArmController.from_robot("xarm6_1305", hardware_arm=rpc_hw)
+    assert ctrl_rpc.get_collision_sensitivity() == (ERROR_NONE, 5)
+    assert ctrl_rpc.collision_rebound is True
+    assert ctrl_rpc.is_approx_motion is True
+    assert ctrl_rpc.get_tcp_load() == (ERROR_NONE, (2.0, [0.0, 0.0, 20.0]))
+    assert ctrl_rpc.get_gravity_direction() == (ERROR_NONE, [0.0, 0.0, 1.0])
+    np.testing.assert_allclose(ctrl_rpc.tcp_offset, [10.0, 0.0, 0.0, 0.0, 0.5, 0.0])
+
+    rpc_hw.code = -8
+    assert ctrl_rpc.get_collision_sensitivity()[0] == -8
+    assert ctrl_rpc.get_collision_rebound()[0] == -8
+    assert ctrl_rpc.get_allow_approx_motion()[0] == -8
+    assert ctrl_rpc.get_tcp_load()[0] == -8
+    assert ctrl_rpc.get_gravity_direction()[0] == -8
+    with pytest.raises(RuntimeError, match="get_collision_sensitivity"):
+        _ = ctrl_rpc.collision_sensitivity
+    with pytest.raises(RuntimeError, match="get_tcp_offset"):
+        _ = ctrl_rpc.tcp_offset
+
+    # 3. XArmAPI with report disabled or non-rich report falls back to local values for report-only props
+    xarm_no_report = SimpleNamespace(
+        _arm=SimpleNamespace(_enable_report=False, _report_type="rich"),
+        collision_sensitivity=0,
+        is_collision_rebound=True,
+        tcp_load=[9.0, [1.0, 1.0, 1.0]],
+        gravity_direction=[1.0, 0.0, 0.0],
+        tcp_offset=[9.0, 9.0, 9.0, 0.0, 0.0, 0.0],
+        get_allow_approx_motion=lambda: (0, 1),
+    )
+    ctrl_fallback = ArmController.from_robot(
+        "xarm6_1305",
+        collision_sensitivity=3,
+        collision_rebound=False,
+        hardware_arm=xarm_no_report,
+    )
+    assert ctrl_fallback.get_collision_sensitivity() == (ERROR_NONE, 3)
+    assert ctrl_fallback.get_collision_rebound() == (ERROR_NONE, 0)
+    assert ctrl_fallback.get_tcp_load() == (ERROR_NONE, (0.0, [0.0, 0.0, 0.0]))
+    assert ctrl_fallback.get_gravity_direction() == (ERROR_NONE, [0.0, 0.0, -1.0])
+    np.testing.assert_allclose(ctrl_fallback.tcp_offset, np.zeros(6))
+    # Direct RPC getter remains active even when socket report is disabled
+    assert ctrl_fallback.get_allow_approx_motion() == (ERROR_NONE, 1)

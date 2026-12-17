@@ -44,6 +44,7 @@ def step_single_arm_firmware_subticks(
     arm_collision_monitor: Any | None = None,
     phase: str = "",
     tick: int = 0,
+    on_collision_trigger: Callable[[Any, int, int, Any], None] | None = None,
 ) -> Any:
     """Advance one high-level control tick over ``n_phys`` single-arm firmware sub-ticks."""
 
@@ -109,17 +110,32 @@ def step_single_arm_firmware_subticks(
         if post_step is not None:
             post_step(step_dt)
         if arm_collision_monitor is not None:
+            observe_kwargs: dict[str, Any] = {
+                "dt_s": step_dt,
+                "arm_servo": arm_servo,
+                "arm_feedforward": arm_feedforward,
+                "phase": phase,
+                "tick": tick,
+                "substep": sub_idx,
+                "substeps_per_tick": steps,
+                "substep_dt_s": step_dt,
+            }
+            if on_collision_trigger is not None:
+
+                def _on_trigger(
+                    res: Any,
+                    _sub: int = sub_idx,
+                    _steps: int = steps,
+                    _out: Any = last_actuator_output,
+                    _cb: Callable[[Any, int, int, Any], None] = on_collision_trigger,
+                ) -> None:
+                    _cb(res, _sub, _steps, _out)
+
+                observe_kwargs["on_trigger"] = _on_trigger
             try:
                 arm_collision_monitor.observe_and_raise(
                     scene,
-                    dt_s=step_dt,
-                    arm_servo=arm_servo,
-                    arm_feedforward=arm_feedforward,
-                    phase=phase,
-                    tick=tick,
-                    substep=sub_idx,
-                    substeps_per_tick=steps,
-                    substep_dt_s=step_dt,
+                    **observe_kwargs,
                 )
             except CollisionMonitorError as exc:
                 if exc.substep is None:

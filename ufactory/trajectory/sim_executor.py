@@ -409,7 +409,25 @@ def replay_sim(
     current_status: PhaseStatus | None = None
     current_seg: Segment | None = None
     current_completed_ticks = 0
+    phase_phys_steps = 0
+    settle_phys_steps = 0
     settle_duration_s = 0.0
+    pre_rebound_snapshot: tuple[tuple[float, float, float], tuple[float, float, float], float, int] | None = None
+
+    def _capture_trigger_snapshot(_res: Any, _sub_idx: int, _steps: int, _last_out: Any) -> None:
+        nonlocal pre_rebound_snapshot
+        if current_status is None:
+            return
+        tmp = PhaseStatus(
+            label=current_status.label,
+            seg_index=current_status.seg_index,
+            ticks=current_status.ticks,
+            duration=current_status.duration,
+            v_max=current_status.v_max,
+            a_max=current_status.a_max,
+        )
+        _populate_phase_snapshot(tmp, current_seg, ctx)
+        pre_rebound_snapshot = (tmp.obj_pos_mm, tmp.link6_mm, tmp.eside_arm_mm, tmp.cpu_gpu_syncs)
 
     def _raise_if_halted(phase_label: str, tick_idx: int, *, completed_substeps: int | None) -> None:
         if controller_not_ready_error(arm_controller) is None:
@@ -447,6 +465,8 @@ def replay_sim(
             current_status = status
             current_seg = seg
             current_completed_ticks = 0
+            phase_phys_steps = 0
+            pre_rebound_snapshot = None
             if seg.kind == "gripper":
                 is_holding_gap = (
                     seg.gap_start is not None
@@ -563,7 +583,9 @@ def replay_sim(
                         arm_collision_monitor=arm_collision_monitor,
                         phase=status.label,
                         tick=t,
+                        on_collision_trigger=_capture_trigger_snapshot,
                     )
+                    phase_phys_steps += max(1, int(n_phys))
                     assert_finite_replay_state(ctx, phase=status.label, tick=t)
                     current_completed_ticks = t + 1
                     if on_tick is not None:
@@ -643,7 +665,9 @@ def replay_sim(
                         arm_collision_monitor=arm_collision_monitor,
                         phase=status.label,
                         tick=t,
+                        on_collision_trigger=_capture_trigger_snapshot,
                     )
+                    phase_phys_steps += max(1, int(n_phys))
                     assert_finite_replay_state(ctx, phase=status.label, tick=t)
                     current_completed_ticks = t + 1
                     if on_tick is not None:
@@ -651,6 +675,7 @@ def replay_sim(
                     _raise_if_halted(status.label, t, completed_substeps=None)
 
             # End-side error vs the segment target and link/object snapshots.
+            status.duration = round(phase_phys_steps * sim_dt, 12)
             _populate_phase_snapshot(status, seg, ctx)
             if on_phase is not None:
                 on_phase(status, seg)
@@ -682,37 +707,46 @@ def replay_sim(
                 arm_collision_monitor=arm_collision_monitor,
                 phase="final-settle",
                 tick=settle_tick,
+                on_collision_trigger=_capture_trigger_snapshot,
             )
             assert_finite_replay_state(ctx, phase="final-settle", tick=settle_tick)
             report.metric_settle_ticks += 1
-            settle_duration_s = round(report.metric_settle_ticks / rate, 12)
+            settle_phys_steps += max(1, int(n_phys))
+            settle_duration_s = round(settle_phys_steps * sim_dt, 12)
     except CollisionMonitorError as exc:
         if current_status is not None and current_status not in report.phases:
             if exc.substep is None:
                 current_status.ticks = current_completed_ticks
-                current_status.duration = round(current_completed_ticks / rate, 12)
+                current_status.duration = round(phase_phys_steps * sim_dt, 12)
             elif exc.substep == 0:
                 current_status.ticks = exc.tick
-                current_status.duration = round(exc.tick / rate, 12)
+                current_status.duration = round(phase_phys_steps * sim_dt, 12)
             else:
                 sub_dt = sim_dt if exc.substep_dt_s is None else float(exc.substep_dt_s)
                 current_status.ticks = exc.tick + 1
-                current_status.duration = round(exc.tick / rate + int(exc.substep) * sub_dt, 12)
+                current_status.duration = round(phase_phys_steps * sim_dt + int(exc.substep) * sub_dt, 12)
             if current_status.ticks > 0:
-                _populate_phase_snapshot(current_status, current_seg, ctx)
+                if pre_rebound_snapshot is not None:
+                    obj_mm, link6_mm, eside_mm, syncs = pre_rebound_snapshot
+                    current_status.obj_pos_mm = obj_mm
+                    current_status.link6_mm = link6_mm
+                    current_status.eside_arm_mm = eside_mm
+                    current_status.cpu_gpu_syncs += syncs
+                else:
+                    _populate_phase_snapshot(current_status, current_seg, ctx)
                 report.phases.append(current_status)
             report.metric_settle_ticks = 0
             settle_duration_s = 0.0
         elif exc.phase == "final-settle":
             if exc.substep is None:
-                settle_duration_s = round(report.metric_settle_ticks / rate, 12)
+                settle_duration_s = round(settle_phys_steps * sim_dt, 12)
             elif exc.substep == 0:
                 report.metric_settle_ticks = exc.tick
-                settle_duration_s = round(exc.tick / rate, 12)
+                settle_duration_s = round(settle_phys_steps * sim_dt, 12)
             else:
                 sub_dt = sim_dt if exc.substep_dt_s is None else float(exc.substep_dt_s)
                 report.metric_settle_ticks = exc.tick + 1
-                settle_duration_s = round(exc.tick / rate + int(exc.substep) * sub_dt, 12)
+                settle_duration_s = round(settle_phys_steps * sim_dt + int(exc.substep) * sub_dt, 12)
         report.total_ticks = sum(phase.ticks for phase in report.phases) + report.metric_settle_ticks
         report.total_duration = round(sum(phase.duration for phase in report.phases) + settle_duration_s, 12)
         report.completed = False

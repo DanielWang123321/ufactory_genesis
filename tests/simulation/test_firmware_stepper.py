@@ -305,3 +305,97 @@ def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() 
     assert ctrl.state == STATE_STOP
     assert ctrl.clean_error() == 0
     assert ctrl.state == STATE_READY
+
+
+def test_single_arm_firmware_subticks_on_collision_trigger_fires_before_rebound() -> None:
+    from ufactory.control import ArmController
+    from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
+
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    assert ctrl.dynamics is not None
+
+    q0 = np.array([0.04, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    ctrl.reset_state(q0)
+    tau_bad = ctrl.dynamics.inverse_dynamics(q0, np.full(6, 0.5), np.zeros(6), include_friction=True)
+    tau_bad[0] += 25.0
+
+    class _ReboundRobot:
+        def __init__(self) -> None:
+            self.n_envs = 1
+            self.q = torch.as_tensor(q0, dtype=torch.float32).unsqueeze(0)
+            self.qd = torch.full((1, 6), 0.5, dtype=torch.float32)
+
+        def get_dofs_position(self, _idx: list[int]) -> torch.Tensor:
+            return self.q
+
+        def get_dofs_velocity(self, _idx: list[int]) -> torch.Tensor:
+            return self.qd
+
+        def get_dofs_control_force(self, _idx: list[int]) -> torch.Tensor:
+            return torch.as_tensor(tau_bad, dtype=torch.float32).unsqueeze(0)
+
+        def get_dofs_frictionloss(self, _idx: list[int]) -> torch.Tensor:
+            return torch.as_tensor(ctrl.dynamics.frictionloss, dtype=torch.float32)  # type: ignore[union-attr]
+
+        def control_dofs_position(self, target: torch.Tensor, _idx: list[int]) -> None:
+            self.q = target.clone()
+
+    robot = _ReboundRobot()
+    mon = ArmCollisionMonitor(
+        robot,
+        list(range(6)),
+        ctrl,
+        ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=True, rebound_angle_rad=0.05, rebound_duration_s=0.10),
+    )
+    scene = SimpleNamespace(step=lambda: None)
+    captured: list[tuple[float, int, int, Any]] = []
+
+    def _on_trigger(_res: Any, sub_idx: int, steps: int, last_out: Any) -> None:
+        q_now = float(robot.get_dofs_position(list(range(6)))[0, 0].item())
+        captured.append((q_now, sub_idx, steps, last_out))
+
+    for k in range(7):
+        step_single_arm_firmware_subticks(
+            scene,
+            robot,
+            list(range(6)),
+            q_prev=q0,
+            q_target=q0,
+            n_phys=5,
+            sim_dt=0.004,
+            arm_step=lambda *_a: None,
+            actuator_step=lambda _dt, _k=k: f"out-{_k}",
+            arm_controller=ctrl,
+            arm_collision_monitor=mon,
+            phase="move",
+            tick=k,
+            on_collision_trigger=_on_trigger,
+        )
+
+    assert captured == []
+    with pytest.raises(CollisionMonitorError):
+        step_single_arm_firmware_subticks(
+            scene,
+            robot,
+            list(range(6)),
+            q_prev=q0,
+            q_target=q0,
+            n_phys=5,
+            sim_dt=0.004,
+            arm_step=lambda *_a: None,
+            actuator_step=lambda _dt: "out-trigger",
+            arm_controller=ctrl,
+            arm_collision_monitor=mon,
+            phase="move",
+            tick=7,
+            on_collision_trigger=_on_trigger,
+        )
+
+    assert len(captured) == 1
+    q_at_trigger, sub_idx, steps, last_out = captured[0]
+    assert q_at_trigger == pytest.approx(0.04, abs=1e-6)
+    assert sub_idx == 3
+    assert steps == 5
+    assert last_out == "out-trigger"
+    # After rebound finished, robot moved -0.05 rad
+    assert float(robot.q[0, 0].item()) == pytest.approx(-0.01, abs=1e-5)
