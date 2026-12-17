@@ -290,6 +290,7 @@ class ArmController:
         self._check_torque_limits = bool(check_torque_limits)
         self._overload_duration_s = float(overload_duration_s)
         self._collision_rebound = bool(collision_rebound)
+        self._report_tau_or_i: int = 0
         self._hardware_arm = hardware_arm
 
         self._fallback_tcp_load = TcpLoad()
@@ -585,6 +586,15 @@ class ArmController:
     def has_hardware_arm(self) -> bool:
         return self._hardware_arm is not None
 
+    @property
+    def report_tau_or_i(self) -> int:
+        if self._hardware_arm is not None:
+            code, val = self.get_report_tau_or_i()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_report_tau_or_i failed with SDK code {code}")
+            return int(val)
+        return self._report_tau_or_i
+
     # ------------------------------------------------------------------ xArm-SDK-compatible configuration & state
 
     def set_mode(self, mode: int) -> int:
@@ -747,6 +757,41 @@ class ArmController:
                     self._allow_approx_motion = bool(val)
                     return (ERROR_NONE, 1 if self._allow_approx_motion else 0)
         return (ERROR_NONE, 1 if self._allow_approx_motion else 0)
+
+    def set_report_tau_or_i(self, tau_or_i: int = 0) -> int:
+        """Select torque (`0`, default) vs current (`1`) report flag (mirrors ``XArmAPI.set_report_tau_or_i``)."""
+
+        if isinstance(tau_or_i, bool) or not isinstance(tau_or_i, (int, np.integer)):
+            return ERROR_INVALID_ARG
+        flag = int(tau_or_i)
+        if flag not in (0, 1):
+            return ERROR_INVALID_ARG
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.set_report_tau_or_i(flag))
+            if code != ERROR_NONE:
+                return code
+        self._report_tau_or_i = flag
+        return ERROR_NONE
+
+    def get_report_tau_or_i(self) -> tuple[int, int]:
+        """Return ``(0, 0|1)`` matching ``XArmAPI.get_report_tau_or_i``."""
+
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_report_tau_or_i", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    return (code, self._report_tau_or_i)
+                if not isinstance(val, bool) and isinstance(val, (int, np.integer)) and int(val) in (0, 1):
+                    self._report_tau_or_i = int(val)
+                    return (ERROR_NONE, self._report_tau_or_i)
+            elif self._hardware_rich_report_available() and hasattr(hw, "is_report_current"):
+                val = hw.is_report_current
+                if val is not None:
+                    self._report_tau_or_i = 1 if int(val) != 0 else 0
+                    return (ERROR_NONE, self._report_tau_or_i)
+        return (ERROR_NONE, self._report_tau_or_i)
 
     def set_tcp_offset(self, offset: Sequence[float] | FloatArray, *, is_radian: bool = True) -> int:
         """Set tool-center-point offset ``[x_mm, y_mm, z_mm, roll, pitch, yaw]``."""

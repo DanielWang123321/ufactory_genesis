@@ -34,6 +34,7 @@ from ufactory.simulation import (
     DEFAULT_SOLVER_ITERATIONS,
     ArmCollisionMonitor,
     ArmCollisionMonitorConfig,
+    ArmJointTorqueAdapter,
     GenesisRuntimeManager,
     JointServoDrive,
     add_contact_force_sensor,
@@ -128,6 +129,7 @@ class TrajSceneContext:
     arm_servo: object | None = None
     arm_feedforward: bool = False
     arm_collision_monitor: object | None = None
+    arm_torque_adapter: object | None = None
     gripper_dof_multipliers: tuple[float, ...] = ()
     tool_tip_link: object | None = None
     tcp_offset_flange_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -153,6 +155,16 @@ class TrajSceneContext:
         c = math.cos(self.base_yaw_rad)
         s = math.sin(self.base_yaw_rad)
         return [c * dx + s * dy, -s * dx + c * dy, dz]
+
+    def get_joints_torque(self, *, dt_s: float | None = None) -> tuple[int, list[float]]:
+        """Read firmware-aligned simulated joint torques (Nm) if torque adapter is attached."""
+        adapter = getattr(self, "arm_torque_adapter", None)
+        if adapter is not None:
+            return adapter.get_joints_torque(dt_s=dt_s)
+        ctrl = getattr(self, "arm_controller", None)
+        if ctrl is not None and callable(getattr(ctrl, "get_joints_torque", None)):
+            return ctrl.get_joints_torque()
+        raise RuntimeError("TrajSceneContext has neither arm_torque_adapter nor arm_controller")
 
 
 def _base_to_world(base_pos_world: tuple[float, float, float], pos_base) -> list[float]:
@@ -743,6 +755,17 @@ def build_scene(
                 rebound_enabled=bool(collision_rebound),
             ),
         )
+    arm_torque_adapter: ArmJointTorqueAdapter | None = None
+    if (
+        servo_controller is not None
+        and getattr(servo_controller, "dynamics", None) is not None
+        and not bool(getattr(servo_controller, "has_hardware_arm", False))
+        and all(
+            callable(getattr(robot, name, None))
+            for name in ("get_dofs_position", "get_dofs_velocity", "get_dofs_control_force")
+        )
+    ):
+        arm_torque_adapter = ArmJointTorqueAdapter(robot, arm_dof_idx, servo_controller)
     arm_servo = JointServoDrive.from_runtime_profile(
         runtime,
         enable_delay=bool(arm_servo_delay),
@@ -806,6 +829,7 @@ def build_scene(
         arm_servo=arm_servo,
         arm_feedforward=bool(arm_feedforward),
         arm_collision_monitor=arm_collision_monitor,
+        arm_torque_adapter=arm_torque_adapter,
         gripper_dof_multipliers=multipliers,
         tool_tip_link=tool_tip_link,
         tcp_offset_flange_m=(tcp_offset_flange_m[0], tcp_offset_flange_m[1], tcp_offset_flange_m[2]),
