@@ -17,9 +17,41 @@ from ufactory.simulation.robotiq_model import robotiq_speed_mm_s
 CONFIRMATION_FRAMES = 2
 
 
+def is_adjacent_control_tick(
+    dt_s: float,
+    rate_hz: float,
+    *,
+    sim_rate_hz: float | None = None,
+) -> bool:
+    """Check whether ``dt_s`` equals one valid control tick interval (including non-integer sim/control ratios)."""
+    if not math.isfinite(dt_s) or dt_s <= 0.0:
+        return False
+    ctrl_r = float(rate_hz)
+    if not math.isfinite(ctrl_r) or ctrl_r <= 0.0:
+        raise ValueError("rate_hz must be finite and positive")
+    nominal_dt = 1.0 / ctrl_r
+    if sim_rate_hz is None:
+        return math.isclose(dt_s, nominal_dt, rel_tol=0.0, abs_tol=1e-9)
+    sim_r = float(sim_rate_hz)
+    if isinstance(sim_rate_hz, bool) or not math.isfinite(sim_r) or sim_r <= 0.0:
+        raise ValueError("sim_rate_hz must be finite and positive")
+    if math.isclose(sim_r, ctrl_r, rel_tol=1e-9, abs_tol=1e-9):
+        return math.isclose(dt_s, nominal_dt, rel_tol=0.0, abs_tol=1e-9)
+    sim_dt = 1.0 / sim_r
+    ratio = sim_r / ctrl_r
+    nearest = round(ratio)
+    if nearest >= 1 and math.isclose(ratio, float(nearest), rel_tol=0.0, abs_tol=1e-9):
+        return math.isclose(dt_s, nominal_dt, rel_tol=0.0, abs_tol=1e-9)
+    low_steps = max(1, int(math.floor(ratio + 1e-12)))
+    high_steps = max(1, int(math.ceil(ratio - 1e-12)))
+    candidates = {nominal_dt, low_steps * sim_dt, high_steps * sim_dt}
+    return any(math.isclose(dt_s, candidate, rel_tol=0.0, abs_tol=1e-9) for candidate in candidates)
+
+
 @dataclass
 class ConsecutiveFrameGate(ABC):
     rate_hz: float = 50.0
+    sim_rate_hz: float | None = None
     consecutive_frames: int = 0
     previous_time_s: float | None = None
     confirmed_time_s: float | None = None
@@ -32,8 +64,10 @@ class ConsecutiveFrameGate(ABC):
         if self.confirmed_time_s is not None:
             return True
         now = row["time_s"]
-        adjacent = self.previous_time_s is not None and math.isclose(
-            now - self.previous_time_s, 1 / self.rate_hz, rel_tol=0, abs_tol=1e-9
+        adjacent = self.previous_time_s is not None and is_adjacent_control_tick(
+            now - self.previous_time_s,
+            self.rate_hz,
+            sim_rate_hz=self.sim_rate_hz,
         )
         self.consecutive_frames = (self.consecutive_frames if adjacent else 0) + 1 if self.matches(row) else 0
         self.previous_time_s = now
@@ -239,6 +273,7 @@ def summarize(
     *,
     packaging: bool = False,
     open_position_mm: float = OPEN_POSITION_MM,
+    sim_rate_hz: float | None = None,
 ) -> dict[str, Any]:
     if not rows:
         raise ValueError("no pick-place samples")
@@ -249,7 +284,13 @@ def summarize(
     final = rows[-1]
     object_final = np.array([final[f"object_base_{axis}_mm"] for axis in "xyz"])
     rate = config.motion.rate_hz
-    gate = GripForceGate(rate)
+    resolved_sim_rate_hz = sim_rate_hz
+    if resolved_sim_rate_hz is None:
+        sim_cfg = getattr(config, "simulation", None)
+        resolved_sim_rate_hz = getattr(sim_cfg, "rate_hz", None)
+    if resolved_sim_rate_hz is None:
+        resolved_sim_rate_hz = getattr(config.motion, "sim_rate_hz", None)
+    gate = GripForceGate(rate, sim_rate_hz=resolved_sim_rate_hz)
     confirmation_index: int | None = None
     confirmation: list[dict[str, Any]] = []
     grip_indices = [i for i, row in enumerate(rows) if row["phase"] == "grip"]
@@ -267,7 +308,7 @@ def summarize(
         if lift_index is not None and gate.confirmed_time_s is not None and confirmed_before_lift
         else None
     )
-    release_gate = ReleaseGate(rate, open_position_mm=open_position_mm)
+    release_gate = ReleaseGate(rate, sim_rate_hz=resolved_sim_rate_hz, open_position_mm=open_position_mm)
     release_index: int | None = None
     release_confirmation: list[dict[str, Any]] = []
     release_indices = [i for i, row in enumerate(rows) if row["phase"] == "release"]
@@ -293,7 +334,7 @@ def summarize(
             and delay is not None
             and confirmed_before_lift
             and lift_index == confirmation_index + 1
-            and math.isclose(delay, 1 / rate, rel_tol=0, abs_tol=1e-9)
+            and is_adjacent_control_tick(delay, rate, sim_rate_hz=resolved_sim_rate_hz)
         ),
         "no_fixed_grip_wait": (
             (confirmation_index is None or grip_indices[-1] == confirmation_index)
@@ -307,7 +348,7 @@ def summarize(
             and release_delay is not None
             and confirmed_before_retreat
             and retreat_index == release_index + 1
-            and math.isclose(release_delay, 1 / rate, rel_tol=0, abs_tol=1e-9)
+            and is_adjacent_control_tick(release_delay, rate, sim_rate_hz=resolved_sim_rate_hz)
         ),
         "no_fixed_release_wait": release_index is None or release_indices[-1] == release_index,
         "unconfirmed_release_prevents_retreat": (

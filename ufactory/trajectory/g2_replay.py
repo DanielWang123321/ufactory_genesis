@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import math
 import time
 from dataclasses import asdict
@@ -28,6 +29,8 @@ from ufactory.trajectory.g2_confirmation import (
     robotiq_grip_timeout_s,
     robotiq_release_timeout_s,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def save_sim_report(report, csv_path=None, sim_report_path=None, *, failure_subdir: str = "g2") -> None:
@@ -327,11 +330,13 @@ def _replay_calibrated(
     current_segment = None
     pre_rebound_trigger_row: dict | None = None
     pre_rebound_snapshot: tuple[tuple[float, float, float], tuple[float, float, float], float] | None = None
+    trigger_row_attempted = False
+    trigger_snapshot_attempted = False
 
     def tick(segment, tick_index):
         nonlocal previous_gap, pending_confirmation, prev_q_arm, sim_time_acc, elapsed_sim_s, last_tick_q_prev
         nonlocal total_phys_steps, phase_phys_steps, settle_phys_steps, settle_duration_s
-        nonlocal pre_rebound_trigger_row, pre_rebound_snapshot
+        nonlocal pre_rebound_trigger_row, pre_rebound_snapshot, trigger_row_attempted, trigger_snapshot_attempted
         phase_label = segment.label or segment.kind
         _raise_if_halted(phase_label, tick_index, completed_substeps=0)
         tick_q_prev = prev_q_arm.copy()
@@ -339,28 +344,51 @@ def _replay_calibrated(
         target_qd = np.clip((q_arm - tick_q_prev) / dt, -math.pi, math.pi)
         prev_q_arm = q_arm.copy()
         pre_rebound_trigger_row = None
+        trigger_row_attempted = False
+        trigger_snapshot_attempted = False
         n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
 
         def _on_trigger(_res, sub_idx: int, steps: int, last_out) -> None:
             nonlocal pre_rebound_trigger_row, pre_rebound_snapshot
+            nonlocal trigger_row_attempted, trigger_snapshot_attempted
             partial_s = int(sub_idx) * sim_dt
             trigger_time_s = round((total_phys_steps + int(sub_idx)) * sim_dt, 12)
             q_cmd_record = (
                 tick_q_prev + (float(sub_idx) / float(steps)) * (q_arm - tick_q_prev) if steps and steps > 1 else q_arm
             )
             if last_out is not None:
-                pre_rebound_trigger_row = _record(
-                    ctx,
-                    adapter,
-                    last_out,
-                    phase_label,
-                    trigger_time_s,
-                    previous_gap,
-                    q_cmd_record,
-                    partial_s,
-                )
+                trigger_row_attempted = True
+                try:
+                    pre_rebound_trigger_row = _record(
+                        ctx,
+                        adapter,
+                        last_out,
+                        phase_label,
+                        trigger_time_s,
+                        previous_gap,
+                        q_cmd_record,
+                        partial_s,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "g2_replay failed to sample pre-rebound trigger telemetry row (phase=%s tick=%d): %s",
+                        phase_label,
+                        tick_index,
+                        exc,
+                        exc_info=True,
+                    )
             if current_status is not None:
-                pre_rebound_snapshot = _sample_phase_snapshot(segment)
+                trigger_snapshot_attempted = True
+                try:
+                    pre_rebound_snapshot = _sample_phase_snapshot(segment)
+                except Exception as exc:
+                    logger.warning(
+                        "g2_replay failed to sample pre-rebound phase snapshot (phase=%s tick=%d): %s",
+                        phase_label,
+                        tick_index,
+                        exc,
+                        exc_info=True,
+                    )
 
         output = step_single_arm_firmware_subticks(
             ctx.scene,
@@ -423,16 +451,17 @@ def _replay_calibrated(
             current_segment = segment
             phase_phys_steps = 0
             pre_rebound_snapshot = None
+            trigger_snapshot_attempted = False
             gate = None
             if segment.kind == "gripper" and segment.label in {"grip", "release"}:
                 reference = _scalar(adapter.controller.reference_gap_mm)
                 if segment.label == "grip":
                     deadline = grip_deadline_fn(reference, settings.position_mm, settings.speed_percent)
-                    gate = GripForceGate(rate)
+                    gate = GripForceGate(rate, sim_rate_hz=sim_rate_hz)
                     target = settings.position_mm
                 else:
                     deadline = release_deadline_fn(reference, settings.speed_percent)
-                    gate = ReleaseGate(rate, open_position_mm=open_mm)
+                    gate = ReleaseGate(rate, sim_rate_hz=sim_rate_hz, open_position_mm=open_mm)
                     target = open_mm
                 # The approved duration is the maximum reference stroke deadline.
                 # Reversal can only reduce the remaining reference travel.
@@ -500,6 +529,7 @@ def _replay_calibrated(
             from ufactory.trajectory.segments import Segment
 
             pre_rebound_snapshot = None
+            trigger_snapshot_attempted = False
             settle_phys_steps = 0
             settle = Segment("gripper", final_metric_settle_s, 0, 0, label="final-settle")
             for t in range(int(math.ceil(final_metric_settle_s * rate))):
@@ -515,7 +545,7 @@ def _replay_calibrated(
             if pre_rebound_trigger_row is not None:
                 previous_gap = pre_rebound_trigger_row["gap_mm"]
                 report.records.append(pre_rebound_trigger_row)
-            elif exc.last_actuator_output is not None:
+            elif not trigger_row_attempted and exc.last_actuator_output is not None:
                 if exc.substeps_per_tick and exc.substeps_per_tick > 1:
                     q_cmd_record = last_tick_q_prev + (float(substep) / float(exc.substeps_per_tick)) * (
                         q_arm - last_tick_q_prev
@@ -525,18 +555,28 @@ def _replay_calibrated(
                 phase_name = exc.phase or (
                     (current_segment.label or current_segment.kind) if current_segment is not None else ""
                 )
-                row = _record(
-                    ctx,
-                    adapter,
-                    exc.last_actuator_output,
-                    phase_name,
-                    trigger_time_s,
-                    previous_gap,
-                    q_cmd_record,
-                    partial_s,
-                )
-                previous_gap = row["gap_mm"]
-                report.records.append(row)
+                try:
+                    row = _record(
+                        ctx,
+                        adapter,
+                        exc.last_actuator_output,
+                        phase_name,
+                        trigger_time_s,
+                        previous_gap,
+                        q_cmd_record,
+                        partial_s,
+                    )
+                except Exception as rec_exc:
+                    logger.warning(
+                        "g2_replay failed to record fallback trigger telemetry row (phase=%s tick=%d): %s",
+                        phase_name,
+                        exc.tick,
+                        rec_exc,
+                        exc_info=True,
+                    )
+                else:
+                    previous_gap = row["gap_mm"]
+                    report.records.append(row)
             if current_status is not None and current_status not in report.phases:
                 current_status.ticks = max(current_status.ticks + 1, exc.tick + 1)
                 current_status.duration = round(phase_phys_steps * sim_dt + partial_s, 12)
@@ -544,8 +584,11 @@ def _replay_calibrated(
                     current_status.obj_pos_mm, current_status.link6_mm, current_status.eside_arm_mm = (
                         pre_rebound_snapshot
                     )
-                else:
-                    _populate_phase_snapshot(current_status, current_segment)
+                elif not trigger_snapshot_attempted:
+                    try:
+                        _populate_phase_snapshot(current_status, current_segment)
+                    except Exception as snap_exc:
+                        logger.warning("g2_replay fallback phase snapshot sampling failed: %s", snap_exc)
                 report.phases.append(current_status)
             elif exc.phase == "final-settle":
                 report.metric_settle_ticks = max(report.metric_settle_ticks + 1, exc.tick + 1)
@@ -558,8 +601,11 @@ def _replay_calibrated(
                         current_status.obj_pos_mm, current_status.link6_mm, current_status.eside_arm_mm = (
                             pre_rebound_snapshot
                         )
-                    else:
-                        _populate_phase_snapshot(current_status, current_segment)
+                    elif not trigger_snapshot_attempted:
+                        try:
+                            _populate_phase_snapshot(current_status, current_segment)
+                        except Exception as snap_exc:
+                            logger.warning("g2_replay fallback phase snapshot sampling failed: %s", snap_exc)
                     report.phases.append(current_status)
             elif exc.phase == "final-settle":
                 settle_duration_s = round(settle_phys_steps * sim_dt, 12)
@@ -580,13 +626,41 @@ def _replay_calibrated(
         )
     except Exception as exc:
         if current_status is not None and current_status not in report.phases:
-            current_status.duration = current_status.ticks / rate
-            _populate_phase_snapshot(current_status, current_segment)
+            current_status.duration = round(phase_phys_steps * sim_dt, 12)
+            if pre_rebound_snapshot is not None:
+                current_status.obj_pos_mm, current_status.link6_mm, current_status.eside_arm_mm = pre_rebound_snapshot
+            elif not trigger_snapshot_attempted:
+                try:
+                    _populate_phase_snapshot(current_status, current_segment)
+                except Exception as snap_exc:
+                    logger.warning("g2_replay phase snapshot sampling failed on error: %s", snap_exc)
             report.phases.append(current_status)
         report.completed = False
         report.timing_passed = False
         report.transport_passed = False
         report.failure_reason = f"{type(exc).__name__}: {exc}"
+        if controller_not_ready_error(arm_controller) is not None:
+            hold_arm_stopped(
+                ctx.robot,
+                ctx.arm_dof_idx,
+                arm_servo=arm_servo,
+                arm_controller=arm_controller,
+                arm_collision_monitor=arm_collision_monitor,
+            )
+            err_code = int(getattr(arm_controller, "error_code", 0))
+            if err_code != 0:
+                report.error_code = err_code
+            if arm_controller is not None and bool(getattr(arm_controller, "has_latched_collision", False)):
+                latched_res = build_halted_collision_result(arm_controller, arm_collision_monitor)
+                phase_dur_sum = round(sum(phase.duration for phase in report.phases) + settle_duration_s, 12)
+                report.collision_event = build_collision_event_payload(
+                    latched_res,
+                    arm_controller,
+                    arm_collision_monitor,
+                    phase=(current_segment.label or current_segment.kind) if current_segment is not None else "",
+                    tick=max(0, current_status.ticks - 1) if current_status is not None else 0,
+                    time_s=phase_dur_sum,
+                )
 
     if report.completed:
         executed_ticks = len(report.records)
@@ -608,7 +682,8 @@ def _replay_calibrated(
     )
     if report.records:
         config = SimpleNamespace(
-            motion=SimpleNamespace(rate_hz=rate),
+            motion=SimpleNamespace(rate_hz=rate, sim_rate_hz=sim_rate_hz),
+            simulation=SimpleNamespace(rate_hz=sim_rate_hz),
             task=SimpleNamespace(
                 parameters={
                     "fixed_target_position_m": ctx.place_pos_base,
@@ -618,7 +693,13 @@ def _replay_calibrated(
             ),
         )
         packaging = any(s.label == "post-release-settle" for s in program.segments)
-        report.acceptance = summarize(report.records, config, packaging=packaging, open_position_mm=open_mm)
+        report.acceptance = summarize(
+            report.records,
+            config,
+            packaging=packaging,
+            open_position_mm=open_mm,
+            sim_rate_hz=sim_rate_hz,
+        )
         report.timing_passed = report.completed and report.acceptance["timing_passed"]
         report.transport_passed = report.completed and report.acceptance["transport_passed"]
     else:

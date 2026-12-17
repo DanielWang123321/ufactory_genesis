@@ -8,6 +8,7 @@ inverse dynamics via :meth:`ArmController.check_collision_feedback`.
 
 from __future__ import annotations
 
+import logging
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -30,6 +31,8 @@ from ufactory.control import (
 )
 from ufactory.simulation.joint_servo import JointServoDrive, reset_arm_servo, step_arm_servo
 from ufactory.types import FloatArray
+
+logger = logging.getLogger(__name__)
 
 
 def _to_1d_f64(value: Any) -> FloatArray:
@@ -69,6 +72,7 @@ class CollisionMonitorError(RuntimeError):
         substeps_per_tick: int | None = None,
         substep_dt_s: float | None = None,
         last_actuator_output: Any = None,
+        on_trigger_error: Exception | None = None,
     ) -> None:
         self.result = result
         self.error_code = int(result.error_code)
@@ -78,6 +82,7 @@ class CollisionMonitorError(RuntimeError):
         self.substeps_per_tick = None if substeps_per_tick is None else int(substeps_per_tick)
         self.substep_dt_s = None if substep_dt_s is None else float(substep_dt_s)
         self.last_actuator_output = last_actuator_output
+        self.on_trigger_error = on_trigger_error
         prefix = f"[{self.phase} tick={self.tick}] " if self.phase else ""
         super().__init__(f"{prefix}{result.message}")
 
@@ -359,7 +364,13 @@ class ArmCollisionMonitor:
             self._prev_qd = arr.copy()
         self._qdd_filt.fill(0.0)
         self._triggered_result = None
-        self._rebounded_result = None
+        ctrl_latched = getattr(self._arm_controller, "latched_collision", None)
+        if not (
+            self._arm_controller.has_latched_collision
+            and ctrl_latched is not None
+            and self._rebounded_result is ctrl_latched
+        ):
+            self._rebounded_result = None
         self._arm_controller.collision_detector.reset()
 
     def observe_step(
@@ -388,6 +399,7 @@ class ArmCollisionMonitor:
                 qdd = raw_qdd
         self._prev_qd = qd.copy()
 
+        was_latched_before = bool(self._arm_controller.has_latched_collision)
         dynamics = self._arm_controller.dynamics
         assert dynamics is not None
         if dynamics.kt_output_nm_per_a is not None:
@@ -410,7 +422,7 @@ class ArmCollisionMonitor:
                 include_friction=self._include_friction,
             )
 
-        if result.triggered:
+        if result.triggered and not was_latched_before:
             self._triggered_result = result
         return result
 
@@ -443,8 +455,17 @@ class ArmCollisionMonitor:
 
         result = self.observe_step(dt_s=dt_s)
         if result.triggered:
+            trigger_hook_error: Exception | None = None
             if on_trigger is not None:
-                on_trigger(result)
+                try:
+                    on_trigger(result)
+                except Exception as exc:
+                    trigger_hook_error = exc
+                    logger.warning(
+                        "ArmCollisionMonitor on_trigger hook failed; continuing safety stop/rebound for C31: %s",
+                        exc,
+                        exc_info=True,
+                    )
             if self.rebound_enabled:
                 self.execute_rebound(
                     scene,
@@ -462,6 +483,7 @@ class ArmCollisionMonitor:
                 substep=substep,
                 substeps_per_tick=substeps_per_tick,
                 substep_dt_s=substep_dt_s,
+                on_trigger_error=trigger_hook_error,
             )
         return result
 
@@ -506,14 +528,20 @@ class ArmCollisionMonitor:
             self._triggered_result = None
             return self.hold_stopped(q_now, arm_servo=arm_servo)
         active_result = self._active_collision_result()
+        ctrl_rebounded = bool(getattr(self._arm_controller, "latched_collision_rebounded", False))
         if (
             active_result is None
             or (result is not None and result is not active_result)
             or self._rebounded_result is active_result
+            or ctrl_rebounded
             or not active_result.triggered
             or active_result.rebound_joint is None
             or active_result.rebound_direction == 0.0
         ):
+            return self.hold_stopped(q_now, arm_servo=arm_servo)
+        mark_rebounded = getattr(self._arm_controller, "mark_latched_collision_rebounded", None)
+        if callable(mark_rebounded) and not bool(mark_rebounded(active_result)):
+            self._rebounded_result = active_result
             return self.hold_stopped(q_now, arm_servo=arm_servo)
         self._rebounded_result = active_result
 

@@ -313,6 +313,7 @@ class ArmController:
         self._last_step: IKStepResult | None = None
         self._last_collision_check: CollisionCheckResult | None = None
         self._latched_collision: CollisionCheckResult | None = None
+        self._rebounded_collision: CollisionCheckResult | None = None
 
     @classmethod
     def from_robot(
@@ -559,6 +560,28 @@ class ArmController:
         )
 
     @property
+    def latched_collision_rebounded(self) -> bool:
+        """Return whether the currently latched C31 event has already executed rebound."""
+
+        return (
+            self.has_latched_collision
+            and self._latched_collision is not None
+            and self._rebounded_collision is self._latched_collision
+        )
+
+    def mark_latched_collision_rebounded(self, result: CollisionCheckResult | None = None) -> bool:
+        """Atomically mark the active latched C31 event as rebounded (returns False if already consumed)."""
+
+        if not self.has_latched_collision or self._latched_collision is None:
+            return False
+        if result is not None and result is not self._latched_collision:
+            return False
+        if self._rebounded_collision is self._latched_collision:
+            return False
+        self._rebounded_collision = self._latched_collision
+        return True
+
+    @property
     def has_hardware_arm(self) -> bool:
         return self._hardware_arm is not None
 
@@ -605,6 +628,7 @@ class ArmController:
         self._collision_detector.reset()
         self._last_collision_check = None
         self._latched_collision = None
+        self._rebounded_collision = None
         if self._state == STATE_STOP:
             self._state = STATE_READY
         return ERROR_NONE
@@ -870,6 +894,7 @@ class ArmController:
         self._collision_detector.reset()
         self._last_collision_check = None
         self._latched_collision = None
+        self._rebounded_collision = None
         self._error_code = ERROR_NONE
         self._state = STATE_READY
 
@@ -1018,6 +1043,7 @@ class ArmController:
         self._last_collision_check = result
         if result.triggered:
             self._latched_collision = result
+            self._rebounded_collision = None
             self._error_code = ERROR_COLLISION
             self._state = STATE_STOP
             self._qd_rad.fill(0.0)
@@ -1076,6 +1102,7 @@ class ArmController:
             self._state = STATE_STOP
             self._last_collision_check = None
             self._latched_collision = None
+            self._rebounded_collision = None
             return ERROR_OVERLOAD
         return ERROR_NONE
 
@@ -1216,6 +1243,7 @@ class ArmController:
             self._qd_rad.fill(0.0)
             self._last_collision_check = None
             self._latched_collision = None
+            self._rebounded_collision = None
             return motion.error_code
         if self._hardware_arm is not None:
             code = _extract_sdk_code(
@@ -1518,6 +1546,7 @@ class ArmController:
             self._state = STATE_STOP
             self._last_collision_check = None
             self._latched_collision = None
+            self._rebounded_collision = None
             return motion.error_code
 
         if self._hardware_arm is not None:
@@ -1565,6 +1594,7 @@ class ArmController:
             self._state = STATE_STOP
             self._last_collision_check = None
             self._latched_collision = None
+            self._rebounded_collision = None
             return ERROR_INVALID_ARG
         step_dt = (1.0 / self._servo_rate_hz) if dt_s is None else float(dt_s)
         if not math.isfinite(step_dt) or step_dt <= 0.0:
@@ -1617,6 +1647,7 @@ class ArmController:
             self._state = STATE_STOP
             self._last_collision_check = None
             self._latched_collision = None
+            self._rebounded_collision = None
             return ERROR_IK_FAILED
         self._last_step = res
         qd_step = np.asarray((res.q_rad - self._q_rad) / step_dt, dtype=np.float64)

@@ -8,6 +8,7 @@ Reports per-segment duration/profile and final place/home error.
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Callable
@@ -44,6 +45,8 @@ from ufactory.trajectory.segments import Program, Segment
 
 if TYPE_CHECKING:
     from ufactory.trajectory.bio_g2_replay import BioG2SimContext
+
+logger = logging.getLogger(__name__)
 
 # Legacy hold bias in physical gap units, normalized by each gripper's travel.
 DEFAULT_GRIPPER_HOLD_BIAS_GAP_M = 0.0069
@@ -413,11 +416,13 @@ def replay_sim(
     settle_phys_steps = 0
     settle_duration_s = 0.0
     pre_rebound_snapshot: tuple[tuple[float, float, float], tuple[float, float, float], float, int] | None = None
+    trigger_snapshot_attempted = False
 
     def _capture_trigger_snapshot(_res: Any, _sub_idx: int, _steps: int, _last_out: Any) -> None:
-        nonlocal pre_rebound_snapshot
+        nonlocal pre_rebound_snapshot, trigger_snapshot_attempted
         if current_status is None:
             return
+        trigger_snapshot_attempted = True
         tmp = PhaseStatus(
             label=current_status.label,
             seg_index=current_status.seg_index,
@@ -426,7 +431,11 @@ def replay_sim(
             v_max=current_status.v_max,
             a_max=current_status.a_max,
         )
-        _populate_phase_snapshot(tmp, current_seg, ctx)
+        try:
+            _populate_phase_snapshot(tmp, current_seg, ctx)
+        except Exception as exc:
+            logger.warning("sim_executor failed to capture pre-rebound phase snapshot: %s", exc, exc_info=True)
+            return
         pre_rebound_snapshot = (tmp.obj_pos_mm, tmp.link6_mm, tmp.eside_arm_mm, tmp.cpu_gpu_syncs)
 
     def _raise_if_halted(phase_label: str, tick_idx: int, *, completed_substeps: int | None) -> None:
@@ -467,6 +476,7 @@ def replay_sim(
             current_completed_ticks = 0
             phase_phys_steps = 0
             pre_rebound_snapshot = None
+            trigger_snapshot_attempted = False
             if seg.kind == "gripper":
                 is_holding_gap = (
                     seg.gap_start is not None
@@ -686,6 +696,8 @@ def replay_sim(
 
         # Observe after the final already-issued target has had a brief chance to
         # settle.  Bare steps retain Genesis' latched arm/gripper control targets.
+        pre_rebound_snapshot = None
+        trigger_snapshot_attempted = False
         planned_settle_ticks = int(np.ceil(float(final_metric_settle_s) * rate))
         for settle_tick in range(planned_settle_ticks):
             _raise_if_halted("final-settle", settle_tick, completed_substeps=0)
@@ -732,8 +744,11 @@ def replay_sim(
                     current_status.link6_mm = link6_mm
                     current_status.eside_arm_mm = eside_mm
                     current_status.cpu_gpu_syncs += syncs
-                else:
-                    _populate_phase_snapshot(current_status, current_seg, ctx)
+                elif not trigger_snapshot_attempted:
+                    try:
+                        _populate_phase_snapshot(current_status, current_seg, ctx)
+                    except Exception as snap_exc:
+                        logger.warning("sim_executor fallback phase snapshot sampling failed: %s", snap_exc)
                 report.phases.append(current_status)
             report.metric_settle_ticks = 0
             settle_duration_s = 0.0
