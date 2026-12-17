@@ -71,8 +71,6 @@ def test_monitor_config_validation_and_friction_autodetect() -> None:
         ArmCollisionMonitorConfig(rebound_duration_s=-0.1)
     with pytest.raises(ValueError):
         ArmCollisionMonitorConfig(qdd_lpf_tau_s=-0.01)
-    with pytest.raises(ValueError):
-        ArmCollisionMonitorConfig(velocity_gate="invalid")
 
     ctrl_raw = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
     robot_comp = _FakeRobot(6, np.zeros(6))
@@ -125,7 +123,7 @@ def test_monitor_fake_loop_rebound_and_error_dict() -> None:
     triggered_err: CollisionMonitorError | None = None
     for tick in range(10):
         try:
-            mon.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=tick)
+            mon.observe_and_raise(scene, dt_s=0.02, phase="movej", tick=tick)
         except CollisionMonitorError as exc:
             triggered_err = exc
             break
@@ -189,6 +187,9 @@ def _setup_genesis_arm(
     substeps: int = 8,
     obstacle_pos: tuple[float, float, float] | None = None,
     obstacle_size: tuple[float, float, float] = (0.18, 0.14, 0.55),
+    obstacle_fixed: bool = True,
+    obstacle_rho: float = 10000.0,
+    obstacle_friction: float = 0.8,
 ):
     runtime = get_robot_runtime_profile("xarm6_1305")
     scene = gs.Scene(
@@ -206,12 +207,16 @@ def _setup_genesis_arm(
         )
     )
     if obstacle_pos is not None:
+        material = (
+            None if obstacle_fixed else gs.materials.Rigid(rho=float(obstacle_rho), friction=float(obstacle_friction))
+        )
         scene.add_entity(
             gs.morphs.Box(
                 size=obstacle_size,
                 pos=obstacle_pos,
-                fixed=True,
-            )
+                fixed=obstacle_fixed,
+            ),
+            material=material,
         )
     scene.build(n_envs=1)
     dof_idx = [robot.get_joint(name).dofs_idx_local[0] for name in runtime.arm.joint_names]
@@ -277,7 +282,7 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
                 arm_controller=ctrl,
             )
             scene.step()
-            res = monitor.observe_step(dt_s=dt_s, target_qd_rad_s=qd_traj[k])
+            res = monitor.observe_step(dt_s=dt_s)
             assert not res.triggered, f"unexpected C31 at step {k} ({dynamics_profile}): {res.message}"
 
         # Settle hold after motion
@@ -285,7 +290,7 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
         for _ in range(25):
             step_arm_servo(robot, dof_idx, q1, dt_s=dt_s, arm_servo=servo, target_qd=zero_qd, arm_controller=ctrl)
             scene.step()
-            res = monitor.observe_step(dt_s=dt_s, target_qd_rad_s=zero_qd)
+            res = monitor.observe_step(dt_s=dt_s)
             assert not res.triggered
         assert ctrl.error_code == ERROR_NONE
         assert ctrl.state == STATE_READY
@@ -295,16 +300,25 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
 def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivity_zero() -> None:
     gs = pytest.importorskip("genesis")
     dt_s = 0.02
-    # Sweep joint1 from 0.0 -> +0.8 rad with extended arm; link6 sweeps across y > 0.14 m.
+    # Sweep joint1 from 0.0 -> +0.85 rad with extended arm; link6 sweeps across y > 0.14 m.
     q_start = np.array([0.0, 0.35, -0.55, 0.0, 0.2, 0.0], dtype=np.float64)
     ctrl_probe = ArmController.from_robot("xarm6_1305", urdf_path=robot_urdf("xarm6"))
     q_hit = q_start.copy()
     q_hit[0] = 0.45
     ee_hit = ctrl_probe.chain.forward_matrix(q_hit, include_tcp=False)[:3, 3]
     obstacle_pos = (float(ee_hit[0]), float(ee_hit[1]), float(ee_hit[2]))
+    sliding_h = float(ee_hit[2]) + 0.15
+    sliding_pos = (float(ee_hit[0]), float(ee_hit[1]), sliding_h / 2.0)
+    sliding_size = (0.14, 0.14, sliding_h)
+
+    q_target = q_start.copy()
+    q_target[0] = 0.85
+    q_traj, qd_traj, _qdd_traj, n_steps, _dur = joint_lspb_trajectory(
+        q_start, q_target, rate=1.0 / dt_s, v_max=0.6, a_max=4.0
+    )
 
     with GenesisRuntimeManager.for_backend("gpu"):
-        # 1. Normal speed into rigid obstacle at sensitivity=3 -> triggers C31 & rebound unloads contact
+        # 1. Normal speed into sliding heavy obstacle at sensitivity=3 -> triggers C31 on joint0 & rebound unloads contact
         scene, robot, dof_idx, servo, ctrl = _setup_genesis_arm(
             gs,
             urdf_path=robot_urdf("xarm6"),
@@ -312,8 +326,11 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
             q_init=q_start,
             dt_s=dt_s,
             substeps=8,
-            obstacle_pos=obstacle_pos,
-            obstacle_size=(0.12, 0.08, 0.25),
+            obstacle_pos=sliding_pos,
+            obstacle_size=sliding_size,
+            obstacle_fixed=False,
+            obstacle_rho=10000.0,
+            obstacle_friction=0.8,
         )
         monitor = ArmCollisionMonitor(
             robot,
@@ -325,11 +342,6 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
                 rebound_angle_rad=0.05,
                 rebound_duration_s=0.10,
             ),
-        )
-        q_target = q_start.copy()
-        q_target[0] = 0.85
-        q_traj, qd_traj, _qdd_traj, n_steps, _dur = joint_lspb_trajectory(
-            q_start, q_target, rate=1.0 / dt_s, v_max=0.6, a_max=4.0
         )
 
         hit_result = None
@@ -344,7 +356,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
                 arm_controller=ctrl,
             )
             scene.step()
-            res = monitor.observe_step(dt_s=dt_s, target_qd_rad_s=qd_traj[k])
+            res = monitor.observe_step(dt_s=dt_s)
             if res.triggered:
                 hit_result = res
                 break
@@ -365,47 +377,85 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         assert q_after_j0 < q_before_rebound - 0.01
         assert tau_after_j0 < peak_tau_before
 
-        # 2. Sensitivity 0 (disabled) on same obstacle impact -> never triggers C31
-        robot.set_dofs_position(q_start.astype(np.float32), dof_idx)
-        robot.set_dofs_velocity(np.zeros(6, dtype=np.float32), dof_idx)
-        reset_arm_servo(servo, q_start, arm_controller=ctrl, seed_gravity_integral=True)
-        ctrl.clean_error()
-        monitor_off = ArmCollisionMonitor(robot, dof_idx, ctrl, ArmCollisionMonitorConfig(sensitivity=0))
+        # 2. Sensitivity 0 (disabled) on same sliding obstacle impact -> never triggers C31
+        scene_off, robot_off, dof_idx_off, servo_off, ctrl_off = _setup_genesis_arm(
+            gs,
+            urdf_path=robot_urdf("xarm6"),
+            dynamics_profile="raw",
+            q_init=q_start,
+            dt_s=dt_s,
+            substeps=8,
+            obstacle_pos=sliding_pos,
+            obstacle_size=sliding_size,
+            obstacle_fixed=False,
+            obstacle_rho=10000.0,
+            obstacle_friction=0.8,
+        )
+        monitor_off = ArmCollisionMonitor(robot_off, dof_idx_off, ctrl_off, ArmCollisionMonitorConfig(sensitivity=0))
         for k in range(n_steps):
             step_arm_servo(
-                robot,
-                dof_idx,
+                robot_off,
+                dof_idx_off,
                 q_traj[k],
                 dt_s=dt_s,
-                arm_servo=servo,
+                arm_servo=servo_off,
                 target_qd=qd_traj[k],
-                arm_controller=ctrl,
+                arm_controller=ctrl_off,
             )
-            scene.step()
-            res = monitor_off.observe_step(dt_s=dt_s, target_qd_rad_s=qd_traj[k])
+            scene_off.step()
+            res = monitor_off.observe_step(dt_s=dt_s)
             assert not res.triggered
-        assert ctrl.error_code == ERROR_NONE
+        assert ctrl_off.error_code == ERROR_NONE
 
-        # 3. Ultra-low-speed pressing (0.005 rad/s) from just outside contact:
-        #    builds >10 Nm contact residual yet C31 credit stays 0 due to <=0.01 rad/s gate
+        # 3. Ultra-low-speed pressing (0.005 rad/s) against fixed obstacle from just outside contact:
+        #    builds >10 Nm contact residual yet C31 credit stays 0 due to <=0.01 rad/s feedback speed gate
+        scene_fix, robot_fix, dof_idx_fix, servo_fix, ctrl_fix = _setup_genesis_arm(
+            gs,
+            urdf_path=robot_urdf("xarm6"),
+            dynamics_profile="raw",
+            q_init=q_start,
+            dt_s=dt_s,
+            substeps=8,
+            obstacle_pos=obstacle_pos,
+            obstacle_size=(0.12, 0.08, 0.25),
+            obstacle_fixed=True,
+        )
+        q_contact_j0: float | None = None
+        for k in range(n_steps):
+            step_arm_servo(
+                robot_fix,
+                dof_idx_fix,
+                q_traj[k],
+                dt_s=dt_s,
+                arm_servo=servo_fix,
+                target_qd=qd_traj[k],
+                arm_controller=ctrl_fix,
+            )
+            scene_fix.step()
+            tau0 = float(abs(robot_fix.get_dofs_control_force(dof_idx_fix).detach().cpu().numpy().reshape(-1)[0]))
+            if tau0 > 30.0:
+                q_contact_j0 = float(robot_fix.get_dofs_position(dof_idx_fix).detach().cpu().numpy().reshape(-1)[0])
+                break
+        assert q_contact_j0 is not None
+
         q_near = q_start.copy()
-        q_near[0] = q_before_rebound - 0.001
-        robot.set_dofs_position(q_near.astype(np.float32), dof_idx)
-        robot.set_dofs_velocity(np.zeros(6, dtype=np.float32), dof_idx)
-        reset_arm_servo(servo, q_near, arm_controller=ctrl, seed_gravity_integral=True)
+        q_near[0] = q_contact_j0 - 0.001
+        robot_fix.set_dofs_position(q_near.astype(np.float32), dof_idx_fix)
+        robot_fix.set_dofs_velocity(np.zeros(6, dtype=np.float32), dof_idx_fix)
+        reset_arm_servo(servo_fix, q_near, arm_controller=ctrl_fix, seed_gravity_integral=True)
         for _ in range(5):
             step_arm_servo(
-                robot,
-                dof_idx,
+                robot_fix,
+                dof_idx_fix,
                 q_near,
                 dt_s=dt_s,
-                arm_servo=servo,
+                arm_servo=servo_fix,
                 target_qd=np.zeros(6, dtype=np.float64),
-                arm_controller=ctrl,
+                arm_controller=ctrl_fix,
             )
-            scene.step()
-        ctrl.clean_error()
-        monitor_press = ArmCollisionMonitor(robot, dof_idx, ctrl, ArmCollisionMonitorConfig(sensitivity=3))
+            scene_fix.step()
+        ctrl_fix.clean_error()
+        monitor_press = ArmCollisionMonitor(robot_fix, dof_idx_fix, ctrl_fix, ArmCollisionMonitorConfig(sensitivity=3))
         press_speed = 0.005
         press_qd = np.array([press_speed, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
         q_cmd = q_near.copy()
@@ -413,21 +463,21 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         for _ in range(160):
             q_cmd[0] += press_speed * dt_s
             step_arm_servo(
-                robot,
-                dof_idx,
+                robot_fix,
+                dof_idx_fix,
                 q_cmd,
                 dt_s=dt_s,
-                arm_servo=servo,
+                arm_servo=servo_fix,
                 target_qd=press_qd,
-                arm_controller=ctrl,
+                arm_controller=ctrl_fix,
             )
-            scene.step()
-            res = monitor_press.observe_step(dt_s=dt_s, target_qd_rad_s=press_qd)
+            scene_fix.step()
+            res = monitor_press.observe_step(dt_s=dt_s)
             max_tau_diff_j0 = max(max_tau_diff_j0, float(res.tau_diff_nm[0]))
             assert not res.triggered
             assert float(res.credits[0]) == 0.0
         assert max_tau_diff_j0 > 10.0
-        assert ctrl.error_code == ERROR_NONE
+        assert ctrl_fix.error_code == ERROR_NONE
 
 
 @pytest.mark.gpu
@@ -469,7 +519,7 @@ def test_genesis_unmodeled_payload_mismatch_triggers_c31(tmp_path: Path) -> None
                 arm_controller=ctrl_unmodeled,
             )
             scene.step()
-            res = monitor.observe_step(dt_s=dt_s, target_qd_rad_s=qd_traj[k])
+            res = monitor.observe_step(dt_s=dt_s)
             if res.triggered:
                 triggered = True
                 break
@@ -529,7 +579,7 @@ def test_monitor_runtime_rebound_sync_reset_isolation_and_event_error_code() -> 
 
     # Non-triggered result serializes with error_code=0 and triggered=False
     robot.tau = torch.as_tensor(tau_nom, dtype=torch.float32).unsqueeze(0)
-    ok_res = mon.observe_step(dt_s=0.02, target_qd_rad_s=qd)
+    ok_res = mon.observe_step(dt_s=0.02)
     ok_event = mon.collision_event_dict(ok_res, phase="free", tick=0)
     assert ok_event["triggered"] is False
     assert ok_event["error_code"] == ERROR_NONE == 0
@@ -541,7 +591,7 @@ def test_monitor_runtime_rebound_sync_reset_isolation_and_event_error_code() -> 
     exc_off: CollisionMonitorError | None = None
     for tick in range(10):
         try:
-            mon.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=tick)
+            mon.observe_and_raise(scene, dt_s=0.02, phase="movej", tick=tick)
         except CollisionMonitorError as exc:
             exc_off = exc
             break
@@ -552,7 +602,7 @@ def test_monitor_runtime_rebound_sync_reset_isolation_and_event_error_code() -> 
     # Calling observe_and_raise again without clean_error keeps halted without rebounding
     robot.tau = torch.as_tensor(tau_nom, dtype=torch.float32).unsqueeze(0)
     with pytest.raises(CollisionMonitorError) as exc_halted:
-        mon.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=9)
+        mon.observe_and_raise(scene, dt_s=0.02, phase="movej", tick=9)
     assert exc_halted.value.error_code == ERROR_COLLISION == 31
     assert scene.steps == 0
 
@@ -578,7 +628,7 @@ def test_monitor_runtime_rebound_sync_reset_isolation_and_event_error_code() -> 
     exc_on: CollisionMonitorError | None = None
     for tick in range(10):
         try:
-            mon2.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=tick)
+            mon2.observe_and_raise(scene, dt_s=0.02, phase="movej", tick=tick)
         except CollisionMonitorError as exc:
             exc_on = exc
             break
@@ -686,15 +736,15 @@ def test_replay_sim_failure_report_metrics_and_stop_gate(monkeypatch: pytest.Mon
     )
     prog = Program(segments=[seg], rate=50.0, robot_key="xarm6_1305")
 
-    # Collides on 4th tick (tick=3) -> failure report must record 4 ticks / 0.08 s / timing_passed=False
+    # Collides on 8th tick (tick=7) at 50 Hz (0.15 s / 0.02 s -> 8 ticks) -> failure report must record 8 ticks / 0.16 s / timing_passed=False
     rep1 = replay_sim(prog, ctx)
     assert rep1.completed is False
     assert rep1.error_code == ERROR_COLLISION == 31
     assert len(rep1.phases) == 1
-    assert rep1.phases[0].ticks == 4
-    assert rep1.phases[0].duration == pytest.approx(0.08)
-    assert rep1.total_ticks == 4
-    assert rep1.total_duration == pytest.approx(0.08)
+    assert rep1.phases[0].ticks == 8
+    assert rep1.phases[0].duration == pytest.approx(0.16)
+    assert rep1.total_ticks == 8
+    assert rep1.total_duration == pytest.approx(0.16)
     assert rep1.metric_settle_ticks == 0
     assert rep1.timing_passed is False
     assert rep1.transport_passed is False

@@ -25,7 +25,6 @@ from ufactory.control import (
     MAX_COLLISION_SENSITIVITY,
     MIN_COLLISION_SENSITIVITY,
     STATE_STOP,
-    VELOCITY_GATE_MODES,
     ArmController,
     CollisionCheckResult,
 )
@@ -86,7 +85,6 @@ class ArmCollisionMonitorConfig:
     include_friction: bool | None = None
     qdd_lpf_tau_s: float = 0.0
     min_speed_rad_s: float = C31_MIN_JOINT_SPEED_RAD_S
-    velocity_gate: str = "max"
 
     def __post_init__(self) -> None:
         if isinstance(self.sensitivity, bool) or not isinstance(self.sensitivity, (int, np.integer)):
@@ -116,8 +114,6 @@ class ArmCollisionMonitorConfig:
 
         if self.include_friction is not None and not isinstance(self.include_friction, bool):
             raise TypeError("include_friction must be bool or None")
-        if self.velocity_gate not in VELOCITY_GATE_MODES:
-            raise ValueError(f"velocity_gate must be one of {VELOCITY_GATE_MODES}, got {self.velocity_gate!r}")
 
 
 def _resolve_include_friction(
@@ -179,7 +175,6 @@ class ArmCollisionMonitor:
         if code_r != 0:
             raise RuntimeError(f"failed to apply collision rebound {self._config.rebound_enabled} (code={code_r})")
         arm_controller.collision_detector.set_min_speed(self._config.min_speed_rad_s)
-        arm_controller.collision_detector.set_velocity_gate(self._config.velocity_gate)
 
         self._prev_qd: FloatArray | None = None
         self._qdd_filt: FloatArray = np.zeros(arm_controller.dof, dtype=np.float64)
@@ -252,7 +247,6 @@ class ArmCollisionMonitor:
         self,
         *,
         dt_s: float,
-        target_qd_rad_s: Sequence[float] | FloatArray | None = None,
     ) -> CollisionCheckResult:
         """Read post-step Genesis state/control torque and run one C31 check."""
 
@@ -284,7 +278,6 @@ class ArmCollisionMonitor:
                 qd,
                 currents_a=currents_a,
                 qdd_rad_s2=qdd,
-                target_qd_rad_s=target_qd_rad_s,
                 dt_s=float(dt_s),
                 include_friction=self._include_friction,
             )
@@ -294,7 +287,6 @@ class ArmCollisionMonitor:
                 qd,
                 tau_measured_nm=tau_ctrl,
                 qdd_rad_s2=qdd,
-                target_qd_rad_s=target_qd_rad_s,
                 dt_s=float(dt_s),
                 include_friction=self._include_friction,
             )
@@ -308,7 +300,6 @@ class ArmCollisionMonitor:
         scene: Any,
         *,
         dt_s: float,
-        target_qd_rad_s: Sequence[float] | FloatArray | None = None,
         arm_servo: JointServoDrive | None = None,
         arm_feedforward: bool = False,
         phase: str = "",
@@ -320,7 +311,7 @@ class ArmCollisionMonitor:
             self.hold_stopped(arm_servo=arm_servo)
             raise CollisionMonitorError(self._latched_halted_result(), phase=phase, tick=tick)
 
-        result = self.observe_step(dt_s=dt_s, target_qd_rad_s=target_qd_rad_s)
+        result = self.observe_step(dt_s=dt_s)
         if result.triggered:
             if self.rebound_enabled:
                 self.execute_rebound(

@@ -81,7 +81,6 @@ def step_single_arm_firmware_subticks(
             arm_collision_monitor.observe_and_raise(
                 scene,
                 dt_s=step_dt,
-                target_qd_rad_s=qd_arr,
                 arm_servo=arm_servo,
                 arm_feedforward=arm_feedforward,
                 phase=phase,

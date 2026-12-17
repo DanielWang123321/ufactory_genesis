@@ -749,7 +749,6 @@ class ArmController:
         currents_a: Sequence[float] | FloatArray | None = None,
         tau_measured_nm: Sequence[float] | FloatArray | None = None,
         qdd_rad_s2: Sequence[float] | FloatArray | None = None,
-        target_qd_rad_s: Sequence[float] | FloatArray | None = None,
         dt_s: float | None = None,
         include_friction: bool = True,
     ) -> CollisionCheckResult:
@@ -805,7 +804,6 @@ class ArmController:
             dt_s=step_dt,
             currents_a=currents_a,
             tau_measured_nm=tau_measured_nm,
-            target_qd_rad_s=target_qd_rad_s,
         )
         self._last_collision_check = result
         if result.triggered:

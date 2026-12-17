@@ -5,9 +5,10 @@ UFACTORY controller specification (error code 31: ``Collision Caused Abnormal Cu
 - Sensitivity levels 1..5 (plus 0 = disabled) with two torque-deviation bands
   (Lv1 and Lv2) and three inverse-time integration durations (Lv1/Lv2/Lv3);
 - Model-specific large/small joint scaling (last two joints are small joints;
-  Lite6 small joints use torque threshold factor 0.15);
-- Minimum joint-speed gate (``0.01 rad/s``) to suppress false positives during
-  static holding or ultra-low-speed pressing;
+  Lite6 small joints use torque threshold factor 0.15; UF850 uses 1.1 / 0.55;
+  all 5 arms use time scale 1.0 on both large and small joints);
+- Minimum feedback joint-speed gate (``0.01 rad/s``) that clears credit to zero
+  to suppress false positives during static holding or ultra-low-speed pressing;
 - Rebound joint selection (switch to largest ``tau_diff`` large joint when a
   small joint reaches ``GOAL`` first while a large joint carries the peak error).
 
@@ -42,8 +43,6 @@ C31_THEORY_TORQUE_RATIO = 2.5
 MIN_COLLISION_SENSITIVITY = 0
 MAX_COLLISION_SENSITIVITY = 5
 DEFAULT_COLLISION_SENSITIVITY = 3
-
-VELOCITY_GATE_MODES: tuple[str, ...] = ("max", "actual", "target")
 
 _CREDIT_GOAL_EPS = 1e-9
 
@@ -140,7 +139,7 @@ C31_SENSITIVITY_TABLE: Mapping[int, CollisionSensitivityParams] = MappingProxyTy
 
 _DEFAULT_GROUP_SPEC = RobotCollisionGroupSpec(
     large_torque_scale=1.0,
-    large_time_scale=0.5,
+    large_time_scale=1.0,
     small_torque_scale=0.5,
     small_time_scale=1.0,
 )
@@ -150,10 +149,15 @@ C31_ROBOT_COEFFICIENTS: Mapping[str, RobotCollisionGroupSpec] = MappingProxyType
         "xarm5": _DEFAULT_GROUP_SPEC,
         "xarm6": _DEFAULT_GROUP_SPEC,
         "xarm7": _DEFAULT_GROUP_SPEC,
-        "uf850": _DEFAULT_GROUP_SPEC,
+        "uf850": RobotCollisionGroupSpec(
+            large_torque_scale=1.1,
+            large_time_scale=1.0,
+            small_torque_scale=0.55,
+            small_time_scale=1.0,
+        ),
         "lite6": RobotCollisionGroupSpec(
             large_torque_scale=1.0,
-            large_time_scale=0.5,
+            large_time_scale=1.0,
             small_torque_scale=0.15,
             small_time_scale=1.0,
         ),
@@ -232,7 +236,6 @@ class CurrentCollisionDetector:
         credit_goal: float = C31_CREDIT_GOAL,
         min_speed_rad_s: float = C31_MIN_JOINT_SPEED_RAD_S,
         theory_torque_ratio: float = C31_THEORY_TORQUE_RATIO,
-        velocity_gate: str = "max",
         joint_coefficients: CollisionJointCoefficients | None = None,
     ) -> None:
         self._robot_key = str(robot_key)
@@ -243,9 +246,6 @@ class CurrentCollisionDetector:
         self._credit_goal = _validate_finite_float(credit_goal, "credit_goal", allow_zero=False)
         self._min_speed_rad_s = _validate_finite_float(min_speed_rad_s, "min_speed_rad_s", allow_zero=True)
         self._theory_torque_ratio = _validate_finite_float(theory_torque_ratio, "theory_torque_ratio", allow_zero=False)
-        if velocity_gate not in VELOCITY_GATE_MODES:
-            raise ValueError(f"velocity_gate must be one of {VELOCITY_GATE_MODES}, got {velocity_gate!r}")
-        self._velocity_gate = velocity_gate
 
         if kt_output_nm_per_a is None:
             self._kt_output_nm_per_a: FloatArray | None = None
@@ -300,10 +300,6 @@ class CurrentCollisionDetector:
         return self._theory_torque_ratio
 
     @property
-    def velocity_gate(self) -> str:
-        return self._velocity_gate
-
-    @property
     def joint_coefficients(self) -> CollisionJointCoefficients:
         return self._joint_coefficients
 
@@ -326,13 +322,6 @@ class CurrentCollisionDetector:
             value, "sensitivity", MIN_COLLISION_SENSITIVITY, MAX_COLLISION_SENSITIVITY
         )
         self.reset()
-
-    def set_velocity_gate(self, mode: str) -> None:
-        """Select velocity gating mode (``'max'``, ``'actual'``, or ``'target'``)."""
-
-        if mode not in VELOCITY_GATE_MODES:
-            raise ValueError(f"velocity_gate must be one of {VELOCITY_GATE_MODES}, got {mode!r}")
-        self._velocity_gate = mode
 
     def set_min_speed(self, min_speed_rad_s: float) -> None:
         """Update minimum joint speed gate (rad/s)."""
@@ -361,20 +350,6 @@ class CurrentCollisionDetector:
         cur = _validate_vector(currents_a, self._dof, "currents_a")
         return np.asarray(self._kt_output_nm_per_a * cur, dtype=np.float64)
 
-    def _resolve_gated_speeds(
-        self,
-        qd_actual: FloatArray,
-        target_qd_rad_s: Sequence[float] | FloatArray | None,
-    ) -> FloatArray:
-        abs_actual: FloatArray = np.abs(qd_actual)
-        if self._velocity_gate == "actual" or target_qd_rad_s is None:
-            return abs_actual
-        qd_target = _validate_vector(target_qd_rad_s, self._dof, "target_qd_rad_s")
-        abs_target: FloatArray = np.abs(qd_target)
-        if self._velocity_gate == "target":
-            return abs_target
-        return np.asarray(np.maximum(abs_actual, abs_target), dtype=np.float64)
-
     def update(
         self,
         tau_theory_nm: Sequence[float] | FloatArray,
@@ -383,7 +358,6 @@ class CurrentCollisionDetector:
         dt_s: float,
         currents_a: Sequence[float] | FloatArray | None = None,
         tau_measured_nm: Sequence[float] | FloatArray | None = None,
-        target_qd_rad_s: Sequence[float] | FloatArray | None = None,
     ) -> CollisionCheckResult:
         """Advance per-joint C31 credit integrators by ``dt_s`` and return collision status."""
 
@@ -391,7 +365,7 @@ class CurrentCollisionDetector:
         tau_theory = _validate_vector(tau_theory_nm, self._dof, "tau_theory_nm").copy()
         qd_actual = _validate_vector(qd_rad_s, self._dof, "qd_rad_s")
         tau_meas = self._resolve_measured_torque(currents_a=currents_a, tau_measured_nm=tau_measured_nm)
-        speeds = self._resolve_gated_speeds(qd_actual, target_qd_rad_s)
+        speeds: FloatArray = np.asarray(np.abs(qd_actual), dtype=np.float64)
 
         tau_residual: FloatArray = np.asarray(tau_theory - tau_meas, dtype=np.float64)
         tau_diff: FloatArray = np.asarray(np.abs(tau_residual), dtype=np.float64)
@@ -511,6 +485,5 @@ __all__ = [
     "MAX_COLLISION_SENSITIVITY",
     "MIN_COLLISION_SENSITIVITY",
     "RobotCollisionGroupSpec",
-    "VELOCITY_GATE_MODES",
     "resolve_joint_coefficients",
 ]
