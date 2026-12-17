@@ -1,0 +1,136 @@
+"""Shared decoupled firmware-rate stepper for arm servo + autonomous end-effector actuators.
+
+The arm trajectory/policy stream (default 50 Hz) is linearly interpolated onto
+official UFACTORY firmware servo ticks (250 Hz without F/T sensor, 200 Hz with
+F/T sensor), while end-effector actuators receive one-shot setpoint commands at
+state transitions and step autonomously at each firmware tick.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import numpy as np
+import torch
+
+from ufactory.simulation.joint_servo import JointServoDrive, step_arm_servo
+
+
+def step_single_arm_firmware_subticks(
+    scene: Any,
+    robot: Any,
+    arm_dof_idx: Sequence[int],
+    *,
+    q_prev: np.ndarray | Sequence[float] | None,
+    q_target: np.ndarray | Sequence[float] | None,
+    target_qd: np.ndarray | Sequence[float] | None = None,
+    n_phys: int = 1,
+    sim_dt: float,
+    arm_servo: JointServoDrive | None = None,
+    arm_controller: Any | None = None,
+    arm_feedforward: bool = False,
+    arm_step: Callable[[np.ndarray, np.ndarray | None, float], Any] | None = None,
+    actuator_step: Callable[[float], Any] | None = None,
+    post_step: Callable[[float], None] | None = None,
+    scene_step: Callable[[], None] | None = None,
+    arm_collision_monitor: Any | None = None,
+    phase: str = "",
+    tick: int = 0,
+) -> Any:
+    """Advance one high-level control tick over ``n_phys`` single-arm firmware sub-ticks."""
+
+    step_dt = float(sim_dt)
+    if not math.isfinite(step_dt) or step_dt <= 0.0:
+        raise ValueError("sim_dt must be finite and positive")
+    steps = max(1, int(n_phys))
+    q_tgt_arr = None if q_target is None else np.asarray(q_target, dtype=np.float64)
+    q_prev_arr = q_tgt_arr if q_prev is None or q_tgt_arr is None else np.asarray(q_prev, dtype=np.float64)
+    qd_arr = None if target_qd is None else np.asarray(target_qd, dtype=np.float64)
+    step_fn = scene.step if scene_step is None else scene_step
+    last_actuator_output: Any = None
+
+    for sub_idx in range(1, steps + 1):
+        if q_tgt_arr is not None:
+            assert q_prev_arr is not None
+            if steps == 1:
+                q_sub = q_tgt_arr
+            else:
+                alpha = float(sub_idx) / float(steps)
+                q_sub = q_prev_arr + alpha * (q_tgt_arr - q_prev_arr)
+            if arm_step is not None:
+                arm_step(q_sub, qd_arr, step_dt)
+            else:
+                step_arm_servo(
+                    robot,
+                    arm_dof_idx,
+                    q_sub,
+                    dt_s=step_dt,
+                    arm_servo=arm_servo,
+                    target_qd=qd_arr,
+                    arm_controller=arm_controller,
+                    enable_feedforward=arm_feedforward,
+                )
+        if actuator_step is not None:
+            last_actuator_output = actuator_step(step_dt)
+        step_fn()
+        if post_step is not None:
+            post_step(step_dt)
+        if arm_collision_monitor is not None:
+            arm_collision_monitor.observe_and_raise(
+                scene,
+                dt_s=step_dt,
+                target_qd_rad_s=qd_arr,
+                arm_servo=arm_servo,
+                arm_feedforward=arm_feedforward,
+                phase=phase,
+                tick=tick,
+            )
+    return last_actuator_output
+
+
+def step_batched_arm_firmware_subticks(
+    scene: Any,
+    robot: Any,
+    arm_dof_idx: Sequence[int],
+    *,
+    q_prev: torch.Tensor,
+    q_target: torch.Tensor,
+    target_qd: torch.Tensor | None = None,
+    n_phys: int = 1,
+    sim_dt: float,
+    arm_servo: JointServoDrive | None = None,
+    actuator_step: Callable[[float], Any] | None = None,
+    update_visualizer: bool = True,
+) -> Any:
+    """Advance one batched RL control step over ``n_phys`` firmware sub-ticks."""
+
+    step_dt = float(sim_dt)
+    if not math.isfinite(step_dt) or step_dt <= 0.0:
+        raise ValueError("sim_dt must be finite and positive")
+    steps = max(1, int(n_phys))
+    last_actuator_output: Any = None
+
+    for sub_idx in range(1, steps + 1):
+        q_sub = q_target if steps == 1 else torch.lerp(q_prev, q_target, float(sub_idx) / float(steps))
+        if arm_servo is not None:
+            q_meas = robot.get_dofs_position(arm_dof_idx)
+            qd_meas = robot.get_dofs_velocity(arm_dof_idx)
+            out = arm_servo.step(q_sub, q_meas, qd_meas, dt_s=step_dt, target_qd=target_qd)
+            arm_servo.apply(robot, arm_dof_idx, out)
+        else:
+            robot.control_dofs_position(q_sub, arm_dof_idx)
+        if actuator_step is not None:
+            last_actuator_output = actuator_step(step_dt)
+        if update_visualizer and sub_idx == steps:
+            scene.step()
+        else:
+            scene.step(update_visualizer=False)
+    return last_actuator_output
+
+
+__all__ = [
+    "step_batched_arm_firmware_subticks",
+    "step_single_arm_firmware_subticks",
+]

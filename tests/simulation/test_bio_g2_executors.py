@@ -68,6 +68,8 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
         return {"passed": True, "metrics": {"place_xy_error_mm": 0.4, "home_return_error_mm": 0.1}}
 
     monkeypatch.setattr(replay, "run_bio_g2_pick_place", run)
+    overlay = tmp_path / "substeps_8.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
     assert (
         pick_place.main(
             [
@@ -79,8 +81,8 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
                 "sim",
                 "--executor",
                 executor,
-                "--substeps",
-                "32",
+                "--config",
+                str(overlay),
                 "--visual",
                 "--csv",
                 str(tmp_path / "samples.csv"),
@@ -93,7 +95,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
         == 0
     )
     assert calls[0]["executor"] == executor
-    assert calls[0]["substeps"] == 32
+    assert calls[0]["substeps"] == 8
     assert calls[0]["headless"] is False
     assert calls[0]["summary_path"] == sim_report_path
     preflight = json.loads(report_path.read_text(encoding="utf-8"))
@@ -502,8 +504,8 @@ def test_ik_failure_preserves_csv_and_structured_json(monkeypatch, tmp_path, sta
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_substep_comparison_requires_same_executor_and_accepts_legacy_servo_j(executor):
-    first = {"substeps": 8, "executor": executor}
-    second = {"substeps": 32, "executor": "servo_cartesian" if executor == "servo_j" else "servo_j"}
+    first = {"substeps": 2, "executor": executor}
+    second = {"substeps": 8, "executor": "servo_cartesian" if executor == "servo_j" else "servo_j"}
     with pytest.raises(ValueError, match="executor"):
         replay.compare_substeps(first, second)
     first.pop("executor")

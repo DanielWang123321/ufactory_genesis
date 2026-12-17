@@ -387,3 +387,122 @@ def test_arm_controller_c31_lifecycle_rebound_and_overload_coexistence() -> None
     motion = ctrl.plan_move_j([0.0, 1.3, 0.0, 0.0, 0.0, 0.0], start_q_rad=[0.0, 1.2, 0.0, 0.0, 0.0, 0.0])
     assert motion.error_code == ERROR_OVERLOAD == 31
     assert C31_CREDIT_GOAL == 30.0
+
+
+def test_sdk1184_list_return_atomic_rollback_and_fault_latch() -> None:
+    class _Sdk1184HardwareArm:
+        def __init__(self) -> None:
+            self.rebound_reply: object = [0]
+            self.sens_reply: object = 0
+            self.mode_reply: object = 0
+            self.state_reply: object = 0
+            self.approx_reply: object = 0
+            self.tcp_offset_reply: object = 0
+            self.tcp_load_reply: object = 0
+            self.gravity_reply: object = 0
+            self.clean_reply: object = 0
+
+        def set_collision_rebound(self, _on: bool) -> object:
+            return self.rebound_reply
+
+        def set_collision_sensitivity(self, _value: int, *, wait: bool = True) -> object:
+            _ = wait
+            return self.sens_reply
+
+        def set_mode(self, _mode: int) -> object:
+            return self.mode_reply
+
+        def set_state(self, _state: int) -> object:
+            return self.state_reply
+
+        def set_allow_approx_motion(self, _on_off: bool) -> object:
+            return self.approx_reply
+
+        def set_tcp_offset(self, _offset: list[float], *, is_radian: bool = True) -> object:
+            _ = is_radian
+            return self.tcp_offset_reply
+
+        def set_tcp_load(self, _w: float, _cog: list[float]) -> object:
+            return self.tcp_load_reply
+
+        def set_gravity_direction(self, _direction: list[float]) -> object:
+            return self.gravity_reply
+
+        def clean_error(self) -> object:
+            return self.clean_reply
+
+    hw = _Sdk1184HardwareArm()
+    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, collision_rebound=False, hardware_arm=hw)
+    assert ctrl.has_hardware_arm is True
+
+    # SDK 1.18.4 set_collision_rebound returns [0]; must unwrap cleanly without TypeError
+    assert ctrl.set_collision_rebound(True) == ERROR_NONE
+    assert ctrl.collision_rebound is True
+
+    # Non-zero return or exception leaves local state untouched
+    hw.rebound_reply = [-1]
+    assert ctrl.set_collision_rebound(False) == -1
+    assert ctrl.collision_rebound is True
+
+    hw.rebound_reply = []
+    with pytest.raises(ValueError, match="empty"):
+        ctrl.set_collision_rebound(False)
+    assert ctrl.collision_rebound is True
+
+    hw.rebound_reply = True
+    with pytest.raises(TypeError, match="bool"):
+        ctrl.set_collision_rebound(False)
+    assert ctrl.collision_rebound is True
+
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    assert ctrl.dynamics is not None
+    tau_nom = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+    tau_bad = tau_nom.copy()
+    tau_bad[0] += 25.0
+    ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_bad, dt_s=0.02)
+    credits_before = ctrl.collision_detector.credits[0]
+    assert credits_before > 0.0
+
+    hw.sens_reply = -5
+    assert ctrl.set_collision_sensitivity(5) == -5
+    assert ctrl.collision_sensitivity == 3
+    assert ctrl.collision_detector.credits[0] == pytest.approx(credits_before)
+
+    # Unrelated forwarding setters do not mutate local state on SDK failure
+    hw.mode_reply = -3
+    assert ctrl.set_mode(MODE_SERVO) == -3
+    assert ctrl.mode == MODE_POSITION
+    hw.approx_reply = -4
+    assert ctrl.set_allow_approx_motion(True) == -4
+    assert ctrl.is_approx_motion is False
+    hw.tcp_load_reply = -6
+    assert ctrl.set_tcp_load(2.0, [0.0, 0.0, 10.0]) == -6
+    assert ctrl.tcp_load[0] == pytest.approx(0.0)
+    hw.gravity_reply = -7
+    assert ctrl.set_gravity_direction([0.0, 1.0, 0.0]) == -7
+    np.testing.assert_allclose(ctrl.gravity_direction, [0.0, 0.0, -1.0])
+
+    # C31 fault latches until clean_error() succeeds
+    hw.rebound_reply = [0]
+    hw.sens_reply = 0
+    hw.clean_reply = -9
+    for _ in range(10):
+        res = ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_bad, dt_s=0.02)
+        if res.triggered:
+            break
+    assert ctrl.error_code == ERROR_COLLISION == 31
+    assert ctrl.state == STATE_STOP
+    # Nominal feedback after C31 does NOT clear or overwrite triggered result
+    latched = ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_nom, dt_s=0.02)
+    assert latched.triggered is True
+    assert latched.error_code == ERROR_COLLISION == 31
+    assert ctrl.error_code == ERROR_COLLISION == 31
+    assert ctrl.state == STATE_STOP
+
+    assert ctrl.clean_error() == -9
+    assert ctrl.error_code == ERROR_COLLISION == 31
+    hw.clean_reply = 0
+    assert ctrl.clean_error() == ERROR_NONE
+    assert ctrl.error_code == ERROR_NONE
+    assert ctrl.state == STATE_READY

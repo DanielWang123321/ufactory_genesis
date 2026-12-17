@@ -12,6 +12,7 @@ from ufactory.robots.capabilities import END_EFFECTOR_CAPABILITIES, GripperActua
 from ufactory.simulation import (
     BinaryGripperCommand,
     ContinuousGripperCommand,
+    GripperSetpointCommand,
     GripperSimCapabilities,
     SimGripperProtocol,
     SuctionCommand,
@@ -68,10 +69,11 @@ def test_capability_and_command_validation_rejects_inconsistent_contracts() -> N
             has_contact_force_confirmation=False,
             gap_range_mm=(20.0, 38.0),
         )
+    assert GripperSetpointCommand is ContinuousGripperCommand
     with pytest.raises(ValueError, match="at most one"):
-        ContinuousGripperCommand(gap_mm=30.0, speed_percent=50.0, speed_mm_s=100.0)
+        GripperSetpointCommand(gap_mm=30.0, speed_percent=50.0, speed_mm_s=100.0)
     with pytest.raises(ValueError, match="finite"):
-        ContinuousGripperCommand(gap_mm=math.nan)
+        GripperSetpointCommand(gap_mm=math.nan)
     with pytest.raises(TypeError, match="bool"):
         BinaryGripperCommand(open=1)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="bool"):
@@ -139,11 +141,11 @@ def test_linkage_adapters_implement_sim_gripper_protocol_and_preserve_command_ho
             _orig(pos, speed, force)
 
         monkeypatch.setattr(adapter, "command", spy_command)
-        adapter.send_command(ContinuousGripperCommand(gap_mm=24.0, speed_percent=30.0, force_percent=70.0))
+        adapter.send_command(GripperSetpointCommand(gap_mm=24.0, speed_percent=30.0, force_percent=70.0))
         assert seen_commands == [(24.0, 30.0, 70.0)]
         adapter.send_command(ContinuousGripperCommand(gap_mm=30.0, speed_mm_s=90.0, force_percent=40.0))
         assert len(seen_commands) == 2 and 0.0 < seen_commands[-1][1] <= 100.0
-        with pytest.raises(TypeError, match="ContinuousGripperCommand"):
+        with pytest.raises(TypeError, match="GripperSetpointCommand"):
             adapter.send_command(BinaryGripperCommand(open=True))
         with pytest.raises(TypeError, match="ContinuousGripperCommand"):
             adapter.send_command(SuctionCommand(suction_on=False))
@@ -154,7 +156,7 @@ def test_linkage_adapters_implement_sim_gripper_protocol_and_preserve_command_ho
         assert sample.gap_mm == pytest.approx(expected_gap_mm)
         assert "torque_limit_nm" in sample.extra
 
-        adapter.reset(ContinuousGripperCommand(gap_mm=20.0))
+        adapter.reset(GripperSetpointCommand(gap_mm=20.0))
         assert float(adapter.controller.reference_gap_mm[0]) == pytest.approx(20.0)
 
 

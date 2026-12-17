@@ -123,7 +123,7 @@ class TrajSceneContext:
     robotiq_controller: object | None = None
     sim_gripper: object | None = None
     simulation_parameters: dict = field(default_factory=dict)
-    sim_rate_hz: float = 50.0
+    sim_rate_hz: float = 250.0
     arm_controller: object | None = None
     arm_servo: object | None = None
     arm_feedforward: bool = False
@@ -160,7 +160,12 @@ def _base_to_world(base_pos_world: tuple[float, float, float], pos_base) -> list
     return [p[0] + base_pos_world[0], p[1] + base_pos_world[1], p[2] + base_pos_world[2]]
 
 
-def _robot_urdf_for_visual_model(runtime: RobotRuntimeProfile, visual_model: str) -> tuple[str, bool]:
+def _robot_urdf_for_visual_model(
+    runtime: RobotRuntimeProfile,
+    visual_model: str,
+    *,
+    ft_sensor: str | None = None,
+) -> tuple[str, bool]:
     """Resolve the sim URDF for ``robot_key`` at the requested visual fidelity.
 
     ``glb`` (default): GLB visuals + STL collision, movable gripper included.
@@ -173,21 +178,21 @@ def _robot_urdf_for_visual_model(runtime: RobotRuntimeProfile, visual_model: str
     if model == "stl":
         if profile.key != "xarm6_1305":
             raise ValueError(f"visual_model='stl' is only supported for xarm6_1305, got {profile.key!r}")
-        return compose_robot_urdf(profile.key, "gripper_g2", visual="stl"), False
+        return compose_robot_urdf(profile.key, "gripper_g2", visual="stl", ft_sensor=ft_sensor), False
     if model != "glb":
         raise ValueError("visual_model must be 'glb' or 'stl'")
     if gripper is None:
         from ufactory.robots.paths import robot_visual_glb_urdf
 
-        return robot_visual_glb_urdf(profile.key), True
+        return robot_visual_glb_urdf(profile.key, ft_sensor=ft_sensor), True
     if gripper.family == "lite6":
-        return compose_robot_urdf(profile.key, "lite6_gripper"), True
+        return compose_robot_urdf(profile.key, "lite6_gripper", ft_sensor=ft_sensor), True
     if gripper.family == "g2":
-        return compose_robot_urdf(profile.key, "gripper_g2"), True
+        return compose_robot_urdf(profile.key, "gripper_g2", ft_sensor=ft_sensor), True
     if gripper.family == "bio_gripper_g2":
-        return compose_robot_urdf(profile.key, "bio_gripper_g2"), True
+        return compose_robot_urdf(profile.key, "bio_gripper_g2", ft_sensor=ft_sensor), True
     if gripper.family in {"robotiq_2f_85", "robotiq_2f_140", "vacuum_gripper", "lite6_vacuum_gripper"}:
-        return compose_robot_urdf(profile.key, gripper.family), True
+        return compose_robot_urdf(profile.key, gripper.family, ft_sensor=ft_sensor), True
     raise ValueError(f"{profile.key} has no supported gripper for the trajectory scene")
 
 
@@ -317,9 +322,9 @@ def dry_heights(robot_key: str, *, gripper: str | None = None) -> DryHeights:
 def build_scene(
     *,
     robot_key: str = "xarm6",
-    rate: float = 50.0,
+    rate: float = 250.0,
     show_viewer: bool = False,
-    substeps: int = 32,
+    substeps: int = 2,
     constraint_solver: str = DEFAULT_CONSTRAINT_SOLVER,
     solver_iterations: int = RIGID_SOLVER_ITERATIONS,
     noslip_iterations: int = RIGID_NOSLIP_ITERATIONS,
@@ -352,8 +357,11 @@ def build_scene(
     arm_servo_integral: bool = True,
     arm_feedforward: bool = False,
     dynamics_profile: str | None = None,
+    servo_rate_hz: float | None = None,
+    allow_approx_motion: bool = False,
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
+    ft_sensor: str | None = None,
 ) -> TrajSceneContext:
     """Build the single-env Genesis scene and configure PD gains + finger offsets.
 
@@ -424,7 +432,7 @@ def build_scene(
     home_z = float(home_z) if home_z is not None else defaults["home_z"]
 
     GenesisRuntimeManager.active()
-    robot_urdf_path, use_glb_visual = _robot_urdf_for_visual_model(runtime, visual_model)
+    robot_urdf_path, use_glb_visual = _robot_urdf_for_visual_model(runtime, visual_model, ft_sensor=ft_sensor)
     kinematics_yaml_path = None
     if kinematics_yaml is not None or kinematics_suffix is not None:
         robot_urdf_path, kinematics_yaml_path = prepare_robot_model_for_verification(
@@ -443,7 +451,7 @@ def build_scene(
     has_finger_links = bool(gripper_spec is not None and gripper_spec.has_finger_links)
     has_actuated_joints = bool(gripper_spec is not None and gripper_spec.has_actuated_joints)
     if constraint_timeconst is None:
-        constraint_timeconst = 0.00125 if is_calibrated_adaptive else RIGID_CONSTRAINT_TIMECONST
+        constraint_timeconst = RIGID_CONSTRAINT_TIMECONST
     substep_dt = dt / int(substeps)
     constraint_timeconst = max(float(constraint_timeconst), 2.0 * substep_dt)
     camera_lookat = _base_to_world(robot_base, (0.30, 0.15, 0.10))
@@ -645,6 +653,9 @@ def build_scene(
             profile.key,
             urdf_path=robot_urdf_path,
             dynamics_profile=resolved_dynamics_profile,
+            has_ft_sensor=ft_sensor is not None,
+            allow_approx_motion=bool(allow_approx_motion),
+            **({"servo_rate_hz": float(servo_rate_hz)} if servo_rate_hz is not None else {}),
         )
     home_qpos_result = solve_home_ik(
         robot,
@@ -715,6 +726,9 @@ def build_scene(
             urdf_path=robot_urdf_path,
             check_torque_limits=False,
             dynamics_profile=resolved_dynamics_profile,
+            has_ft_sensor=ft_sensor is not None,
+            allow_approx_motion=bool(allow_approx_motion),
+            **({"servo_rate_hz": float(servo_rate_hz)} if servo_rate_hz is not None else {}),
         )
     arm_collision_monitor: ArmCollisionMonitor | None = None
     if collision_sensitivity > 0:
@@ -845,6 +859,7 @@ def build_scene(
             close_pos=gripper_spec.close_pos,
             open_gap_m=gripper_spec.open_gap_m,
             closed_gap_m=gripper_spec.closed_gap_m,
+            open_dof_idx=list(all_gripper_dof_idx),
         )
     elif gripper_family in {"vacuum_gripper", "lite6_vacuum_gripper"}:
         from ufactory.simulation.pneumatic_gripper import VacuumSuctionSimGripper

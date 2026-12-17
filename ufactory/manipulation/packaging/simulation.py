@@ -61,11 +61,11 @@ from ufactory.simulation import (
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.scene import TrajSceneContext
-from ufactory.trajectory.sim_executor import SimReport, replay_sim
+from ufactory.trajectory.sim_executor import SimReport, controller_not_ready_error, replay_sim
 from ufactory.visualization.viewer import start_deferred_viewer
 
-SIM_DT = 0.02
-SETTLE_STEPS = 40
+SIM_DT = 1.0 / 250.0
+SETTLE_STEPS = 200
 
 
 @dataclass
@@ -321,6 +321,7 @@ def init_showcase_robot(
             config.robot.key,
             urdf_path=urdf_model_path,
             servo_rate_hz=float(config.motion.rate_hz),
+            has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
             allow_approx_motion=bool(config.motion.allow_approx_motion),
             dynamics_profile=resolved_dynamics_profile,
         )
@@ -361,6 +362,7 @@ def init_showcase_robot(
             close_pos=float(gripper.closed_drive),
             open_gap_m=float(gripper.open_gap_m),
             closed_gap_m=float(gripper.closed_gap_m),
+            open_dof_idx=list(all_gripper_dof_idx),
         )
     arm_servo = JointServoDrive.from_runtime_profile(
         config,
@@ -424,10 +426,12 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
     arm_controller = getattr(ctx, "arm_controller", None)
     arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
     zero_qd = np.zeros(len(ctx.arm_dof_idx), dtype=np.float64)
-    from ufactory.simulation.gripper_protocol import ContinuousGripperCommand
+    from ufactory.simulation.gripper_protocol import GripperSetpointCommand
     from ufactory.simulation.linkage_gripper import LinkageGenesisController
 
     sim_gripper = getattr(ctx, "sim_gripper", None) or ctx.g2_controller or ctx.robotiq_controller
+    if isinstance(sim_gripper, LinkageGenesisController):
+        sim_gripper.send_command(GripperSetpointCommand(gap_mm=sim_gripper.open_gap_mm))
     for _ in range(steps):
         step_arm_servo(
             robot,
@@ -440,7 +444,6 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
             enable_feedforward=arm_feedforward,
         )
         if isinstance(sim_gripper, LinkageGenesisController):
-            sim_gripper.send_command(ContinuousGripperCommand(gap_mm=sim_gripper.open_gap_mm))
             sim_gripper.apply(step_dt)
         else:
             robot.control_dofs_position(gripper_open, ctx.gripper_dof_idx)
@@ -470,6 +473,10 @@ def prepare_packaging_cycle(
     speed: float = 1.0,
 ) -> None:
     """Restore the cube and passive release joint, then settle at home."""
+    blocked = controller_not_ready_error(getattr(ctx, "arm_controller", None))
+    if blocked is not None:
+        _code, msg = blocked
+        raise RuntimeError(msg)
     release_only_dof_idx = [idx for idx in ctx.all_gripper_dof_idx if idx not in ctx.gripper_dof_idx]
     robot.control_dofs_force(
         torch.zeros((1, len(release_only_dof_idx)), device=gs.device, dtype=gs.tc_float),
@@ -821,7 +828,7 @@ def _hold_final_view(scene) -> None:
     try:
         while True:
             scene.step()
-            time.sleep(SIM_DT)
+            time.sleep(0.02)
     except gs.GenesisException as exc:
         if "Viewer closed" not in str(exc):
             raise

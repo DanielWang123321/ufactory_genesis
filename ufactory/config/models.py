@@ -17,6 +17,17 @@ VALID_DYNAMICS_PROFILES: tuple[str, str] = (DYNAMICS_PROFILE_COMPENSATED, DYNAMI
 G2_PHYSICS_PROFILE = "g2_calibrated_v1"
 ROBOTIQ_2F_85_PHYSICS_PROFILE = "robotiq_2f_85_calibrated_v1"
 ROBOTIQ_2F_140_PHYSICS_PROFILE = "robotiq_2f_140_calibrated_v1"
+FIRMWARE_CONTROL_RATE_HZ_NO_FT = 250.0  # Official UFACTORY controller->servo rate without F/T sensor (4 ms)
+FIRMWARE_CONTROL_RATE_HZ_WITH_FT = 200.0  # Official UFACTORY controller->servo rate with F/T sensor (5 ms)
+
+
+def resolve_firmware_control_rate_hz(*, has_ft_sensor: bool = False) -> float:
+    """Return the official UFACTORY firmware controller-to-servo-drive rate (Hz)."""
+    if not isinstance(has_ft_sensor, bool):
+        raise TypeError(f"has_ft_sensor must be a bool, got {type(has_ft_sensor).__name__}")
+    return FIRMWARE_CONTROL_RATE_HZ_WITH_FT if has_ft_sensor else FIRMWARE_CONTROL_RATE_HZ_NO_FT
+
+
 # Pyramidal friction with DEFAULT_IMPRATIO=100.0 in make_rigid_options() stiffens
 # tangential regularization in the main Newton solver so a held cube does not
 # creep under gravity, keeping the post-solve no-slip PGS pass off globally.
@@ -49,6 +60,11 @@ class RobotSpec:
     urdf: str
     capabilities: frozenset[str]
     environment_contact_pairs: tuple[tuple[str, str], ...] = ()
+    ft_sensor: str | None = None
+
+    @property
+    def has_ft_sensor(self) -> bool:
+        return self.ft_sensor is not None
 
     def __post_init__(self) -> None:
         if self.dof < 1 or len(self.joint_names) != self.dof:
@@ -59,6 +75,8 @@ class RobotSpec:
             raise ValueError("RobotSpec identity and asset fields cannot be empty")
         if any(len(pair) != 2 or pair[0] == pair[1] for pair in self.environment_contact_pairs):
             raise ValueError("each environment contact pair must contain two distinct names")
+        if self.ft_sensor is not None and (not isinstance(self.ft_sensor, str) or not self.ft_sensor.strip()):
+            raise ValueError("RobotSpec ft_sensor must be a non-empty string or None")
 
 
 @dataclass(frozen=True)
@@ -403,7 +421,7 @@ class SimulationConfig:
     show_viewer: bool
     g2: G2SimulationConfig = G2SimulationConfig()
     robotiq: RobotiqSimulationConfig = RobotiqSimulationConfig()
-    rate_hz: float = 50.0
+    rate_hz: float = FIRMWARE_CONTROL_RATE_HZ_NO_FT
 
     def __post_init__(self) -> None:
         if self.backend not in {"cpu", "gpu"}:
@@ -468,6 +486,13 @@ class ResolvedRuntimeConfig:
     def __post_init__(self) -> None:
         if self.schema_version != 1:
             raise ValueError(f"unsupported runtime schema_version: {self.schema_version}")
+        expected_rate = resolve_firmware_control_rate_hz(has_ft_sensor=self.robot.has_ft_sensor)
+        if not math.isclose(float(self.simulation.rate_hz), expected_rate, rel_tol=1e-9, abs_tol=1e-9):
+            ft_label = "with" if self.robot.has_ft_sensor else "without"
+            raise ValueError(
+                f"simulation.rate_hz must match official firmware rate {expected_rate:g} Hz "
+                f"({ft_label} F/T sensor), got {self.simulation.rate_hz}"
+            )
         self.arm.validate_dof(self.robot.dof)
         if len(self.sha256) != 64:
             raise ValueError("resolved configuration sha256 must contain 64 hexadecimal characters")

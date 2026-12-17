@@ -17,6 +17,8 @@ from ufactory.config.loader import (
 from ufactory.config.models import (
     DYNAMICS_PROFILE_COMPENSATED,
     DYNAMICS_PROFILE_RAW,
+    FIRMWARE_CONTROL_RATE_HZ_NO_FT,
+    FIRMWARE_CONTROL_RATE_HZ_WITH_FT,
     ROBOTIQ_2F_85_PHYSICS_PROFILE,
     ROBOTIQ_2F_140_PHYSICS_PROFILE,
     VALID_DYNAMICS_PROFILES,
@@ -34,6 +36,7 @@ from ufactory.config.models import (
     RobotSpec,
     SimulationConfig,
     TaskProfile,
+    resolve_firmware_control_rate_hz,
     resolve_manipulation_object_spec,
     resolve_pick_place_object_spec,
 )
@@ -50,6 +53,8 @@ __all__ = [
     "DYNAMICS_PROFILE_COMPENSATED",
     "DYNAMICS_PROFILE_RAW",
     "DynamicsDomainRandomization",
+    "FIRMWARE_CONTROL_RATE_HZ_NO_FT",
+    "FIRMWARE_CONTROL_RATE_HZ_WITH_FT",
     "GripperProfile",
     "G2SimulationConfig",
     "GraspObjectSpec",
@@ -71,6 +76,7 @@ __all__ = [
     "load_arm_dynamics_spec",
     "load_runtime_config",
     "runtime_config_dict",
+    "resolve_firmware_control_rate_hz",
     "resolve_pick_place_object_spec",
     "resolve_manipulation_object_spec",
 ]

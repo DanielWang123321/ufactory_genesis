@@ -13,9 +13,10 @@ from types import SimpleNamespace
 import numpy as np
 
 from ufactory.config.models import G2_PHYSICS_PROFILE, G2SimulationConfig, RobotiqSimulationConfig
+from ufactory.simulation.firmware_stepper import step_single_arm_firmware_subticks
 from ufactory.simulation.g2_adapter import G2GenesisController
 from ufactory.simulation.g2_model import g2_physics_summary
-from ufactory.simulation.gripper_protocol import ContinuousGripperCommand
+from ufactory.simulation.gripper_protocol import GripperSetpointCommand
 from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
 from ufactory.simulation.robotiq_model import robotiq_physics_summary
 from ufactory.trajectory.g2_confirmation import (
@@ -181,23 +182,79 @@ def _replay_calibrated(
     csv_path=None,
     sim_report_path=None,
 ):
-    from ufactory.simulation import CollisionMonitorError, reset_arm_servo, step_arm_servo
+    from ufactory.control import ERROR_COLLISION
+    from ufactory.simulation import CollisionMonitorError, reset_arm_servo
     from ufactory.trajectory.g2_confirmation import summarize
     from ufactory.trajectory.mirror_executor import resolve_tick_arm_q
     from ufactory.trajectory.sim_executor import (
         PhaseStatus,
         SimReport,
         assert_finite_replay_state,
+        controller_not_ready_error,
         physics_steps_for_tick,
         resolve_sim_rate_hz,
     )
 
     if not math.isfinite(final_metric_settle_s) or final_metric_settle_s < 0:
         raise ValueError("final_metric_settle_s must be finite and non-negative")
+    rate, dt = float(program.rate), 1 / float(program.rate)
+    sim_rate_hz = resolve_sim_rate_hz(ctx, rate)
+    sim_dt = 1.0 / sim_rate_hz
+    arm_servo = getattr(ctx, "arm_servo", None)
+    arm_controller = getattr(ctx, "arm_controller", None)
+    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
+
+    blocked = controller_not_ready_error(arm_controller)
+    if blocked is not None:
+        blocked_code, blocked_msg = blocked
+        if arm_collision_monitor is not None:
+            arm_collision_monitor.hold_stopped(arm_servo=arm_servo)
+        report = SimReport(
+            physics_profile=physics_profile,
+            physics_parameters=dict(physics_summary),
+            total_ticks=0,
+            total_duration=0.0,
+            metric_settle_ticks=0,
+            completed=False,
+            error_code=blocked_code,
+            failure_reason=blocked_msg,
+            timing_passed=False,
+            transport_passed=False,
+        )
+        report.physics_parameters["command"] = asdict(settings)
+        report.physics_parameters.update(getattr(ctx, "simulation_parameters", {}))
+        report.physics_parameters["rate_hz"] = program.rate
+        report.physics_parameters["sim_rate_hz"] = sim_rate_hz
+        if blocked_code == ERROR_COLLISION and arm_collision_monitor is not None:
+            prev_res = arm_collision_monitor.triggered_result
+            if prev_res is None and arm_controller is not None:
+                cand = getattr(arm_controller, "last_collision_check", None)
+                if cand is not None and getattr(cand, "triggered", False):
+                    prev_res = cand
+            if prev_res is not None:
+                report.collision_event = arm_collision_monitor.collision_event_dict(
+                    prev_res,
+                    phase="pre-replay",
+                    tick=0,
+                )
+        report.place_error_mm = float(
+            np.linalg.norm(ctx.obj.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.place_pos_base))
+            * 1000
+        )
+        report.home_drift_mm = float(
+            np.linalg.norm(
+                ctx.ik_link.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.home_pos_base)
+            )
+            * 1000
+        )
+        save_sim_report(report, csv_path, sim_report_path, failure_subdir=failure_subdir)
+        return report
+
     adapter.reset(max(0.0, min(open_mm, adapter.gap_mm())))
     if hasattr(adapter, "send_command"):
         adapter.send_command(
-            ContinuousGripperCommand(
+            GripperSetpointCommand(
                 gap_mm=open_mm,
                 speed_percent=settings.speed_percent,
                 force_percent=settings.force_percent,
@@ -208,18 +265,11 @@ def _replay_calibrated(
     report = SimReport(physics_profile=physics_profile, physics_parameters=physics_summary)
     report.physics_parameters["command"] = asdict(settings)
     report.physics_parameters.update(getattr(ctx, "simulation_parameters", {}))
-    rate, dt = float(program.rate), 1 / float(program.rate)
-    sim_rate_hz = resolve_sim_rate_hz(ctx, rate)
-    sim_dt = 1.0 / sim_rate_hz
     report.physics_parameters["rate_hz"] = program.rate
     report.physics_parameters["sim_rate_hz"] = sim_rate_hz
     sim_time_acc = 0.0
     q_arm = ctx.home_qpos[ctx.arm_dof_idx].astype(np.float64).copy()
     prev_q_arm = q_arm.copy()
-    arm_servo = getattr(ctx, "arm_servo", None)
-    arm_controller = getattr(ctx, "arm_controller", None)
-    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
-    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
     if arm_collision_monitor is not None:
         arm_collision_monitor.reset()
     if arm_servo is not None:
@@ -227,39 +277,34 @@ def _replay_calibrated(
     previous_gap = adapter.gap_mm()
     pending_confirmation = None
 
+    def _pd_arm_fallback(q_sub: np.ndarray, _qd_sub: np.ndarray | None, _dt_s: float) -> None:
+        actual_q = ctx.robot.get_dofs_position(ctx.arm_dof_idx)
+        ctx.robot.control_dofs_position(actual_q.new_tensor(q_sub).reshape(actual_q.shape), ctx.arm_dof_idx)
+
     def tick(segment, tick_index):
         nonlocal previous_gap, pending_confirmation, prev_q_arm, sim_time_acc
-        target_qd = np.clip((q_arm - prev_q_arm) / dt, -math.pi, math.pi)
+        tick_q_prev = prev_q_arm.copy()
+        target_qd = np.clip((q_arm - tick_q_prev) / dt, -math.pi, math.pi)
         prev_q_arm = q_arm.copy()
-        if arm_servo is None:
-            actual_q = ctx.robot.get_dofs_position(ctx.arm_dof_idx)
-            ctx.robot.control_dofs_position(actual_q.new_tensor(q_arm).reshape(actual_q.shape), ctx.arm_dof_idx)
         n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
-        output = None
-        for _ in range(max(1, n_phys)):
-            if arm_servo is not None:
-                step_arm_servo(
-                    ctx.robot,
-                    ctx.arm_dof_idx,
-                    q_arm,
-                    dt_s=sim_dt,
-                    arm_servo=arm_servo,
-                    target_qd=target_qd,
-                    arm_controller=arm_controller,
-                    enable_feedforward=arm_feedforward,
-                )
-            output = adapter.apply(sim_dt)
-            ctx.scene.step()
-            if arm_collision_monitor is not None:
-                arm_collision_monitor.observe_and_raise(
-                    ctx.scene,
-                    dt_s=sim_dt,
-                    target_qd_rad_s=target_qd,
-                    arm_servo=arm_servo,
-                    arm_feedforward=arm_feedforward,
-                    phase=segment.label or segment.kind,
-                    tick=tick_index,
-                )
+        output = step_single_arm_firmware_subticks(
+            ctx.scene,
+            ctx.robot,
+            ctx.arm_dof_idx,
+            q_prev=tick_q_prev,
+            q_target=q_arm,
+            target_qd=target_qd,
+            n_phys=n_phys,
+            sim_dt=sim_dt,
+            arm_servo=arm_servo,
+            arm_controller=arm_controller,
+            arm_feedforward=arm_feedforward,
+            arm_step=_pd_arm_fallback if arm_servo is None else None,
+            actuator_step=adapter.apply,
+            arm_collision_monitor=arm_collision_monitor,
+            phase=segment.label or segment.kind,
+            tick=tick_index,
+        )
         assert_finite_replay_state(ctx, phase=segment.label, tick=tick_index)
         row = _record(
             ctx,
@@ -283,12 +328,14 @@ def _replay_calibrated(
             on_tick(segment, tick_index)
         return row
 
+    current_status: PhaseStatus | None = None
     try:
         for si, segment in enumerate(program.segments):
             samples, count = segment.samples(rate)
             if count == 0:
                 continue
             status = PhaseStatus(segment.label or segment.kind, si, 0, 0, segment.v_max, segment.a_max)
+            current_status = status
             gate = None
             if segment.kind == "gripper" and segment.label in {"grip", "release"}:
                 reference = _scalar(adapter.controller.reference_gap_mm)
@@ -305,7 +352,7 @@ def _replay_calibrated(
                 count = int(math.ceil(min(deadline, segment.duration) * rate - 1e-9))
                 if hasattr(adapter, "send_command"):
                     adapter.send_command(
-                        ContinuousGripperCommand(
+                        GripperSetpointCommand(
                             gap_mm=target,
                             speed_percent=settings.speed_percent,
                             force_percent=settings.force_percent,
@@ -354,6 +401,7 @@ def _replay_calibrated(
                     np.linalg.norm(np.asarray(status.link6_mm) - np.asarray(ctx.base_to_world(segment.pose_end)) * 1000)
                 )
             report.phases.append(status)
+            current_status = None
             if on_phase is not None:
                 on_phase(status, segment)
             if gate is not None and gate.confirmed_time_s is None:
@@ -369,7 +417,15 @@ def _replay_calibrated(
                 tick(settle, t)
                 report.metric_settle_ticks += 1
     except CollisionMonitorError as exc:
+        if current_status is not None and current_status not in report.phases:
+            current_status.ticks = max(current_status.ticks + 1, exc.tick + 1)
+            current_status.duration = current_status.ticks / rate
+            report.phases.append(current_status)
+        elif exc.phase == "final-settle":
+            report.metric_settle_ticks = max(report.metric_settle_ticks + 1, exc.tick + 1)
         report.completed = False
+        report.timing_passed = False
+        report.transport_passed = False
         report.error_code = int(exc.error_code)
         report.failure_reason = str(exc.result.message)
         if arm_collision_monitor is not None:
@@ -379,11 +435,21 @@ def _replay_calibrated(
                 tick=exc.tick,
             )
     except Exception as exc:
+        if current_status is not None and current_status not in report.phases:
+            current_status.duration = current_status.ticks / rate
+            report.phases.append(current_status)
         report.completed = False
+        report.timing_passed = False
+        report.transport_passed = False
         report.failure_reason = f"{type(exc).__name__}: {exc}"
 
-    report.total_ticks = len(report.records)
-    report.total_duration = report.total_ticks / rate
+    executed_ticks = (
+        len(report.records)
+        if report.completed
+        else max(len(report.records), sum(phase.ticks for phase in report.phases) + report.metric_settle_ticks)
+    )
+    report.total_ticks = executed_ticks
+    report.total_duration = executed_ticks / rate
     report.place_error_mm = float(
         np.linalg.norm(ctx.obj.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.place_pos_base))
         * 1000

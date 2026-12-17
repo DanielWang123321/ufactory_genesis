@@ -26,13 +26,16 @@ class _Equality:
         self.sol_params = value.copy()
 
 
-def test_g2_contact_substep_boundary_accepts_32_at_50_hz() -> None:
-    assert validate_g2_contact_substeps(dt=0.02, substeps=32) == pytest.approx(G2_MAX_RIGID_SUBSTEP_DT_S)
+def test_g2_contact_substep_boundary_accepts_2_at_200hz_and_250hz() -> None:
+    assert validate_g2_contact_substeps(dt=0.004, substeps=2) == pytest.approx(0.002)
+    assert validate_g2_contact_substeps(dt=0.005, substeps=2) == pytest.approx(G2_MAX_RIGID_SUBSTEP_DT_S)
 
 
-def test_g2_contact_substep_guard_rejects_31_at_50_hz() -> None:
-    with pytest.raises(ValueError, match=rf"{G2_PHYSICS_PROFILE}.*0\.625 ms.*substeps=31.*at least 32"):
-        validate_g2_contact_substeps(dt=0.02, substeps=31)
+def test_g2_contact_substep_guard_rejects_excessive_substep_dt() -> None:
+    with pytest.raises(ValueError, match=rf"{G2_PHYSICS_PROFILE}.*2\.5 ms.*substeps=1.*at least 2"):
+        validate_g2_contact_substeps(dt=0.004, substeps=1)
+    with pytest.raises(ValueError, match=rf"{G2_PHYSICS_PROFILE}.*2\.5 ms.*substeps=7.*at least 8"):
+        validate_g2_contact_substeps(dt=0.02, substeps=7)
 
 
 @pytest.mark.parametrize(

@@ -146,13 +146,27 @@ def test_default_pick_place_layout_matches_reference_sequence():
     assert layout["obj_mass_kg"] == pytest.approx(0.017)
 
     program = _build_program(config, _FakeKinematics())
+    descend_xyz = None
     place_xyz = None
     for segment in program.segments:
+        if segment.kind == "movel" and segment.label == "descend" and segment.pose_end is not None:
+            descend_xyz = np.asarray(segment.pose_end[:3], dtype=np.float64)
         if segment.kind == "movel" and segment.label == "place-descend" and segment.pose_end is not None:
             place_xyz = np.asarray(segment.pose_end[:3], dtype=np.float64)
-    assert place_xyz is not None
+    assert descend_xyz is not None and place_xyz is not None
     assert place_xyz[0] == pytest.approx(0.30, abs=1e-6)
     assert place_xyz[1] == pytest.approx(0.30, abs=1e-6)
+    assert place_xyz[2] - descend_xyz[2] == pytest.approx(0.001, abs=1e-9)
+
+    zero_clearance_cfg = load_runtime_config(
+        "xarm6",
+        overrides={"task.parameters.place_object_bottom_clearance_m": 0.0},
+    )
+    zero_program = _build_program(zero_clearance_cfg, _FakeKinematics())
+    zero_descend = next(s for s in zero_program.segments if s.kind == "movel" and s.label == "descend")
+    zero_place = next(s for s in zero_program.segments if s.kind == "movel" and s.label == "place-descend")
+    assert zero_descend.pose_end is not None and zero_place.pose_end is not None
+    assert zero_place.pose_end[2] == pytest.approx(zero_descend.pose_end[2], abs=1e-9)
 
 
 @pytest.mark.gpu

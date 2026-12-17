@@ -403,6 +403,10 @@ def test_v3_checkpoint_loads_when_contract_matches(tmp_path):
 
     recipe = Path(__file__).resolve().parents[2] / "examples/rl/pick_place/recipe.yaml"
     expected, _, _ = build_pick_place_task_configs("xarm6", recipe_path=recipe)
+    assert expected["substeps"] == 2
+    assert expected["sim_rate_hz"] == pytest.approx(250.0)
+    assert expected["g2_physics"]["rate_hz"] == 250.0
+    assert expected["constraint_time_constant_s"] == pytest.approx(0.005)
     checkpoint, config = artifact(tmp_path, expected, PICK_PLACE_ACTION_CONTRACT)
     state, saved, manifest = validate_and_load_rsl_checkpoint(
         checkpoint,
@@ -945,7 +949,15 @@ def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypat
     )
     env.ee_setpoint = torch.tensor([[0.30, 0.30, 0.184], [0.30, 0.30, 0.184]])
     env.ee_link = SimpleNamespace(get_pos=lambda: env.ee_setpoint.clone())
-    env._apply_action(torch.zeros(2, 4), torch.tensor([0.03, 0.03]))
-    assert len(servo_calls) == 1
+    step_calls: list[bool] = []
+    env.scene = SimpleNamespace(step=lambda update_visualizer=True: step_calls.append(bool(update_visualizer)))
+    env.measured_gap = lambda: torch.tensor([0.03, 0.03])
+    env.sim_dt = 0.004
+    env.n_phys_steps = 5
+    q_prev = env._apply_action(torch.zeros(2, 4), torch.tensor([0.03, 0.03]))
+    assert len(servo_calls) == 0
+    env._step_physics(q_prev)
+    assert len(servo_calls) == 5
+    assert step_calls == [False, False, False, False, True]
     # Without legacy +0.0036 m hack, target_z relaxes strictly to table_ee_z=0.185 (not 0.1886).
     assert env.ee_setpoint[0, 2].item() == pytest.approx(0.185, abs=1e-6)

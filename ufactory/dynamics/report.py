@@ -36,9 +36,9 @@ if TYPE_CHECKING:
     from ufactory.dynamics.analysis import StaticLayerResult
     from ufactory.robots.runtime import RobotRuntimeProfile
 
-SIM_DT = 0.01
-SIM_SUBSTEPS = 1
-SETTLE_STEPS = 500
+SIM_DT = 0.004
+SIM_SUBSTEPS = 2
+SETTLE_STEPS = 1250
 POS_ERR_TOL = 0.05  # rad
 VEL_TOL = 0.01  # rad/s
 SATURATION_MARGIN = 0.995

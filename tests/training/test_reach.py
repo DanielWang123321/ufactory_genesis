@@ -113,7 +113,8 @@ def test_reach_runtime_config_uses_the_bare_arm_and_target_box(
     assert config.robot.urdf == urdf
     assert config.gripper is None
     assert config.task.name == "reach"
-    assert config.simulation.substeps == 8
+    assert config.simulation.rate_hz == pytest.approx(250.0)
+    assert config.simulation.substeps == 2
     assert config.simulation.constraint_time_constant_s == pytest.approx(0.005)
     assert config.task.parameters["success_distance_m"] == pytest.approx(0.005)
     assert config.task.parameters["target_position_lower_m"] == lower
@@ -153,7 +154,8 @@ def test_reach_task_config_supports_all_robots_and_round_trips(
     assert robot_cfg["robot_key"]
     assert env_cfg["num_obs"] == num_obs
     assert env_cfg["num_actions"] == dof
-    assert env_cfg["substeps"] == 8
+    assert env_cfg["sim_rate_hz"] == pytest.approx(250.0)
+    assert env_cfg["substeps"] == 2
     assert env_cfg["constraint_time_constant_s"] == pytest.approx(0.005)
     assert env_cfg["max_joint_delta_rad"] == pytest.approx(0.01)
     assert robot_cfg["urdf_path"].endswith(urdf_suffix)
@@ -317,6 +319,37 @@ def test_reach_checkpoint_is_decoupled_from_gripper_and_global_runtime_hash(tmp_
 
 def test_legacy_32_substep_reach_checkpoint_requires_explicit_override(tmp_path: Path) -> None:
     default_env, reward, robot = build_reach_task_configs("xarm6", recipe_path=RECIPE)
+    assert default_env["substeps"] == 2
+    assert default_env["sim_rate_hz"] == pytest.approx(250.0)
+    assert default_env["constraint_time_constant_s"] == pytest.approx(0.005)
+
+    legacy_50hz_env = dict(default_env, sim_rate_hz=50.0, substeps=32, constraint_time_constant_s=0.00125)
+    legacy_50hz_cfg = tmp_path / "config_50hz.yaml"
+    write_training_config(
+        legacy_50hz_cfg,
+        task="reach",
+        robot_key="xarm6_1305",
+        env=legacy_50hz_env,
+        reward=reward,
+        robot=robot,
+        train={"seed": 7},
+    )
+    legacy_50hz_ckpt = tmp_path / "model_legacy_50hz.pt"
+    torch.save({"actor_state_dict": {}, "critic_state_dict": {}}, legacy_50hz_ckpt)
+    write_checkpoint_manifest(
+        legacy_50hz_ckpt,
+        training_config=load_training_config(legacy_50hz_cfg),
+        executor_action_contract="normalized_joint_position_delta",
+    )
+    with pytest.raises(ArtifactError, match=r"sim_rate_hz.*substeps.*constraint_time_constant_s"):
+        validate_checkpoint_artifacts(
+            legacy_50hz_ckpt,
+            legacy_50hz_cfg,
+            expected_task="reach",
+            expected_robot_key="xarm6_1305",
+            expected_runtime_env=default_env,
+        )
+
     legacy_env = dict(default_env, substeps=32, constraint_time_constant_s=0.00125)
     config = tmp_path / "config.yaml"
     write_training_config(

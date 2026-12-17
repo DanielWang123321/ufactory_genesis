@@ -67,17 +67,25 @@ def _gripper_g2_controller(robot: object) -> Callable[[int], None]:
         step_gripper_demo_target,
     )
 
+    step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
     drive_idx, all_idx = gripper_dof_indices(robot)
     setup_gripper_pd(robot, drive_idx, all_idx)
-    return lambda _step: control_gripper_pose(robot, drive_idx, all_idx, step_gripper_demo_target(robot)[0])
+    return lambda _step: control_gripper_pose(
+        robot,
+        drive_idx,
+        all_idx,
+        step_gripper_demo_target(robot, dt=step_dt)[0],
+        dt=step_dt,
+    )
 
 
 def _bio_gripper_g2_controller(robot: object) -> Callable[[int], None]:
     from ufactory.grippers.bio_g2 import BioGripperG2
     from ufactory.visualization.gripper_demo_cycle import setup_bio_g2_pd
 
-    gripper = setup_bio_g2_pd(robot, BioGripperG2(robot))
-    return lambda _step: gripper.control_pose(gripper.step_demo_target()[0])
+    step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
+    gripper = setup_bio_g2_pd(robot, BioGripperG2(robot, demo_dt=step_dt))
+    return lambda _step: gripper.control_pose(gripper.step_demo_target()[0], dt=step_dt)
 
 
 def _lite6_gripper_controller(robot: object) -> Callable[[int], None]:
@@ -90,6 +98,7 @@ def _lite6_gripper_controller(robot: object) -> Callable[[int], None]:
         step_lite6_gripper_demo_target,
     )
 
+    step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
     drive_idx, all_idx = lite6_gripper_dof_indices(robot)
     setup_lite6_gripper_pd(robot, drive_idx, all_idx)
     set_lite6_gripper_pose(robot, drive_idx, all_idx, LITE6_GRIPPER_OPEN)
@@ -97,7 +106,7 @@ def _lite6_gripper_controller(robot: object) -> Callable[[int], None]:
         robot,
         drive_idx,
         all_idx,
-        step_lite6_gripper_demo_target(robot, drive_idx)[0],
+        step_lite6_gripper_demo_target(robot, drive_idx, dt=step_dt)[0],
     )
 
 
@@ -110,6 +119,7 @@ def _robotiq_controller(variant: str) -> Callable[[object], Callable[[int], None
             step_robotiq_demo_target,
         )
 
+        step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
         resolved, drive_idx, all_idx = robotiq_dof_indices(robot, variant)
         assert resolved is not None
         setup_robotiq_pd(robot, resolved, drive_idx, all_idx)
@@ -118,7 +128,8 @@ def _robotiq_controller(variant: str) -> Callable[[object], Callable[[int], None
             resolved,
             drive_idx,
             all_idx,
-            step_robotiq_demo_target(robot, resolved)[0],
+            step_robotiq_demo_target(robot, resolved, dt=step_dt)[0],
+            dt=step_dt,
         )
 
     return _setup
@@ -315,14 +326,11 @@ def _run_standalone_viewer_in_session(
     import genesis as gs
 
     calibrated = calibrated_g2 or calibrated_bio_g2 or calibrated_robotiq is not None
+    sim_dt = 1.0 / 250.0
     scene = gs.Scene(
         show_viewer=False,
-        sim_options=gs.options.SimOptions(dt=0.02, substeps=32) if calibrated else gs.options.SimOptions(dt=0.01),
-        rigid_options=(
-            make_rigid_options(gs, constraint_timeconst=0.00125 if (calibrated_g2 or calibrated_robotiq) else 0.002)
-            if calibrated
-            else make_rigid_options(gs)
-        ),
+        sim_options=gs.options.SimOptions(dt=sim_dt, substeps=2),
+        rigid_options=make_rigid_options(gs, constraint_timeconst=0.005),
         viewer_options=gs.options.ViewerOptions(
             camera_pos=camera_pos, camera_lookat=camera_lookat, camera_fov=CAMERA_FOV
         ),
@@ -336,6 +344,7 @@ def _run_standalone_viewer_in_session(
     with glb_pbr_surfaces():
         robot = scene.add_entity(gs.morphs.URDF(file=urdf_path, fixed=True, **pose), surface=glb_view_surface())
     configure_lite6_collision_filters(robot)
+    robot._ufactory_viewer_dt_s = sim_dt
     scene.build()
     if calibrated_g2:
         robot._ufactory_g2_demo_settings = (0.0 if position_mm is None else position_mm, speed_percent, force_percent)
@@ -380,7 +389,7 @@ def _run_standalone_viewer_in_session(
             step + 1 >= target_steps
             or (
                 controller is not None
-                and headless_steps == 600
+                and headless_steps == 3000
                 and demo_cycle is not None
                 and demo_cycle.completed_cycles >= 1
             )
@@ -396,7 +405,7 @@ def run_standalone_tool(
     *,
     backend: str = "gpu",
     headless: bool = False,
-    headless_steps: int = 600,
+    headless_steps: int = 3000,
     position_mm: float | None = None,
     speed_percent: float | None = None,
     speed_mm_s: float | None = None,

@@ -84,7 +84,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
     fake = ModuleType("ufactory.trajectory.bio_g2_replay")
     fake.DEFAULT_PICK_PLACE_SPEED_MM_S = 200.0  # type: ignore[attr-defined]
     fake.DEFAULT_TRANSPORT_SPEED_MM_S = 250.0  # type: ignore[attr-defined]
-    fake.DEFAULT_SUBSTEPS = 8  # type: ignore[attr-defined]
+    fake.DEFAULT_SUBSTEPS = 2  # type: ignore[attr-defined]
     fake.BioG2SimContext = lambda **kw: SimpleNamespace(**kw)  # type: ignore[attr-defined]
     fake.default_phases = lambda *_args, **_kw: ()  # type: ignore[attr-defined]
     fake.bio_g2_safety_config = lambda cfg, **_kw: cfg  # type: ignore[attr-defined]
@@ -105,7 +105,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
             executor=program.metadata.get("executor", "servo_cartesian"),
             speed_mm_s=program.metadata.get("speed_mm_s", 200.0),
             transport_speed_mm_s=program.metadata.get("transport_speed_mm_s", 250.0),
-            substeps=program.metadata.get("substeps", 8),
+            substeps=program.metadata.get("substeps", 2),
             force_percent=program.metadata.get("force_percent", 50.0),
             csv_path=csv_path,
             summary_path=sim_report_path,
@@ -163,7 +163,7 @@ def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path
 
     assert [call["backend"] for call in calls] == ["gpu", "cpu", "gpu"]
     assert calls[0]["executor"] == "servo_cartesian"
-    assert (calls[0]["speed_mm_s"], calls[0]["transport_speed_mm_s"], calls[0]["substeps"]) == (200.0, 250.0, 8)
+    assert (calls[0]["speed_mm_s"], calls[0]["transport_speed_mm_s"], calls[0]["substeps"]) == (200.0, 250.0, 2)
     assert all(call["headless"] is True for call in calls)
 
 
@@ -182,7 +182,6 @@ def test_bio_sim_honors_config_show_viewer(monkeypatch, tmp_path):
         ["--calibration", "x.yaml"],
         ["--position-mm", "40"],
         ["--allow-approx-motion"],
-        ["--sim-rate-hz", "250"],
         ["--arm-servo-delay"],
         ["--arm-feedforward"],
         ["--collision-sensitivity", "3"],
@@ -198,7 +197,7 @@ def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag
 
 
 @pytest.mark.parametrize("gripper", ["default", "gripper_g2", "robotiq_2f_85", "vacuum_gripper"])
-@pytest.mark.parametrize("flag", [["--speed-mm-s", "100"], ["--transport-speed-mm-s", "100"], ["--substeps", "32"]])
+@pytest.mark.parametrize("flag", [["--speed-mm-s", "100"], ["--transport-speed-mm-s", "100"]])
 def test_bio_only_flags_are_rejected_for_other_grippers(monkeypatch, capsys, gripper, flag):
     monkeypatch.setattr(pick_place, "load_runtime_config", _forbid("load_runtime_config"))
     argv = ["--robot", "xarm6", "--gripper", gripper, "--mode", "dry-run", "--executor", "servo_j", *flag]
@@ -206,6 +205,21 @@ def test_bio_only_flags_are_rejected_for_other_grippers(monkeypatch, capsys, gri
         pick_place.main(argv)
     assert exc.value.code == 2
     assert f"{flag[0]}: only supported with --gripper bio_gripper_g2" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("fn", "argv"),
+    [
+        (pick_place.main, ["--robot", "xarm6", "--mode", "dry-run", "--sim-rate-hz", "250"]),
+        (pick_place.main, ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "32"]),
+        (packaging.main, ["--robot", "xarm6", "--mode", "dry-run", "--sim-rate-hz", "250"]),
+    ],
+)
+def test_removed_sim_rate_and_substeps_cli_flags_are_rejected(capsys, fn, argv):
+    with pytest.raises(SystemExit) as exc:
+        fn(argv)
+    assert exc.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err
 
 
 def _packaging_request(config, **overrides):

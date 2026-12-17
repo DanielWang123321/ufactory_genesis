@@ -20,8 +20,11 @@ from ufactory.control import (
     C31_MIN_JOINT_SPEED_RAD_S,
     DEFAULT_COLLISION_SENSITIVITY,
     ERROR_COLLISION,
+    ERROR_INVALID_MODE,
+    ERROR_NONE,
     MAX_COLLISION_SENSITIVITY,
     MIN_COLLISION_SENSITIVITY,
+    STATE_STOP,
     VELOCITY_GATE_MODES,
     ArmController,
     CollisionCheckResult,
@@ -149,6 +152,12 @@ class ArmCollisionMonitor:
     ) -> None:
         if arm_controller.dynamics is None:
             raise ValueError("ArmCollisionMonitor requires ArmController with configured dynamics")
+        if bool(getattr(arm_controller, "has_hardware_arm", False)) or (
+            getattr(arm_controller, "_hardware_arm", None) is not None
+        ):
+            raise ValueError(
+                "ArmCollisionMonitor is simulation-only and cannot attach to an ArmController bound to hardware_arm"
+            )
         dof_indices = [int(i) for i in arm_dof_idx]
         if len(dof_indices) != arm_controller.dof:
             raise ValueError(
@@ -191,6 +200,39 @@ class ArmCollisionMonitor:
     @property
     def triggered_result(self) -> CollisionCheckResult | None:
         return self._triggered_result
+
+    @property
+    def rebound_enabled(self) -> bool:
+        return bool(self._arm_controller.collision_rebound)
+
+    def _latched_halted_result(self) -> CollisionCheckResult:
+        if self._triggered_result is not None and self._triggered_result.triggered:
+            return self._triggered_result
+        ctrl = self._arm_controller
+        err = int(ctrl.error_code) if int(ctrl.error_code) != ERROR_NONE else ERROR_INVALID_MODE
+        last = ctrl.last_collision_check
+        if err == ERROR_COLLISION and last is not None and last.triggered:
+            return last
+        zeros = np.zeros(ctrl.dof, dtype=np.float64)
+        return CollisionCheckResult(
+            triggered=(err == ERROR_COLLISION),
+            error_code=err,
+            sensitivity=int(ctrl.collision_sensitivity),
+            tau_theory_nm=zeros,
+            tau_measured_nm=zeros.copy(),
+            tau_diff_nm=zeros.copy(),
+            credits=ctrl.collision_detector.credits,
+            trigger_joint=None,
+            rebound_joint=None,
+            rebound_direction=0.0,
+            max_tau_diff_joint=0,
+            max_credit_joint=0,
+            active_levels=(0,) * ctrl.dof,
+            message=(
+                f"{ctrl.robot_key} controller halted (state={ctrl.state}, error_code={ctrl.error_code}); "
+                "call clean_error() before resuming"
+            ),
+        )
 
     def reset(self, *, initial_qd: Sequence[float] | FloatArray | None = None) -> None:
         """Reset velocity history, acceleration filter, and controller C31 integrators."""
@@ -274,9 +316,13 @@ class ArmCollisionMonitor:
     ) -> CollisionCheckResult:
         """Observe one post-step tick and execute stop/rebound + raise ``CollisionMonitorError`` on trigger."""
 
+        if self._arm_controller.error_code != ERROR_NONE or self._arm_controller.state == STATE_STOP:
+            self.hold_stopped(arm_servo=arm_servo)
+            raise CollisionMonitorError(self._latched_halted_result(), phase=phase, tick=tick)
+
         result = self.observe_step(dt_s=dt_s, target_qd_rad_s=target_qd_rad_s)
         if result.triggered:
-            if self._config.rebound_enabled:
+            if self.rebound_enabled:
                 self.execute_rebound(
                     scene,
                     dt_s=dt_s,
@@ -324,8 +370,13 @@ class ArmCollisionMonitor:
             raise ValueError("dt_s must be finite and positive")
 
         q_now = _to_1d_f64(self._robot.get_dofs_position(self._arm_dof_idx))
-        active_result = result or self._triggered_result or self._arm_controller.last_collision_check
-        if active_result is None or active_result.rebound_joint is None or active_result.rebound_direction == 0.0:
+        active_result = self._triggered_result if result is None else result
+        if (
+            active_result is None
+            or not active_result.triggered
+            or active_result.rebound_joint is None
+            or active_result.rebound_direction == 0.0
+        ):
             return self.hold_stopped(q_now, arm_servo=arm_servo)
 
         j = int(active_result.rebound_joint)
@@ -381,9 +432,10 @@ class ArmCollisionMonitor:
         """Convert a :class:`CollisionCheckResult` into a JSON-serializable summary dictionary."""
 
         return {
-            "error_code": int(result.error_code) if result.triggered else ERROR_COLLISION,
+            "triggered": bool(result.triggered),
+            "error_code": int(result.error_code) if result.triggered else ERROR_NONE,
             "sensitivity": int(result.sensitivity),
-            "rebound_enabled": bool(self._config.rebound_enabled),
+            "rebound_enabled": self.rebound_enabled,
             "phase": str(phase),
             "tick": int(tick),
             "trigger_joint": None if result.trigger_joint is None else int(result.trigger_joint),

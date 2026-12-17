@@ -15,6 +15,7 @@ from typing import Any, Callable, Sequence
 import numpy as np
 
 from ufactory.config import discover_asset_store
+from ufactory.config.models import DYNAMICS_PROFILE_RAW
 from ufactory.control import ArmController
 from ufactory.control.kinematics_chain import (
     quat_xyzw_to_rotation,
@@ -59,10 +60,13 @@ def build_arm_controller(
 ) -> ArmController:
     """Construct the unified pure-NumPy ArmController for runtime config + URDF."""
 
+    dynamics_profile = str(getattr(getattr(config, "arm", None), "dynamics_profile", DYNAMICS_PROFILE_RAW))
     return ArmController.from_robot(
         config.robot.key,
         urdf_path=urdf,
         tcp_offset_mm_rpy=tcp_offset,
+        dynamics_profile=dynamics_profile,
+        has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
         servo_rate_hz=float(config.motion.rate_hz),
         allow_approx_motion=bool(getattr(config.motion, "allow_approx_motion", False)),
     )

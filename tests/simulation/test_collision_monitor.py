@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -475,3 +476,465 @@ def test_genesis_unmodeled_payload_mismatch_triggers_c31(tmp_path: Path) -> None
         assert triggered
         assert ctrl_unmodeled.error_code == ERROR_COLLISION == 31
         assert ctrl_unmodeled.state == STATE_STOP
+
+
+def test_monitor_rejects_hardware_bound_controller() -> None:
+    class _DummyHardwareArm:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+
+        def set_collision_sensitivity(self, *_args, **_kwargs) -> int:
+            self.calls.append("set_collision_sensitivity")
+            return 0
+
+        def set_collision_rebound(self, *_args, **_kwargs) -> int:
+            self.calls.append("set_collision_rebound")
+            return 0
+
+    hw = _DummyHardwareArm()
+    ctrl = ArmController.from_robot("xarm7_1305", hardware_arm=hw)
+    robot = _FakeRobot(7, np.zeros(7))
+    with pytest.raises(ValueError, match="hardware_arm"):
+        ArmCollisionMonitor(robot, list(range(7)), ctrl)
+    assert hw.calls == []
+
+
+def test_monitor_runtime_rebound_sync_reset_isolation_and_event_error_code() -> None:
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    assert ctrl.dynamics is not None
+    q0 = np.array([0.1, -0.4, -0.3, 0.0, 0.4, 0.0], dtype=np.float64)
+    qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    robot = _FakeRobot(6, ctrl.dynamics.frictionloss)
+    robot.q = torch.as_tensor(q0, dtype=torch.float32).unsqueeze(0)
+    robot.qd = torch.as_tensor(qd, dtype=torch.float32).unsqueeze(0)
+    tau_nom = ctrl.dynamics.inverse_dynamics(q0, qd, np.zeros(6), include_friction=True)
+    tau_impact = tau_nom.copy()
+    tau_impact[0] += 25.0
+
+    mon = ArmCollisionMonitor(
+        robot,
+        list(range(6)),
+        ctrl,
+        ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=True, rebound_angle_rad=0.04, rebound_duration_s=0.06),
+    )
+
+    class _FakeScene:
+        def __init__(self) -> None:
+            self.steps = 0
+
+        def step(self) -> None:
+            self.steps += 1
+
+    scene = _FakeScene()
+
+    # Non-triggered result serializes with error_code=0 and triggered=False
+    robot.tau = torch.as_tensor(tau_nom, dtype=torch.float32).unsqueeze(0)
+    ok_res = mon.observe_step(dt_s=0.02, target_qd_rad_s=qd)
+    ok_event = mon.collision_event_dict(ok_res, phase="free", tick=0)
+    assert ok_event["triggered"] is False
+    assert ok_event["error_code"] == ERROR_NONE == 0
+
+    # Runtime disable rebound suppresses execute_rebound even when config started with True
+    ctrl.set_collision_rebound(False)
+    assert mon.rebound_enabled is False
+    robot.tau = torch.as_tensor(tau_impact, dtype=torch.float32).unsqueeze(0)
+    exc_off: CollisionMonitorError | None = None
+    for tick in range(10):
+        try:
+            mon.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=tick)
+        except CollisionMonitorError as exc:
+            exc_off = exc
+            break
+    assert exc_off is not None
+    assert scene.steps == 0
+    assert mon.collision_event_dict(exc_off.result, phase="movej", tick=exc_off.tick)["rebound_enabled"] is False
+
+    # Calling observe_and_raise again without clean_error keeps halted without rebounding
+    robot.tau = torch.as_tensor(tau_nom, dtype=torch.float32).unsqueeze(0)
+    with pytest.raises(CollisionMonitorError) as exc_halted:
+        mon.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=9)
+    assert exc_halted.value.error_code == ERROR_COLLISION == 31
+    assert scene.steps == 0
+
+    # After mon.reset(), execute_rebound(scene, dt_s=...) must NOT reuse stale controller.last_collision_check
+    mon.reset()
+    q_held = mon.execute_rebound(scene, dt_s=0.02)
+    assert scene.steps == 0
+    np.testing.assert_allclose(q_held, q0, atol=1e-6)
+
+    # Runtime enable rebound triggers rebound even if config started with False
+    assert ctrl.clean_error() == ERROR_NONE
+    mon2 = ArmCollisionMonitor(
+        robot,
+        list(range(6)),
+        ctrl,
+        ArmCollisionMonitorConfig(
+            sensitivity=3, rebound_enabled=False, rebound_angle_rad=0.04, rebound_duration_s=0.06
+        ),
+    )
+    ctrl.set_collision_rebound(True)
+    assert mon2.rebound_enabled is True
+    robot.tau = torch.as_tensor(tau_impact, dtype=torch.float32).unsqueeze(0)
+    exc_on: CollisionMonitorError | None = None
+    for tick in range(10):
+        try:
+            mon2.observe_and_raise(scene, dt_s=0.02, target_qd_rad_s=qd, phase="movej", tick=tick)
+        except CollisionMonitorError as exc:
+            exc_on = exc
+            break
+    assert exc_on is not None
+    assert scene.steps == 3
+
+
+def test_replay_sim_failure_report_metrics_and_stop_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    import genesis as gs
+
+    from ufactory.manipulation.packaging.simulation import ShowcaseRobotCtx, prepare_packaging_cycle
+    from ufactory.trajectory.segments import Program, Segment
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
+    monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
+
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    assert ctrl.dynamics is not None
+
+    class _SimRobot(_FakeRobot):
+        def __init__(self, dof: int, frictionloss: np.ndarray) -> None:
+            super().__init__(dof, frictionloss)
+            self.target_history: list[np.ndarray] = []
+            self.inject_collision = True
+
+        def control_dofs_position(self, target, _idx):
+            arr = target.detach().cpu().numpy().reshape(-1).copy()
+            self.commands.append(arr)
+            self.target_history.append(arr)
+
+        def get_dofs_control_force(self, _idx):
+            q_np = self.q.detach().cpu().numpy().reshape(-1)
+            qd_np = self.qd.detach().cpu().numpy().reshape(-1)
+            tau_th = ctrl.dynamics.inverse_dynamics(q_np, qd_np, np.zeros(6), include_friction=True)  # type: ignore[union-attr]
+            if self.inject_collision:
+                tau_th = tau_th + np.array([25.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+            return torch.as_tensor(tau_th, dtype=torch.float32).unsqueeze(0)
+
+    class _DummyScene:
+        def __init__(self) -> None:
+            self.steps = 0
+
+        def step(self) -> None:
+            self.steps += 1
+
+    class _DummyLink:
+        def get_pos(self):
+            return torch.zeros((1, 3), dtype=torch.float32)
+
+    class _DummyObj:
+        def get_pos(self):
+            return torch.zeros((1, 3), dtype=torch.float32)
+
+        def get_vel(self):
+            return torch.zeros((1, 3), dtype=torch.float32)
+
+    robot = _SimRobot(6, ctrl.dynamics.frictionloss)
+    robot.qd = torch.full((1, 6), 0.5, dtype=torch.float32)
+    scene = _DummyScene()
+    mon = ArmCollisionMonitor(
+        robot,
+        list(range(6)),
+        ctrl,
+        ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=False),
+    )
+    gripper = SimpleNamespace(
+        family="parallel",
+        open_gap_m=0.08,
+        closed_gap_m=0.0,
+        open_pos=0.0,
+        close_pos=1.0,
+        has_actuated_joints=False,
+        all_joint_names=(),
+    )
+    ctx = SimpleNamespace(
+        robot=robot,
+        scene=scene,
+        ik_link=_DummyLink(),
+        obj=_DummyObj(),
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[],
+        all_gripper_dof_idx=[],
+        gripper=gripper,
+        home_qpos=np.zeros(6, dtype=np.float64),
+        place_pos_base=(0.0, 0.0, 0.0),
+        home_pos_base=(0.0, 0.0, 0.0),
+        base_to_world=lambda p: list(p),
+        arm_controller=ctrl,
+        arm_collision_monitor=mon,
+        arm_servo=None,
+        arm_feedforward=False,
+        sim_rate_hz=50.0,
+    )
+    seg = Segment(
+        kind="movej",
+        duration=1.0,
+        v_max=1.0,
+        a_max=5.0,
+        label="move",
+        q_start=np.zeros(6, dtype=np.float64),
+        q_end=np.full(6, 0.5, dtype=np.float64),
+        q_samples=np.linspace(0.0, 0.5, 50)[:, None] * np.ones((1, 6)),
+        samples_count=50,
+    )
+    prog = Program(segments=[seg], rate=50.0, robot_key="xarm6_1305")
+
+    # Collides on 4th tick (tick=3) -> failure report must record 4 ticks / 0.08 s / timing_passed=False
+    rep1 = replay_sim(prog, ctx)
+    assert rep1.completed is False
+    assert rep1.error_code == ERROR_COLLISION == 31
+    assert len(rep1.phases) == 1
+    assert rep1.phases[0].ticks == 4
+    assert rep1.phases[0].duration == pytest.approx(0.08)
+    assert rep1.total_ticks == 4
+    assert rep1.total_duration == pytest.approx(0.08)
+    assert rep1.metric_settle_ticks == 0
+    assert rep1.timing_passed is False
+    assert rep1.transport_passed is False
+    assert rep1.collision_event is not None and rep1.collision_event["error_code"] == 31
+    assert ctrl.error_code == ERROR_COLLISION == 31
+    assert ctrl.state == STATE_STOP
+
+    # prepare_packaging_cycle must also refuse when controller is faulted/stopped
+    with pytest.raises(RuntimeError, match="clean_error"):
+        prepare_packaging_cycle(
+            scene,
+            robot,
+            _DummyObj(),
+            SimpleNamespace(),
+            ShowcaseRobotCtx(
+                ik_link=_DummyLink(),
+                left_finger=_DummyLink(),
+                right_finger=_DummyLink(),
+                arm_dof_idx=list(range(6)),
+                gripper_dof_idx=[],
+                all_gripper_dof_idx=[],
+                down_quat=torch.zeros((1, 4)),
+                home_pos=[0.0, 0.0, 0.0],
+                home_qpos_saved=torch.zeros((1, 6)),
+                arm_controller=ctrl,
+            ),
+        )
+
+    # Second replay without clean_error() must refuse immediately with 0 steps and 0 ticks
+    steps_before = scene.steps
+    cmds_before = len(robot.commands)
+    robot.inject_collision = False
+    rep2 = replay_sim(prog, ctx)
+    assert rep2.completed is False
+    assert rep2.error_code == ERROR_COLLISION == 31
+    assert rep2.total_ticks == 0
+    assert rep2.total_duration == 0.0
+    assert rep2.timing_passed is False
+    assert scene.steps == steps_before
+    # Only hold_stopped (holding q0) may be issued; no trajectory target is sent
+    assert len(robot.commands) == cmds_before + 1
+    np.testing.assert_allclose(robot.commands[-1], np.zeros(6), atol=1e-6)
+
+    # After clean_error(), collision-free replay succeeds
+    assert ctrl.clean_error() == ERROR_NONE
+    rep3 = replay_sim(prog, ctx)
+    assert rep3.completed is True
+    assert rep3.error_code == ERROR_NONE
+    assert rep3.total_ticks == 50
+    assert rep3.total_duration == pytest.approx(1.0)
+    assert rep3.timing_passed is True
+
+
+@pytest.mark.gpu
+def test_genesis_xarm7_stop_gate_cannot_be_bypassed_without_clean_error() -> None:
+    from ufactory.config import load_runtime_config
+    from ufactory.trajectory.scene import build_scene
+    from ufactory.trajectory.segments import JointLimits, Program, make_movej
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    gs = pytest.importorskip("genesis")
+    dt_s = 0.02
+    ctrl_probe = ArmController.from_robot("xarm7_1305", urdf_path=robot_urdf("xarm7"))
+    q_start = np.array([0.0, 0.35, 0.0, 0.55, 0.0, 0.2, 0.0], dtype=np.float64)
+    q_hit = q_start.copy()
+    q_hit[0] = 0.45
+    ee_hit = ctrl_probe.chain.forward_matrix(q_hit, include_tcp=False)[:3, 3]
+    obstacle_pos = (float(ee_hit[0]), float(ee_hit[1]), float(ee_hit[2]))
+
+    cfg = load_runtime_config("xarm7")
+    with GenesisRuntimeManager(cfg.simulation):
+        # 1. Rigid-obstacle impact on xArm7 GPU simulation -> C31 + STATE_STOP via replay_sim
+        runtime = get_robot_runtime_profile("xarm7_1305")
+        scene = gs.Scene(
+            sim_options=gs.options.SimOptions(dt=dt_s, substeps=8),
+            rigid_options=make_rigid_options(gs),
+            show_viewer=False,
+        )
+        scene.add_entity(gs.morphs.Plane())
+        robot = scene.add_entity(
+            gs.morphs.URDF(file=str(robot_urdf("xarm7")), pos=(0.0, 0.0, 0.0), fixed=True, default_armature=0.0)
+        )
+        scene.add_entity(gs.morphs.Box(size=(0.12, 0.08, 0.25), pos=obstacle_pos, fixed=True))
+        obj = scene.add_entity(gs.morphs.Box(size=(0.03, 0.03, 0.03), pos=(0.0, 0.0, 0.015), fixed=True))
+        scene.build(n_envs=1)
+        dof_idx = [robot.get_joint(name).dofs_idx_local[0] for name in runtime.arm.joint_names]
+        JointServoDrive.configure_entity(robot, dof_idx, runtime_profile=runtime, dynamics_profile="raw")
+        servo = JointServoDrive.from_runtime_profile(
+            runtime, enable_delay=False, enable_integral=True, num_envs=1, device=gs.device, dtype=gs.tc_float
+        )
+        ctrl = ArmController.from_robot(
+            "xarm7_1305", urdf_path=robot_urdf("xarm7"), dynamics_profile="raw", check_torque_limits=False
+        )
+        robot.set_dofs_position(q_start.astype(np.float32), dof_idx)
+        robot.set_dofs_velocity(np.zeros(7, dtype=np.float32), dof_idx)
+        reset_arm_servo(servo, q_start, arm_controller=ctrl, seed_gravity_integral=True)
+        mon = ArmCollisionMonitor(robot, dof_idx, ctrl, ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=False))
+        ctx_bare = SimpleNamespace(
+            robot=robot,
+            scene=scene,
+            ik_link=robot.get_link(runtime.model.ee_link),
+            obj=obj,
+            arm_dof_idx=dof_idx,
+            gripper_dof_idx=[],
+            all_gripper_dof_idx=[],
+            gripper=SimpleNamespace(
+                family="bare",
+                open_gap_m=0.0,
+                closed_gap_m=0.0,
+                open_pos=0.0,
+                close_pos=0.0,
+                has_actuated_joints=False,
+                all_joint_names=(),
+            ),
+            home_qpos=robot.get_qpos()[0].detach().cpu().numpy().astype(np.float64),
+            place_pos_base=(0.0, 0.0, 0.0),
+            home_pos_base=(0.0, 0.0, 0.0),
+            base_to_world=lambda p: list(p),
+            arm_controller=ctrl,
+            arm_servo=servo,
+            arm_feedforward=False,
+            arm_collision_monitor=mon,
+            sim_rate_hz=50.0,
+        )
+        q_target_hit = q_start.copy()
+        q_target_hit[0] = 0.85
+        prog_hit = Program(
+            segments=[make_movej(q_start, q_target_hit, rate=50.0, limits=JointLimits.from_speed_mvacc(0.6, 4.0))],
+            rate=50.0,
+            robot_key="xarm7_1305",
+        )
+        rep_hit = replay_sim(prog_hit, ctx_bare)
+        assert rep_hit.completed is False
+        assert rep_hit.error_code == ERROR_COLLISION == 31
+        assert rep_hit.timing_passed is False
+        assert rep_hit.total_ticks < prog_hit.total_ticks
+        assert ctrl.error_code == ERROR_COLLISION == 31
+        assert ctrl.state == STATE_STOP
+
+        # Replaying another trajectory without clean_error() must be blocked with zero joint movement
+        q_stopped = robot.get_dofs_position(dof_idx)[0].detach().cpu().numpy().astype(np.float64).copy()
+        q_retreat = q_stopped.copy()
+        q_retreat[0] -= 0.35
+        prog_retreat = Program(
+            segments=[make_movej(q_stopped, q_retreat, rate=50.0, limits=JointLimits.from_speed_mvacc(0.8, 4.0))],
+            rate=50.0,
+            robot_key="xarm7_1305",
+        )
+        ctx_bare.home_qpos[dof_idx] = q_stopped
+        rep_blocked = replay_sim(prog_retreat, ctx_bare)
+        q_after_blocked = robot.get_dofs_position(dof_idx)[0].detach().cpu().numpy().astype(np.float64).copy()
+        assert rep_blocked.completed is False
+        assert rep_blocked.error_code == ERROR_COLLISION == 31
+        assert rep_blocked.total_ticks == 0
+        assert rep_blocked.total_duration == 0.0
+        assert rep_blocked.timing_passed is False
+        assert float(np.max(np.abs(q_after_blocked - q_stopped))) < 1e-6
+
+        # Calling clean_error() unlocks subsequent collision-free replay from safe start
+        assert ctrl.clean_error() == ERROR_NONE
+        robot.set_dofs_position(q_start.astype(np.float32), dof_idx)
+        robot.set_dofs_velocity(np.zeros(7, dtype=np.float32), dof_idx)
+        q_safe_target = q_start.copy()
+        q_safe_target[0] = -0.35
+        prog_safe = Program(
+            segments=[make_movej(q_start, q_safe_target, rate=50.0, limits=JointLimits.from_speed_mvacc(0.6, 3.0))],
+            rate=50.0,
+            robot_key="xarm7_1305",
+        )
+        ctx_bare.home_qpos[dof_idx] = q_start
+        rep_ok = replay_sim(prog_safe, ctx_bare)
+        q_after_ok = robot.get_dofs_position(dof_idx)[0].detach().cpu().numpy().astype(np.float64).copy()
+        assert rep_ok.completed is True
+        assert rep_ok.error_code == ERROR_NONE
+        assert rep_ok.timing_passed is True
+        assert float(q_after_ok[0]) < -0.25
+
+        # 2. Full xArm7+G2 scene (_replay_calibrated path) also enforces the stop gate
+        ctx_g2 = build_scene(robot_key="xarm7", collision_sensitivity=3, collision_rebound=False)
+        q_g2_home = ctx_g2.home_qpos[ctx_g2.arm_dof_idx].astype(np.float64).copy()
+        assert ctx_g2.arm_controller is not None
+        tau_nom_g2 = ctx_g2.arm_controller.dynamics.inverse_dynamics(q_g2_home, np.zeros(7), np.zeros(7))
+        for _ in range(30):
+            r = ctx_g2.arm_controller.check_collision_feedback(
+                q_g2_home, np.full(7, 0.2), tau_measured_nm=tau_nom_g2 + np.array([40.0, 0, 0, 0, 0, 0, 0]), dt_s=0.02
+            )
+            if r.triggered:
+                break
+        assert ctx_g2.arm_controller.error_code == ERROR_COLLISION == 31
+        assert ctx_g2.arm_controller.state == STATE_STOP
+        q_g2_move = q_g2_home.copy()
+        q_g2_move[0] += 0.25
+        prog_g2 = Program(
+            segments=[make_movej(q_g2_home, q_g2_move, rate=50.0, limits=JointLimits.from_speed_mvacc(0.8, 4.0))],
+            rate=50.0,
+            robot_key="xarm7_1305",
+        )
+        q_g2_before = ctx_g2.robot.get_dofs_position(ctx_g2.arm_dof_idx)[0].detach().cpu().numpy().copy()
+        rep_g2_blocked = replay_sim(prog_g2, ctx_g2)
+        q_g2_after = ctx_g2.robot.get_dofs_position(ctx_g2.arm_dof_idx)[0].detach().cpu().numpy().copy()
+        assert rep_g2_blocked.completed is False
+        assert rep_g2_blocked.error_code == ERROR_COLLISION == 31
+        assert rep_g2_blocked.total_ticks == 0
+        assert rep_g2_blocked.timing_passed is False
+        assert float(np.max(np.abs(q_g2_after - q_g2_before))) < 1e-6
+
+
+@pytest.mark.gpu
+def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -> None:
+    from ufactory.cli.pick_place import _arm_q_from_scene, _backends, _build_ik_scene, _model_and_hashes
+    from ufactory.config import load_runtime_config
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.simulation import ArmCollisionMonitorConfig
+
+    cfg = load_runtime_config("xarm7", overrides={"motion.rate_hz": 100.0, "motion.allow_approx_motion": True})
+    urdf_init, _, _ = _model_and_hashes(cfg, None, None)
+
+    with GenesisRuntimeManager(cfg.simulation):
+        ctrl0 = build_arm_controller(cfg, urdf_init)
+        ctx0 = _build_ik_scene(cfg, calibration=None, calibrated_g2=True, arm_controller=ctrl0, collision_sensitivity=0)
+        kin0, _ = _backends(cfg, Path(ctx0.robot_urdf_path), calibrated_g2=True)
+        ctx0.arm_controller = kin0
+        q0 = _arm_q_from_scene(ctx0)
+
+        ctrl3 = build_arm_controller(cfg, urdf_init)
+        ctx3 = _build_ik_scene(cfg, calibration=None, calibrated_g2=True, arm_controller=ctrl3, collision_sensitivity=0)
+        kin3, _ = _backends(cfg, Path(ctx3.robot_urdf_path), calibrated_g2=True)
+        ctx3.arm_controller = kin3
+        ctx3.arm_collision_monitor = ArmCollisionMonitor(
+            ctx3.robot,
+            ctx3.arm_dof_idx,
+            kin3,
+            ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=False),
+        )
+        q3 = _arm_q_from_scene(ctx3)
+
+        np.testing.assert_allclose(q0, q3, atol=1e-12)
+        assert ctx0.arm_controller.servo_rate_hz == pytest.approx(100.0)
+        assert ctx3.arm_controller.servo_rate_hz == pytest.approx(100.0)
+        assert ctx0.arm_controller.is_approx_motion is True
+        assert ctx3.arm_controller.is_approx_motion is True
+        assert ctx3.arm_controller.dynamics is not None
+        assert ctx3.arm_controller.dynamics.dynamics_profile == cfg.arm.dynamics_profile

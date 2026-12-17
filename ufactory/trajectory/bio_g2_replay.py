@@ -17,12 +17,12 @@ from typing import Any
 import numpy as np
 
 from ufactory.config.loader import config_sha256, runtime_config_dict
-from ufactory.config.models import ResolvedRuntimeConfig
+from ufactory.config.models import ResolvedRuntimeConfig, resolve_firmware_control_rate_hz
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_urdf
 from ufactory.safety.gate import program_sha256
-from ufactory.simulation import add_contact_force_sensor, add_contact_sensor
+from ufactory.simulation import add_contact_force_sensor, add_contact_sensor, step_single_arm_firmware_subticks
 from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_CONTACT_SOL_PARAMS as CONTACT_SOL_PARAMS,
 )
@@ -61,6 +61,8 @@ from ufactory.simulation.bio_g2_microplate import (
     plate_size_m,
 )
 from ufactory.simulation.bio_g2_model import (
+    BIO_G2_SIM_DT,
+    BIO_G2_SUBSTEPS,
     MAX_SPEED_MM_S,
     MIN_SPEED_MM_S,
     bounded,
@@ -186,7 +188,7 @@ DEFAULT_PICK_PLACE_SPEED_MM_S = 200.0
 GRIPPER_KIT_FRICTION = 0.8
 TRANSPORT_RAMP_S = 0.40
 DEFAULT_PRECISION = "32"
-DEFAULT_SUBSTEPS = 8
+DEFAULT_SUBSTEPS = BIO_G2_SUBSTEPS
 CONSTRAINT_TOLERANCE: float | None = None
 CONSTRAINT_ITERATIONS = 100
 IK_POS_TOL_M = 1e-5
@@ -777,11 +779,14 @@ class BioG2PickPlaceSimulation:
         transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
         executor: str = "servo_cartesian",
         robot: str = "xarm6",
+        has_ft_sensor: bool = False,
     ) -> None:
         if backend not in ("cpu", "gpu"):
             raise ValueError("backend must be cpu or gpu")
-        if substeps not in (8, 32):
-            raise ValueError("substeps must be 8 or 32")
+        if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
+            raise ValueError("substeps must be a positive integer")
+        if not isinstance(has_ft_sensor, bool):
+            raise TypeError("has_ft_sensor must be a bool")
         if executor not in EXECUTORS:
             raise ValueError(f"executor must be one of {EXECUTORS}")
         if not math.isfinite(transport_speed_mm_s) or transport_speed_mm_s <= 0:
@@ -830,6 +835,11 @@ class BioG2PickPlaceSimulation:
             self.gs, self.backend, self.headless, self.parameters = gs, backend, headless, parameters
             self.executor = executor
             self.substeps, self.transport_speed_mm_s = substeps, transport_speed_mm_s
+            self.has_ft_sensor = has_ft_sensor
+            self.sim_rate_hz = resolve_firmware_control_rate_hz(has_ft_sensor=self.has_ft_sensor)
+            self.sim_dt = 1.0 / self.sim_rate_hz
+            self.n_phys_steps = max(1, round(DT / self.sim_dt))
+            self.constraint_timeconst_s = max(0.005, 2.0 * (self.sim_dt / self.substeps))
             self.arm_limits = arm_joint_limits(robot)
             self.ik_total_ms = 0.0
             self.ik_calls = 0
@@ -837,6 +847,7 @@ class BioG2PickPlaceSimulation:
                 self.runtime.model.key,
                 urdf_path=self.frames.urdf_path,
                 check_torque_limits=False,
+                has_ft_sensor=self.has_ft_sensor,
             )
             self.arm_servo = JointServoDrive.from_runtime_profile(
                 self.runtime,
@@ -854,11 +865,11 @@ class BioG2PickPlaceSimulation:
             self.joint_rows = []
             self.max_ik_position_error_m = self.max_ik_rotation_error_rad = 0.0
             self.scene = gs.Scene(
-                sim_options=gs.options.SimOptions(dt=DT, substeps=substeps, gravity=(0.0, 0.0, -9.81)),
+                sim_options=gs.options.SimOptions(dt=self.sim_dt, substeps=substeps, gravity=(0.0, 0.0, -9.81)),
                 rigid_options=gs.options.RigidOptions(
                     enable_self_collision=False,
                     enable_adjacent_collision=False,
-                    constraint_timeconst=0.005,
+                    constraint_timeconst=self.constraint_timeconst_s,
                     iterations=CONSTRAINT_ITERATIONS,
                     tolerance=CONSTRAINT_TOLERANCE,
                     friction_cone=gs.friction_cone.elliptic,
@@ -1168,19 +1179,24 @@ class BioG2PickPlaceSimulation:
             )
         self.joint_rows = []
         self.time_s = 0.0
-        for _ in range(10):
-            self.control_arm(home_arm_q, np.zeros(len(self.arm_dof_idx)))
-            self.controller.apply(DT)
+        self._prev_arm_target_q = np.asarray(home_arm_q, dtype=np.float64).copy()
+        warmup_dt = getattr(self, "sim_dt", BIO_G2_SIM_DT)
+        n_phys = getattr(self, "n_phys_steps", 1)
+        zero_qd = np.zeros(len(self.arm_dof_idx), dtype=np.float64)
+        for _ in range(10 * n_phys):
+            self.control_arm(home_arm_q, zero_qd)
+            self.controller.apply(warmup_dt)
             self.scene.step(update_visualizer=False)
 
-    def control_arm(self, target_q, target_dq) -> None:
+    def control_arm(self, target_q, target_dq, *, dt_s: float | None = None) -> None:
+        step_dt = getattr(self, "sim_dt", BIO_G2_SIM_DT) if dt_s is None else float(dt_s)
         arm_q = np.asarray(self.adapter.positions()[self.arm_dof_idx], dtype=np.float64)
         arm_qd = np.asarray(self.adapter.velocities()[self.arm_dof_idx], dtype=np.float64)
         out = self.arm_servo.step(
             np.asarray(target_q, dtype=np.float64),
             arm_q,
             arm_qd,
-            dt_s=DT,
+            dt_s=step_dt,
             target_qd=np.asarray(target_dq, dtype=np.float64),
         )
         reference = out.position_ref_rad[0].detach().cpu().numpy()
@@ -1261,9 +1277,24 @@ class BioG2PickPlaceSimulation:
                     speed_mm_s=speed_mm_s,
                     force_percent=force_percent,
                 )
-        self.control_arm(target_q, target_dq)
-        self.controller.apply(DT)
-        self.scene.step(update_visualizer=False)
+        sim_dt = getattr(self, "sim_dt", BIO_G2_SIM_DT)
+        n_phys = getattr(self, "n_phys_steps", 1)
+        prev_q = getattr(self, "_prev_arm_target_q", None)
+        q_prev = target_q if prev_q is None else np.asarray(prev_q, dtype=np.float64)
+        step_single_arm_firmware_subticks(
+            self.scene,
+            getattr(self, "robot", None),
+            self.arm_dof_idx,
+            q_prev=q_prev,
+            q_target=target_q,
+            target_qd=target_dq,
+            n_phys=n_phys,
+            sim_dt=sim_dt,
+            arm_step=lambda q_sub, qd_sub, _dt_s: self.control_arm(q_sub, qd_sub),
+            actuator_step=self.controller.apply,
+            scene_step=lambda: self.scene.step(update_visualizer=False),
+        )
+        self._prev_arm_target_q = np.asarray(target_q, dtype=np.float64).copy()
         self.time_s += DT
 
         row = self.controller.telemetry()
@@ -1542,9 +1573,19 @@ def evaluate_run(rows: list[dict], force_percent: float) -> dict:
 
 
 def compare_substeps(first: dict, second: dict) -> dict:
-    """Check numerical agreement of complete runs at 8 and 32 substeps."""
-    if {first["substeps"], second["substeps"]} != {8, 32}:
-        raise ValueError("Comparison requires substeps 8 and 32")
+    """Check numerical agreement of complete runs at two distinct substep counts."""
+    s1 = first.get("substeps")
+    s2 = second.get("substeps")
+    if (
+        isinstance(s1, bool)
+        or isinstance(s2, bool)
+        or not isinstance(s1, int)
+        or not isinstance(s2, int)
+        or s1 < 1
+        or s2 < 1
+        or s1 == s2
+    ):
+        raise ValueError("Comparison requires two distinct positive integer substep counts")
     if first.get("executor", "servo_j") != second.get("executor", "servo_j"):
         raise ValueError("Comparison settings differ: executor")
     if first.get("robot", "xarm6_1305") != second.get("robot", "xarm6_1305"):
@@ -1686,6 +1727,7 @@ def run_bio_g2_pick_place(
     transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
     substeps: int = DEFAULT_SUBSTEPS,
     force_percent: float = 50.0,
+    has_ft_sensor: bool = False,
     csv_path: Path | None = None,
     summary_path: Path | None = None,
     program: Program | None = None,
@@ -1709,6 +1751,7 @@ def run_bio_g2_pick_place(
         executor=executor,
         substeps=substeps,
         transport_speed_mm_s=transport_speed_mm_s,
+        has_ft_sensor=has_ft_sensor,
     )
     try:
         phases = None if program is not None else default_phases(transport_speed_mm_s)
@@ -1795,6 +1838,9 @@ def run_bio_g2_pick_place(
                 failed = [name for name, passed in evaluation["checks"].items() if not passed]
                 failure = f"Physical acceptance failed: {', '.join(failed)}"
                 failure_details = {"type": "AcceptanceError", "stage": "evaluation", "failed_checks": failed}
+        default_sim_rate_hz = resolve_firmware_control_rate_hz(has_ft_sensor=has_ft_sensor)
+        default_sim_dt = 1.0 / default_sim_rate_hz
+        default_timeconst_s = max(0.005, 2.0 * (default_sim_dt / max(1, substeps)))
         summary = {
             "passed": evaluation["passed"],
             "backend": backend,
@@ -1813,7 +1859,10 @@ def run_bio_g2_pick_place(
             "transport_speed_mm_s": transport_speed_mm_s,
             "substeps": substeps,
             "dt_s": DT,
-            "constraint_timeconst_s": 0.005,
+            "task_rate_hz": 1.0 / DT,
+            "sim_rate_hz": getattr(sim, "sim_rate_hz", default_sim_rate_hz),
+            "sim_dt_s": getattr(sim, "sim_dt", default_sim_dt),
+            "constraint_timeconst_s": getattr(sim, "constraint_timeconst_s", default_timeconst_s),
             "constraint_tolerance": CONSTRAINT_TOLERANCE,
             "constraint_max_iterations": CONSTRAINT_ITERATIONS,
             "contact_sol_params": list(CONTACT_SOL_PARAMS),
@@ -1868,6 +1917,7 @@ class BioG2SimContext:
     backend: str = "gpu"
     headless: bool = True
     preflight_sha256: str | None = None
+    has_ft_sensor: bool = False
 
 
 def bio_g2_safety_config(
@@ -2263,6 +2313,7 @@ def replay_bio_g2(
     force_percent = float(meta.get("force_percent", 50.0))  # type: ignore[arg-type]
     backend = str(getattr(ctx, "backend", "gpu"))
     headless = bool(getattr(ctx, "headless", True))
+    has_ft_sensor = bool(getattr(ctx, "has_ft_sensor", False))
     preflight_sha256 = getattr(ctx, "preflight_sha256", None)
     actual_sha256 = program_sha256(program)
     if preflight_sha256 is not None and actual_sha256 != str(preflight_sha256):
@@ -2280,6 +2331,7 @@ def replay_bio_g2(
         transport_speed_mm_s=transport_speed_mm_s,
         substeps=substeps,
         force_percent=force_percent,
+        has_ft_sensor=has_ft_sensor,
         csv_path=resolved_csv,
         summary_path=resolved_report,
         program=program,

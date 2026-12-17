@@ -18,9 +18,14 @@ import genesis as gs
 import numpy as np
 import torch
 
+from ufactory.control import ERROR_COLLISION, ERROR_INVALID_MODE, ERROR_NONE, STATE_READY
 from ufactory.grippers.lite6 import LITE6_GRIPPER_HOLD_BIAS_GAP_M
 from ufactory.robots.capabilities import GripperActuationKind
-from ufactory.simulation import CollisionMonitorError, reset_arm_servo, step_arm_servo
+from ufactory.simulation import (
+    CollisionMonitorError,
+    reset_arm_servo,
+    step_single_arm_firmware_subticks,
+)
 from ufactory.simulation.gripper_protocol import SuctionCommand
 from ufactory.simulation.pneumatic_gripper import (
     Lite6PneumaticSimGripper,
@@ -126,6 +131,25 @@ def resolve_sim_rate_hz(ctx: TrajSceneContext, default_rate_hz: float) -> float:
     return float(default_rate_hz)
 
 
+def controller_not_ready_error(arm_controller: object | None) -> tuple[int, str] | None:
+    """Return ``(error_code, message)`` when ``arm_controller`` is halted or has an active fault."""
+
+    if arm_controller is None:
+        return None
+    err_code = int(getattr(arm_controller, "error_code", ERROR_NONE))
+    ctrl_state = int(getattr(arm_controller, "state", STATE_READY))
+    if err_code == ERROR_NONE and ctrl_state == STATE_READY:
+        return None
+    code = err_code if err_code != ERROR_NONE else ERROR_INVALID_MODE
+    if err_code != ERROR_NONE:
+        msg = (
+            f"controller is not ready (state={ctrl_state}, error_code={err_code}); call clean_error() before replaying"
+        )
+    else:
+        msg = f"controller is not ready (state={ctrl_state}); set state={STATE_READY} before replaying"
+    return code, msg
+
+
 def replay_sim(
     program: Program,
     ctx: TrajSceneContext | BioG2SimContext | Any,
@@ -212,6 +236,52 @@ def replay_sim(
     sim_time_acc = 0.0
     if not np.isfinite(final_metric_settle_s) or final_metric_settle_s < 0.0:
         raise ValueError("final_metric_settle_s must be finite and non-negative")
+
+    arm_servo = getattr(ctx, "arm_servo", None)
+    arm_controller = getattr(ctx, "arm_controller", None)
+    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
+    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
+
+    blocked = controller_not_ready_error(arm_controller)
+    if blocked is not None:
+        blocked_code, blocked_msg = blocked
+        if arm_collision_monitor is not None:
+            arm_collision_monitor.hold_stopped(arm_servo=arm_servo)
+        report = SimReport(
+            total_duration=0.0,
+            total_ticks=0,
+            metric_settle_ticks=0,
+            completed=False,
+            error_code=blocked_code,
+            failure_reason=blocked_msg,
+            timing_passed=False,
+            transport_passed=False,
+        )
+        if blocked_code == ERROR_COLLISION and arm_collision_monitor is not None:
+            prev_res = arm_collision_monitor.triggered_result
+            if prev_res is None and arm_controller is not None:
+                cand = getattr(arm_controller, "last_collision_check", None)
+                if cand is not None and getattr(cand, "triggered", False):
+                    prev_res = cand
+            if prev_res is not None:
+                report.collision_event = arm_collision_monitor.collision_event_dict(
+                    prev_res,
+                    phase="pre-replay",
+                    tick=0,
+                )
+        obj_pos = ctx.obj.get_pos()[0]
+        place_target_world = np.asarray(ctx.base_to_world(ctx.place_pos_base), dtype=np.float64)
+        place_target_t = torch.as_tensor(place_target_world, device=obj_pos.device, dtype=obj_pos.dtype)
+        report.place_error_mm = float(torch.norm(obj_pos - place_target_t).item() * 1000.0)
+        final_link6 = np.array([ik_link.get_pos()[0][i].item() for i in range(3)])
+        home_world = np.array(ctx.base_to_world(ctx.home_pos_base))
+        report.home_drift_mm = float(np.linalg.norm(final_link6 - home_world) * 1000.0)
+        if csv_path is not None or sim_report_path is not None:
+            from ufactory.trajectory.g2_replay import save_sim_report
+
+            save_sim_report(report, csv_path, sim_report_path)
+        return report
+
     report = SimReport(total_duration=program.total_duration, total_ticks=program.total_ticks)
 
     gripper = ctx.gripper
@@ -229,10 +299,6 @@ def replay_sim(
     current_grip_drive = drive_for_gap_m(gripper.open_gap_m, gripper)
     last_q_arm = ctx.home_qpos[arm_idx].astype(np.float64).copy() if len(ctx.home_qpos) else None
     prev_q_arm = None if last_q_arm is None else last_q_arm.copy()
-    arm_servo = getattr(ctx, "arm_servo", None)
-    arm_controller = getattr(ctx, "arm_controller", None)
-    arm_feedforward = bool(getattr(ctx, "arm_feedforward", False))
-    arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
     if arm_collision_monitor is not None:
         arm_collision_monitor.reset()
     if arm_servo is not None and last_q_arm is not None:
@@ -247,6 +313,30 @@ def replay_sim(
     )
     buffers.arm_numpy = buffers.arm_cpu.numpy()
     buffers.gripper_numpy = buffers.gripper_cpu.numpy()
+
+    def _pd_arm_step(q_sub: np.ndarray, _qd_sub: np.ndarray | None, _dt_s: float) -> None:
+        assert buffers.arm_numpy is not None
+        np.copyto(buffers.arm_numpy[0], np.asarray(q_sub, dtype=buffers.arm_numpy.dtype))
+        buffers.arm.copy_(buffers.arm_cpu, non_blocking=True)
+        robot.control_dofs_position(buffers.arm, arm_idx)
+
+    def _write_legacy_gripper_targets(active_idx: list[int], drive: float, targets: np.ndarray | None) -> None:
+        if pneumatic_gripper is not None or suction_gripper is not None or not active_idx:
+            return
+        if targets is None:
+            buffers.gripper.fill_(float(drive))
+        else:
+            assert buffers.gripper_numpy is not None
+            width = len(active_idx)
+            np.copyto(buffers.gripper_numpy[0, :width], np.asarray(targets, dtype=buffers.gripper_numpy.dtype))
+            buffers.gripper.copy_(buffers.gripper_cpu, non_blocking=True)
+        robot.control_dofs_position(buffers.gripper[:, : len(active_idx)], active_idx)
+
+    autonomous_actuator_step = (
+        pneumatic_gripper.apply
+        if pneumatic_gripper is not None
+        else (suction_gripper.apply if suction_gripper is not None else None)
+    )
 
     current_status: PhaseStatus | None = None
     try:
@@ -301,7 +391,12 @@ def replay_sim(
                 opening_start_targets: dict[int, float] | None = None
                 opening_start_finger_span_m: float | None = None
                 nominal_opening_start_drive: float | None = None
-                if is_opening and all_opening_grip_control_idx:
+                if (
+                    pneumatic_gripper is None
+                    and suction_gripper is None
+                    and is_opening
+                    and all_opening_grip_control_idx
+                ):
                     opening_positions = (
                         robot.get_dofs_position(all_opening_grip_control_idx)[0]
                         .detach()
@@ -313,56 +408,63 @@ def replay_sim(
                     if initial_opening_grip_control_idx and initial_opening_clearance_m > 0.0:
                         opening_start_finger_span_m = _finger_span_m(ctx)
                     nominal_opening_start_drive = resolve_tick_grip_drive(samples, 0, gripper)
+                pneumatic_latch = (
+                    (lambda _dt_s: pneumatic_gripper.observe_and_latch_contact())
+                    if (pneumatic_gripper is not None and is_closing)
+                    else None
+                )
                 for t in range(n):
                     planned_grip_drive = resolve_tick_grip_drive(samples, t, gripper)
                     grip_targets: np.ndarray | None = None
-                    if is_opening and all_opening_grip_control_idx:
-                        assert opening_start_targets is not None
-                        assert nominal_opening_start_drive is not None
-                        denominator = final_target_drive - nominal_opening_start_drive
-                        alpha = (
-                            1.0
-                            if binary_gripper_commands or abs(denominator) < 1e-12
-                            else (planned_grip_drive - nominal_opening_start_drive) / denominator
-                        )
-                        alpha = float(np.clip(alpha, 0.0, 1.0))
-                        if (
-                            opening_start_finger_span_m is not None
-                            and _finger_span_m(ctx) < opening_start_finger_span_m + initial_opening_clearance_m
-                        ):
-                            segment_grip_control_idx = initial_opening_grip_control_idx
-                        else:
-                            segment_grip_control_idx = opening_grip_control_idx
-                        grip_targets = np.asarray(
-                            [
-                                opening_start_targets[idx] + alpha * (final_target_drive - opening_start_targets[idx])
-                                for idx in segment_grip_control_idx
-                            ],
-                            dtype=np.float64,
-                        )
-                        drive_start = opening_start_targets.get(grip_idx[0], planned_grip_drive)
-                        current_grip_drive = float(drive_start + alpha * (final_target_drive - drive_start))
-                    elif not is_holding_gap:
-                        current_grip_drive = (
-                            contact_hold_drive if contact_hold_drive is not None else planned_grip_drive
-                        )
+                    if pneumatic_gripper is None and suction_gripper is None:
+                        if is_opening and all_opening_grip_control_idx:
+                            assert opening_start_targets is not None
+                            assert nominal_opening_start_drive is not None
+                            denominator = final_target_drive - nominal_opening_start_drive
+                            alpha = (
+                                1.0
+                                if binary_gripper_commands or abs(denominator) < 1e-12
+                                else (planned_grip_drive - nominal_opening_start_drive) / denominator
+                            )
+                            alpha = float(np.clip(alpha, 0.0, 1.0))
+                            if (
+                                opening_start_finger_span_m is not None
+                                and _finger_span_m(ctx) < opening_start_finger_span_m + initial_opening_clearance_m
+                            ):
+                                segment_grip_control_idx = initial_opening_grip_control_idx
+                            else:
+                                segment_grip_control_idx = opening_grip_control_idx
+                            grip_targets = np.asarray(
+                                [
+                                    opening_start_targets[idx]
+                                    + alpha * (final_target_drive - opening_start_targets[idx])
+                                    for idx in segment_grip_control_idx
+                                ],
+                                dtype=np.float64,
+                            )
+                            drive_start = opening_start_targets.get(grip_idx[0], planned_grip_drive)
+                            current_grip_drive = float(drive_start + alpha * (final_target_drive - drive_start))
+                        elif not is_holding_gap:
+                            current_grip_drive = (
+                                contact_hold_drive if contact_hold_drive is not None else planned_grip_drive
+                            )
+                        _write_legacy_gripper_targets(segment_grip_control_idx, current_grip_drive, grip_targets)
                     n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
-                    _step(
-                        robot,
+                    step_single_arm_firmware_subticks(
                         scene,
+                        robot,
                         arm_idx,
-                        segment_grip_control_idx,
-                        last_q_arm,
-                        grip_drive=current_grip_drive,
-                        grip_targets=grip_targets,
-                        buffers=buffers,
-                        physics_steps=n_phys,
+                        q_prev=last_q_arm,
+                        q_target=last_q_arm,
+                        target_qd=zero_arm_qd,
+                        n_phys=n_phys,
+                        sim_dt=sim_dt,
                         arm_servo=arm_servo,
                         arm_controller=arm_controller,
                         arm_feedforward=arm_feedforward,
-                        sim_dt=sim_dt,
-                        target_qd=zero_arm_qd,
-                        suction_gripper=suction_gripper,
+                        arm_step=_pd_arm_step if arm_servo is None else None,
+                        actuator_step=autonomous_actuator_step,
+                        post_step=pneumatic_latch,
                         arm_collision_monitor=arm_collision_monitor,
                         phase=status.label,
                         tick=t,
@@ -371,7 +473,9 @@ def replay_sim(
                     if on_tick is not None:
                         on_tick(seg, t)
                     if (
-                        is_closing
+                        pneumatic_gripper is None
+                        and suction_gripper is None
+                        and is_closing
                         and _latches_contact_during_close(gripper, sim_gripper=sim_gripper)
                         and contact_hold_drive is None
                         and _has_bilateral_finger_object_contact(ctx)
@@ -386,7 +490,11 @@ def replay_sim(
                 if is_closing:
                     # The normalized closing fraction has the same direction for
                     # G2 and Lite6 despite their opposite joint directions.
-                    if grip_idx:
+                    if pneumatic_gripper is not None:
+                        if not pneumatic_gripper.contact_latched:
+                            pneumatic_gripper.latch_current_hold()
+                        current_grip_drive = pneumatic_gripper.current_target_drive
+                    elif suction_gripper is None and grip_idx:
                         if contact_hold_drive is not None:
                             current_grip_drive = contact_hold_drive
                         else:
@@ -411,28 +519,29 @@ def replay_sim(
                         if seg.kind == "movel":
                             status.ik_duration_ms += (time.perf_counter_ns() - ik_started) / 1e6
                     last_q_arm = q_arm
+                    tick_q_prev = q_arm if prev_q_arm is None else prev_q_arm
                     target_qd = (
                         zero_arm_qd
                         if prev_q_arm is None
                         else np.clip((q_arm - prev_q_arm) / ctrl_dt, -math.pi, math.pi)
                     )
                     prev_q_arm = q_arm.copy()
+                    _write_legacy_gripper_targets(grip_control_idx, current_grip_drive, None)
                     n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
-                    _step(
-                        robot,
+                    step_single_arm_firmware_subticks(
                         scene,
+                        robot,
                         arm_idx,
-                        grip_control_idx,
-                        q_arm,
-                        grip_drive=current_grip_drive,
-                        buffers=buffers,
-                        physics_steps=n_phys,
+                        q_prev=tick_q_prev,
+                        q_target=q_arm,
+                        target_qd=target_qd,
+                        n_phys=n_phys,
+                        sim_dt=sim_dt,
                         arm_servo=arm_servo,
                         arm_controller=arm_controller,
                         arm_feedforward=arm_feedforward,
-                        sim_dt=sim_dt,
-                        target_qd=target_qd,
-                        suction_gripper=suction_gripper,
+                        arm_step=_pd_arm_step if arm_servo is None else None,
+                        actuator_step=autonomous_actuator_step,
                         arm_collision_monitor=arm_collision_monitor,
                         phase=status.label,
                         tick=t,
@@ -468,36 +577,39 @@ def replay_sim(
         report.metric_settle_ticks = int(np.ceil(float(final_metric_settle_s) * rate))
         for settle_tick in range(report.metric_settle_ticks):
             n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
-            for _ in range(n_phys):
-                if arm_servo is not None and last_q_arm is not None:
-                    step_arm_servo(
-                        robot,
-                        arm_idx,
-                        last_q_arm,
-                        dt_s=sim_dt,
-                        arm_servo=arm_servo,
-                        target_qd=zero_arm_qd,
-                        arm_controller=arm_controller,
-                        enable_feedforward=arm_feedforward,
-                    )
-                scene.step()
-                if arm_collision_monitor is not None:
-                    arm_collision_monitor.observe_and_raise(
-                        scene,
-                        dt_s=sim_dt,
-                        target_qd_rad_s=zero_arm_qd,
-                        arm_servo=arm_servo,
-                        arm_feedforward=arm_feedforward,
-                        phase="final-settle",
-                        tick=settle_tick,
-                    )
+            step_single_arm_firmware_subticks(
+                scene,
+                robot,
+                arm_idx,
+                q_prev=last_q_arm,
+                q_target=last_q_arm,
+                target_qd=zero_arm_qd,
+                n_phys=n_phys,
+                sim_dt=sim_dt,
+                arm_servo=arm_servo,
+                arm_controller=arm_controller,
+                arm_feedforward=arm_feedforward,
+                arm_step=_pd_arm_step if (arm_servo is None and last_q_arm is not None) else None,
+                actuator_step=autonomous_actuator_step,
+                arm_collision_monitor=arm_collision_monitor,
+                phase="final-settle",
+                tick=settle_tick,
+            )
             assert_finite_replay_state(ctx, phase="final-settle", tick=settle_tick)
     except CollisionMonitorError as exc:
         if current_status is not None and current_status not in report.phases:
             current_status.ticks = max(1, exc.tick + 1)
             current_status.duration = current_status.ticks / rate
             report.phases.append(current_status)
+            report.metric_settle_ticks = 0
+        elif exc.phase == "final-settle":
+            report.metric_settle_ticks = max(1, exc.tick + 1)
+        executed_ticks = sum(phase.ticks for phase in report.phases)
+        report.total_ticks = executed_ticks
+        report.total_duration = executed_ticks / rate
         report.completed = False
+        report.timing_passed = False
+        report.transport_passed = False
         report.error_code = int(exc.error_code)
         report.failure_reason = str(exc.result.message)
         if arm_collision_monitor is not None:
@@ -516,7 +628,9 @@ def replay_sim(
     final_link6 = np.array([ik_link.get_pos()[0][i].item() for i in range(3)])
     home_world = np.array(ctx.base_to_world(ctx.home_pos_base))
     report.home_drift_mm = float(np.linalg.norm(final_link6 - home_world) * 1000.0)
-    if opening_only_grip_idx:
+    if pneumatic_gripper is not None:
+        pneumatic_gripper.release_passive_dofs()
+    elif opening_only_grip_idx:
         # Opening may temporarily put extra mimic DOFs into position-control
         # mode.  Genesis latches that mode across replay calls, so a later
         # close that intentionally drives only the master joint would otherwise
@@ -562,70 +676,6 @@ def assert_finite_replay_state(ctx: TrajSceneContext, *, phase: str, tick: int) 
         tensor = torch.as_tensor(value)
         if not bool(torch.isfinite(tensor).all().item()):
             raise RuntimeError(f"Physical replay produced NaN or Inf in {name} at {phase} tick {tick}")
-
-
-def _step(
-    robot,
-    scene,
-    arm_idx,
-    grip_control_idx,
-    q_arm_target,
-    grip_drive,
-    *,
-    buffers: _TensorBuffers,
-    grip_targets: np.ndarray | None = None,
-    physics_steps: int = 1,
-    arm_servo: object | None = None,
-    arm_controller: object | None = None,
-    arm_feedforward: bool = False,
-    sim_dt: float | None = None,
-    target_qd: np.ndarray | None = None,
-    suction_gripper: VacuumSuctionSimGripper | None = None,
-    arm_collision_monitor: object | None = None,
-    phase: str = "",
-    tick: int = 0,
-):
-    """Send one control tick and step the scene."""
-    if arm_servo is None and q_arm_target is not None:
-        assert buffers.arm_numpy is not None
-        np.copyto(buffers.arm_numpy[0], np.asarray(q_arm_target, dtype=buffers.arm_numpy.dtype))
-        buffers.arm.copy_(buffers.arm_cpu, non_blocking=True)
-        robot.control_dofs_position(buffers.arm, arm_idx)
-    if grip_control_idx:
-        if grip_targets is None:
-            buffers.gripper.fill_(float(grip_drive))
-        else:
-            assert buffers.gripper_numpy is not None
-            width = len(grip_control_idx)
-            np.copyto(buffers.gripper_numpy[0, :width], np.asarray(grip_targets, dtype=buffers.gripper_numpy.dtype))
-            buffers.gripper.copy_(buffers.gripper_cpu, non_blocking=True)
-        robot.control_dofs_position(buffers.gripper[:, : len(grip_control_idx)], grip_control_idx)
-    step_dt = float(sim_dt) if sim_dt is not None else 0.02
-    for _ in range(int(physics_steps)):
-        if arm_servo is not None and q_arm_target is not None:
-            step_arm_servo(
-                robot,
-                arm_idx,
-                q_arm_target,
-                dt_s=step_dt,
-                arm_servo=arm_servo,
-                target_qd=target_qd,
-                arm_controller=arm_controller,
-                enable_feedforward=arm_feedforward,
-            )
-        if suction_gripper is not None:
-            suction_gripper.apply(step_dt)
-        scene.step()
-        if arm_collision_monitor is not None:
-            arm_collision_monitor.observe_and_raise(
-                scene,
-                dt_s=step_dt,
-                target_qd_rad_s=target_qd,
-                arm_servo=arm_servo,
-                arm_feedforward=arm_feedforward,
-                phase=phase,
-                tick=tick,
-            )
 
 
 def _current_drive(robot, grip_idx) -> float:

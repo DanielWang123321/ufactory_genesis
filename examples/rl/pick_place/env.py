@@ -25,6 +25,7 @@ from ufactory.simulation import (
     configure_g2_mimic_constraints,
     make_rigid_options,
     reset_scene_sensors,
+    step_batched_arm_firmware_subticks,
     validate_g2_contact_substeps,
 )
 from ufactory.simulation.g2_adapter import apply_batch_control, configure_g2_drive, measured_gap_mm, pad_centers
@@ -78,7 +79,8 @@ from .metrics import (
 ENV_VERSION = PICK_PLACE_ENV_VERSION
 NUM_OBS = PICK_PLACE_NUM_OBS
 DT = 0.02
-SUBSTEPS = 32
+SIM_RATE_HZ = 250.0
+SUBSTEPS = 2
 EPISODE_LENGTH_S = 8.0
 ACTION_SCALE = 0.005
 GAP_ACTION_SCALE = 0.003
@@ -152,8 +154,13 @@ class XArm6PickPlaceEnv:
             )
 
         self.ctrl_dt = float(env_cfg.get("ctrl_dt", DT))
+        self.sim_rate_hz = float(env_cfg.get("sim_rate_hz", SIM_RATE_HZ))
+        if not math.isfinite(self.sim_rate_hz) or self.sim_rate_hz <= 0.0:
+            raise ValueError(f"sim_rate_hz must be finite and positive, got {self.sim_rate_hz!r}")
+        self.sim_dt = 1.0 / self.sim_rate_hz
+        self.n_phys_steps = max(1, int(round(self.ctrl_dt / self.sim_dt)))
         self.substeps = int(env_cfg.get("substeps", SUBSTEPS))
-        substep_dt = validate_g2_contact_substeps(dt=self.ctrl_dt, substeps=self.substeps)
+        substep_dt = validate_g2_contact_substeps(dt=self.sim_dt, substeps=self.substeps)
         self.max_episode_length = math.ceil(float(env_cfg.get("episode_length_s", EPISODE_LENGTH_S)) / self.ctrl_dt)
         finger_sensor_opts = validate_pick_place_contact_force_sensor_config(
             env_cfg.get("contact_force_sensor"),
@@ -208,7 +215,7 @@ class XArm6PickPlaceEnv:
         )
 
         constraint_timeconst = max(
-            float(env_cfg.get("constraint_time_constant_s", 0.00125)),
+            float(env_cfg.get("constraint_time_constant_s", 0.005)),
             2.0 * substep_dt,
         )
         self.scene = gs.Scene(
@@ -217,7 +224,7 @@ class XArm6PickPlaceEnv:
                 camera_lookat=(0.30, 0.15, 0.12),
                 camera_fov=38,
             ),
-            sim_options=gs.options.SimOptions(dt=self.ctrl_dt, substeps=self.substeps),
+            sim_options=gs.options.SimOptions(dt=self.sim_dt, substeps=self.substeps),
             rigid_options=make_rigid_options(
                 gs,
                 constraint_solver=str(env_cfg.get("constraint_solver", "newton")),
@@ -532,8 +539,8 @@ class XArm6PickPlaceEnv:
         self.ik_rejects += reject.float()
         return torch.where(reject[:, None], self.q_target, q), reject
 
-    def _apply_action(self, actions: torch.Tensor, current_measured_gap: torch.Tensor) -> None:
-        """Integrate every action channel into commands; zero actions hold them."""
+    def _apply_action(self, actions: torch.Tensor, current_measured_gap: torch.Tensor) -> torch.Tensor:
+        """Integrate every action channel into commands and return previous arm joint target."""
         ee = self.ee_link.get_pos()
         base_setpoint = self.ee_setpoint
         at_release_table = None
@@ -641,15 +648,8 @@ class XArm6PickPlaceEnv:
         q, reject = self._solve_ik(target)
         accepted = moving & (~reject)
         self.ee_setpoint = torch.where(accepted[:, None], target, base_setpoint)
+        q_prev = self.q_target.clone()
         self.q_target = torch.where(accepted[:, None], q, self.q_target)
-        arm_servo = getattr(self, "arm_servo", None)
-        if arm_servo is not None:
-            q_meas = self.robot.get_dofs_position(self.arm_dof_idx)
-            qd_meas = self.robot.get_dofs_velocity(self.arm_dof_idx)
-            out = arm_servo.step(self.q_target, q_meas, qd_meas, dt_s=self.ctrl_dt)
-            arm_servo.apply(self.robot, self.arm_dof_idx, out)
-        else:
-            self.robot.control_dofs_position(self.q_target, self.arm_dof_idx)
         base_gap = self.gap_cmd
         gap_act = actions[:, 3]
         if at_release_table is not None:
@@ -662,12 +662,31 @@ class XArm6PickPlaceEnv:
             gap_act = torch.where(unclamping_at_table, gap_act.clamp(min=0.0), gap_act)
         self.gap_cmd = (base_gap + gap_act * self.gap_action_scale).clamp(self.close_floor_gap_m, GRIPPER_G2_OPEN_GAP_M)
         self.g2_controller.command(self.gap_cmd * 1000, self.g2_speed_percent, self.g2_force_percent)
-        apply_batch_control(
+        return q_prev
+
+    def _step_physics(self, q_prev: torch.Tensor) -> None:
+        """Advance one control tick over firmware-rate sub-ticks."""
+        n_phys = int(getattr(self, "n_phys_steps", 1))
+        sim_dt = float(getattr(self, "sim_dt", self.ctrl_dt))
+        target_qd = (self.q_target - q_prev) / self.ctrl_dt
+        step_batched_arm_firmware_subticks(
+            self.scene,
             self.robot,
-            self.g2_controller,
-            self.gripper_dof_idx,
-            current_measured_gap * 1000,
-            self.ctrl_dt,
+            self.arm_dof_idx,
+            q_prev=q_prev,
+            q_target=self.q_target,
+            target_qd=target_qd,
+            n_phys=n_phys,
+            sim_dt=sim_dt,
+            arm_servo=getattr(self, "arm_servo", None),
+            actuator_step=lambda dt_s: apply_batch_control(
+                self.robot,
+                self.g2_controller,
+                self.gripper_dof_idx,
+                self.measured_gap() * 1000.0,
+                dt_s,
+            ),
+            update_visualizer=True,
         )
 
     def _potential(self) -> torch.Tensor:
@@ -834,8 +853,8 @@ class XArm6PickPlaceEnv:
         action_penalty = self._action_penalty(actions)
         actions = actions.clamp(-self.action_clip, self.action_clip)
         old_potential = self._potential()
-        self._apply_action(actions, self.measured_gap())
-        self.scene.step()
+        q_prev = self._apply_action(actions, self.measured_gap())
+        self._step_physics(q_prev)
         self.episode_length_buf += 1
         self.total_env_steps += self.num_envs
         self.last_actions = actions.clone()

@@ -29,7 +29,7 @@ def test_packaging_profiles_are_available_for_all_supported_robots(robot: str) -
     assert config.gripper is not None
     assert layout.object_size_m == pytest.approx((0.030, 0.030, 0.030))
     assert layout.object_mass_kg == pytest.approx(0.017)
-    assert config.simulation.substeps == 32
+    assert config.simulation.substeps == 2
     assert "simulation_substeps" not in config.task.parameters
 
 
@@ -50,9 +50,9 @@ def test_g2_packaging_scene_rejects_unsafe_global_substeps_before_build() -> Non
     config = load_runtime_config(
         "xarm6",
         task="packaging_showcase",
-        overrides={"simulation.substeps": 31},
+        overrides={"simulation.substeps": 1},
     )
-    with pytest.raises(ValueError, match=r"0\.625 ms.*substeps=31.*at least 32"):
+    with pytest.raises(ValueError, match=r"2\.5 ms.*substeps=1.*at least 2"):
         build_packaging_scene(show_viewer=False, runtime_config=config)
 
 

@@ -260,12 +260,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable firmware-aligned DLS singularity avoidance (mirrors set_allow_approx_motion(True))",
     )
-    parser.add_argument(
-        "--sim-rate-hz",
-        type=float,
-        default=None,
-        help="Override Genesis physics simulation step rate in Hz (default: 50.0)",
-    )
     add_viewer_arg(parser, default_open=False, help="Sim: hold final viewer frame; real: mirror viewer")
     parser.add_argument("--playback-speed", type=float, default=1.0, help="Simulation-only playback multiplier")
     parser.add_argument("--cycles", type=_positive_cycles, default=None, help="Simulation cycle count (default: 1)")
@@ -325,8 +319,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     cli_overrides: dict[str, Any] = dict(gripper_overrides)
     if args.allow_approx_motion:
         cli_overrides["motion.allow_approx_motion"] = True
-    if args.sim_rate_hz is not None:
-        cli_overrides["simulation.rate_hz"] = args.sim_rate_hz
     try:
         config = load_runtime_config(
             robot_name,

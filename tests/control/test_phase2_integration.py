@@ -141,7 +141,7 @@ def test_physics_steps_for_tick_rates() -> None:
         physics_steps_for_tick(0.0, 50.0)
 
 
-def test_cli_print_config_accepts_allow_approx_motion_and_sim_rate_hz(capsys) -> None:
+def test_cli_print_config_accepts_allow_approx_motion_and_rejects_removed_sim_rate_flag(capsys) -> None:
     rc1 = pick_place.main(
         [
             "--robot",
@@ -151,8 +151,6 @@ def test_cli_print_config_accepts_allow_approx_motion_and_sim_rate_hz(capsys) ->
             "--executor",
             "servo_cartesian",
             "--allow-approx-motion",
-            "--sim-rate-hz",
-            "250",
             "--print-config",
         ]
     )
@@ -160,6 +158,7 @@ def test_cli_print_config_accepts_allow_approx_motion_and_sim_rate_hz(capsys) ->
     assert rc1 == 0
     assert "allow_approx_motion: true" in out1
     assert "rate_hz: 250.0" in out1
+    assert "substeps: 2" in out1
 
     rc2 = packaging.main(
         [
@@ -168,15 +167,24 @@ def test_cli_print_config_accepts_allow_approx_motion_and_sim_rate_hz(capsys) ->
             "--mode",
             "sim",
             "--allow-approx-motion",
-            "--sim-rate-hz",
-            "100",
             "--print-config",
         ]
     )
     out2 = capsys.readouterr().out
     assert rc2 == 0
     assert "allow_approx_motion: true" in out2
-    assert "rate_hz: 100.0" in out2
+    assert "rate_hz: 250.0" in out2
+    assert "substeps: 2" in out2
+
+    for fn in (pick_place.main, packaging.main):
+        with pytest.raises(SystemExit) as exc:
+            fn(["--robot", "uf850", "--mode", "dry-run", "--sim-rate-hz", "250"])
+        assert exc.value.code == 2
+
+
+def test_arm_controller_resolves_firmware_control_rate_from_ft_sensor() -> None:
+    assert ArmController.from_robot("xarm7", has_ft_sensor=False).control_rate_hz == pytest.approx(250.0)
+    assert ArmController.from_robot("xarm7", has_ft_sensor=True).control_rate_hz == pytest.approx(200.0)
 
 
 def test_mirror_and_ik_compile_use_injected_arm_controller() -> None:

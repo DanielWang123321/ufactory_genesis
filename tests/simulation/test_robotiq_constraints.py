@@ -73,11 +73,14 @@ class _FakeRobot:
 
 
 def test_substep_guard() -> None:
-    assert validate_robotiq_contact_substeps(dt=0.02, substeps=32, variant="robotiq_2f_85") == pytest.approx(0.000625)
-    with pytest.raises(ValueError, match="Use at least 32 substeps"):
-        validate_robotiq_contact_substeps(dt=0.02, substeps=16, variant="robotiq_2f_140")
+    assert validate_robotiq_contact_substeps(dt=0.005, substeps=2, variant="robotiq_2f_85") == pytest.approx(0.0025)
+    assert validate_robotiq_contact_substeps(dt=0.004, substeps=2, variant="robotiq_2f_140") == pytest.approx(0.002)
+    with pytest.raises(ValueError, match="Use at least 2 substeps"):
+        validate_robotiq_contact_substeps(dt=0.004, substeps=1, variant="robotiq_2f_140")
+    with pytest.raises(ValueError, match="Use at least 8 substeps"):
+        validate_robotiq_contact_substeps(dt=0.02, substeps=7, variant="robotiq_2f_140")
     with pytest.raises(ValueError):
-        validate_robotiq_contact_substeps(dt=0.0, substeps=32)
+        validate_robotiq_contact_substeps(dt=0.0, substeps=2)
 
 
 @pytest.mark.parametrize("variant", ["robotiq_2f_85", "robotiq_2f_140"])

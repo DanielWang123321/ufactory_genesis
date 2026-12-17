@@ -44,6 +44,7 @@ _LAZY_EXPORTS = {
     "BinaryGripperCommand": "ufactory.simulation.gripper_protocol",
     "ContinuousGripperCommand": "ufactory.simulation.gripper_protocol",
     "GripperActuationKind": "ufactory.simulation.gripper_protocol",
+    "GripperSetpointCommand": "ufactory.simulation.gripper_protocol",
     "GripperSimCapabilities": "ufactory.simulation.gripper_protocol",
     "GripperSimCommand": "ufactory.simulation.gripper_protocol",
     "GripperSimSample": "ufactory.simulation.gripper_protocol",
@@ -75,6 +76,8 @@ _LAZY_EXPORTS = {
     "VacuumSuctionSimGripper": "ufactory.simulation.pneumatic_gripper",
     "reset_arm_servo": "ufactory.simulation.joint_servo",
     "step_arm_servo": "ufactory.simulation.joint_servo",
+    "step_batched_arm_firmware_subticks": "ufactory.simulation.firmware_stepper",
+    "step_single_arm_firmware_subticks": "ufactory.simulation.firmware_stepper",
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
     "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
     "add_contact_sensor": "ufactory.simulation.contact_sensors",
@@ -111,6 +114,10 @@ if TYPE_CHECKING:
         add_contact_sensor,
         reset_scene_sensors,
     )
+    from ufactory.simulation.firmware_stepper import (
+        step_batched_arm_firmware_subticks,
+        step_single_arm_firmware_subticks,
+    )
     from ufactory.simulation.g2_adapter import (
         G2_MAX_RIGID_SUBSTEP_DT_S,
         G2_MIMIC_CONSTRAINT_SOL_PARAMS,
@@ -123,6 +130,7 @@ if TYPE_CHECKING:
         BinaryGripperCommand,
         ContinuousGripperCommand,
         GripperActuationKind,
+        GripperSetpointCommand,
         GripperSimCapabilities,
         GripperSimCommand,
         GripperSimSample,
@@ -171,6 +179,7 @@ __all__ = [
     "BinaryGripperCommand",
     "ContinuousGripperCommand",
     "GripperActuationKind",
+    "GripperSetpointCommand",
     "GripperSimCapabilities",
     "GripperSimCommand",
     "GripperSimSample",
@@ -212,6 +221,8 @@ __all__ = [
     "VacuumSuctionSimGripper",
     "reset_arm_servo",
     "step_arm_servo",
+    "step_batched_arm_firmware_subticks",
+    "step_single_arm_firmware_subticks",
     "GenesisRuntimeError",
     "GenesisRuntimeManager",
     "add_contact_force_sensor",

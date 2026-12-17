@@ -89,7 +89,8 @@ def setup_robotiq_pd(
         robot.get_link(f"{spec.prefix}_right_finger"),
         variant=spec.adapter,
     )
-    robot._ufactory_robotiq_demo_cycle = RobotiqDemoCycle(spec.adapter)
+    demo_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
+    robot._ufactory_robotiq_demo_cycle = RobotiqDemoCycle(spec.adapter, dt=demo_dt)
     set_robotiq_pose(robot, spec.adapter, gripper_dof_idx, all_gripper_dof_idx, spec.linkage.drive_lower_rad)
 
 
@@ -121,7 +122,7 @@ def set_robotiq_pose(
         robot.set_dofs_position(np.full(len(active), value), active)
         adapter.reset(gap_mm)
         adapter.command(gap_mm)
-        adapter.apply()
+        adapter.apply(float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)))
         return
     target = np.full(len(active), value)
     robot.set_dofs_position(target, active)
@@ -134,10 +135,12 @@ def control_robotiq_pose(
     gripper_dof_idx: list[int],
     all_gripper_dof_idx: list[int],
     value: float,
+    dt: float | None = None,
 ) -> None:
     del gripper_dof_idx, all_gripper_dof_idx
     spec = get_robotiq_spec(variant)
     adapter = robot._ufactory_robotiq_controller
     position, speed, force = getattr(robot, "_ufactory_robotiq_demo_settings", (0.0, 50.0, 50.0))
+    step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)) if dt is None else float(dt)
     adapter.command(position if value > spec.linkage.drive_lower_rad else spec.open_gap_mm, speed, force)
-    adapter.apply(0.02)
+    adapter.apply(step_dt)

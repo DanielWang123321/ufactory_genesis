@@ -39,8 +39,13 @@ class GripperSimCapabilities:
 
 
 @dataclass(frozen=True)
-class ContinuousGripperCommand:
-    """Gap/speed/force command for linkage servo and lead-screw parallel grippers."""
+class GripperSetpointCommand:
+    """Discrete target setpoint command (gap/speed/force) for servo/lead-screw grippers.
+
+    End-effector actuators receive one-shot setpoint commands (when target state
+    changes) and advance autonomously inside each physics substep/firmware tick
+    independently of arm trajectory streaming.
+    """
 
     gap_mm: float
     speed_percent: float | None = None
@@ -90,7 +95,9 @@ class SuctionCommand:
             raise TypeError(f"SuctionCommand.suction_on must be bool, got {type(self.suction_on).__name__}")
 
 
-GripperSimCommand = Union[ContinuousGripperCommand, BinaryGripperCommand, SuctionCommand]
+# Backward-compatible alias retained for external callers/tests.
+ContinuousGripperCommand = GripperSetpointCommand
+GripperSimCommand = Union[GripperSetpointCommand, BinaryGripperCommand, SuctionCommand]
 
 
 @dataclass(frozen=True)
@@ -180,6 +187,7 @@ __all__ = [
     "BinaryGripperCommand",
     "ContinuousGripperCommand",
     "GripperActuationKind",
+    "GripperSetpointCommand",
     "GripperSimCapabilities",
     "GripperSimCommand",
     "GripperSimSample",

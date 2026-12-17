@@ -89,13 +89,14 @@ def test_dump_config_contains_sources_and_hash_without_importing_genesis():
 
 def test_default_calibrated_g2_contact_profile_is_explicit() -> None:
     simulation = load_runtime_config("xarm6").simulation
-    assert simulation.substeps == 32
+    assert simulation.rate_hz == pytest.approx(250.0)
+    assert simulation.substeps == 2
     assert simulation.constraint_solver == "newton"
     assert simulation.friction_cone == "pyramidal"
     assert simulation.contact_resolution == "convex"
     assert simulation.solver_iterations == 100
     assert simulation.noslip_iterations == G2_NOSLIP_ITERATIONS == 0
-    assert simulation.constraint_time_constant_s == pytest.approx(0.00125)
+    assert simulation.constraint_time_constant_s == pytest.approx(0.005)
     assert simulation.use_gjk_collision is True
 
 
@@ -264,9 +265,9 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     assert bio_cfg.gripper is not None and bio_cfg.gripper.tcp_offset == pytest.approx(
         (157.64, 0.0, 59.5, 0.0, 0.0, 0.0)
     )
-    assert g2_cfg.sha256 == "f2ef50f14da18f7b5ba7516f061506b32f7bd66d91198e5150739b5360e663d8"
-    assert robotiq_cfg.sha256 == "ac29036844145ffe1be1fcb728f97c3928f2f8c2ee15eddb58ae15f5d4ac9a3c"
-    assert bio_cfg.sha256 == "d636c5f31b5247e171dbc344462ca35342f2bf9b2e18c1599989005a86706267"
+    assert g2_cfg.sha256 == "ede016f16da7b25ce2fb3bb6e728def913784a0b1bc9e91a9a98b983aa3d93db"
+    assert robotiq_cfg.sha256 == "402ec4e70cfdadb0c94e115f1ea9d5995057b70f4c1933d12a064b3d7ea543c3"
+    assert bio_cfg.sha256 == "8ad1988cbfcb1412644029502fcb89228fa9292357c0bb5de4bd2106492b5b7a"
 
     overridden = load_runtime_config("xarm6", overrides={"gripper.tcp_offset": [0.0, 0.0, 180.0, 0.0, 0.0, 0.0]})
     assert overridden.sha256 != g2_cfg.sha256
@@ -279,7 +280,10 @@ def test_default_approx_motion_and_simulation_rate_defaults(robot: str) -> None:
     cfg = load_runtime_config(robot)
     assert cfg.motion.allow_approx_motion is False
     assert cfg.motion.rate_hz == pytest.approx(50.0)
-    assert cfg.simulation.rate_hz == pytest.approx(50.0)
+    assert cfg.simulation.rate_hz == pytest.approx(250.0)
+    assert cfg.robot.ft_sensor is None
+    assert cfg.robot.has_ft_sensor is False
+    assert float(cfg.task.parameters["place_object_bottom_clearance_m"]) == pytest.approx(0.001)
 
 
 def test_allow_approx_motion_and_sim_rate_overrides_change_hash_and_validate(tmp_path: Path) -> None:
@@ -288,9 +292,47 @@ def test_allow_approx_motion_and_sim_rate_overrides_change_hash_and_validate(tmp
     rate_cfg = load_runtime_config("uf850", overrides={"simulation.rate_hz": 250.0})
     assert approx_cfg.motion.allow_approx_motion is True
     assert rate_cfg.simulation.rate_hz == pytest.approx(250.0)
+    assert rate_cfg.sha256 == base.sha256
     assert approx_cfg.sha256 != base.sha256
-    assert rate_cfg.sha256 != base.sha256
-    assert approx_cfg.sha256 != rate_cfg.sha256
+
+    for mismatched in (50.0, 200.0):
+        with pytest.raises(ConfigError, match=r"simulation\.rate_hz must match official firmware rate"):
+            load_runtime_config("uf850", overrides={"simulation.rate_hz": mismatched})
+
+    ft_cfg = load_runtime_config("xarm7", overrides={"robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500"})
+    assert ft_cfg.robot.ft_sensor == "ft_sensor_ai1500"
+    assert ft_cfg.robot.has_ft_sensor is True
+    assert ft_cfg.simulation.rate_hz == pytest.approx(200.0)
+
+    ft_explicit_cfg = load_runtime_config(
+        "xarm7",
+        task="reach",
+        overrides={"robot.ft_sensor": "ft_sensor_ai1500"},
+    )
+    assert ft_explicit_cfg.robot.ft_sensor == "ft_sensor_ai1500"
+    assert ft_explicit_cfg.robot.has_ft_sensor is True
+    assert ft_explicit_cfg.simulation.rate_hz == pytest.approx(200.0)
+
+    with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
+        load_runtime_config("xarm7", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
+
+    with pytest.raises(ConfigError, match=r"simulation\.rate_hz must match official firmware rate"):
+        load_runtime_config(
+            "xarm7",
+            overrides={
+                "robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500",
+                "simulation.rate_hz": 250.0,
+            },
+        )
+
+    with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
+        load_runtime_config(
+            "xarm7",
+            overrides={
+                "robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500",
+                "robot.ft_sensor": "none",
+            },
+        )
 
     for bad_approx in (1, "true", 0):
         with pytest.raises(ConfigError, match=r"motion\.allow_approx_motion must be a boolean"):
@@ -299,6 +341,10 @@ def test_allow_approx_motion_and_sim_rate_overrides_change_hash_and_validate(tmp
     for bad_rate in (0.0, -50.0, float("nan"), float("inf"), True):
         with pytest.raises(ConfigError, match=r"simulation\.rate_hz must be finite"):
             load_runtime_config("uf850", overrides={"simulation.rate_hz": bad_rate})
+
+    for bad_clearance in (-0.001, float("nan"), float("inf")):
+        with pytest.raises(ConfigError, match="place_object_bottom_clearance_m"):
+            load_runtime_config("xarm7", overrides={"task.parameters.place_object_bottom_clearance_m": bad_clearance})
 
     bad_yaml = tmp_path / "bad_approx.yaml"
     bad_yaml.write_text("schema_version: 1\nmotion:\n  allow_approx_motion: 1\n", encoding="utf-8")
@@ -352,15 +398,16 @@ def test_invalid_dynamics_profile_and_values_are_rejected(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("robot", ROBOTS)
-def test_reach_uses_8_substeps_without_g2_time_constant_leak(robot: str) -> None:
+def test_reach_uses_unified_2_substeps_without_g2_time_constant_leak(robot: str) -> None:
     cfg = load_runtime_config(robot, task="reach")
     assert cfg.gripper is None
-    assert cfg.simulation.substeps == 8
+    assert cfg.simulation.rate_hz == pytest.approx(250.0)
+    assert cfg.simulation.substeps == 2
     assert cfg.simulation.constraint_time_constant_s == pytest.approx(0.005)
     assert cfg.simulation.noslip_iterations == 0
-    assert load_runtime_config(robot, task="pick_place").simulation.substeps == 32
+    assert load_runtime_config(robot, task="pick_place").simulation.substeps == 2
     if robot != "lite6":
-        assert load_runtime_config(robot, task="packaging_showcase").simulation.substeps == 32
+        assert load_runtime_config(robot, task="packaging_showcase").simulation.substeps == 2
 
 
 def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path: Path) -> None:

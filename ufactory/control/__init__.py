@@ -10,6 +10,8 @@ from ufactory.control.arm_controller import (
     ERROR_NONE,
     ERROR_OVERLOAD,
     ERROR_OVERSPEED,
+    FIRMWARE_CONTROL_RATE_HZ_NO_FT,
+    FIRMWARE_CONTROL_RATE_HZ_WITH_FT,
     MAX_SERVO_RATE_HZ,
     MIN_SERVO_RATE_HZ,
     MODE_POSITION,
@@ -19,6 +21,7 @@ from ufactory.control.arm_controller import (
     STATE_STOP,
     ArmController,
     PlannedMotion,
+    resolve_firmware_control_rate_hz,
 )
 from ufactory.control.collision_detection import (
     C31_CREDIT_GOAL,
@@ -94,6 +97,8 @@ __all__ = [
     "DEFAULT_FRICTION_VEL_EPS_RAD_S",
     "DEFAULT_GRAVITY_DIRECTION",
     "DEFAULT_SERVO_RATE_HZ",
+    "FIRMWARE_CONTROL_RATE_HZ_NO_FT",
+    "FIRMWARE_CONTROL_RATE_HZ_WITH_FT",
     "MAX_COLLISION_SENSITIVITY",
     "MIN_COLLISION_SENSITIVITY",
     "MIN_SERVO_RATE_HZ",
@@ -117,6 +122,7 @@ __all__ = [
     "load_dynamics_chain",
     "pose_to_se3",
     "quat_xyzw_to_rotation",
+    "resolve_firmware_control_rate_hz",
     "resolve_joint_coefficients",
     "rotation_to_quat_xyzw",
     "se3_to_pose_m_quat",

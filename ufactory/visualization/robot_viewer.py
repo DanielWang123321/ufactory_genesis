@@ -214,7 +214,7 @@ def run_glb_diagnose(profile: RobotModelSpec, glb_path: str, *, backend: str = "
         def load_robot(urdf_path: str, use_glb: bool = False):
             scene = gs.Scene(
                 show_viewer=False,
-                sim_options=gs.options.SimOptions(dt=0.01),
+                sim_options=gs.options.SimOptions(dt=1.0 / 250.0, substeps=2),
                 rigid_options=make_rigid_options(gs),
             )
             morph = gs.morphs.URDF(file=urdf_path, pos=(0.0, 0.0, 0.0), fixed=True)
@@ -375,11 +375,11 @@ def _step_joint_toward(current: np.ndarray, goal: np.ndarray, max_step: float) -
 class _ArmJointDemo:
     """Smooth joint-space waypoint playback (kinematic), not stiff PD tracking."""
 
-    def __init__(self, poses: list[np.ndarray], n_dof: int) -> None:
+    def __init__(self, poses: list[np.ndarray], n_dof: int, *, dt_s: float = _ARM_DEMO_DT) -> None:
         self._poses = poses
         self._n = n_dof
         self._idx = 0
-        self._max_step = _ARM_DEMO_SPEED_RAD_S * _ARM_DEMO_DT
+        self._max_step = _ARM_DEMO_SPEED_RAD_S * float(dt_s)
         self.current = poses[0][:n_dof].copy()
         self.goal = poses[0][:n_dof].copy()
         self.finished = len(poses) <= 1
@@ -412,12 +412,13 @@ def run_glb_viewer(
     speed_percent: float = 50,
     force_percent: float = 50,
     speed_mm_s: float | None = None,
-    headless_steps: int = 600,
+    headless_steps: int = 3000,
     floor_z: float = 0.0,
 ) -> dict | None:
     import xml.etree.ElementTree as ET
 
     urdf_root = ET.parse(urdf_path).getroot()
+    has_ft_sensor = any((link.get("name") or "").startswith("ft_sensor_") for link in urdf_root.findall("link"))
     calibrated_g2 = gripper_demo and urdf_root.find("./joint[@name='drive_joint']") is not None
     calibrated_robotiq = None
     if gripper_demo:
@@ -462,6 +463,7 @@ def run_glb_viewer(
             calibrated_robotiq=calibrated_robotiq,
             calibrated_bio_g2=calibrated_bio_g2,
             calibrated_dynamic=calibrated_dynamic,
+            has_ft_sensor=has_ft_sensor,
         )
 
 
@@ -484,7 +486,11 @@ def _run_glb_viewer_in_session(
     calibrated_robotiq: str | None,
     calibrated_bio_g2: bool,
     calibrated_dynamic: bool,
+    has_ft_sensor: bool = False,
 ) -> dict | None:
+    from ufactory.config.models import resolve_firmware_control_rate_hz
+
+    step_dt = 1.0 / resolve_firmware_control_rate_hz(has_ft_sensor=has_ft_sensor)
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
@@ -492,11 +498,9 @@ def _run_glb_viewer_in_session(
             camera_fov=40,
             refresh_rate=60,
         ),
-        sim_options=gs.options.SimOptions(dt=0.02, substeps=32)
-        if calibrated_dynamic
-        else gs.options.SimOptions(dt=0.01),
+        sim_options=gs.options.SimOptions(dt=step_dt, substeps=2),
         rigid_options=(
-            make_rigid_options(gs, constraint_timeconst=0.00125 if (calibrated_g2 or calibrated_robotiq) else 0.005)
+            make_rigid_options(gs, constraint_timeconst=max(0.005, step_dt))
             if calibrated_dynamic
             else make_rigid_options(gs)
         ),
@@ -512,6 +516,7 @@ def _run_glb_viewer_in_session(
             ),
             surface=glb_view_surface(),
         )
+    robot._ufactory_viewer_dt_s = step_dt
     tcp_marker = None
     if show_tcp and not headless:
         tcp_marker = add_tcp_marker(scene)
@@ -548,7 +553,7 @@ def _run_glb_viewer_in_session(
     )
     lite6_gripper_dof_idx, all_lite6_gripper_dof_idx = lite6_gripper_dof_indices(robot)
     # Use BioGripperG2 class for discovery and control (preferred API).
-    bio_gripper = BioGripperG2(robot)
+    bio_gripper = BioGripperG2(robot, demo_dt=step_dt)
     bio_gripper_g2_dof_idx = bio_gripper.drive_dof_idx
     all_bio_gripper_g2_dof_idx = bio_gripper.all_dof_idx
     arm_kinematic_hold = not pd_demo and not calibrated_dynamic
@@ -583,7 +588,6 @@ def _run_glb_viewer_in_session(
             robotiq_open_drive=robotiq_open_drive,
         )
     arm_servo = None
-    step_dt = 0.02 if calibrated_dynamic else 0.01
     if pd_demo and arm_dof_idx:
         arm_servo = setup_arm_pd(robot, arm_dof_idx, profile)
         robot.set_dofs_position(home[: len(arm_dof_idx)], arm_dof_idx)
@@ -669,7 +673,9 @@ def _run_glb_viewer_in_session(
     else:
         print(f"Viewer: {profile.key} ({profile.dof} DOF). Close window or Ctrl+C to exit.")
 
-    joint_demo = _ArmJointDemo(_demo_poses(profile), len(arm_dof_idx)) if pd_demo and arm_dof_idx else None
+    joint_demo = (
+        _ArmJointDemo(_demo_poses(profile), len(arm_dof_idx), dt_s=step_dt) if pd_demo and arm_dof_idx else None
+    )
     demo_done_announced = False
     step = 0
     last_gripper_phase: str | None = None
@@ -760,7 +766,7 @@ def _run_glb_viewer_in_session(
             active_cycle.on_step_completed(robot)
         if headless and (
             step >= headless_steps
-            or (headless_steps == 600 and active_cycle is not None and active_cycle.completed_cycles >= 1)
+            or (headless_steps == 3000 and active_cycle is not None and active_cycle.completed_cycles >= 1)
         ):
             break
         if not headless:
