@@ -182,14 +182,15 @@ def _replay_calibrated(
     csv_path=None,
     sim_report_path=None,
 ):
-    from ufactory.control import ERROR_COLLISION
     from ufactory.simulation import CollisionMonitorError, reset_arm_servo
+    from ufactory.simulation.collision_monitor import build_halted_collision_result, hold_arm_stopped
     from ufactory.trajectory.g2_confirmation import summarize
     from ufactory.trajectory.mirror_executor import resolve_tick_arm_q
     from ufactory.trajectory.sim_executor import (
         PhaseStatus,
         SimReport,
         assert_finite_replay_state,
+        build_collision_event_payload,
         controller_not_ready_error,
         physics_steps_for_tick,
         resolve_sim_rate_hz,
@@ -208,8 +209,13 @@ def _replay_calibrated(
     blocked = controller_not_ready_error(arm_controller)
     if blocked is not None:
         blocked_code, blocked_msg = blocked
-        if arm_collision_monitor is not None:
-            arm_collision_monitor.hold_stopped(arm_servo=arm_servo)
+        hold_arm_stopped(
+            ctx.robot,
+            ctx.arm_dof_idx,
+            arm_servo=arm_servo,
+            arm_controller=arm_controller,
+            arm_collision_monitor=arm_collision_monitor,
+        )
         report = SimReport(
             physics_profile=physics_profile,
             physics_parameters=dict(physics_summary),
@@ -226,18 +232,15 @@ def _replay_calibrated(
         report.physics_parameters.update(getattr(ctx, "simulation_parameters", {}))
         report.physics_parameters["rate_hz"] = program.rate
         report.physics_parameters["sim_rate_hz"] = sim_rate_hz
-        if blocked_code == ERROR_COLLISION and arm_collision_monitor is not None:
-            prev_res = arm_collision_monitor.triggered_result
-            if prev_res is None and arm_controller is not None:
-                cand = getattr(arm_controller, "last_collision_check", None)
-                if cand is not None and getattr(cand, "triggered", False):
-                    prev_res = cand
-            if prev_res is not None:
-                report.collision_event = arm_collision_monitor.collision_event_dict(
-                    prev_res,
-                    phase="pre-replay",
-                    tick=0,
-                )
+        if arm_controller is not None and bool(getattr(arm_controller, "has_latched_collision", False)):
+            latched_res = build_halted_collision_result(arm_controller, arm_collision_monitor)
+            report.collision_event = build_collision_event_payload(
+                latched_res,
+                arm_controller,
+                arm_collision_monitor,
+                phase="pre-replay",
+                tick=0,
+            )
         report.place_error_mm = float(
             np.linalg.norm(ctx.obj.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.place_pos_base))
             * 1000
@@ -268,8 +271,11 @@ def _replay_calibrated(
     report.physics_parameters["rate_hz"] = program.rate
     report.physics_parameters["sim_rate_hz"] = sim_rate_hz
     sim_time_acc = 0.0
+    elapsed_sim_s = 0.0
+    settle_duration_s = 0.0
     q_arm = ctx.home_qpos[ctx.arm_dof_idx].astype(np.float64).copy()
     prev_q_arm = q_arm.copy()
+    last_tick_q_prev = q_arm.copy()
     if arm_collision_monitor is not None:
         arm_collision_monitor.reset()
     if arm_servo is not None:
@@ -281,9 +287,40 @@ def _replay_calibrated(
         actual_q = ctx.robot.get_dofs_position(ctx.arm_dof_idx)
         ctx.robot.control_dofs_position(actual_q.new_tensor(q_sub).reshape(actual_q.shape), ctx.arm_dof_idx)
 
+    def _populate_phase_snapshot(status: PhaseStatus, segment) -> None:
+        status.obj_pos_mm = tuple(float(v) * 1000 for v in ctx.obj.get_pos().detach().cpu().numpy().reshape(3))
+        status.link6_mm = tuple(float(v) * 1000 for v in ctx.ik_link.get_pos().detach().cpu().numpy().reshape(3))
+        if segment is not None and segment.kind == "movel" and segment.pose_end is not None:
+            status.eside_arm_mm = float(
+                np.linalg.norm(np.asarray(status.link6_mm) - np.asarray(ctx.base_to_world(segment.pose_end)) * 1000)
+            )
+
+    def _raise_if_halted(phase_label: str, tick_index: int, *, completed_substeps: int | None) -> None:
+        if controller_not_ready_error(arm_controller) is None:
+            return
+        hold_arm_stopped(
+            ctx.robot,
+            ctx.arm_dof_idx,
+            arm_servo=arm_servo,
+            arm_controller=arm_controller,
+            arm_collision_monitor=arm_collision_monitor,
+        )
+        halted_res = build_halted_collision_result(arm_controller, arm_collision_monitor)
+        raise CollisionMonitorError(
+            halted_res,
+            phase=phase_label,
+            tick=tick_index,
+            substep=completed_substeps,
+            substeps_per_tick=1,
+            substep_dt_s=sim_dt,
+        )
+
     def tick(segment, tick_index):
-        nonlocal previous_gap, pending_confirmation, prev_q_arm, sim_time_acc
+        nonlocal previous_gap, pending_confirmation, prev_q_arm, sim_time_acc, elapsed_sim_s, last_tick_q_prev
+        phase_label = segment.label or segment.kind
+        _raise_if_halted(phase_label, tick_index, completed_substeps=0)
         tick_q_prev = prev_q_arm.copy()
+        last_tick_q_prev = tick_q_prev
         target_qd = np.clip((q_arm - tick_q_prev) / dt, -math.pi, math.pi)
         prev_q_arm = q_arm.copy()
         n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
@@ -302,16 +339,17 @@ def _replay_calibrated(
             arm_step=_pd_arm_fallback if arm_servo is None else None,
             actuator_step=adapter.apply,
             arm_collision_monitor=arm_collision_monitor,
-            phase=segment.label or segment.kind,
+            phase=phase_label,
             tick=tick_index,
         )
         assert_finite_replay_state(ctx, phase=segment.label, tick=tick_index)
+        elapsed_sim_s = round(elapsed_sim_s + dt, 12)
         row = _record(
             ctx,
             adapter,
             output,
-            segment.label or segment.kind,
-            round((len(report.records) + 1) * dt, 12),
+            phase_label,
+            elapsed_sim_s,
             previous_gap,
             q_arm,
             dt,
@@ -329,6 +367,7 @@ def _replay_calibrated(
         return row
 
     current_status: PhaseStatus | None = None
+    current_segment = None
     try:
         for si, segment in enumerate(program.segments):
             samples, count = segment.samples(rate)
@@ -336,6 +375,7 @@ def _replay_calibrated(
                 continue
             status = PhaseStatus(segment.label or segment.kind, si, 0, 0, segment.v_max, segment.a_max)
             current_status = status
+            current_segment = segment
             gate = None
             if segment.kind == "gripper" and segment.label in {"grip", "release"}:
                 reference = _scalar(adapter.controller.reference_gap_mm)
@@ -361,6 +401,7 @@ def _replay_calibrated(
                 else:
                     adapter.command(target, settings.speed_percent, settings.force_percent)
             for t in range(count):
+                _raise_if_halted(segment.label or segment.kind, t, completed_substeps=0)
                 if segment.kind != "gripper":
                     started = time.perf_counter_ns()
                     try:
@@ -373,6 +414,7 @@ def _replay_calibrated(
                             status.ik_duration_ms += (time.perf_counter_ns() - started) / 1e6
                 row = tick(segment, t)
                 status.ticks += 1
+                _raise_if_halted(segment.label or segment.kind, t, completed_substeps=None)
                 if gate is not None and gate.observe(row):
                     report.confirmations[segment.label] = {
                         "confirmed_time_s": row["time_s"],
@@ -394,16 +436,13 @@ def _replay_calibrated(
                     pending_confirmation = segment.label
                     break
             status.duration = status.ticks / rate
-            status.obj_pos_mm = tuple(float(v) * 1000 for v in ctx.obj.get_pos().detach().cpu().numpy().reshape(3))
-            status.link6_mm = tuple(float(v) * 1000 for v in ctx.ik_link.get_pos().detach().cpu().numpy().reshape(3))
-            if segment.kind == "movel" and segment.pose_end is not None:
-                status.eside_arm_mm = float(
-                    np.linalg.norm(np.asarray(status.link6_mm) - np.asarray(ctx.base_to_world(segment.pose_end)) * 1000)
-                )
+            _populate_phase_snapshot(status, segment)
             report.phases.append(status)
             current_status = None
+            current_segment = None
             if on_phase is not None:
                 on_phase(status, segment)
+            _raise_if_halted(segment.label or segment.kind, max(0, status.ticks - 1), completed_substeps=0)
             if gate is not None and gate.confirmed_time_s is None:
                 report.completed = False
                 report.timeout_phase = segment.label
@@ -416,40 +455,87 @@ def _replay_calibrated(
             for t in range(int(math.ceil(final_metric_settle_s * rate))):
                 tick(settle, t)
                 report.metric_settle_ticks += 1
+                settle_duration_s = round(report.metric_settle_ticks / rate, 12)
+                _raise_if_halted("final-settle", t, completed_substeps=None)
     except CollisionMonitorError as exc:
-        if current_status is not None and current_status not in report.phases:
-            current_status.ticks = max(current_status.ticks + 1, exc.tick + 1)
-            current_status.duration = current_status.ticks / rate
-            report.phases.append(current_status)
-        elif exc.phase == "final-settle":
-            report.metric_settle_ticks = max(report.metric_settle_ticks + 1, exc.tick + 1)
+        substep = exc.substep
+        if substep is not None and substep > 0:
+            sub_dt = sim_dt if exc.substep_dt_s is None else float(exc.substep_dt_s)
+            partial_s = int(substep) * sub_dt
+            trigger_time_s = round(elapsed_sim_s + partial_s, 12)
+            if exc.last_actuator_output is not None:
+                if exc.substeps_per_tick and exc.substeps_per_tick > 1:
+                    q_cmd_record = last_tick_q_prev + (float(substep) / float(exc.substeps_per_tick)) * (
+                        q_arm - last_tick_q_prev
+                    )
+                else:
+                    q_cmd_record = q_arm
+                phase_name = exc.phase or (
+                    (current_segment.label or current_segment.kind) if current_segment is not None else ""
+                )
+                row = _record(
+                    ctx,
+                    adapter,
+                    exc.last_actuator_output,
+                    phase_name,
+                    trigger_time_s,
+                    previous_gap,
+                    q_cmd_record,
+                    partial_s,
+                )
+                previous_gap = row["gap_mm"]
+                report.records.append(row)
+            if current_status is not None and current_status not in report.phases:
+                current_status.ticks = max(current_status.ticks + 1, exc.tick + 1)
+                current_status.duration = round(exc.tick / rate + partial_s, 12)
+                _populate_phase_snapshot(current_status, current_segment)
+                report.phases.append(current_status)
+            elif exc.phase == "final-settle":
+                report.metric_settle_ticks = max(report.metric_settle_ticks + 1, exc.tick + 1)
+                settle_duration_s = round(exc.tick / rate + partial_s, 12)
+        else:
+            if current_status is not None and current_status not in report.phases:
+                current_status.duration = round(current_status.ticks / rate, 12)
+                if current_status.ticks > 0:
+                    _populate_phase_snapshot(current_status, current_segment)
+                    report.phases.append(current_status)
+            elif exc.phase == "final-settle":
+                settle_duration_s = round(report.metric_settle_ticks / rate, 12)
         report.completed = False
         report.timing_passed = False
         report.transport_passed = False
         report.error_code = int(exc.error_code)
         report.failure_reason = str(exc.result.message)
-        if arm_collision_monitor is not None:
-            report.collision_event = arm_collision_monitor.collision_event_dict(
-                exc.result,
-                phase=exc.phase,
-                tick=exc.tick,
-            )
+        phase_dur_sum = round(sum(phase.duration for phase in report.phases) + settle_duration_s, 12)
+        report.collision_event = build_collision_event_payload(
+            exc.result,
+            arm_controller,
+            arm_collision_monitor,
+            phase=exc.phase,
+            tick=exc.tick,
+            time_s=phase_dur_sum,
+            substep=exc.substep,
+        )
     except Exception as exc:
         if current_status is not None and current_status not in report.phases:
             current_status.duration = current_status.ticks / rate
+            _populate_phase_snapshot(current_status, current_segment)
             report.phases.append(current_status)
         report.completed = False
         report.timing_passed = False
         report.transport_passed = False
         report.failure_reason = f"{type(exc).__name__}: {exc}"
 
-    executed_ticks = (
-        len(report.records)
-        if report.completed
-        else max(len(report.records), sum(phase.ticks for phase in report.phases) + report.metric_settle_ticks)
-    )
-    report.total_ticks = executed_ticks
-    report.total_duration = executed_ticks / rate
+    if report.completed:
+        executed_ticks = len(report.records)
+        report.total_ticks = executed_ticks
+        report.total_duration = executed_ticks / rate
+    else:
+        report.total_ticks = max(
+            len(report.records),
+            sum(phase.ticks for phase in report.phases) + report.metric_settle_ticks,
+        )
+        report.total_duration = round(sum(phase.duration for phase in report.phases) + settle_duration_s, 12)
     report.place_error_mm = float(
         np.linalg.norm(ctx.obj.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.place_pos_base))
         * 1000

@@ -45,6 +45,7 @@ MAX_COLLISION_SENSITIVITY = 5
 DEFAULT_COLLISION_SENSITIVITY = 3
 
 _CREDIT_GOAL_EPS = 1e-9
+_TORQUE_THRESHOLD_EPS = 1e-9
 
 
 @dataclass(frozen=True)
@@ -410,13 +411,16 @@ class CurrentCollisionDetector:
             diff_j = float(tau_diff[j])
             k_time = float(time_scale[j])
 
-            if diff_j > thr_lv1:
+            if diff_j > thr_lv1 + _TORQUE_THRESHOLD_EPS:
                 self._credits[j] += self._credit_goal * dt / (params.duration_lv1_s * k_time)
                 levels.append(1)
-            elif diff_j > thr_lv2 and diff_j > self._theory_torque_ratio * float(abs_theory[j]):
+            elif (
+                diff_j > thr_lv2 + _TORQUE_THRESHOLD_EPS
+                and diff_j > self._theory_torque_ratio * float(abs_theory[j]) + _TORQUE_THRESHOLD_EPS
+            ):
                 self._credits[j] += self._credit_goal * dt / (params.duration_lv2_s * k_time)
                 levels.append(2)
-            elif diff_j > thr_lv2:
+            elif diff_j > thr_lv2 + _TORQUE_THRESHOLD_EPS:
                 self._credits[j] += self._credit_goal * dt / (params.duration_lv3_s * k_time)
                 levels.append(3)
             else:

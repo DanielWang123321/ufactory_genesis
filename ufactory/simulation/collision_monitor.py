@@ -19,11 +19,11 @@ import torch
 from ufactory.control import (
     C31_MIN_JOINT_SPEED_RAD_S,
     DEFAULT_COLLISION_SENSITIVITY,
-    ERROR_COLLISION,
     ERROR_INVALID_MODE,
     ERROR_NONE,
     MAX_COLLISION_SENSITIVITY,
     MIN_COLLISION_SENSITIVITY,
+    STATE_READY,
     STATE_STOP,
     ArmController,
     CollisionCheckResult,
@@ -65,13 +65,129 @@ class CollisionMonitorError(RuntimeError):
         *,
         phase: str = "",
         tick: int = 0,
+        substep: int | None = None,
+        substeps_per_tick: int | None = None,
+        substep_dt_s: float | None = None,
+        last_actuator_output: Any = None,
     ) -> None:
         self.result = result
         self.error_code = int(result.error_code)
         self.phase = str(phase)
         self.tick = int(tick)
+        self.substep = None if substep is None else int(substep)
+        self.substeps_per_tick = None if substeps_per_tick is None else int(substeps_per_tick)
+        self.substep_dt_s = None if substep_dt_s is None else float(substep_dt_s)
+        self.last_actuator_output = last_actuator_output
         prefix = f"[{self.phase} tick={self.tick}] " if self.phase else ""
         super().__init__(f"{prefix}{result.message}")
+
+
+def build_halted_collision_result(
+    arm_controller: Any | None,
+    arm_collision_monitor: ArmCollisionMonitor | None = None,
+) -> CollisionCheckResult:
+    """Return the active latched C31 event or a synthetic non-collision halt result."""
+
+    if arm_collision_monitor is not None:
+        return arm_collision_monitor._latched_halted_result()
+    if arm_controller is None:
+        raise ValueError("arm_controller or arm_collision_monitor is required")
+    if bool(getattr(arm_controller, "has_latched_collision", False)):
+        last = getattr(arm_controller, "last_collision_check", None)
+        if isinstance(last, CollisionCheckResult) and last.triggered:
+            return last
+    return _non_collision_halted_result(arm_controller)
+
+
+def hold_arm_stopped(
+    robot: Any,
+    arm_dof_idx: Sequence[int],
+    *,
+    arm_servo: JointServoDrive | None = None,
+    arm_controller: Any | None = None,
+    arm_collision_monitor: ArmCollisionMonitor | None = None,
+) -> None:
+    """Clear servo windup and command the simulated arm to hold its current position."""
+
+    if arm_collision_monitor is not None:
+        arm_collision_monitor.hold_stopped(arm_servo=arm_servo)
+        return
+    if (
+        not arm_dof_idx
+        or not callable(getattr(robot, "get_dofs_position", None))
+        or not callable(getattr(robot, "control_dofs_position", None))
+    ):
+        return
+    q_now = _to_1d_f64(robot.get_dofs_position(arm_dof_idx))
+    if arm_servo is not None:
+        reset_arm_servo(arm_servo, q_now, arm_controller=arm_controller)
+    robot.control_dofs_position(_format_dof_command(robot, q_now, arm_dof_idx), arm_dof_idx)
+
+
+def _non_collision_halted_result(ctrl: Any) -> CollisionCheckResult:
+    dof = int(getattr(ctrl, "dof", 6))
+    err_raw = int(getattr(ctrl, "error_code", ERROR_NONE))
+    err = err_raw if err_raw != ERROR_NONE else ERROR_INVALID_MODE
+    detector = getattr(ctrl, "collision_detector", None)
+    credits = np.zeros(dof, dtype=np.float64) if detector is None else np.asarray(detector.credits, dtype=np.float64)
+    zeros = np.zeros(dof, dtype=np.float64)
+    return CollisionCheckResult(
+        triggered=False,
+        error_code=err,
+        sensitivity=int(getattr(ctrl, "collision_sensitivity", 0)),
+        tau_theory_nm=zeros,
+        tau_measured_nm=zeros.copy(),
+        tau_diff_nm=zeros.copy(),
+        credits=credits,
+        trigger_joint=None,
+        rebound_joint=None,
+        rebound_direction=0.0,
+        max_tau_diff_joint=0,
+        max_credit_joint=0,
+        active_levels=(0,) * dof,
+        message=(
+            f"{getattr(ctrl, 'robot_key', 'arm')} controller halted "
+            f"(state={getattr(ctrl, 'state', STATE_STOP)}, error_code={err_raw}); "
+            "call clean_error() before resuming"
+        ),
+    )
+
+
+def collision_result_to_event_dict(
+    result: CollisionCheckResult,
+    *,
+    rebound_enabled: bool = False,
+    phase: str = "",
+    tick: int = 0,
+    time_s: float | None = None,
+    substep: int | None = None,
+) -> dict[str, Any]:
+    """Convert a :class:`CollisionCheckResult` into a JSON-serializable summary dictionary."""
+
+    payload: dict[str, Any] = {
+        "triggered": bool(result.triggered),
+        "error_code": int(result.error_code) if result.triggered else ERROR_NONE,
+        "sensitivity": int(result.sensitivity),
+        "rebound_enabled": bool(rebound_enabled),
+        "phase": str(phase),
+        "tick": int(tick),
+        "trigger_joint": None if result.trigger_joint is None else int(result.trigger_joint),
+        "rebound_joint": None if result.rebound_joint is None else int(result.rebound_joint),
+        "rebound_direction": float(result.rebound_direction),
+        "max_tau_diff_joint": int(result.max_tau_diff_joint),
+        "max_credit_joint": int(result.max_credit_joint),
+        "tau_theory_nm": [float(v) for v in result.tau_theory_nm],
+        "tau_measured_nm": [float(v) for v in result.tau_measured_nm],
+        "tau_diff_nm": [float(v) for v in result.tau_diff_nm],
+        "credits": [float(v) for v in result.credits],
+        "active_levels": [int(v) for v in result.active_levels],
+        "message": str(result.message),
+    }
+    if time_s is not None:
+        payload["time_s"] = float(time_s)
+    if substep is not None:
+        payload["substep"] = int(substep)
+    return payload
 
 
 @dataclass(frozen=True)
@@ -194,40 +310,31 @@ class ArmCollisionMonitor:
 
     @property
     def triggered_result(self) -> CollisionCheckResult | None:
-        return self._triggered_result
+        return self._active_collision_result()
 
     @property
     def rebound_enabled(self) -> bool:
         return bool(self._arm_controller.collision_rebound)
 
-    def _latched_halted_result(self) -> CollisionCheckResult:
-        if self._triggered_result is not None and self._triggered_result.triggered:
-            return self._triggered_result
+    def _active_collision_result(self) -> CollisionCheckResult | None:
         ctrl = self._arm_controller
-        err = int(ctrl.error_code) if int(ctrl.error_code) != ERROR_NONE else ERROR_INVALID_MODE
-        last = ctrl.last_collision_check
-        if err == ERROR_COLLISION and last is not None and last.triggered:
-            return last
-        zeros = np.zeros(ctrl.dof, dtype=np.float64)
-        return CollisionCheckResult(
-            triggered=(err == ERROR_COLLISION),
-            error_code=err,
-            sensitivity=int(ctrl.collision_sensitivity),
-            tau_theory_nm=zeros,
-            tau_measured_nm=zeros.copy(),
-            tau_diff_nm=zeros.copy(),
-            credits=ctrl.collision_detector.credits,
-            trigger_joint=None,
-            rebound_joint=None,
-            rebound_direction=0.0,
-            max_tau_diff_joint=0,
-            max_credit_joint=0,
-            active_levels=(0,) * ctrl.dof,
-            message=(
-                f"{ctrl.robot_key} controller halted (state={ctrl.state}, error_code={ctrl.error_code}); "
-                "call clean_error() before resuming"
-            ),
-        )
+        if (
+            not ctrl.has_latched_collision
+            or self._triggered_result is None
+            or self._triggered_result is not ctrl.last_collision_check
+        ):
+            self._triggered_result = None
+            return None
+        return self._triggered_result
+
+    def _latched_halted_result(self) -> CollisionCheckResult:
+        active = self._active_collision_result()
+        if active is not None:
+            return active
+        ctrl = self._arm_controller
+        if ctrl.has_latched_collision and ctrl.last_collision_check is not None:
+            return ctrl.last_collision_check
+        return _non_collision_halted_result(ctrl)
 
     def reset(self, *, initial_qd: Sequence[float] | FloatArray | None = None) -> None:
         """Reset velocity history, acceleration filter, and controller C31 integrators."""
@@ -304,12 +411,22 @@ class ArmCollisionMonitor:
         arm_feedforward: bool = False,
         phase: str = "",
         tick: int = 0,
+        substep: int | None = None,
+        substeps_per_tick: int | None = None,
+        substep_dt_s: float | None = None,
     ) -> CollisionCheckResult:
         """Observe one post-step tick and execute stop/rebound + raise ``CollisionMonitorError`` on trigger."""
 
-        if self._arm_controller.error_code != ERROR_NONE or self._arm_controller.state == STATE_STOP:
+        if self._arm_controller.error_code != ERROR_NONE or self._arm_controller.state != STATE_READY:
             self.hold_stopped(arm_servo=arm_servo)
-            raise CollisionMonitorError(self._latched_halted_result(), phase=phase, tick=tick)
+            raise CollisionMonitorError(
+                self._latched_halted_result(),
+                phase=phase,
+                tick=tick,
+                substep=substep,
+                substeps_per_tick=substeps_per_tick,
+                substep_dt_s=substep_dt_s,
+            )
 
         result = self.observe_step(dt_s=dt_s)
         if result.triggered:
@@ -323,7 +440,14 @@ class ArmCollisionMonitor:
                 )
             else:
                 self.hold_stopped(arm_servo=arm_servo)
-            raise CollisionMonitorError(result, phase=phase, tick=tick)
+            raise CollisionMonitorError(
+                result,
+                phase=phase,
+                tick=tick,
+                substep=substep,
+                substeps_per_tick=substeps_per_tick,
+                substep_dt_s=substep_dt_s,
+            )
         return result
 
     def hold_stopped(
@@ -361,7 +485,12 @@ class ArmCollisionMonitor:
             raise ValueError("dt_s must be finite and positive")
 
         q_now = _to_1d_f64(self._robot.get_dofs_position(self._arm_dof_idx))
-        active_result = self._triggered_result if result is None else result
+        if not self.rebound_enabled:
+            return self.hold_stopped(q_now, arm_servo=arm_servo)
+        if not self._arm_controller.has_latched_collision:
+            self._triggered_result = None
+            return self.hold_stopped(q_now, arm_servo=arm_servo)
+        active_result = self._active_collision_result() if result is None else result
         if (
             active_result is None
             or not active_result.triggered
@@ -419,32 +548,26 @@ class ArmCollisionMonitor:
         *,
         phase: str = "",
         tick: int = 0,
+        time_s: float | None = None,
+        substep: int | None = None,
     ) -> dict[str, Any]:
         """Convert a :class:`CollisionCheckResult` into a JSON-serializable summary dictionary."""
 
-        return {
-            "triggered": bool(result.triggered),
-            "error_code": int(result.error_code) if result.triggered else ERROR_NONE,
-            "sensitivity": int(result.sensitivity),
-            "rebound_enabled": self.rebound_enabled,
-            "phase": str(phase),
-            "tick": int(tick),
-            "trigger_joint": None if result.trigger_joint is None else int(result.trigger_joint),
-            "rebound_joint": None if result.rebound_joint is None else int(result.rebound_joint),
-            "rebound_direction": float(result.rebound_direction),
-            "max_tau_diff_joint": int(result.max_tau_diff_joint),
-            "max_credit_joint": int(result.max_credit_joint),
-            "tau_theory_nm": [float(v) for v in result.tau_theory_nm],
-            "tau_measured_nm": [float(v) for v in result.tau_measured_nm],
-            "tau_diff_nm": [float(v) for v in result.tau_diff_nm],
-            "credits": [float(v) for v in result.credits],
-            "active_levels": [int(v) for v in result.active_levels],
-            "message": str(result.message),
-        }
+        return collision_result_to_event_dict(
+            result,
+            rebound_enabled=self.rebound_enabled,
+            phase=phase,
+            tick=tick,
+            time_s=time_s,
+            substep=substep,
+        )
 
 
 __all__ = [
     "ArmCollisionMonitor",
     "ArmCollisionMonitorConfig",
     "CollisionMonitorError",
+    "build_halted_collision_result",
+    "collision_result_to_event_dict",
+    "hold_arm_stopped",
 ]

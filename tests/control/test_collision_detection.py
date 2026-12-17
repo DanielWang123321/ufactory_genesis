@@ -518,3 +518,136 @@ def test_sdk1184_list_return_atomic_rollback_and_fault_latch() -> None:
     assert ctrl.clean_error() == ERROR_NONE
     assert ctrl.error_code == ERROR_NONE
     assert ctrl.state == STATE_READY
+
+
+def test_mode1_default_dt_uses_control_rate_not_servo_rate() -> None:
+    ctrl = ArmController.from_robot(
+        "xarm6_1305",
+        collision_sensitivity=3,
+        dynamics_profile="raw",
+        check_torque_limits=False,
+    )
+    assert ctrl.control_rate_hz == pytest.approx(250.0)
+    assert ctrl.servo_rate_hz == pytest.approx(50.0)
+    assert ctrl.set_mode(MODE_SERVO) == ERROR_NONE
+    assert ctrl.set_state(STATE_READY) == ERROR_NONE
+
+    assert ctrl.dynamics is not None
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    qd = np.array([0.5, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    tau_nom = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+    tau_lv1 = tau_nom.copy()
+    tau_lv1[0] += 20.0  # > 15.0 Nm Lv1 at sensitivity=3 -> 0.15 s = 38 ticks at 250 Hz (152 ms)
+
+    triggered_tick: int | None = None
+    for k in range(1, 50):
+        res = ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_lv1)
+        if k == 8:
+            # Regression guard: must NOT trip on 8th tick (which corresponded to 50 Hz * 0.15 s)
+            assert not res.triggered
+        if res.triggered:
+            triggered_tick = k
+            break
+
+    assert triggered_tick == 38
+    assert ctrl.error_code == ERROR_COLLISION == 31
+
+
+def test_overload_at_sensitivity_zero_not_reported_as_collision() -> None:
+    ctrl = ArmController.from_robot(
+        "xarm6_1305",
+        collision_sensitivity=0,
+        dynamics_profile="raw",
+        check_torque_limits=True,
+        overload_duration_s=0.0,
+    )
+    assert ctrl.set_mode(MODE_SERVO) == ERROR_NONE
+    assert ctrl.set_state(STATE_READY) == ERROR_NONE
+
+    _code, angles = ctrl.get_servo_angle(is_radian=True)
+    q0 = np.asarray(angles, dtype=np.float64)
+    q_jump = q0.copy()
+    q_jump[1] += 0.8
+    assert ctrl.set_servo_angle_j(q_jump, dt_s=0.02) == ERROR_OVERLOAD == 31
+    assert ctrl.error_code == ERROR_OVERLOAD == 31
+    assert ctrl.state == STATE_STOP
+    assert ctrl.has_latched_collision is False
+
+    assert ctrl.dynamics is not None
+    qd = np.full(6, 0.2, dtype=np.float64)
+    tau_nom = ctrl.dynamics.inverse_dynamics(q0, qd, np.zeros(6))
+    res_m1 = ctrl.check_collision_feedback(q0, qd, tau_measured_nm=tau_nom, dt_s=0.004)
+    assert res_m1.triggered is False
+    assert res_m1.error_code == ERROR_OVERLOAD == 31
+    assert res_m1.trigger_joint is None
+
+    # Mode 0 overload under sensitivity=0 behaves consistently
+    assert ctrl.clean_error() == ERROR_NONE
+    assert ctrl.set_mode(MODE_POSITION) == ERROR_NONE
+    q_ext = np.array([0.0, 1.3, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    ctrl.reset_state(q_ext)
+    assert ctrl.set_tcp_load(15.0, [0.0, 0.0, 100.0]) == ERROR_NONE
+    q_fast = q_ext.copy()
+    q_fast[1] += 0.2
+    assert ctrl.set_servo_angle(q_fast, speed=1.0, mvacc=5.0, is_radian=True) == ERROR_OVERLOAD == 31
+    assert ctrl.has_latched_collision is False
+    res_m0 = ctrl.check_collision_feedback(q_ext, qd, tau_measured_nm=tau_nom, dt_s=0.004)
+    assert res_m0.triggered is False
+    assert res_m0.error_code == ERROR_OVERLOAD == 31
+
+
+def test_lite6_sensitivity2_15nm_current_roundtrip_boundary_no_false_trigger() -> None:
+    ctrl = ArmController.from_robot(
+        "lite6",
+        collision_sensitivity=2,
+        dynamics_profile="raw",
+        check_torque_limits=False,
+    )
+    assert ctrl.dynamics is not None
+
+    q = np.zeros(6, dtype=np.float64)
+    qd = np.array([0.5, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    # 1. Exact 15.0 Nm threshold round-tripped through Lite6 Kt=6.12 -> 15.000000000000002 Nm (+1 ULP)
+    cur_exact = ctrl.dynamics.torques_to_currents(np.array([15.0, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64))
+    for _ in range(500):
+        res_det = ctrl.collision_detector.update(np.zeros(6), qd_rad_s=qd, dt_s=0.004, currents_a=cur_exact)
+        assert not res_det.triggered
+        assert res_det.credits[0] == 0.0
+
+    # 2. End-to-end check_collision_feedback with tau_theory + 15.0 Nm via currents_a (+1 ULP residual)
+    tau_nom = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6), include_friction=True)
+    tau_boundary = tau_nom.copy()
+    tau_boundary[0] += 15.0
+    cur_boundary = ctrl.dynamics.torques_to_currents(tau_boundary)
+    for _ in range(500):
+        res = ctrl.check_collision_feedback(
+            q,
+            qd,
+            currents_a=cur_boundary,
+            qdd_rad_s2=np.zeros(6),
+            dt_s=0.004,
+            include_friction=True,
+        )
+        assert not res.triggered
+        assert res.credits[0] == 0.0
+    assert ctrl.error_code == ERROR_NONE
+
+    # 3. Genuine exceedance (+15.01 Nm residual) still triggers cleanly
+    tau_exceed = tau_nom.copy()
+    tau_exceed[0] += 15.01
+    cur_exceed = ctrl.dynamics.torques_to_currents(tau_exceed)
+    tripped = False
+    for _ in range(200):
+        res = ctrl.check_collision_feedback(
+            q,
+            qd,
+            currents_a=cur_exceed,
+            qdd_rad_s2=np.zeros(6),
+            dt_s=0.004,
+            include_friction=True,
+        )
+        if res.triggered:
+            tripped = True
+            break
+    assert tripped
+    assert ctrl.error_code == ERROR_COLLISION == 31

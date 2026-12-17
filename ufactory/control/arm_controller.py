@@ -436,6 +436,17 @@ class ArmController:
         return self._last_collision_check
 
     @property
+    def has_latched_collision(self) -> bool:
+        """Return whether a C31 current/dynamics collision event is actively latched."""
+
+        return (
+            self._error_code == ERROR_COLLISION
+            and self._state == STATE_STOP
+            and self._last_collision_check is not None
+            and self._last_collision_check.triggered
+        )
+
+    @property
     def has_hardware_arm(self) -> bool:
         return self._hardware_arm is not None
 
@@ -754,22 +765,22 @@ class ArmController:
     ) -> CollisionCheckResult:
         """Evaluate one feedback step against model inverse dynamics for C31 collision detection.
 
-        Trips ``error_code = ERROR_COLLISION (31)`` and transitions ``state = STATE_STOP``
-        when any joint credit accumulates to ``GOAL = 30``.
+        When ``dt_s`` is omitted, integrates at the controller's underlying loop
+        rate ``control_rate_hz`` (250 Hz default, or 200 Hz with an F/T sensor)
+        in both Mode 0 and Mode 1. Trips ``error_code = ERROR_COLLISION (31)``
+        and transitions ``state = STATE_STOP`` when any joint credit accumulates
+        to ``GOAL = 30``.
         """
 
         if self._dynamics is None:
             raise RuntimeError("ArmController dynamics chain is not configured")
         if self._error_code != ERROR_NONE or self._state == STATE_STOP:
-            if (
-                self._error_code == ERROR_COLLISION
-                and self._last_collision_check is not None
-                and self._last_collision_check.triggered
-            ):
+            if self.has_latched_collision:
+                assert self._last_collision_check is not None
                 return self._last_collision_check
             zeros = np.zeros(self.dof, dtype=np.float64)
             return CollisionCheckResult(
-                triggered=(self._error_code == ERROR_COLLISION),
+                triggered=False,
                 error_code=int(self._error_code),
                 sensitivity=self._collision_detector.sensitivity,
                 tau_theory_nm=zeros,
@@ -787,11 +798,7 @@ class ArmController:
                     "call clean_error()"
                 ),
             )
-        step_dt = (
-            1.0 / (self._servo_rate_hz if self._mode == MODE_SERVO else self._control_rate_hz)
-            if dt_s is None
-            else float(dt_s)
-        )
+        step_dt = (1.0 / self._control_rate_hz) if dt_s is None else float(dt_s)
         tau_theory = self._dynamics.inverse_dynamics(
             q_rad,
             qd_rad_s,
@@ -863,6 +870,7 @@ class ArmController:
         if bool(np.any(self._servo_overload_s > self._overload_duration_s + 1e-12)):
             self._error_code = ERROR_OVERLOAD
             self._state = STATE_STOP
+            self._last_collision_check = None
             return ERROR_OVERLOAD
         return ERROR_NONE
 
@@ -1001,6 +1009,7 @@ class ArmController:
             self._error_code = motion.error_code
             self._state = STATE_STOP
             self._qd_rad.fill(0.0)
+            self._last_collision_check = None
             return motion.error_code
         if self._hardware_arm is not None:
             code = _extract_sdk_code(
@@ -1301,6 +1310,7 @@ class ArmController:
             self._qd_rad.fill(0.0)
             self._error_code = motion.error_code
             self._state = STATE_STOP
+            self._last_collision_check = None
             return motion.error_code
 
         if self._hardware_arm is not None:

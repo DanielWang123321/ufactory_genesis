@@ -183,3 +183,125 @@ def test_batched_arm_firmware_subticks_lerp_and_visualizer_scheduling() -> None:
             q_target=q_target,
             sim_dt=0.0,
         )
+
+
+def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() -> None:
+    from ufactory.control import ERROR_COLLISION, STATE_READY, STATE_STOP, ArmController
+    from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
+
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    assert ctrl.dynamics is not None
+    q_now = torch.zeros((1, 6), dtype=torch.float32)
+    held_cmds: list[np.ndarray] = []
+
+    class _FakeRobot:
+        def __init__(self) -> None:
+            self.n_envs = 1
+
+        def get_dofs_position(self, _idx: list[int]) -> torch.Tensor:
+            return q_now
+
+        def get_dofs_velocity(self, _idx: list[int]) -> torch.Tensor:
+            return torch.full((1, 6), 0.5, dtype=torch.float32)
+
+        def get_dofs_control_force(self, _idx: list[int]) -> torch.Tensor:
+            tau_nom = ctrl.dynamics.inverse_dynamics(np.zeros(6), np.full(6, 0.5), np.zeros(6), include_friction=True)  # type: ignore[union-attr]
+            tau_bad = tau_nom.copy()
+            tau_bad[0] += 25.0
+            return torch.as_tensor(tau_bad, dtype=torch.float32).unsqueeze(0)
+
+        def get_dofs_frictionloss(self, _idx: list[int]) -> torch.Tensor:
+            return torch.as_tensor(ctrl.dynamics.frictionloss, dtype=torch.float32)  # type: ignore[union-attr]
+
+        def control_dofs_position(self, target: torch.Tensor, _idx: list[int]) -> None:
+            held_cmds.append(target.detach().cpu().numpy().reshape(-1).copy())
+
+    scene_steps = 0
+    arm_calls = 0
+    act_calls = 0
+
+    def _scene_step() -> None:
+        nonlocal scene_steps
+        scene_steps += 1
+
+    scene = SimpleNamespace(step=_scene_step)
+
+    def _arm_step(_q_sub: np.ndarray, _qd_sub: np.ndarray | None, _dt: float) -> None:
+        nonlocal arm_calls
+        arm_calls += 1
+
+    def _actuator_step(_dt: float) -> str:
+        nonlocal act_calls
+        act_calls += 1
+        return f"act-{act_calls}"
+
+    robot = _FakeRobot()
+    mon = ArmCollisionMonitor(robot, list(range(6)), ctrl, ArmCollisionMonitorConfig(sensitivity=3))
+    # Build credits cleanly over 37 substeps (148 ms), then collide on substep 3 of a 5-substep tick
+    for k in range(7):
+        step_single_arm_firmware_subticks(
+            scene,
+            robot,
+            list(range(6)),
+            q_prev=np.zeros(6),
+            q_target=np.full(6, 0.1),
+            n_phys=5,
+            sim_dt=0.004,
+            arm_step=_arm_step,
+            actuator_step=_actuator_step,
+            arm_controller=ctrl,
+            arm_collision_monitor=mon,
+            phase="move",
+            tick=k,
+        )
+    # 2 more substeps (36, 37) still ok, 3rd substep (38) triggers C31
+    assert ctrl.error_code == 0
+    with pytest.raises(CollisionMonitorError) as exc_info:
+        step_single_arm_firmware_subticks(
+            scene,
+            robot,
+            list(range(6)),
+            q_prev=np.zeros(6),
+            q_target=np.full(6, 0.2),
+            n_phys=5,
+            sim_dt=0.004,
+            arm_step=_arm_step,
+            actuator_step=_actuator_step,
+            arm_controller=ctrl,
+            arm_collision_monitor=mon,
+            phase="move",
+            tick=7,
+        )
+    assert exc_info.value.substep == 3
+    assert exc_info.value.substeps_per_tick == 5
+    assert exc_info.value.substep_dt_s == pytest.approx(0.004)
+    assert exc_info.value.last_actuator_output == f"act-{act_calls}"
+    assert exc_info.value.error_code == ERROR_COLLISION == 31
+
+    # Entering another tick while faulted must trip BEFORE any arm_step, actuator_step, or scene.step
+    arm_before, act_before, steps_before, cmds_before = arm_calls, act_calls, scene_steps, len(held_cmds)
+    with pytest.raises(CollisionMonitorError) as exc_pre:
+        step_single_arm_firmware_subticks(
+            scene,
+            robot,
+            list(range(6)),
+            q_prev=np.zeros(6),
+            q_target=np.full(6, 0.9),
+            n_phys=5,
+            sim_dt=0.004,
+            arm_step=_arm_step,
+            actuator_step=_actuator_step,
+            arm_controller=ctrl,
+            arm_collision_monitor=None,
+            phase="next",
+            tick=0,
+        )
+    assert exc_pre.value.substep == 0
+    assert exc_pre.value.error_code == ERROR_COLLISION == 31
+    assert arm_calls == arm_before
+    assert act_calls == act_before
+    assert scene_steps == steps_before
+    assert len(held_cmds) == cmds_before + 1
+    assert ctrl.state == STATE_STOP
+    assert ctrl.clean_error() == 0
+    assert ctrl.state == STATE_READY

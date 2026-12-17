@@ -418,7 +418,18 @@ def init_showcase_robot(
     )
 
 
+def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx) -> None:
+    blocked = controller_not_ready_error(getattr(ctx, "arm_controller", None))
+    if blocked is not None:
+        _code, msg = blocked
+        monitor = getattr(ctx, "arm_collision_monitor", None)
+        if monitor is not None:
+            monitor.hold_stopped(arm_servo=getattr(ctx, "arm_servo", None))
+        raise RuntimeError(msg)
+
+
 def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> None:
+    _ensure_packaging_controller_ready(ctx)
     target_qpos = ctx.home_qpos_saved
     gripper_open = torch.full((1, 1), ctx.gripper_open_drive, device=gs.device, dtype=gs.tc_float)
     step_dt = float(getattr(ctx, "sim_dt", SIM_DT))
@@ -473,10 +484,7 @@ def prepare_packaging_cycle(
     speed: float = 1.0,
 ) -> None:
     """Restore the cube and passive release joint, then settle at home."""
-    blocked = controller_not_ready_error(getattr(ctx, "arm_controller", None))
-    if blocked is not None:
-        _code, msg = blocked
-        raise RuntimeError(msg)
+    _ensure_packaging_controller_ready(ctx)
     release_only_dof_idx = [idx for idx in ctx.all_gripper_dof_idx if idx not in ctx.gripper_dof_idx]
     robot.control_dofs_force(
         torch.zeros((1, len(release_only_dof_idx)), device=gs.device, dtype=gs.tc_float),
@@ -696,6 +704,7 @@ def run_pick_place_cycle(
         ctx = init_showcase_robot(robot, layout, scene, runtime_config=base_config)
         runtime_config = base_config
     if stop_after_phase0:
+        _ensure_packaging_controller_ready(ctx)
         hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, speed))
         if capture_hook is not None:
             capture_hook("Home")

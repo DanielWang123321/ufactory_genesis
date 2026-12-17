@@ -18,13 +18,18 @@ import genesis as gs
 import numpy as np
 import torch
 
-from ufactory.control import ERROR_COLLISION, ERROR_INVALID_MODE, ERROR_NONE, STATE_READY
+from ufactory.control import ERROR_INVALID_MODE, ERROR_NONE, STATE_READY
 from ufactory.grippers.lite6 import LITE6_GRIPPER_HOLD_BIAS_GAP_M
 from ufactory.robots.capabilities import GripperActuationKind
 from ufactory.simulation import (
     CollisionMonitorError,
     reset_arm_servo,
     step_single_arm_firmware_subticks,
+)
+from ufactory.simulation.collision_monitor import (
+    build_halted_collision_result,
+    collision_result_to_event_dict,
+    hold_arm_stopped,
 )
 from ufactory.simulation.gripper_protocol import SuctionCommand
 from ufactory.simulation.pneumatic_gripper import (
@@ -150,6 +155,67 @@ def controller_not_ready_error(arm_controller: object | None) -> tuple[int, str]
     return code, msg
 
 
+def build_collision_event_payload(
+    result: Any,
+    arm_controller: object | None,
+    arm_collision_monitor: Any | None,
+    *,
+    phase: str,
+    tick: int,
+    time_s: float | None = None,
+    substep: int | None = None,
+) -> dict[str, Any] | None:
+    """Serialize ``result`` when it represents a real triggered C31 collision event."""
+
+    if result is None or not bool(getattr(result, "triggered", False)):
+        return None
+    if arm_collision_monitor is not None:
+        return arm_collision_monitor.collision_event_dict(
+            result,
+            phase=phase,
+            tick=tick,
+            time_s=time_s,
+            substep=substep,
+        )
+    return collision_result_to_event_dict(
+        result,
+        rebound_enabled=bool(getattr(arm_controller, "collision_rebound", False)),
+        phase=phase,
+        tick=tick,
+        time_s=time_s,
+        substep=substep,
+    )
+
+
+def _populate_phase_snapshot(status: PhaseStatus, seg: Segment | None, ctx: Any) -> None:
+    """Sample object/TCP coordinates and optional MoveL tracking error for ``status``."""
+
+    ik_link = getattr(ctx, "ik_link", None)
+    obj = getattr(ctx, "obj", None)
+    if seg is not None and seg.kind == "movel" and seg.pose_end is not None and ik_link is not None:
+        target_world = np.asarray(ctx.base_to_world(seg.pose_end), dtype=np.float64)
+        link6_w = ik_link.get_pos()[0]
+        final_world = np.array([link6_w[i].item() for i in range(3)])
+        status.cpu_gpu_syncs += 3
+        status.eside_arm_mm = float(np.linalg.norm(final_world - target_world) * 1000.0)
+    if obj is not None:
+        op = obj.get_pos()[0]
+        status.obj_pos_mm = (
+            float(op[0].item()) * 1000.0,
+            float(op[1].item()) * 1000.0,
+            float(op[2].item()) * 1000.0,
+        )
+        status.cpu_gpu_syncs += 3
+    if ik_link is not None:
+        lp = ik_link.get_pos()[0]
+        status.link6_mm = (
+            float(lp[0].item()) * 1000.0,
+            float(lp[1].item()) * 1000.0,
+            float(lp[2].item()) * 1000.0,
+        )
+        status.cpu_gpu_syncs += 3
+
+
 def replay_sim(
     program: Program,
     ctx: TrajSceneContext | BioG2SimContext | Any,
@@ -245,8 +311,13 @@ def replay_sim(
     blocked = controller_not_ready_error(arm_controller)
     if blocked is not None:
         blocked_code, blocked_msg = blocked
-        if arm_collision_monitor is not None:
-            arm_collision_monitor.hold_stopped(arm_servo=arm_servo)
+        hold_arm_stopped(
+            robot,
+            arm_idx,
+            arm_servo=arm_servo,
+            arm_controller=arm_controller,
+            arm_collision_monitor=arm_collision_monitor,
+        )
         report = SimReport(
             total_duration=0.0,
             total_ticks=0,
@@ -257,18 +328,15 @@ def replay_sim(
             timing_passed=False,
             transport_passed=False,
         )
-        if blocked_code == ERROR_COLLISION and arm_collision_monitor is not None:
-            prev_res = arm_collision_monitor.triggered_result
-            if prev_res is None and arm_controller is not None:
-                cand = getattr(arm_controller, "last_collision_check", None)
-                if cand is not None and getattr(cand, "triggered", False):
-                    prev_res = cand
-            if prev_res is not None:
-                report.collision_event = arm_collision_monitor.collision_event_dict(
-                    prev_res,
-                    phase="pre-replay",
-                    tick=0,
-                )
+        if arm_controller is not None and bool(getattr(arm_controller, "has_latched_collision", False)):
+            latched_res = build_halted_collision_result(arm_controller, arm_collision_monitor)
+            report.collision_event = build_collision_event_payload(
+                latched_res,
+                arm_controller,
+                arm_collision_monitor,
+                phase="pre-replay",
+                tick=0,
+            )
         obj_pos = ctx.obj.get_pos()[0]
         place_target_world = np.asarray(ctx.base_to_world(ctx.place_pos_base), dtype=np.float64)
         place_target_t = torch.as_tensor(place_target_world, device=obj_pos.device, dtype=obj_pos.dtype)
@@ -339,6 +407,30 @@ def replay_sim(
     )
 
     current_status: PhaseStatus | None = None
+    current_seg: Segment | None = None
+    current_completed_ticks = 0
+    settle_duration_s = 0.0
+
+    def _raise_if_halted(phase_label: str, tick_idx: int, *, completed_substeps: int | None) -> None:
+        if controller_not_ready_error(arm_controller) is None:
+            return
+        hold_arm_stopped(
+            robot,
+            arm_idx,
+            arm_servo=arm_servo,
+            arm_controller=arm_controller,
+            arm_collision_monitor=arm_collision_monitor,
+        )
+        halted_res = build_halted_collision_result(arm_controller, arm_collision_monitor)
+        raise CollisionMonitorError(
+            halted_res,
+            phase=phase_label,
+            tick=tick_idx,
+            substep=completed_substeps,
+            substeps_per_tick=1,
+            substep_dt_s=sim_dt,
+        )
+
     try:
         for si, seg in enumerate(program.segments):
             samples, n = seg.samples(rate)
@@ -353,6 +445,8 @@ def replay_sim(
                 a_max=seg.a_max,
             )
             current_status = status
+            current_seg = seg
+            current_completed_ticks = 0
             if seg.kind == "gripper":
                 is_holding_gap = (
                     seg.gap_start is not None
@@ -414,6 +508,7 @@ def replay_sim(
                     else None
                 )
                 for t in range(n):
+                    _raise_if_halted(status.label, t, completed_substeps=0)
                     planned_grip_drive = resolve_tick_grip_drive(samples, t, gripper)
                     grip_targets: np.ndarray | None = None
                     if pneumatic_gripper is None and suction_gripper is None:
@@ -470,8 +565,10 @@ def replay_sim(
                         tick=t,
                     )
                     assert_finite_replay_state(ctx, phase=status.label, tick=t)
+                    current_completed_ticks = t + 1
                     if on_tick is not None:
                         on_tick(seg, t)
+                    _raise_if_halted(status.label, t, completed_substeps=None)
                     if (
                         pneumatic_gripper is None
                         and suction_gripper is None
@@ -509,6 +606,7 @@ def replay_sim(
                         grasp_welded = True
             else:
                 for t in range(n):
+                    _raise_if_halted(status.label, t, completed_substeps=0)
                     ik_started = time.perf_counter_ns()
                     try:
                         q_arm = resolve_tick_arm_q(ctx, seg, samples, t, init_qpos=last_q_arm, dt_s=1.0 / rate)
@@ -547,35 +645,25 @@ def replay_sim(
                         tick=t,
                     )
                     assert_finite_replay_state(ctx, phase=status.label, tick=t)
+                    current_completed_ticks = t + 1
                     if on_tick is not None:
                         on_tick(seg, t)
+                    _raise_if_halted(status.label, t, completed_substeps=None)
 
-            # End-side error vs the segment target (both in world frame).
-            if seg.kind == "movel" and seg.pose_end is not None:
-                target_world = np.asarray(ctx.base_to_world(seg.pose_end), dtype=np.float64)
-                link6_w = ik_link.get_pos()[0]
-                final_world = np.array([link6_w[i].item() for i in range(3)])
-                status.cpu_gpu_syncs += 3
-                status.eside_arm_mm = float(np.linalg.norm(final_world - target_world) * 1000.0)
-            # Snapshot obj + link6 (world, m -> mm) for diagnostics.
-            op = ctx.obj.get_pos()[0]
-            status.obj_pos_mm = (
-                float(op[0].item()) * 1000.0,
-                float(op[1].item()) * 1000.0,
-                float(op[2].item()) * 1000.0,
-            )
-            lp = ik_link.get_pos()[0]
-            status.link6_mm = (float(lp[0].item()) * 1000.0, float(lp[1].item()) * 1000.0, float(lp[2].item()) * 1000.0)
-            status.cpu_gpu_syncs += 6
+            # End-side error vs the segment target and link/object snapshots.
+            _populate_phase_snapshot(status, seg, ctx)
             if on_phase is not None:
                 on_phase(status, seg)
             report.phases.append(status)
             current_status = None
+            current_seg = None
+            _raise_if_halted(status.label, max(0, n - 1), completed_substeps=0)
 
         # Observe after the final already-issued target has had a brief chance to
         # settle.  Bare steps retain Genesis' latched arm/gripper control targets.
-        report.metric_settle_ticks = int(np.ceil(float(final_metric_settle_s) * rate))
-        for settle_tick in range(report.metric_settle_ticks):
+        planned_settle_ticks = int(np.ceil(float(final_metric_settle_s) * rate))
+        for settle_tick in range(planned_settle_ticks):
+            _raise_if_halted("final-settle", settle_tick, completed_substeps=0)
             n_phys, sim_time_acc = physics_steps_for_tick(sim_rate_hz, rate, sim_time_acc)
             step_single_arm_firmware_subticks(
                 scene,
@@ -596,28 +684,51 @@ def replay_sim(
                 tick=settle_tick,
             )
             assert_finite_replay_state(ctx, phase="final-settle", tick=settle_tick)
+            report.metric_settle_ticks += 1
+            settle_duration_s = round(report.metric_settle_ticks / rate, 12)
     except CollisionMonitorError as exc:
         if current_status is not None and current_status not in report.phases:
-            current_status.ticks = max(1, exc.tick + 1)
-            current_status.duration = current_status.ticks / rate
-            report.phases.append(current_status)
+            if exc.substep is None:
+                current_status.ticks = current_completed_ticks
+                current_status.duration = round(current_completed_ticks / rate, 12)
+            elif exc.substep == 0:
+                current_status.ticks = exc.tick
+                current_status.duration = round(exc.tick / rate, 12)
+            else:
+                sub_dt = sim_dt if exc.substep_dt_s is None else float(exc.substep_dt_s)
+                current_status.ticks = exc.tick + 1
+                current_status.duration = round(exc.tick / rate + int(exc.substep) * sub_dt, 12)
+            if current_status.ticks > 0:
+                _populate_phase_snapshot(current_status, current_seg, ctx)
+                report.phases.append(current_status)
             report.metric_settle_ticks = 0
+            settle_duration_s = 0.0
         elif exc.phase == "final-settle":
-            report.metric_settle_ticks = max(1, exc.tick + 1)
-        executed_ticks = sum(phase.ticks for phase in report.phases)
-        report.total_ticks = executed_ticks
-        report.total_duration = executed_ticks / rate
+            if exc.substep is None:
+                settle_duration_s = round(report.metric_settle_ticks / rate, 12)
+            elif exc.substep == 0:
+                report.metric_settle_ticks = exc.tick
+                settle_duration_s = round(exc.tick / rate, 12)
+            else:
+                sub_dt = sim_dt if exc.substep_dt_s is None else float(exc.substep_dt_s)
+                report.metric_settle_ticks = exc.tick + 1
+                settle_duration_s = round(exc.tick / rate + int(exc.substep) * sub_dt, 12)
+        report.total_ticks = sum(phase.ticks for phase in report.phases) + report.metric_settle_ticks
+        report.total_duration = round(sum(phase.duration for phase in report.phases) + settle_duration_s, 12)
         report.completed = False
         report.timing_passed = False
         report.transport_passed = False
         report.error_code = int(exc.error_code)
         report.failure_reason = str(exc.result.message)
-        if arm_collision_monitor is not None:
-            report.collision_event = arm_collision_monitor.collision_event_dict(
-                exc.result,
-                phase=exc.phase,
-                tick=exc.tick,
-            )
+        report.collision_event = build_collision_event_payload(
+            exc.result,
+            arm_controller,
+            arm_collision_monitor,
+            phase=exc.phase,
+            tick=exc.tick,
+            time_s=report.total_duration,
+            substep=exc.substep,
+        )
 
     # Final metrics: place error + home drift, both against the complete
     # three-dimensional positions consumed when the scene was constructed.

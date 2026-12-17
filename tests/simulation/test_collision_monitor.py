@@ -988,3 +988,502 @@ def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -
         assert ctx3.arm_controller.is_approx_motion is True
         assert ctx3.arm_controller.dynamics is not None
         assert ctx3.arm_controller.dynamics.dynamics_profile == cfg.arm.dynamics_profile
+
+
+def test_clean_error_invalidates_rebound_and_respects_rebound_switch() -> None:
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    assert ctrl.dynamics is not None
+    q0 = np.array([0.1, -0.4, -0.3, 0.0, 0.4, 0.0], dtype=np.float64)
+    qd = np.array([0.5, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    robot = _FakeRobot(6, ctrl.dynamics.frictionloss)
+    robot.q = torch.as_tensor(q0, dtype=torch.float32).unsqueeze(0)
+    robot.qd = torch.as_tensor(qd, dtype=torch.float32).unsqueeze(0)
+    tau_nom = ctrl.dynamics.inverse_dynamics(q0, qd, np.zeros(6), include_friction=True)
+    tau_bad = tau_nom.copy()
+    tau_bad[0] += 25.0
+
+    class _Scene:
+        def __init__(self) -> None:
+            self.steps = 0
+
+        def step(self) -> None:
+            self.steps += 1
+
+    scene = _Scene()
+
+    # 1. rebound_enabled=True -> triggers C31; AFTER clean_error(), manual execute_rebound must do 0 steps & 0 move
+    mon = ArmCollisionMonitor(
+        robot,
+        list(range(6)),
+        ctrl,
+        ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=True, rebound_angle_rad=0.05, rebound_duration_s=0.10),
+    )
+    robot.tau = torch.as_tensor(tau_bad, dtype=torch.float32).unsqueeze(0)
+    hit_res = None
+    for _ in range(45):
+        res = mon.observe_step(dt_s=0.004)
+        if res.triggered:
+            hit_res = res
+            break
+    assert hit_res is not None
+    assert ctrl.has_latched_collision is True
+    assert mon.triggered_result is hit_res
+
+    assert ctrl.clean_error() == ERROR_NONE
+    assert ctrl.has_latched_collision is False
+    assert mon.triggered_result is None
+    steps_before = scene.steps
+    q_held_no_arg = mon.execute_rebound(scene, dt_s=0.004)
+    q_held_with_stale_res = mon.execute_rebound(scene, dt_s=0.004, result=hit_res)
+    assert scene.steps == steps_before == 0
+    np.testing.assert_allclose(q_held_no_arg, q0, atol=1e-6)
+    np.testing.assert_allclose(q_held_with_stale_res, q0, atol=1e-6)
+
+    # 2. Active C31 latch with rebound_enabled=False -> manual execute_rebound still does 0 steps & 0 move
+    mon_off = ArmCollisionMonitor(
+        robot,
+        list(range(6)),
+        ctrl,
+        ArmCollisionMonitorConfig(
+            sensitivity=3, rebound_enabled=False, rebound_angle_rad=0.05, rebound_duration_s=0.10
+        ),
+    )
+    hit_res2 = None
+    for _ in range(45):
+        res = mon_off.observe_step(dt_s=0.004)
+        if res.triggered:
+            hit_res2 = res
+            break
+    assert hit_res2 is not None
+    assert ctrl.has_latched_collision is True
+    assert mon_off.rebound_enabled is False
+    q_held_disabled = mon_off.execute_rebound(scene, dt_s=0.004)
+    q_held_disabled_explicit = mon_off.execute_rebound(scene, dt_s=0.004, result=hit_res2)
+    assert scene.steps == 0
+    np.testing.assert_allclose(q_held_disabled, q0, atol=1e-6)
+    np.testing.assert_allclose(q_held_disabled_explicit, q0, atol=1e-6)
+
+
+def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.MonkeyPatch) -> None:
+    import genesis as gs
+
+    from ufactory.manipulation.packaging.simulation import ShowcaseRobotCtx, hold_robot_home, run_pick_place_cycle
+
+    monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
+    monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
+
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    assert ctrl.dynamics is not None
+    q_cur = np.array([0.25, -0.3, -0.2, 0.0, 0.4, 0.0], dtype=np.float64)
+    q_home = np.zeros(6, dtype=np.float64)
+    robot = _FakeRobot(6, ctrl.dynamics.frictionloss)
+    robot.q = torch.as_tensor(q_cur, dtype=torch.float32).unsqueeze(0)
+    robot.qd = torch.full((1, 6), 0.4, dtype=torch.float32)
+
+    tau_nom = ctrl.dynamics.inverse_dynamics(q_cur, np.full(6, 0.4), np.zeros(6), include_friction=True)
+    robot.tau = torch.as_tensor(tau_nom + np.array([25.0, 0, 0, 0, 0, 0]), dtype=torch.float32).unsqueeze(0)
+    mon = ArmCollisionMonitor(robot, list(range(6)), ctrl, ArmCollisionMonitorConfig(sensitivity=3))
+    for _ in range(45):
+        if mon.observe_step(dt_s=0.004).triggered:
+            break
+    assert ctrl.error_code == ERROR_COLLISION == 31
+    assert ctrl.state == STATE_STOP
+
+    class _Scene:
+        def __init__(self) -> None:
+            self.steps = 0
+
+        def step(self) -> None:
+            self.steps += 1
+
+    scene = _Scene()
+    dummy = SimpleNamespace()
+    showcase_ctx = ShowcaseRobotCtx(
+        ik_link=dummy,
+        left_finger=dummy,
+        right_finger=dummy,
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[],
+        all_gripper_dof_idx=[],
+        down_quat=torch.zeros((1, 4)),
+        home_pos=[0.0, 0.0, 0.0],
+        home_qpos_saved=torch.as_tensor(q_home, dtype=torch.float32).unsqueeze(0),
+        arm_controller=ctrl,
+        arm_collision_monitor=mon,
+    )
+
+    robot.commands.clear()
+    with pytest.raises(RuntimeError, match="clean_error"):
+        hold_robot_home(robot, scene, showcase_ctx, steps=200)
+    assert scene.steps == 0
+    # hold_stopped only issues current position q_cur, never q_home
+    assert len(robot.commands) == 1
+    np.testing.assert_allclose(robot.commands[-1], q_cur, atol=1e-6)
+
+    captures: list[str] = []
+    robot.commands.clear()
+    with pytest.raises(RuntimeError, match="clean_error"):
+        run_pick_place_cycle(
+            scene,
+            robot,
+            dummy,
+            SimpleNamespace(robot_key="xarm6_1305"),
+            ctx=showcase_ctx,
+            stop_after_phase0=True,
+            capture_hook=captures.append,
+        )
+    assert scene.steps == 0
+    assert captures == []
+    assert len(robot.commands) == 1
+    np.testing.assert_allclose(robot.commands[-1], q_cur, atol=1e-6)
+
+
+def test_replay_sim_midrun_callback_halt_with_and_without_monitor_and_overload_separation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import genesis as gs
+
+    from ufactory.control import ERROR_OVERLOAD, MODE_SERVO
+    from ufactory.trajectory.segments import Program, Segment
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
+    monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
+
+    def _make_setup(sensitivity: int = 3, *, with_monitor: bool = True, check_torque_limits: bool = False):
+        ctrl = ArmController.from_robot(
+            "xarm6_1305",
+            dynamics_profile="raw",
+            collision_sensitivity=sensitivity,
+            check_torque_limits=check_torque_limits,
+            overload_duration_s=0.0,
+        )
+        assert ctrl.dynamics is not None
+
+        class _TrackingRobot(_FakeRobot):
+            def __init__(self) -> None:
+                super().__init__(6, ctrl.dynamics.frictionloss)
+                self.cmds: list[np.ndarray] = []
+
+            def control_dofs_position(self, target, _idx):
+                self.cmds.append(target.detach().cpu().numpy().reshape(-1).copy())
+
+            def get_dofs_control_force(self, _idx):
+                return torch.as_tensor(
+                    ctrl.dynamics.inverse_dynamics(np.zeros(6), np.full(6, 0.5), np.zeros(6), include_friction=True),
+                    dtype=torch.float32,
+                ).unsqueeze(0)
+
+        robot = _TrackingRobot()
+        robot.qd = torch.full((1, 6), 0.5, dtype=torch.float32)
+        scene = SimpleNamespace(steps=0)
+
+        def _step() -> None:
+            scene.steps += 1
+
+        scene.step = _step
+        mon = (
+            ArmCollisionMonitor(robot, list(range(6)), ctrl, ArmCollisionMonitorConfig(sensitivity=sensitivity))
+            if with_monitor
+            else None
+        )
+        ctx = SimpleNamespace(
+            robot=robot,
+            scene=scene,
+            ik_link=SimpleNamespace(get_pos=lambda: torch.tensor([[0.3, 0.1, 0.5]])),
+            obj=SimpleNamespace(
+                get_pos=lambda: torch.tensor([[0.4, -0.1, 0.2]]),
+                get_vel=lambda: torch.zeros((1, 3)),
+            ),
+            arm_dof_idx=list(range(6)),
+            gripper_dof_idx=[],
+            all_gripper_dof_idx=[],
+            gripper=SimpleNamespace(
+                family="parallel",
+                open_gap_m=0.08,
+                closed_gap_m=0.0,
+                open_pos=0.0,
+                close_pos=1.0,
+                has_actuated_joints=False,
+                all_joint_names=(),
+            ),
+            home_qpos=np.zeros(6, dtype=np.float64),
+            place_pos_base=(0.0, 0.0, 0.0),
+            home_pos_base=(0.0, 0.0, 0.0),
+            base_to_world=lambda p: list(p),
+            arm_controller=ctrl,
+            arm_collision_monitor=mon,
+            arm_servo=None,
+            arm_feedforward=False,
+            sim_rate_hz=50.0,
+        )
+        return ctrl, robot, scene, mon, ctx
+
+    n_seg = 10
+    seg = Segment(
+        kind="movej",
+        duration=n_seg / 50.0,
+        v_max=1.0,
+        a_max=5.0,
+        label="move",
+        q_start=np.zeros(6, dtype=np.float64),
+        q_end=np.full(6, 0.5, dtype=np.float64),
+        q_samples=np.linspace(0.05, 0.5, n_seg)[:, None] * np.ones((1, 6)),
+        samples_count=n_seg,
+    )
+    prog = Program(segments=[seg], rate=50.0, robot_key="xarm6_1305")
+
+    def _trip_c31(ctrl_obj: ArmController) -> None:
+        assert ctrl_obj.dynamics is not None
+        q = np.zeros(6, dtype=np.float64)
+        qd = np.full(6, 0.5, dtype=np.float64)
+        tau_bad = ctrl_obj.dynamics.inverse_dynamics(q, qd, np.zeros(6)) + np.array([25.0, 0, 0, 0, 0, 0])
+        for _ in range(45):
+            if ctrl_obj.check_collision_feedback(q, qd, tau_measured_nm=tau_bad, dt_s=0.004).triggered:
+                break
+
+    # A. Monitor mounted + on_tick triggers C31 on tick=3 -> NO next-tick target is issued
+    ctrl_a, robot_a, scene_a, _mon_a, ctx_a = _make_setup(with_monitor=True)
+    rep_a = replay_sim(prog, ctx_a, on_tick=lambda _s, t: _trip_c31(ctrl_a) if t == 3 else None)
+    assert rep_a.completed is False
+    assert rep_a.error_code == ERROR_COLLISION == 31
+    assert rep_a.phases[0].ticks == 4
+    assert scene_a.steps == 4
+    # Ticks 0..3 sent 4 targets + 1 hold_stopped(q=0) after callback halted
+    assert len(robot_a.cmds) == 5
+    np.testing.assert_allclose(robot_a.cmds[3], seg.q_samples[3], atol=1e-6)
+    np.testing.assert_allclose(robot_a.cmds[4], np.zeros(6), atol=1e-6)
+
+    # B. Monitor NOT mounted + on_tick triggers C31 on tick=3 -> stops immediately (never reports success)
+    ctrl_b, robot_b, scene_b, _mon_b, ctx_b = _make_setup(with_monitor=False)
+    rep_b = replay_sim(prog, ctx_b, on_tick=lambda _s, t: _trip_c31(ctrl_b) if t == 3 else None)
+    assert rep_b.completed is False
+    assert rep_b.error_code == ERROR_COLLISION == 31
+    assert rep_b.phases[0].ticks == 4
+    assert scene_b.steps == 4
+    assert rep_b.collision_event is not None and rep_b.collision_event["triggered"] is True
+
+    # C. Monitor NOT mounted + on_phase triggers C31 on final tick/segment with final_metric_settle_s=0.0
+    ctrl_c, _r_c, _s_c, _m_c, ctx_c = _make_setup(with_monitor=False)
+    rep_c = replay_sim(
+        prog,
+        ctx_c,
+        final_metric_settle_s=0.0,
+        on_phase=lambda _st, _sg: _trip_c31(ctrl_c),
+    )
+    assert rep_c.completed is False
+    assert rep_c.error_code == ERROR_COLLISION == 31
+    assert rep_c.timing_passed is False
+
+    # D. sensitivity=0 + Mode 1 overload -> NOT misclassified as collision event
+    ctrl_d, _r_d, _s_d, mon_d, ctx_d = _make_setup(sensitivity=0, with_monitor=True, check_torque_limits=True)
+    assert mon_d is not None
+    assert ctrl_d.set_mode(MODE_SERVO) == ERROR_NONE
+
+    def _trip_overload(_seg, t: int) -> None:
+        if t == 2:
+            assert ctrl_d.set_servo_angle_j(np.array([0.0, 0.9, 0.0, 0.0, 0.0, 0.0]), dt_s=0.02) == ERROR_OVERLOAD
+
+    rep_d = replay_sim(prog, ctx_d, on_tick=_trip_overload)
+    assert rep_d.completed is False
+    assert rep_d.error_code == ERROR_OVERLOAD == 31
+    assert rep_d.collision_event is None
+    assert mon_d._latched_halted_result().triggered is False
+
+
+def test_substep_250hz_collision_report_csv_and_phase_snapshot_alignment(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import csv
+
+    import genesis as gs
+
+    from ufactory.config.models import G2SimulationConfig
+    from ufactory.trajectory.g2_replay import _replay_calibrated
+    from ufactory.trajectory.segments import Program, Segment
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
+    monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
+
+    obj_world = (0.45, -0.12, 0.85)
+    link6_world = (0.38, 0.21, 0.92)
+
+    # Part 1: replay_sim at 50 Hz control + 250 Hz sim (5 substeps/tick) -> 38th substep = 0.152 s + non-zero snapshot
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    assert ctrl.dynamics is not None
+
+    class _SimRobot250(_FakeRobot):
+        def get_dofs_control_force(self, _idx):
+            tau = ctrl.dynamics.inverse_dynamics(np.zeros(6), np.full(6, 0.5), np.zeros(6), include_friction=True)  # type: ignore[union-attr]
+            return torch.as_tensor(tau + np.array([25.0, 0, 0, 0, 0, 0]), dtype=torch.float32).unsqueeze(0)
+
+    robot = _SimRobot250(6, ctrl.dynamics.frictionloss)
+    robot.qd = torch.full((1, 6), 0.5, dtype=torch.float32)
+    scene = SimpleNamespace(step=lambda: None)
+    mon = ArmCollisionMonitor(robot, list(range(6)), ctrl, ArmCollisionMonitorConfig(sensitivity=3))
+    ctx = SimpleNamespace(
+        robot=robot,
+        scene=scene,
+        ik_link=SimpleNamespace(get_pos=lambda: torch.tensor([list(link6_world)], dtype=torch.float32)),
+        obj=SimpleNamespace(
+            get_pos=lambda: torch.tensor([list(obj_world)], dtype=torch.float32),
+            get_vel=lambda: torch.zeros((1, 3), dtype=torch.float32),
+        ),
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[],
+        all_gripper_dof_idx=[],
+        gripper=SimpleNamespace(
+            family="parallel",
+            open_gap_m=0.08,
+            closed_gap_m=0.0,
+            open_pos=0.0,
+            close_pos=1.0,
+            has_actuated_joints=False,
+            all_joint_names=(),
+        ),
+        home_qpos=np.zeros(6, dtype=np.float64),
+        place_pos_base=(0.0, 0.0, 0.0),
+        home_pos_base=(0.0, 0.0, 0.0),
+        base_to_world=lambda p: list(p),
+        arm_controller=ctrl,
+        arm_collision_monitor=mon,
+        arm_servo=None,
+        arm_feedforward=False,
+        sim_rate_hz=250.0,
+    )
+    seg = Segment(
+        kind="movej",
+        duration=1.0,
+        v_max=1.0,
+        a_max=5.0,
+        label="transit",
+        q_start=np.zeros(6, dtype=np.float64),
+        q_end=np.full(6, 0.5, dtype=np.float64),
+        q_samples=np.linspace(0.0, 0.5, 50)[:, None] * np.ones((1, 6)),
+        samples_count=50,
+    )
+    prog = Program(segments=[seg], rate=50.0, robot_key="xarm6_1305")
+    rep = replay_sim(prog, ctx)
+    assert rep.completed is False
+    assert rep.error_code == ERROR_COLLISION == 31
+    assert rep.total_ticks == 8
+    assert rep.total_duration == pytest.approx(0.152)
+    assert rep.phases[0].duration == pytest.approx(0.152)
+    assert rep.phases[0].obj_pos_mm == pytest.approx([v * 1000.0 for v in obj_world])
+    assert rep.phases[0].link6_mm == pytest.approx([v * 1000.0 for v in link6_world])
+    assert rep.collision_event is not None
+    assert rep.collision_event["time_s"] == pytest.approx(0.152)
+    assert rep.collision_event["substep"] == 3
+
+    # Part 2: G2 linkage _replay_calibrated CSV last row matches 0.152 s and non-zero phase snapshot
+    ctrl2 = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    assert ctrl2.dynamics is not None
+
+    class _G2FakeRobot(_FakeRobot):
+        def get_dofs_position(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+        def get_dofs_velocity(self, idx):
+            val = 0.5 if len(idx) == 6 else 0.0
+            return torch.full((1, len(idx)), val, dtype=torch.float32)
+
+        def get_dofs_control_force(self, idx):
+            if len(idx) == 6:
+                tau = ctrl2.dynamics.inverse_dynamics(np.zeros(6), np.full(6, 0.5), np.zeros(6), include_friction=True)  # type: ignore[union-attr]
+                return torch.as_tensor(tau + np.array([25.0, 0, 0, 0, 0, 0]), dtype=torch.float32).unsqueeze(0)
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+    robot2 = _G2FakeRobot(6, ctrl2.dynamics.frictionloss)
+    mon2 = ArmCollisionMonitor(robot2, list(range(6)), ctrl2, ArmCollisionMonitorConfig(sensitivity=3))
+    unit_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]], dtype=torch.float32)
+    dummy_sensor = SimpleNamespace(read=lambda: torch.zeros((1, 3), dtype=torch.float32))
+    dummy_adapter = SimpleNamespace(
+        open_gap_mm=84.0,
+        controller=SimpleNamespace(
+            reference_gap_mm=torch.tensor([84.0]),
+            force_lookup=lambda: SimpleNamespace(
+                calibration_rpm=500.0,
+                outside_calibration=False,
+                force_n=35.0,
+            ),
+            position_mm=torch.tensor([84.0]),
+            speed_percent=torch.tensor([50.0]),
+            force_percent=torch.tensor([50.0]),
+            requested_speed_mm_s=torch.tensor([50.0]),
+            requested_speed_rpm=torch.tensor([500.0]),
+        ),
+        model=SimpleNamespace(
+            static_force_n=lambda _lookup, _gap: 35.0,
+            motor_torque_estimate_nm=lambda tau: float(tau),
+        ),
+        gap_mm=lambda: 84.0,
+        reset=lambda _gap: None,
+        send_command=lambda _cmd: None,
+        apply=lambda _dt: SimpleNamespace(
+            reference_gap_mm=torch.tensor([84.0]),
+            torque_limit_nm=torch.tensor([5.0]),
+            integral_torque_nm=torch.tensor([0.0]),
+        ),
+        sdk_position_counts=lambda _pos: 840,
+        pad_centers=lambda: (
+            torch.tensor([[link6_world[0], link6_world[1] - 0.04, link6_world[2]]], dtype=torch.float32),
+            torch.tensor([[link6_world[0], link6_world[1] + 0.04, link6_world[2]]], dtype=torch.float32),
+        ),
+    )
+    ctx2 = SimpleNamespace(
+        robot=robot2,
+        scene=SimpleNamespace(step=lambda: None),
+        ik_link=SimpleNamespace(
+            get_pos=lambda: torch.tensor([list(link6_world)], dtype=torch.float32),
+            get_quat=lambda: unit_quat,
+        ),
+        left_finger=SimpleNamespace(get_quat=lambda: unit_quat),
+        right_finger=SimpleNamespace(get_quat=lambda: unit_quat),
+        left_contact_sensor=dummy_sensor,
+        right_contact_sensor=dummy_sensor,
+        obj=SimpleNamespace(
+            get_pos=lambda: torch.tensor([list(obj_world)], dtype=torch.float32),
+            get_vel=lambda: torch.zeros((1, 3), dtype=torch.float32),
+        ),
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[6],
+        all_gripper_dof_idx=[6],
+        home_qpos=np.zeros(7, dtype=np.float64),
+        place_pos_base=(0.0, 0.0, 0.0),
+        obj_pos_base=obj_world,
+        obj_size=(0.04, 0.04, 0.04),
+        home_pos_base=(0.0, 0.0, 0.0),
+        base_to_world=lambda p: list(p),
+        world_to_base=lambda p: np.asarray(p, dtype=np.float64),
+        arm_controller=ctrl2,
+        arm_collision_monitor=mon2,
+        arm_servo=None,
+        arm_feedforward=False,
+        sim_rate_hz=250.0,
+    )
+    csv_out = tmp_path / "collision_g2.csv"
+    rep_out = tmp_path / "collision_g2.json"
+    rep2 = _replay_calibrated(
+        prog,
+        ctx2,
+        adapter=dummy_adapter,
+        settings=G2SimulationConfig(),
+        open_mm=84.0,
+        physics_profile="g2_calibrated",
+        physics_summary={},
+        grip_deadline_fn=lambda *_a: 1.0,
+        release_deadline_fn=lambda *_a: 1.0,
+        csv_path=csv_out,
+        sim_report_path=rep_out,
+    )
+    assert rep2.completed is False
+    assert rep2.error_code == ERROR_COLLISION == 31
+    assert rep2.total_duration == pytest.approx(0.152)
+    assert rep2.phases[0].duration == pytest.approx(0.152)
+    assert rep2.phases[0].obj_pos_mm == pytest.approx([v * 1000.0 for v in obj_world])
+    assert rep2.phases[0].link6_mm == pytest.approx([v * 1000.0 for v in link6_world])
+    with csv_out.open(encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    assert float(rows[-1]["time_s"]) == pytest.approx(0.152)
+    assert len(rows) == 8

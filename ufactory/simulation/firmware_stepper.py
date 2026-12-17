@@ -15,6 +15,12 @@ from typing import Any
 import numpy as np
 import torch
 
+from ufactory.control import ERROR_NONE, STATE_READY
+from ufactory.simulation.collision_monitor import (
+    CollisionMonitorError,
+    build_halted_collision_result,
+    hold_arm_stopped,
+)
 from ufactory.simulation.joint_servo import JointServoDrive, step_arm_servo
 
 
@@ -51,7 +57,32 @@ def step_single_arm_firmware_subticks(
     step_fn = scene.step if scene_step is None else scene_step
     last_actuator_output: Any = None
 
+    effective_ctrl = (
+        arm_controller if arm_controller is not None else getattr(arm_collision_monitor, "arm_controller", None)
+    )
+
     for sub_idx in range(1, steps + 1):
+        if effective_ctrl is not None:
+            err_code = int(getattr(effective_ctrl, "error_code", ERROR_NONE))
+            ctrl_state = int(getattr(effective_ctrl, "state", STATE_READY))
+            if err_code != ERROR_NONE or ctrl_state != STATE_READY:
+                hold_arm_stopped(
+                    robot,
+                    arm_dof_idx,
+                    arm_servo=arm_servo,
+                    arm_controller=effective_ctrl,
+                    arm_collision_monitor=arm_collision_monitor,
+                )
+                halted_res = build_halted_collision_result(effective_ctrl, arm_collision_monitor)
+                raise CollisionMonitorError(
+                    halted_res,
+                    phase=phase,
+                    tick=tick,
+                    substep=sub_idx - 1,
+                    substeps_per_tick=steps,
+                    substep_dt_s=step_dt,
+                    last_actuator_output=last_actuator_output,
+                )
         if q_tgt_arr is not None:
             assert q_prev_arr is not None
             if steps == 1:
@@ -78,14 +109,27 @@ def step_single_arm_firmware_subticks(
         if post_step is not None:
             post_step(step_dt)
         if arm_collision_monitor is not None:
-            arm_collision_monitor.observe_and_raise(
-                scene,
-                dt_s=step_dt,
-                arm_servo=arm_servo,
-                arm_feedforward=arm_feedforward,
-                phase=phase,
-                tick=tick,
-            )
+            try:
+                arm_collision_monitor.observe_and_raise(
+                    scene,
+                    dt_s=step_dt,
+                    arm_servo=arm_servo,
+                    arm_feedforward=arm_feedforward,
+                    phase=phase,
+                    tick=tick,
+                    substep=sub_idx,
+                    substeps_per_tick=steps,
+                    substep_dt_s=step_dt,
+                )
+            except CollisionMonitorError as exc:
+                if exc.substep is None:
+                    exc.substep = sub_idx
+                if exc.substeps_per_tick is None:
+                    exc.substeps_per_tick = steps
+                if exc.substep_dt_s is None:
+                    exc.substep_dt_s = step_dt
+                exc.last_actuator_output = last_actuator_output
+                raise
     return last_actuator_output
 
 
