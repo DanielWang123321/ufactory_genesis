@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -190,6 +190,23 @@ def build_collision_event_payload(
     )
 
 
+def populate_final_metrics(report: SimReport, ctx: TrajSceneContext) -> None:
+    """Measure each final distance independently so a pose failure cannot mask an earlier replay failure."""
+
+    def distance_mm(metric: str, entity: Any, target_base: Sequence[float]) -> float:
+        try:
+            position = entity.get_pos().detach().reshape(-1, 3)[0].cpu().numpy()
+            return float(np.linalg.norm(position - ctx.base_to_world(target_base)) * 1000.0)
+        except Exception as exc:
+            if report.completed:
+                raise
+            logger.warning("Failed to sample %s after replay failure: %s", metric, exc)
+            return math.nan  # save_sim_report serializes unavailable metrics as JSON null.
+
+    report.place_error_mm = distance_mm("place_error_mm", ctx.obj, ctx.place_pos_base)
+    report.home_drift_mm = distance_mm("home_drift_mm", ctx.ik_link, ctx.home_pos_base)
+
+
 def _populate_phase_snapshot(status: PhaseStatus, seg: Segment | None, ctx: Any) -> None:
     """Sample object/TCP coordinates and optional MoveL tracking error for ``status``."""
 
@@ -274,7 +291,6 @@ def replay_sim(
         )
     robot = ctx.robot
     scene = ctx.scene
-    ik_link = ctx.ik_link
     arm_idx = ctx.arm_dof_idx
     grip_idx = ctx.gripper_dof_idx
     grip_control_idx = (
@@ -340,13 +356,7 @@ def replay_sim(
                 phase="pre-replay",
                 tick=0,
             )
-        obj_pos = ctx.obj.get_pos()[0]
-        place_target_world = np.asarray(ctx.base_to_world(ctx.place_pos_base), dtype=np.float64)
-        place_target_t = torch.as_tensor(place_target_world, device=obj_pos.device, dtype=obj_pos.dtype)
-        report.place_error_mm = float(torch.norm(obj_pos - place_target_t).item() * 1000.0)
-        final_link6 = np.array([ik_link.get_pos()[0][i].item() for i in range(3)])
-        home_world = np.array(ctx.base_to_world(ctx.home_pos_base))
-        report.home_drift_mm = float(np.linalg.norm(final_link6 - home_world) * 1000.0)
+        populate_final_metrics(report, ctx)
         if csv_path is not None or sim_report_path is not None:
             from ufactory.trajectory.g2_replay import save_sim_report
 
@@ -779,15 +789,7 @@ def replay_sim(
             substep=exc.substep,
         )
 
-    # Final metrics: place error + home drift, both against the complete
-    # three-dimensional positions consumed when the scene was constructed.
-    obj_pos = ctx.obj.get_pos()[0]
-    place_target_world = np.asarray(ctx.base_to_world(ctx.place_pos_base), dtype=np.float64)
-    place_target_t = torch.as_tensor(place_target_world, device=obj_pos.device, dtype=obj_pos.dtype)
-    report.place_error_mm = float(torch.norm(obj_pos - place_target_t).item() * 1000.0)
-    final_link6 = np.array([ik_link.get_pos()[0][i].item() for i in range(3)])
-    home_world = np.array(ctx.base_to_world(ctx.home_pos_base))
-    report.home_drift_mm = float(np.linalg.norm(final_link6 - home_world) * 1000.0)
+    populate_final_metrics(report, ctx)
     if pneumatic_gripper is not None:
         pneumatic_gripper.release_passive_dofs()
     elif opening_only_grip_idx:

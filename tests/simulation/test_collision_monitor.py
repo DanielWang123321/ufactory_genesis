@@ -1292,17 +1292,13 @@ def test_replay_sim_midrun_callback_halt_with_and_without_monitor_and_overload_s
     assert mon_d._latched_halted_result().triggered is False
 
 
-def test_substep_250hz_collision_report_csv_and_phase_snapshot_alignment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    import csv
-
+@pytest.fixture(params=["parallel", "g2"])
+def collision_replay_250hz(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """Inject a J1 collision at physics step 38 of a 50 Hz command stream."""
     import genesis as gs
 
     from ufactory.config.models import G2SimulationConfig
-    from ufactory.trajectory.g2_replay import _replay_calibrated
     from ufactory.trajectory.segments import Program, Segment
-    from ufactory.trajectory.sim_executor import replay_sim
 
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
     monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
@@ -1310,17 +1306,23 @@ def test_substep_250hz_collision_report_csv_and_phase_snapshot_alignment(
     obj_world = (0.45, -0.12, 0.85)
     link6_world = (0.38, 0.21, 0.92)
 
-    # Part 1: replay_sim at 50 Hz control + 250 Hz sim (5 substeps/tick) -> 38th substep = 0.152 s + non-zero snapshot
     ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
     assert ctrl.dynamics is not None
 
     class _SimRobot250(_FakeRobot):
-        def get_dofs_control_force(self, _idx):
+        def get_dofs_position(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+        def get_dofs_velocity(self, idx):
+            return torch.full((1, len(idx)), 0.5 if len(idx) == 6 else 0.0, dtype=torch.float32)
+
+        def get_dofs_control_force(self, idx):
+            if len(idx) != 6:
+                return torch.zeros((1, len(idx)), dtype=torch.float32)
             tau = ctrl.dynamics.inverse_dynamics(np.zeros(6), np.full(6, 0.5), np.zeros(6), include_friction=True)  # type: ignore[union-attr]
             return torch.as_tensor(tau + np.array([25.0, 0, 0, 0, 0, 0]), dtype=torch.float32).unsqueeze(0)
 
     robot = _SimRobot250(6, ctrl.dynamics.frictionloss)
-    robot.qd = torch.full((1, 6), 0.5, dtype=torch.float32)
     scene = SimpleNamespace(step=lambda: None)
     mon = ArmCollisionMonitor(robot, list(range(6)), ctrl, ArmCollisionMonitorConfig(sensitivity=3))
     ctx = SimpleNamespace(
@@ -1365,41 +1367,12 @@ def test_substep_250hz_collision_report_csv_and_phase_snapshot_alignment(
         samples_count=50,
     )
     prog = Program(segments=[seg], rate=50.0, robot_key="xarm6_1305")
-    rep = replay_sim(prog, ctx)
-    assert rep.completed is False
-    assert rep.error_code == ERROR_COLLISION == 31
-    assert rep.total_ticks == 8
-    assert rep.total_duration == pytest.approx(0.152)
-    assert rep.phases[0].duration == pytest.approx(0.152)
-    assert rep.phases[0].obj_pos_mm == pytest.approx([v * 1000.0 for v in obj_world])
-    assert rep.phases[0].link6_mm == pytest.approx([v * 1000.0 for v in link6_world])
-    assert rep.collision_event is not None
-    assert rep.collision_event["time_s"] == pytest.approx(0.152)
-    assert rep.collision_event["substep"] == 3
+    if request.param == "parallel":
+        return prog, ctx, obj_world, link6_world
 
-    # Part 2: G2 linkage _replay_calibrated CSV last row matches 0.152 s and non-zero phase snapshot
-    ctrl2 = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
-    assert ctrl2.dynamics is not None
-
-    class _G2FakeRobot(_FakeRobot):
-        def get_dofs_position(self, idx):
-            return torch.zeros((1, len(idx)), dtype=torch.float32)
-
-        def get_dofs_velocity(self, idx):
-            val = 0.5 if len(idx) == 6 else 0.0
-            return torch.full((1, len(idx)), val, dtype=torch.float32)
-
-        def get_dofs_control_force(self, idx):
-            if len(idx) == 6:
-                tau = ctrl2.dynamics.inverse_dynamics(np.zeros(6), np.full(6, 0.5), np.zeros(6), include_friction=True)  # type: ignore[union-attr]
-                return torch.as_tensor(tau + np.array([25.0, 0, 0, 0, 0, 0]), dtype=torch.float32).unsqueeze(0)
-            return torch.zeros((1, len(idx)), dtype=torch.float32)
-
-    robot2 = _G2FakeRobot(6, ctrl2.dynamics.frictionloss)
-    mon2 = ArmCollisionMonitor(robot2, list(range(6)), ctrl2, ArmCollisionMonitorConfig(sensitivity=3))
     unit_quat = torch.tensor([[1.0, 0.0, 0.0, 0.0]], dtype=torch.float32)
     dummy_sensor = SimpleNamespace(read=lambda: torch.zeros((1, 3), dtype=torch.float32))
-    dummy_adapter = SimpleNamespace(
+    ctx.g2_controller = SimpleNamespace(
         open_gap_mm=84.0,
         controller=SimpleNamespace(
             reference_gap_mm=torch.tensor([84.0]),
@@ -1432,62 +1405,105 @@ def test_substep_250hz_collision_report_csv_and_phase_snapshot_alignment(
             torch.tensor([[link6_world[0], link6_world[1] + 0.04, link6_world[2]]], dtype=torch.float32),
         ),
     )
-    ctx2 = SimpleNamespace(
-        robot=robot2,
-        scene=SimpleNamespace(step=lambda: None),
-        ik_link=SimpleNamespace(
-            get_pos=lambda: torch.tensor([list(link6_world)], dtype=torch.float32),
-            get_quat=lambda: unit_quat,
-        ),
-        left_finger=SimpleNamespace(get_quat=lambda: unit_quat),
-        right_finger=SimpleNamespace(get_quat=lambda: unit_quat),
-        left_contact_sensor=dummy_sensor,
-        right_contact_sensor=dummy_sensor,
-        obj=SimpleNamespace(
-            get_pos=lambda: torch.tensor([list(obj_world)], dtype=torch.float32),
-            get_vel=lambda: torch.zeros((1, 3), dtype=torch.float32),
-        ),
-        arm_dof_idx=list(range(6)),
-        gripper_dof_idx=[6],
-        all_gripper_dof_idx=[6],
-        home_qpos=np.zeros(7, dtype=np.float64),
-        place_pos_base=(0.0, 0.0, 0.0),
-        obj_pos_base=obj_world,
-        obj_size=(0.04, 0.04, 0.04),
-        home_pos_base=(0.0, 0.0, 0.0),
-        base_to_world=lambda p: list(p),
-        world_to_base=lambda p: np.asarray(p, dtype=np.float64),
-        arm_controller=ctrl2,
-        arm_collision_monitor=mon2,
-        arm_servo=None,
-        arm_feedforward=False,
-        sim_rate_hz=250.0,
-    )
-    csv_out = tmp_path / "collision_g2.csv"
-    rep_out = tmp_path / "collision_g2.json"
-    rep2 = _replay_calibrated(
-        prog,
-        ctx2,
-        adapter=dummy_adapter,
-        settings=G2SimulationConfig(),
-        open_mm=84.0,
-        physics_profile="g2_calibrated",
-        physics_summary={},
-        grip_deadline_fn=lambda *_a: 1.0,
-        release_deadline_fn=lambda *_a: 1.0,
-        csv_path=csv_out,
-        sim_report_path=rep_out,
-    )
-    assert rep2.completed is False
-    assert rep2.error_code == ERROR_COLLISION == 31
-    assert rep2.total_duration == pytest.approx(0.152)
-    assert rep2.phases[0].duration == pytest.approx(0.152)
-    assert rep2.phases[0].obj_pos_mm == pytest.approx([v * 1000.0 for v in obj_world])
-    assert rep2.phases[0].link6_mm == pytest.approx([v * 1000.0 for v in link6_world])
-    with csv_out.open(encoding="utf-8") as stream:
-        rows = list(csv.DictReader(stream))
-    assert float(rows[-1]["time_s"]) == pytest.approx(0.152)
-    assert len(rows) == 8
+    ctx.g2_settings = G2SimulationConfig()
+    ctx.gripper.family = "g2"
+    ctx.ik_link.get_quat = lambda: unit_quat
+    ctx.left_finger = ctx.right_finger = SimpleNamespace(get_quat=lambda: unit_quat)
+    ctx.left_contact_sensor = ctx.right_contact_sensor = dummy_sensor
+    ctx.gripper_dof_idx = ctx.all_gripper_dof_idx = [6]
+    ctx.home_qpos = np.zeros(7, dtype=np.float64)
+    ctx.obj_pos_base = obj_world
+    ctx.obj_size = (0.04, 0.04, 0.04)
+    ctx.world_to_base = lambda p: np.asarray(p, dtype=np.float64)
+    return prog, ctx, obj_world, link6_world
+
+
+def test_substep_250hz_collision_report_csv_and_phase_snapshot_alignment(
+    collision_replay_250hz, tmp_path: Path
+) -> None:
+    import csv
+
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    prog, ctx, obj_world, link6_world = collision_replay_250hz
+    csv_out = tmp_path / "collision.csv"
+    rep = replay_sim(prog, ctx, csv_path=csv_out, sim_report_path=tmp_path / "collision.json")
+    assert rep.completed is False
+    assert rep.error_code == ERROR_COLLISION == 31
+    assert rep.total_ticks == 8
+    assert rep.total_duration == pytest.approx(0.152)
+    assert rep.phases[0].duration == pytest.approx(0.152)
+    assert rep.phases[0].obj_pos_mm == pytest.approx([v * 1000.0 for v in obj_world])
+    assert rep.phases[0].link6_mm == pytest.approx([v * 1000.0 for v in link6_world])
+    assert rep.collision_event is not None
+    assert rep.collision_event["time_s"] == pytest.approx(0.152)
+    assert rep.collision_event["substep"] == 3
+    if ctx.gripper.family == "g2":
+        with csv_out.open(encoding="utf-8") as stream:
+            rows = list(csv.DictReader(stream))
+        assert float(rows[-1]["time_s"]) == pytest.approx(0.152)
+        assert len(rows) == 8
+
+
+@pytest.mark.parametrize("failed_pose", ["obj", "ik_link", "both"])
+def test_c31_report_survives_persistent_pose_failure(collision_replay_250hz, tmp_path: Path, failed_pose: str) -> None:
+    import json
+
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    prog, ctx, obj_world, link6_world = collision_replay_250hz
+    ctrl = ctx.arm_controller
+
+    def fail_after_collision(read):
+        def get_pos():
+            if ctrl.has_latched_collision:
+                raise RuntimeError("pose unavailable after C31")
+            return read()
+
+        return get_pos
+
+    for name in ("obj", "ik_link"):
+        if failed_pose in (name, "both"):
+            entity = getattr(ctx, name)
+            entity.get_pos = fail_after_collision(entity.get_pos)
+
+    # The second attempt must return the latched C31 without executing any ticks.
+    for phase, ticks in (("transit", 8), ("pre-replay", 0)):
+        path = tmp_path / f"{phase}.json"
+        rep = replay_sim(prog, ctx, csv_path=path.with_suffix(".csv"), sim_report_path=path)
+        assert not rep.completed and not rep.timing_passed and not rep.transport_passed
+        assert ctrl.state == STATE_STOP
+        assert rep.error_code == ctrl.error_code == ERROR_COLLISION
+        assert rep.total_ticks == ticks
+        assert rep.collision_event["phase"] == phase
+        if ticks:
+            assert rep.collision_event["time_s"] == pytest.approx(0.152)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        assert saved["error_code"] == 31
+        assert saved["collision_event"] == rep.collision_event
+        assert path.with_suffix(".csv").is_file()
+        for name, metric, position in (("obj", "place_error_mm", obj_world), ("ik_link", "home_drift_mm", link6_world)):
+            if failed_pose in (name, "both"):
+                assert math.isnan(getattr(rep, metric))
+                assert saved[metric] is None
+            else:
+                assert saved[metric] == getattr(rep, metric) == pytest.approx(np.linalg.norm(position) * 1000)
+
+
+def test_final_pose_failure_propagates_without_an_earlier_fault(collision_replay_250hz) -> None:
+    from ufactory.trajectory.segments import Program
+    from ufactory.trajectory.sim_executor import replay_sim
+
+    _, ctx, _, _ = collision_replay_250hz
+
+    def unavailable():
+        raise RuntimeError("final pose unavailable")
+
+    ctx.obj.get_pos = unavailable
+    # With no commands or settling steps, the first pose read is the final metric.
+    with pytest.raises(RuntimeError, match="final pose unavailable"):
+        replay_sim(Program(), ctx, final_metric_settle_s=0.0)
+    assert ctx.arm_controller.error_code == ERROR_NONE
 
 
 def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(

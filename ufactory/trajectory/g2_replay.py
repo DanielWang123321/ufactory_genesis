@@ -196,6 +196,7 @@ def _replay_calibrated(
         build_collision_event_payload,
         controller_not_ready_error,
         physics_steps_for_tick,
+        populate_final_metrics,
         resolve_sim_rate_hz,
     )
 
@@ -244,16 +245,7 @@ def _replay_calibrated(
                 phase="pre-replay",
                 tick=0,
             )
-        report.place_error_mm = float(
-            np.linalg.norm(ctx.obj.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.place_pos_base))
-            * 1000
-        )
-        report.home_drift_mm = float(
-            np.linalg.norm(
-                ctx.ik_link.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.home_pos_base)
-            )
-            * 1000
-        )
+        populate_final_metrics(report, ctx)
         save_sim_report(report, csv_path, sim_report_path, failure_subdir=failure_subdir)
         return report
 
@@ -672,14 +664,7 @@ def _replay_calibrated(
             sum(phase.ticks for phase in report.phases) + report.metric_settle_ticks,
         )
         report.total_duration = round(sum(phase.duration for phase in report.phases) + settle_duration_s, 12)
-    report.place_error_mm = float(
-        np.linalg.norm(ctx.obj.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.place_pos_base))
-        * 1000
-    )
-    report.home_drift_mm = float(
-        np.linalg.norm(ctx.ik_link.get_pos().detach().cpu().numpy().reshape(3) - ctx.base_to_world(ctx.home_pos_base))
-        * 1000
-    )
+    populate_final_metrics(report, ctx)
     if report.records:
         config = SimpleNamespace(
             motion=SimpleNamespace(rate_hz=rate, sim_rate_hz=sim_rate_hz),
