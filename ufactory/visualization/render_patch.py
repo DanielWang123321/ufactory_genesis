@@ -21,6 +21,7 @@ initialization succeed and the later refresh crashes outside that handler.
 
 from __future__ import annotations
 
+import functools
 import threading
 from typing import Any, Callable
 
@@ -60,6 +61,7 @@ def is_frame_ready(viewer: Any) -> bool:
 
 
 def wrap_render_method(original: Callable[..., Any]) -> Callable[..., Any]:
+    @functools.wraps(original)
     def _render(self: Any, *args: Any, **kwargs: Any) -> Any:
         result = original(self, *args, **kwargs)
         render_flags = getattr(self, "render_flags", None)
@@ -100,6 +102,7 @@ def _promote_visibility(viewer: Any) -> None:
 def wrap_flip_method(
     original: Callable[..., Any], *, on_presented: Callable[[Any], None] | None = None
 ) -> Callable[..., Any]:
+    @functools.wraps(original)
     def flip(self: Any, *args: Any, **kwargs: Any) -> Any:
         if not should_present_frame(self):
             return None
@@ -117,6 +120,7 @@ def wrap_flip_method(
 def wrap_set_visible_method(original: Callable[..., Any]) -> Callable[..., Any]:
     """Keep the window unmapped until the first complete frame is presented."""
 
+    @functools.wraps(original)
     def set_visible(self: Any, visible: bool = True) -> Any:
         if not visible:
             setattr(self, _WANT_VISIBLE, False)
@@ -139,6 +143,7 @@ def wrap_set_visible_method(original: Callable[..., Any]) -> Callable[..., Any]:
 def wrap_activate_method(original: Callable[..., Any]) -> Callable[..., Any]:
     """Raise the window only after it is actually mapped with a good frame."""
 
+    @functools.wraps(original)
     def activate(self: Any, *args: Any, **kwargs: Any) -> Any:
         if not is_frame_ready(self):
             setattr(self, _PENDING_ACTIVATE, True)
@@ -151,6 +156,7 @@ def wrap_activate_method(original: Callable[..., Any]) -> Callable[..., Any]:
 def wrap_on_resize_method(original: Callable[..., Any]) -> Callable[..., Any]:
     """Avoid map-time FBO teardown before the first frame; later resizes hold the lock."""
 
+    @functools.wraps(original)
     def on_resize(self: Any, *args: Any, **kwargs: Any) -> Any:
         if not is_frame_ready(self):
             if args:

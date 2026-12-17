@@ -10,18 +10,17 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
 
 from ufactory.control import ERROR_NONE, STATE_READY
-from ufactory.simulation.collision_monitor import (
-    CollisionMonitorError,
-    build_halted_collision_result,
-    hold_arm_stopped,
-)
-from ufactory.simulation.joint_servo import JointServoDrive, step_arm_servo
+
+if TYPE_CHECKING:
+    import torch
+
+    from ufactory.simulation.collision_monitor import CollisionMonitorError
+    from ufactory.simulation.joint_servo import JointServoDrive
 
 
 def step_single_arm_firmware_subticks(
@@ -61,12 +60,30 @@ def step_single_arm_firmware_subticks(
     effective_ctrl = (
         arm_controller if arm_controller is not None else getattr(arm_collision_monitor, "arm_controller", None)
     )
+    step_arm_servo_fn: Callable[..., Any] | None = None
+    if arm_step is None and q_tgt_arr is not None:
+        from ufactory.simulation.joint_servo import step_arm_servo
+
+        step_arm_servo_fn = step_arm_servo
+    collision_monitor_error_cls: type[CollisionMonitorError] | None = None
+    if arm_collision_monitor is not None:
+        from ufactory.simulation.collision_monitor import CollisionMonitorError as _CollisionMonitorError
+
+        collision_monitor_error_cls = _CollisionMonitorError
 
     for sub_idx in range(1, steps + 1):
         if effective_ctrl is not None:
             err_code = int(getattr(effective_ctrl, "error_code", ERROR_NONE))
             ctrl_state = int(getattr(effective_ctrl, "state", STATE_READY))
             if err_code != ERROR_NONE or ctrl_state != STATE_READY:
+                from ufactory.simulation.collision_monitor import (
+                    CollisionMonitorError as _HaltedCollisionError,
+                )
+                from ufactory.simulation.collision_monitor import (
+                    build_halted_collision_result,
+                    hold_arm_stopped,
+                )
+
                 hold_arm_stopped(
                     robot,
                     arm_dof_idx,
@@ -75,7 +92,7 @@ def step_single_arm_firmware_subticks(
                     arm_collision_monitor=arm_collision_monitor,
                 )
                 halted_res = build_halted_collision_result(effective_ctrl, arm_collision_monitor)
-                raise CollisionMonitorError(
+                raise _HaltedCollisionError(
                     halted_res,
                     phase=phase,
                     tick=tick,
@@ -94,7 +111,8 @@ def step_single_arm_firmware_subticks(
             if arm_step is not None:
                 arm_step(q_sub, qd_arr, step_dt)
             else:
-                step_arm_servo(
+                assert step_arm_servo_fn is not None
+                step_arm_servo_fn(
                     robot,
                     arm_dof_idx,
                     q_sub,
@@ -110,6 +128,7 @@ def step_single_arm_firmware_subticks(
         if post_step is not None:
             post_step(step_dt)
         if arm_collision_monitor is not None:
+            assert collision_monitor_error_cls is not None
             observe_kwargs: dict[str, Any] = {
                 "dt_s": step_dt,
                 "arm_servo": arm_servo,
@@ -137,7 +156,7 @@ def step_single_arm_firmware_subticks(
                     scene,
                     **observe_kwargs,
                 )
-            except CollisionMonitorError as exc:
+            except collision_monitor_error_cls as exc:
                 if exc.substep is None:
                     exc.substep = sub_idx
                 if exc.substeps_per_tick is None:
@@ -170,6 +189,7 @@ def step_batched_arm_firmware_subticks(
         raise ValueError("sim_dt must be finite and positive")
     steps = max(1, int(n_phys))
     last_actuator_output: Any = None
+    import torch
 
     for sub_idx in range(1, steps + 1):
         q_sub = q_target if steps == 1 else torch.lerp(q_prev, q_target, float(sub_idx) / float(steps))
