@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from dataclasses import dataclass
 from numbers import Integral
 from typing import Any
@@ -19,6 +18,9 @@ from ufactory.simulation.gripper_protocol import (
     GripperSimCapabilities,
     GripperSimCommand,
     GripperSimSample,
+)
+from ufactory.simulation.linkage_collision import (
+    LinkageContactCollisionBackend as LinkageContactCollisionBackend,
 )
 
 LINKAGE_MAX_RIGID_SUBSTEP_DT_S = 0.0025
@@ -487,43 +489,4 @@ class LinkageGenesisController(ABC):
             actuation_kind=GripperActuationKind.LINKAGE_SERVO,
             gap_mm=self.gap_mm(),
             extra=extra,
-        )
-
-
-class LinkageContactCollisionBackend:
-    """Clamp preflight grasp envelope to ``object_width_m`` so object contact is allowed."""
-
-    def __init__(
-        self,
-        backend: Any,
-        *,
-        model: Any,
-        open_gap_m: float,
-        drive_to_gap_m: Callable[[float], float],
-        object_width_m: float,
-        error_label: str,
-    ) -> None:
-        self.backend = backend
-        self.model = model
-        self._open_gap_m = float(open_gap_m)
-        self._drive_to_gap_m = drive_to_gap_m
-        if not 0.0 < object_width_m < self._open_gap_m:
-            raise ValueError(f"{error_label} requires object width within (0, {self._open_gap_m * 1000.0:g}) mm")
-        self.object_width_m = float(object_width_m)
-
-    def _drive(self, drive: float | None) -> float:
-        gap = self._open_gap_m if drive is None else self._drive_to_gap_m(drive)
-        return float(self.model.linkage.drive_for_gap_m(max(gap, self.object_width_m)))
-
-    def check(self, q_rad: Any, *, stage: str, gripper_drive: float | None = None) -> Any:
-        return self.backend.check(q_rad, stage=stage, gripper_drive=self._drive(gripper_drive))
-
-    def check_all(self, q_rad: Any, *, stage: str, gripper_drive: float | None = None) -> Any:
-        return self.backend.check_all(q_rad, stage=stage, gripper_drive=self._drive(gripper_drive))
-
-    def check_all_within_margin(
-        self, q_rad: Any, *, stage: str, margin_m: float, gripper_drive: float | None = None
-    ) -> Any:
-        return self.backend.check_all_within_margin(
-            q_rad, stage=stage, margin_m=margin_m, gripper_drive=self._drive(gripper_drive)
         )

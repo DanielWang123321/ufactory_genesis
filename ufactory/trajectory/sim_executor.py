@@ -15,23 +15,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import genesis as gs
 import numpy as np
-import torch
 
 from ufactory.control import ERROR_INVALID_MODE, ERROR_NONE, STATE_READY
 from ufactory.grippers.lite6 import LITE6_GRIPPER_HOLD_BIAS_GAP_M
 from ufactory.robots.capabilities import GripperActuationKind
-from ufactory.simulation import (
-    CollisionMonitorError,
-    reset_arm_servo,
-    step_single_arm_firmware_subticks,
-)
-from ufactory.simulation.collision_monitor import (
-    build_halted_collision_result,
-    collision_result_to_event_dict,
-    hold_arm_stopped,
-)
 from ufactory.simulation.gripper_protocol import SuctionCommand
 from ufactory.simulation.pneumatic_gripper import (
     Lite6PneumaticSimGripper,
@@ -39,12 +27,28 @@ from ufactory.simulation.pneumatic_gripper import (
     biased_hold_drive,
     has_bilateral_contact_force,
 )
-from ufactory.trajectory.mirror_executor import resolve_tick_arm_q, resolve_tick_grip_drive
-from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
 
 if TYPE_CHECKING:
+    import torch
+
     from ufactory.trajectory.bio_g2_replay import BioG2SimContext
+    from ufactory.trajectory.scene import TrajSceneContext
+
+
+def __getattr__(name: str) -> Any:
+    if name == "gs":
+        import genesis as gs_mod
+
+        globals()["gs"] = gs_mod
+        return gs_mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _genesis() -> Any:
+    existing = globals().get("gs")
+    return existing if existing is not None else __getattr__("gs")
+
 
 logger = logging.getLogger(__name__)
 
@@ -180,6 +184,8 @@ def build_collision_event_payload(
             time_s=time_s,
             substep=substep,
         )
+    from ufactory.simulation.collision_monitor import collision_result_to_event_dict
+
     return collision_result_to_event_dict(
         result,
         rebound_enabled=bool(getattr(arm_controller, "collision_rebound", False)),
@@ -289,6 +295,18 @@ def replay_sim(
             csv_path=csv_path,
             sim_report_path=sim_report_path,
         )
+    import torch
+
+    from ufactory.simulation import (
+        CollisionMonitorError,
+        reset_arm_servo,
+        step_single_arm_firmware_subticks,
+    )
+    from ufactory.simulation.collision_monitor import build_halted_collision_result, hold_arm_stopped
+    from ufactory.trajectory.mirror_executor import resolve_tick_arm_q, resolve_tick_grip_drive
+    from ufactory.trajectory.scene import drive_for_gap_m
+
+    gs = _genesis()
     robot = ctx.robot
     scene = ctx.scene
     arm_idx = ctx.arm_dof_idx
@@ -834,6 +852,8 @@ def assert_finite_replay_state(ctx: TrajSceneContext, *, phase: str, tick: int) 
     get_obj_velocity = getattr(ctx.obj, "get_vel", None)
     if callable(get_obj_velocity):
         fields["object_vel"] = get_obj_velocity()
+    import torch
+
     for name, value in fields.items():
         tensor = torch.as_tensor(value)
         if not bool(torch.isfinite(tensor).all().item()):

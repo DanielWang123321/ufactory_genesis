@@ -404,6 +404,7 @@ class ProjectCheck:
                 "ufactory/trajectory/g2_confirmation.py",
                 "ufactory/simulation/bio_g2_workstation.py",
                 "ufactory/simulation/gripper_protocol.py",
+                "ufactory/simulation/linkage_collision.py",
             ),
         )
         self.command("compileall", (python, "-m", "compileall", "-q", "ufactory", "examples"))

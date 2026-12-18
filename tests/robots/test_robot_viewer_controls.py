@@ -135,14 +135,18 @@ class _FakeGenesis:
 
 
 def _load_robot_viewer(monkeypatch):
+    has_torch = True
     try:
         import torch  # noqa: F401
-    except ModuleNotFoundError:
+    except ImportError:
+        has_torch = False
         monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace())
-    try:
-        import genesis  # noqa: F401
-    except ModuleNotFoundError:
         monkeypatch.setitem(sys.modules, "genesis", types.SimpleNamespace())
+    if has_torch:
+        try:
+            import genesis  # noqa: F401
+        except ImportError:
+            monkeypatch.setitem(sys.modules, "genesis", types.SimpleNamespace())
     return importlib.import_module("ufactory.visualization.robot_viewer")
 
 

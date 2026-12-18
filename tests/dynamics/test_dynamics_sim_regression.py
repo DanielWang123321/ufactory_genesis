@@ -24,6 +24,7 @@ import json
 import numpy as np
 import pytest
 
+pytest.importorskip("torch")
 pytest.importorskip("genesis")
 pytest.importorskip("mujoco")
 

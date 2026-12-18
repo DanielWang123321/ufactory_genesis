@@ -758,7 +758,8 @@ def test_genesis_torque_adapter_obstacle_contact_disturbed_hold() -> None:
 
 
 def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -> None:
-    import torch
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("genesis")
 
     from ufactory.config import load_runtime_config
     from ufactory.manipulation.packaging import simulation as pkg_sim

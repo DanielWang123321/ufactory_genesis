@@ -105,11 +105,11 @@ def build_manipulation_backends(
         cap = find_end_effector_capability(config.gripper.adapter)
         backend_kind = cap.contact_collision_backend if cap is not None else None
         if backend_kind == "g2":
-            from ufactory.simulation.g2_adapter import G2ContactCollisionBackend
+            from ufactory.simulation.linkage_collision import G2ContactCollisionBackend
 
             collision = G2ContactCollisionBackend(collision, object_width_m=float(object_width_m))
         elif backend_kind == "robotiq":
-            from ufactory.simulation.robotiq_adapter import RobotiqContactCollisionBackend
+            from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
 
             collision = RobotiqContactCollisionBackend(
                 collision,

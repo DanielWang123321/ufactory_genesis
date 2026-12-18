@@ -93,7 +93,7 @@ _LAZY_EXPORTS = {
     "validate_g2_contact_substeps": "ufactory.simulation.g2_adapter",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.robotiq_adapter",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.robotiq_adapter",
-    "RobotiqContactCollisionBackend": "ufactory.simulation.robotiq_adapter",
+    "RobotiqContactCollisionBackend": "ufactory.simulation.linkage_collision",
     "RobotiqController": "ufactory.simulation.robotiq_controller",
     "RobotiqGenesisController": "ufactory.simulation.robotiq_adapter",
     "apply_robotiq_batch_control": "ufactory.simulation.robotiq_adapter",
@@ -165,11 +165,11 @@ if TYPE_CHECKING:
         compute_sim_net_joint_torque_nm,
         compute_sim_net_joint_torque_torch,
     )
+    from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
     from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
-        RobotiqContactCollisionBackend,
         RobotiqGenesisController,
         apply_robotiq_batch_control,
         configure_robotiq_drive,
