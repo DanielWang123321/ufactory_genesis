@@ -44,8 +44,7 @@ from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability
-from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
-from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
+from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
 from ufactory.safety.gate import sha256_file
 from ufactory.trajectory.mirror_process import paced_start_hold as paced_start_hold
 from ufactory.trajectory.segments import JointLimits, Program, Segment, make_movej
@@ -90,7 +89,7 @@ def build_manipulation_backends(
     )
     kinematics = build_arm_controller(config, urdf)
     collision: Any = StageAwareObjectCollisionBackend(
-        PinocchioCollisionBackend(
+        MujocoCollisionBackend(
             urdf,
             joint_names=config.robot.joint_names,
             ee_link=config.robot.ee_link,

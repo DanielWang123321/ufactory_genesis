@@ -1,7 +1,7 @@
 """Simulation regression for the dynamics pipeline (non-real-robot, GPU).
 
 Drives ``dynamics-sim-check`` on each hardware-dynamics robot URDF with the
-calibrated pose set (deterministic, no random poses) plus the Pinocchio reference
+calibrated pose set (deterministic, no random poses) plus the MuJoCo reference
 oracle, then asserts the invariants the regression checks care about:
 
 * every pose settles (no NOT_SETTLED / SATURATED)
@@ -25,7 +25,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("genesis")
-pytest.importorskip("pinocchio")
+pytest.importorskip("mujoco")
 
 pytestmark = pytest.mark.gpu
 

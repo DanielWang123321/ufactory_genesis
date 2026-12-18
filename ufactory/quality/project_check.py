@@ -83,7 +83,7 @@ PACKAGING_CHECK_NAMES = (
 # 2.15.0 cleared all legacy pillow 11.3.0 and torch 2.10.0 advisories.
 PIP_AUDIT_IGNORED_VULNS: tuple[str, ...] = ()
 
-UV_EXPORT_EXTRAS = ("sim", "real", "rl", "dynamics", "dev")
+UV_EXPORT_EXTRAS = ("real", "rl", "dev")
 # PASS reports a release needs for its commit (or a docs-only descendant); deep runs the example
 # scripts and the integration / display / slow suites that no other tier executes.
 RELEASE_EVIDENCE = ("sim", "sdk-sim", "hardware", "deep")
@@ -923,10 +923,9 @@ class ProjectCheck:
                 "python": platform.python_version(),
                 "platform": platform.platform(),
                 "genesis": _version("genesis-world"),
+                "mujoco": _version("mujoco"),
                 "torch": _version("torch"),
                 "xarm_sdk": _version("xarm-python-sdk"),
-                "pinocchio": _version("pin"),
-                "coal": _version("coal"),
             },
             "checks": [asdict(result) for result in self.results],
         }

@@ -23,8 +23,8 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
             "platform": "Linux",
             "genesis": "1.3.0",
             "torch": "2.10.0",
+            "mujoco": None,
             "xarm_sdk": "1.0.0",
-            "pinocchio": None,
         },
         "checks": [
             {
@@ -40,7 +40,7 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
     assert summary["source_file"] == "v0.2.7_hardware.json"
     assert summary["passed"] is True
     assert summary["environment"]["xarm_sdk_installed"] is True
-    assert summary["environment"]["pinocchio_installed"] is False
+    assert summary["environment"]["mujoco_installed"] is False
     assert "command" not in summary["checks"][0]
     assert summary["checks"][0]["reason"] == "ok at <redacted-ip> <redacted-id>"
 

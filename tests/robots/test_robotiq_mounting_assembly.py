@@ -334,20 +334,26 @@ def test_robotiq_assemblies_insert_adapter_and_lift_gripper(tmp_path: Path) -> N
         assert Path(fn).is_absolute() and "\\" not in fn and (custom.parent / fn).resolve().is_file()
 
 
-# --- kinematics & Coal clearances ---------------------------------------------------------------------------------
+# --- kinematics & MuJoCo clearances -------------------------------------------------------------------------------
 
 
 def test_adapter_frames_and_robotiq_tcp_offsets() -> None:
-    pin = pytest.importorskip("pinocchio")
+    mujoco = pytest.importorskip("mujoco")
 
-    model = pin.buildModelFromUrdf(str(ADAPTER_DIR / "robotiq_mounting.urdf"))
-    data = model.createData()
-    pin.framesForwardKinematics(model, data, pin.neutral(model))
+    def _compile_mj(urdf_path: str | Path):
+        spec = mujoco.MjSpec.from_file(str(urdf_path))
+        spec.compiler.fusestatic = False
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        mujoco.mj_kinematics(model, data)
+        return model, data
+
+    model, data = _compile_mj(ADAPTER_DIR / "robotiq_mounting.urdf")
 
     def frame_mm(name: str) -> np.ndarray:
-        fid = model.getFrameId(name)
-        assert fid < len(model.frames), name
-        return np.asarray(data.oMf[fid].translation, dtype=np.float64) * 1000.0
+        bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name))
+        assert bid >= 0, name
+        return np.asarray(data.xpos[bid], dtype=np.float64) * 1000.0
 
     half = 25.0 * math.sqrt(0.5)
     expected_mm = {
@@ -369,79 +375,67 @@ def test_adapter_frames_and_robotiq_tcp_offsets() -> None:
 
     for arm in ("xarm6_1305", "uf850"):
         bare_urdf = get_robot_profile(arm).assets_dir / get_robot_profile(arm).visual_glb_urdf
-        bm = pin.buildModelFromUrdf(str(bare_urdf))
-        bare_mass = sum(i.mass for i in bm.inertias)
+        bm, _ = _compile_mj(bare_urdf)
+        bare_mass = float(bm.body_mass.sum())
         flange = get_robot_profile(arm).ee_link
 
         for ee in ROBOTIQ_EES:
-            rq_part = pin.buildModelFromUrdf(
-                str(URDF_ROOT / "end_effectors" / ee / f"{ee}_movable_visual.urdf"), mimic=True
-            )
-            rq_mass = sum(i.mass for i in rq_part.inertias)
+            rq_part, _ = _compile_mj(URDF_ROOT / "end_effectors" / ee / f"{ee}_movable_visual.urdf")
+            rq_mass = float(rq_part.body_mass.sum())
 
-            m = pin.buildModelFromUrdf(compose_robot_urdf(arm, ee), mimic=True)
-            d = m.createData()
-            pin.framesForwardKinematics(m, d, pin.neutral(m))
-            oMf_flange = d.oMf[m.getFrameId(flange)]
-            oMf_tcp = d.oMf[m.getFrameId(f"{ee}_tcp_link")]
-            rel = (oMf_flange.inverse() * oMf_tcp).translation
+            m, d = _compile_mj(compose_robot_urdf(arm, ee))
+            flange_id = int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, flange))
+            tcp_id = int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{ee}_tcp_link"))
+            flange_rot = np.asarray(d.xmat[flange_id], dtype=np.float64).reshape(3, 3)
+            rel = flange_rot.T @ (
+                np.asarray(d.xpos[tcp_id], dtype=np.float64) - np.asarray(d.xpos[flange_id], dtype=np.float64)
+            )
             np.testing.assert_allclose(rel, [0.0, 0.0, ROBOTIQ_BASE_TCP_Z_M[ee] + ADAPTER_LIFT_M], atol=1e-9)
-            assert sum(i.mass for i in m.inertias) == pytest.approx(bare_mass + rq_mass + ADAPTER_MASS_KG, abs=1e-6)
+            assert float(m.body_mass.sum()) == pytest.approx(bare_mass + rq_mass + ADAPTER_MASS_KG, abs=1e-6)
 
 
 @pytest.mark.parametrize("ee", ROBOTIQ_EES)
 @pytest.mark.parametrize("camera", CAMERAS)
 def test_robotiq_with_camera_stand_clearances(ee: str, camera: str) -> None:
-    pin = pytest.importorskip("pinocchio")
-    coal = pytest.importorskip("coal")
+    mujoco = pytest.importorskip("mujoco")
+    from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph
 
     urdf = compose_robot_urdf("xarm6_1305", ee, accessory=camera)
-    model = pin.buildModelFromUrdf(urdf, mimic=True)
-    data = model.createData()
-    geom = pin.buildGeomFromUrdf(model, urdf, pin.GeometryType.COLLISION, package_dirs=[str(Path(urdf).parent)])
-    gdata = geom.createData()
-    owner = [model.frames[g.parentFrame].name for g in geom.geometryObjects]
-    req = coal.DistanceRequest()
+    spec = mujoco.MjSpec.from_file(str(urdf))
+    spec.compiler.fusestatic = False
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    graph = build_urdf_kinematic_graph(ET.parse(urdf).getroot())
+    fromto = np.zeros(6, dtype=np.float64)
 
     def min_dist(q: np.ndarray, a_links: set[str], b_links: set[str]) -> float:
-        pin.updateGeometryPlacements(model, data, geom, gdata, q)
-        a_idx = [idx for idx, n in enumerate(owner) if n in a_links]
-        b_idx = [idx for idx, n in enumerate(owner) if n in b_links]
+        data.qpos[:] = q
+        for child, parent, multiplier, offset in graph.mimic_joints:
+            cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
+            pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
+            if cid >= 0 and pid >= 0:
+                data.qpos[model.jnt_qposadr[cid]] = multiplier * data.qpos[model.jnt_qposadr[pid]] + offset
+        mujoco.mj_kinematics(model, data)
+        a_idx = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in a_links]
+        b_idx = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in b_links]
         assert a_idx and b_idx, (a_links, b_links)
-        best = float("inf")
-        for i in a_idx:
-            for j in b_idx:
-                res = coal.DistanceResult()
-                best = min(
-                    best,
-                    float(
-                        coal.distance(
-                            geom.geometryObjects[i].geometry,
-                            gdata.oMg[i],
-                            geom.geometryObjects[j].geometry,
-                            gdata.oMg[j],
-                            req,
-                            res,
-                        )
-                    ),
-                )
-        return best
+        return min(float(mujoco.mj_geomDistance(model, data, i, j, 10.0, fromto)) for i in a_idx for j in b_idx)
 
-    q = pin.neutral(model)
+    q = model.qpos0.copy()
     body = {f"{camera}_body"}
     assert min_dist(q, {"camera_stand"}, {"robotiq_mounting"}) > -1e-6
     assert min_dist(q, body, {"robotiq_mounting"}) > 0.0085
     assert min_dist(q, body, {f"{ee}_base_link"}) > 0.0080
 
-    drive_j = model.joints[model.getJointId(f"{ee}_drive_joint")]
-    lo = float(model.lowerPositionLimit[drive_j.idx_q])
-    hi = float(model.upperPositionLimit[drive_j.idx_q])
+    drive_jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{ee}_drive_joint"))
+    drive_qadr = int(model.jnt_qposadr[drive_jid])
+    lo, hi = map(float, model.jnt_range[drive_jid])
     moving = {
         f"{ee}_{side}_{part}" for side in ("left", "right") for part in ("outer_knuckle", "finger", "inner_knuckle")
     }
     for val in (lo, 0.5 * (lo + hi), hi):
         q_s = q.copy()
-        q_s[drive_j.idx_q] = val
+        q_s[drive_qadr] = val
         assert min_dist(q_s, body, moving) > 0.045
         assert min_dist(q_s, {"robotiq_mounting"}, moving) > 0.030
 
@@ -462,7 +456,7 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
     arm: str, ee: str, accessory: str | None, mounting_plate: bool
 ) -> None:
     gs = pytest.importorskip("genesis")
-    pin = pytest.importorskip("pinocchio")
+    mujoco = pytest.importorskip("mujoco")
     from ufactory.config import load_runtime_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.simulation import (
@@ -475,7 +469,9 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
     spec = get_robotiq_spec(ee)
     cfg = load_runtime_config(arm, gripper=ee)
     urdf = compose_robot_urdf(arm, ee, accessory=accessory, mounting_plate=mounting_plate)
-    pin_model = pin.buildModelFromUrdf(urdf, mimic=True)
+    mj_spec = mujoco.MjSpec.from_file(urdf)
+    mj_spec.compiler.fusestatic = False
+    mj_model = mj_spec.compile()
     flange_name = get_robot_profile(arm).ee_link
 
     with GenesisRuntimeManager(cfg.simulation):
@@ -491,7 +487,7 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
         drive_idx, all_idx = configure_robotiq_drive(robot, ee)
 
         gs_mass = sum(float(link.get_mass()) for link in robot.links)
-        assert gs_mass == pytest.approx(sum(i.mass for i in pin_model.inertias), abs=1e-4)
+        assert gs_mass == pytest.approx(float(mj_model.body_mass.sum()), abs=1e-4)
 
         # Verify flange-to-finger Z offset at exact open pose (before free-fall gravity swings uncontrolled DOFs).
         robot.set_dofs_position([spec.linkage.drive_lower_rad] * len(all_idx), all_idx, zero_velocity=True)

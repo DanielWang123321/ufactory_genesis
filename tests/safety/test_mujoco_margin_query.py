@@ -5,19 +5,17 @@ import pytest
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
 from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
-from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
+from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
 
 
 @pytest.fixture()
-def collision_backend() -> tuple[object, PinocchioCollisionBackend]:
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+def collision_backend() -> tuple[object, MujocoCollisionBackend]:
+    pytest.importorskip("mujoco")
     config = load_runtime_config("xarm6", task="packaging_showcase")
     urdf = resolve_robot_urdf(
         config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=RepositoryAssetStore.discover()
     )
-    backend = PinocchioCollisionBackend(
+    backend = MujocoCollisionBackend(
         urdf,
         joint_names=config.robot.joint_names,
         ee_link=config.robot.ee_link,
@@ -31,11 +29,11 @@ def collision_backend() -> tuple[object, PinocchioCollisionBackend]:
     return config, backend
 
 
-def test_margin_query_matches_exact_unsafe_pairs_and_restores_requests(collision_backend) -> None:
+def test_margin_query_matches_exact_unsafe_pairs_and_restores_pair_margins(collision_backend) -> None:
     config, backend = collision_backend
     q = np.asarray(config.arm.default_qpos_rad, dtype=np.float64)
     margin = float(config.safety.min_collision_distance_m)
-    initial_margins = [float(request.security_margin) for request in backend.geometry_data.collisionRequests]
+    initial_margins = backend.model.pair_margin.copy()
 
     exact = backend.check_all(q, stage="start", gripper_drive=config.gripper.open_drive)
     expected = tuple(result for result in exact if result.colliding or result.min_distance_m <= margin)
@@ -52,7 +50,7 @@ def test_margin_query_matches_exact_unsafe_pairs_and_restores_requests(collision
     for candidate, exact_result in zip(candidates, expected, strict=True):
         assert candidate.colliding is exact_result.colliding
         assert candidate.min_distance_m == pytest.approx(exact_result.min_distance_m, abs=1e-9)
-    assert [float(request.security_margin) for request in backend.geometry_data.collisionRequests] == initial_margins
+    np.testing.assert_array_equal(backend.model.pair_margin, initial_margins)
 
     exact_after = backend.check_all(q, stage="start", gripper_drive=config.gripper.open_drive)
     assert [item.colliding for item in exact_after] == [item.colliding for item in exact]
@@ -74,14 +72,14 @@ def test_margin_query_rejects_invalid_margin(collision_backend, margin: float) -
         )
 
 
-def test_margin_query_restores_requests_when_coal_query_fails(collision_backend, monkeypatch) -> None:
+def test_margin_query_restores_pair_margins_when_collision_fails(collision_backend, monkeypatch) -> None:
     config, backend = collision_backend
-    initial_margins = [float(request.security_margin) for request in backend.geometry_data.collisionRequests]
+    initial_margins = backend.model.pair_margin.copy()
 
-    def fail_compute(*args, **kwargs):
+    def fail_collision(*args, **kwargs):
         raise RuntimeError("synthetic collision failure")
 
-    monkeypatch.setattr(backend.pin, "computeCollisions", fail_compute)
+    monkeypatch.setattr(backend.mujoco, "mj_collision", fail_collision)
     with pytest.raises(RuntimeError, match="synthetic"):
         backend.check_all_within_margin(
             np.asarray(config.arm.default_qpos_rad, dtype=np.float64),
@@ -89,7 +87,7 @@ def test_margin_query_restores_requests_when_coal_query_fails(collision_backend,
             gripper_drive=config.gripper.open_drive,
             margin_m=config.safety.min_collision_distance_m,
         )
-    assert [float(request.security_margin) for request in backend.geometry_data.collisionRequests] == initial_margins
+    np.testing.assert_array_equal(backend.model.pair_margin, initial_margins)
 
 
 def test_stage_aware_margin_query_relocates_object(collision_backend) -> None:
@@ -110,8 +108,7 @@ def test_stage_aware_margin_query_relocates_object(collision_backend) -> None:
         gripper_drive=config.gripper.open_drive,
         margin_m=config.safety.min_collision_distance_m,
     )
-    geometry = backend.geometry_model.geometryObjects[wrapped._object_index]
-    np.testing.assert_allclose(geometry.placement.translation, place)
+    np.testing.assert_allclose(backend.obstacle_center("object"), place)
 
     wrapped.check_all_within_margin(
         q,
@@ -119,4 +116,4 @@ def test_stage_aware_margin_query_relocates_object(collision_backend) -> None:
         gripper_drive=config.gripper.open_drive,
         margin_m=config.safety.min_collision_distance_m,
     )
-    np.testing.assert_allclose(geometry.placement.translation, spawn)
+    np.testing.assert_allclose(backend.obstacle_center("object"), spawn)

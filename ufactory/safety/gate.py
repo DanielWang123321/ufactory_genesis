@@ -157,7 +157,7 @@ class SafetyGate:
     ) -> FloatArray | None:
         """Put a held joint seed on the following Cartesian start.
 
-        Genesis and Pinocchio can disagree by a few micrometres on the same
+        Genesis and the MuJoCo reference backend can disagree by a few micrometres on the same
         joint vector. Leaving that point in the finite-difference stream makes
         the first planned acceleration step look faster than the Cartesian
         command. A stationary seed is re-solved onto ``pose_start``; a segment
@@ -696,7 +696,7 @@ class SafetyGate:
                 if executor == "servo_j":
                     # servo_j streams joints (often Genesis-IK + joint LSPB retime).
                     # Cartesian speed/accel were enforced on the source MoveL plan;
-                    # Pinocchio FK of the retimed joint polyline is not the same curve.
+                    # MuJoCo FK of the retimed joint polyline is not the same curve.
                     limits = (
                         (
                             ViolationType.VELOCITY,
@@ -888,8 +888,8 @@ class SafetyGate:
     ) -> SafetyViolation | None:
         """Fail-closed feedback check suitable for ``execute_real``.
 
-        Full Coal/Pinocchio collision checks are typically tens of milliseconds and
-        cannot meet a 50 Hz servo budget. Callers that already preflighted the
+        Full MuJoCo collision checks can take several milliseconds across trajectories
+        and may exceed a 50 Hz servo budget. Callers that already preflighted the
         approved timeline may pass ``include_collision=False`` for stream ticks.
         """
 

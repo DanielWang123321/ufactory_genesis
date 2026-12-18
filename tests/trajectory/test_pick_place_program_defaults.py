@@ -171,11 +171,11 @@ def test_default_pick_place_layout_matches_reference_sequence():
 
 @pytest.mark.gpu
 def test_default_pick_place_program_preflight_passes_servo_j():
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     pytest.importorskip("genesis")
     from ufactory.cli.pick_place import _arm_q_from_scene, _build_ik_scene
-    from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend, PinocchioKinematicsBackend
-    from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
     from ufactory.trajectory.preflight import create_safety_gate
@@ -184,17 +184,12 @@ def test_default_pick_place_program_preflight_passes_servo_j():
     store = RepositoryAssetStore.discover()
     urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
     passive = {config.gripper.drive_joint: config.gripper.open_drive}
-    kinematics = PinocchioKinematicsBackend(
-        urdf,
-        joint_names=config.robot.joint_names,
-        ee_link=config.robot.ee_link,
-        passive_joint_positions=passive,
-    )
+    kinematics = build_arm_controller(config, urdf)
     params = config.task.parameters
     object_pos = tuple(map(float, params["fixed_object_position_m"]))
     target_pos = tuple(map(float, params["fixed_target_position_m"]))
     collision = StageAwareObjectCollisionBackend(
-        PinocchioCollisionBackend(
+        MujocoCollisionBackend(
             urdf,
             joint_names=config.robot.joint_names,
             ee_link=config.robot.ee_link,
@@ -238,8 +233,7 @@ def test_default_pick_place_program_preflight_passes_servo_j():
 
 @pytest.mark.integration
 def test_lite6_cartesian_preflight_preserves_gripper_down_orientation():
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli.pick_place import _backends, _model_and_hashes
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.trajectory.preflight import create_safety_gate
@@ -270,7 +264,7 @@ def test_lite6_cartesian_preflight_preserves_gripper_down_orientation():
 
 
 def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit():
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     from ufactory.cli.pick_place import _backends, _model_and_hashes
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.safety.statistics import compute_motion_statistics

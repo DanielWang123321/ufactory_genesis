@@ -54,8 +54,7 @@ def _stub_bio_g2_collision(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     _stub_bio_g2_collision(monkeypatch)
@@ -105,8 +104,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
 
 
 def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatch, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     _stub_bio_g2_collision(monkeypatch)
@@ -139,12 +137,11 @@ def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatc
     assert "metrics" not in preflight
 
 
-@pytest.mark.parametrize("missing_pkg", ("coal", "pinocchio"))
-def test_bio_g2_sim_requires_pinocchio_and_coal(monkeypatch, missing_pkg):
+def test_bio_g2_sim_requires_mujoco(monkeypatch):
     from ufactory.cli import pick_place
 
-    monkeypatch.setitem(sys.modules, missing_pkg, None)
-    with pytest.raises(RuntimeError, match=r"Pinocchio 4 and Coal are required.*\.\[sim,real\]"):
+    monkeypatch.setitem(sys.modules, "mujoco", None)
+    with pytest.raises(RuntimeError, match=r"MuJoCo is required.*pip install ufactory-genesis"):
         pick_place.main(
             [
                 "--robot",
@@ -159,8 +156,7 @@ def test_bio_g2_sim_requires_pinocchio_and_coal(monkeypatch, missing_pkg):
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(monkeypatch, executor, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     orig_sample = replay.sample_cartesian_trajectory
@@ -243,8 +239,7 @@ def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
     with pytest.raises(ValueError, match="executor"):
         replay.run_bio_g2_pick_place(executor="unknown")
 
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     _stub_bio_g2_collision(monkeypatch)
     seen: list[str] = []
     monkeypatch.setattr(
@@ -515,8 +510,7 @@ def test_substep_comparison_requires_same_executor_and_accepts_legacy_servo_j(ex
 
 
 def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeypatch, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from dataclasses import replace
 
     from ufactory.config import load_runtime_config

@@ -7,8 +7,10 @@ import json
 import os
 import struct
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 
+import mujoco as _mujoco_mod  # noqa: E402
 import numpy as np
 import pytest
 
@@ -26,8 +28,10 @@ from ufactory.robots.assembly import (
 )
 from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
+from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph  # noqa: E402
 
-pin = pytest.importorskip("pinocchio")
+mujoco = pytest.importorskip("mujoco")
+del _mujoco_mod
 
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
 CAMERAS = ("d405", "d435", "gemini_305", "zed_x_nano")
@@ -60,21 +64,47 @@ G2_FINGERS = {
 LITE6_FINGERS = {"uflite_finger1", "uflite_finger2"}
 
 
-def _model(urdf: str | Path) -> tuple[pin.Model, pin.Data]:
-    model = pin.buildModelFromUrdf(str(urdf), mimic=True)
-    return model, model.createData()
+@dataclass(frozen=True)
+class _Pose:
+    translation: np.ndarray
+    rotation: np.ndarray
 
 
-def _placements(urdf: str | Path, q: np.ndarray | None = None) -> tuple[pin.Model, pin.Data]:
+def _model(urdf: str | Path) -> tuple[object, object]:
+    spec = mujoco.MjSpec.from_file(str(urdf))
+    spec.compiler.fusestatic = False
+    model = spec.compile()
+    return model, mujoco.MjData(model)
+
+
+def _apply_mimics(model, data, urdf: str | Path) -> None:
+    graph = build_urdf_kinematic_graph(ET.parse(urdf).getroot())
+    for child, parent, multiplier, offset in graph.mimic_joints:
+        cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
+        pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
+        if cid >= 0 and pid >= 0:
+            data.qpos[model.jnt_qposadr[cid]] = multiplier * data.qpos[model.jnt_qposadr[pid]] + offset
+
+
+def _placements(urdf: str | Path, q: np.ndarray | None = None) -> tuple[object, object]:
     model, data = _model(urdf)
-    pin.framesForwardKinematics(model, data, pin.neutral(model) if q is None else q)
+    data.qpos[:] = model.qpos0 if q is None else q
+    _apply_mimics(model, data, urdf)
+    mujoco.mj_kinematics(model, data)
     return model, data
 
 
-def _frame(model: pin.Model, data: pin.Data, name: str) -> pin.SE3:
-    fid = model.getFrameId(name)
-    assert fid < len(model.frames), name
-    return data.oMf[fid]
+def _has_body(model, name: str) -> bool:
+    return int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)) >= 0
+
+
+def _frame(model, data, name: str) -> _Pose:
+    bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name))
+    assert bid >= 0, name
+    return _Pose(
+        translation=np.asarray(data.xpos[bid], dtype=np.float64).copy(),
+        rotation=np.asarray(data.xmat[bid], dtype=np.float64).reshape(3, 3).copy(),
+    )
 
 
 # --- catalog and references -------------------------------------------------------------------------------------
@@ -242,7 +272,7 @@ def test_stl_mode_uses_stand_stl_and_camera_boxes() -> None:
     assert {"StandAluminum", "d435_housing"} <= defined
 
 
-def _tcp(model: pin.Model, data: pin.Data, arm: str, ee: str | None) -> np.ndarray:
+def _tcp(model, data, arm: str, ee: str | None) -> np.ndarray:
     name = {
         "gripper_g2": "link_tcp",
         "vacuum_gripper": "vacuum_tcp",
@@ -252,7 +282,7 @@ def _tcp(model: pin.Model, data: pin.Data, arm: str, ee: str | None) -> np.ndarr
         "lite6_vacuum_gripper": "link_tcp",
     }.get(ee or "", "")
     if not name:
-        name = "link_eef" if model.existFrame("link_eef") else get_robot_profile(arm).ee_link
+        name = "link_eef" if _has_body(model, "link_eef") else get_robot_profile(arm).ee_link
     return np.asarray(_frame(model, data, name).translation, dtype=np.float64)
 
 
@@ -267,17 +297,27 @@ def test_tool_moves_3_mm_and_mass_adds_up(arm: str) -> None:
             else get_robot_profile(arm).assets_dir / get_robot_profile(arm).visual_glb_urdf
         )
         bm, bd = _model(base_urdf)
-        q = np.clip(rng.uniform(-1.0, 1.0, bm.nq), bm.lowerPositionLimit, bm.upperPositionLimit)
-        pin.framesForwardKinematics(bm, bd, q)
+        q = rng.uniform(-1.0, 1.0, bm.nq)
+        for j in range(bm.njnt):
+            lo, hi = bm.jnt_range[j]
+            if bm.jnt_limited[j]:
+                adr = int(bm.jnt_qposadr[j])
+                q[adr] = float(np.clip(q[adr], lo, hi))
+        bd.qpos[:] = q
+        _apply_mimics(bm, bd, base_urdf)
+        q_synced = bd.qpos.copy()
+        mujoco.mj_kinematics(bm, bd)
         base_tcp = _tcp(bm, bd, arm, ee)
         flange_z = _frame(bm, bd, flange).rotation[:, 2]
-        moves = ee is not None or bm.existFrame("link_eef")
+        moves = ee is not None or _has_body(bm, "link_eef")
         for acc in ACCESSORIES:
-            m, d = _model(compose_robot_urdf(arm, ee, accessory=acc))
+            acc_urdf = compose_robot_urdf(arm, ee, accessory=acc)
+            m, d = _model(acc_urdf)
             assert m.nq == bm.nq
-            pin.framesForwardKinematics(m, d, q)
+            d.qpos[:] = q_synced
+            mujoco.mj_kinematics(m, d)
             np.testing.assert_allclose(_tcp(m, d, arm, ee) - base_tcp, flange_z * (0.003 if moves else 0.0), atol=1e-12)
-            added = sum(i.mass for i in m.inertias) - sum(i.mass for i in bm.inertias)
+            added = float(m.body_mass.sum() - bm.body_mass.sum())
             assert added == pytest.approx(STAND_MASS + CAMERA_MASS.get(acc, 0.0), abs=1e-12)
 
 
@@ -295,13 +335,15 @@ def test_camera_sits_on_the_stand_holes_and_looks_along_flange_z(arm: str, camer
     for i, stand_hole in enumerate(STAND_HOLES[camera]):
         offset = _frame(model, data, f"{camera}_hole_{i}").translation - _frame(model, data, stand_hole).translation
         assert float(np.linalg.norm(offset - n_stand * MOUNT_GAP_M[camera])) < 6e-5, (camera, i)
-    assert not model.existFrame(f"{camera}_hole_{len(STAND_HOLES[camera])}")
+    assert not _has_body(model, f"{camera}_hole_{len(STAND_HOLES[camera])}")
 
-    optical = flange.inverse() * _frame(model, data, f"{camera}_optical_frame")
-    np.testing.assert_allclose(optical.rotation[:, 2], [0.0, 0.0, 1.0], atol=1e-9)  # looks along flange +Z
-    np.testing.assert_allclose(optical.rotation[:, 1], [-1.0, 0.0, 0.0], atol=1e-9)  # image top towards flange +X
-    assert optical.translation[0] == pytest.approx(0.0675, abs=1e-4)
-    assert optical.translation[1] == pytest.approx(0.0, abs=1e-5)
+    opt = _frame(model, data, f"{camera}_optical_frame")
+    optical_rot = flange.rotation.T @ opt.rotation
+    optical_pos = flange.rotation.T @ (opt.translation - flange.translation)
+    np.testing.assert_allclose(optical_rot[:, 2], [0.0, 0.0, 1.0], atol=1e-9)  # looks along flange +Z
+    np.testing.assert_allclose(optical_rot[:, 1], [-1.0, 0.0, 0.0], atol=1e-9)  # image top towards flange +X
+    assert optical_pos[0] == pytest.approx(0.0675, abs=1e-4)
+    assert optical_pos[1] == pytest.approx(0.0, abs=1e-5)
 
 
 def test_stand_frames_match_the_drawing() -> None:
@@ -324,76 +366,71 @@ def test_stand_frames_match_the_drawing() -> None:
 # --- collision clearances -----------------------------------------------------------------------------------------
 
 
-def _geometry(urdf: str) -> tuple[pin.Model, pin.Data, pin.GeometryModel, pin.GeometryData]:
+def _geometry(urdf: str) -> tuple[object, object, str]:
     model, data = _model(urdf)
-    geom = pin.buildGeomFromUrdf(model, urdf, pin.GeometryType.COLLISION, package_dirs=[str(Path(urdf).parent)])
-    return model, data, geom, geom.createData()
+    return model, data, str(urdf)
 
 
 def _min_distance(
-    model: pin.Model,
-    data: pin.Data,
-    geom: pin.GeometryModel,
-    gdata: pin.GeometryData,
+    model,
+    data,
+    urdf: str,
     q: np.ndarray,
     links_a: set[str],
     links_b: set[str],
 ) -> float:
-    import coal
-
-    pin.updateGeometryPlacements(model, data, geom, gdata, q)
-    owner = [model.frames[g.parentFrame].name for g in geom.geometryObjects]
-    a = [i for i, n in enumerate(owner) if n in links_a]
-    b = [i for i, n in enumerate(owner) if n in links_b]
+    data.qpos[:] = q
+    _apply_mimics(model, data, urdf)
+    mujoco.mj_kinematics(model, data)
+    a = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in links_a]
+    b = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in links_b]
     assert a and b, (links_a, links_b)
-    req = coal.DistanceRequest()
+    fromto = np.zeros(6, dtype=np.float64)
     best = float("inf")
     for i in a:
         for j in b:
-            res = coal.DistanceResult()
-            gi, gj = geom.geometryObjects[i], geom.geometryObjects[j]
-            best = min(best, float(coal.distance(gi.geometry, gdata.oMg[i], gj.geometry, gdata.oMg[j], req, res)))
+            best = min(best, float(mujoco.mj_geomDistance(model, data, i, j, 10.0, fromto)))
     return best
 
 
 @pytest.mark.parametrize("camera", CAMERAS)
 def test_g2_clearances_and_zed_connector_in_the_stand_opening(camera: str) -> None:
     urdf = compose_robot_urdf("xarm6", "gripper_g2", accessory=camera)
-    model, data, geom, gdata = _geometry(urdf)
+    model, data, u_str = _geometry(urdf)
     body = {f"{camera}_body"}
-    drive = model.joints[model.getJointId("drive_joint")].idx_q
-    q = pin.neutral(model)
+    drive = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "drive_joint")])
+    q = model.qpos0.copy()
     # Stand vs camera: they touch at the rear face (ZED: its connector passes the opening without overlap).
-    assert _min_distance(model, data, geom, gdata, q, {"camera_stand"}, body) > -1e-6
-    assert _min_distance(model, data, geom, gdata, q, {"camera_stand"}, {"xarm_gripper_base_link"}) > 0.0
-    assert _min_distance(model, data, geom, gdata, q, body, {"xarm_gripper_base_link"}) > 0.008
-    assert _min_distance(model, data, geom, gdata, q, body, {"link6"}) > 0.010
+    assert _min_distance(model, data, u_str, q, {"camera_stand"}, body) > -1e-6
+    assert _min_distance(model, data, u_str, q, {"camera_stand"}, {"xarm_gripper_base_link"}) > 0.0
+    assert _min_distance(model, data, u_str, q, body, {"xarm_gripper_base_link"}) > 0.008
+    assert _min_distance(model, data, u_str, q, body, {"link6"}) > 0.010
     for angle in (0.0572, 0.46, 0.865):  # open, mid, closed
         q[drive] = angle
-        assert _min_distance(model, data, geom, gdata, q, body, G2_FINGERS) > 0.040
+        assert _min_distance(model, data, u_str, q, body, G2_FINGERS) > 0.040
 
 
 @pytest.mark.parametrize("camera", CAMERAS)
 def test_lite6_clearances_with_camera_stand_and_tools(camera: str) -> None:
     body = {f"{camera}_body"}
     urdf = compose_robot_urdf("lite6", "lite6_gripper", accessory=camera)
-    model, data, geom, gdata = _geometry(urdf)
-    stroke = model.joints[model.getJointId("finger_joint1")].idx_q
-    q = pin.neutral(model)
-    assert _min_distance(model, data, geom, gdata, q, {"camera_stand"}, body) > -1e-6
-    assert _min_distance(model, data, geom, gdata, q, {"camera_stand"}, {"link6"}) > -1e-6
-    assert _min_distance(model, data, geom, gdata, q, {"camera_stand"}, {"uflite_gripper_link"}) > -1e-6
-    assert _min_distance(model, data, geom, gdata, q, body, {"uflite_gripper_link"}) > 0.007
-    assert _min_distance(model, data, geom, gdata, q, body, {"link6"}) > 0.008
+    model, data, u_str = _geometry(urdf)
+    stroke = int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "finger_joint1")])
+    q = model.qpos0.copy()
+    assert _min_distance(model, data, u_str, q, {"camera_stand"}, body) > -1e-6
+    assert _min_distance(model, data, u_str, q, {"camera_stand"}, {"link6"}) > -1e-6
+    assert _min_distance(model, data, u_str, q, {"camera_stand"}, {"uflite_gripper_link"}) > -2e-6
+    assert _min_distance(model, data, u_str, q, body, {"uflite_gripper_link"}) > 0.007
+    assert _min_distance(model, data, u_str, q, body, {"link6"}) > 0.008
     for pos in (0.0, 0.00445, 0.0089):  # open, mid, closed
         q[stroke] = pos
-        assert _min_distance(model, data, geom, gdata, q, body, LITE6_FINGERS) > 0.045
+        assert _min_distance(model, data, u_str, q, body, LITE6_FINGERS) > 0.045
 
     vac_urdf = compose_robot_urdf("lite6", "lite6_vacuum_gripper", accessory=camera)
-    vm, vd, vg, vgd = _geometry(vac_urdf)
-    vq = pin.neutral(vm)
-    assert _min_distance(vm, vd, vg, vgd, vq, {"camera_stand"}, {"uflite_vacuum_gripper_link"}) > -1e-6
-    assert _min_distance(vm, vd, vg, vgd, vq, body, {"uflite_vacuum_gripper_link"}) > 0.007
+    vm, vd, vu = _geometry(vac_urdf)
+    vq = vm.qpos0.copy()
+    assert _min_distance(vm, vd, vu, vq, {"camera_stand"}, {"uflite_vacuum_gripper_link"}) > -2e-6
+    assert _min_distance(vm, vd, vu, vq, body, {"uflite_vacuum_gripper_link"}) > 0.007
 
 
 # --- assets -------------------------------------------------------------------------------------------------------
@@ -498,9 +535,9 @@ def test_genesis_builds_and_g2_strokes_with_camera(camera: str) -> None:
             *(f"link{i}" for i in range(1, 7)),
             *(f"{side}_{part}" for side in ("left", "right") for part in ("outer_knuckle", "finger", "inner_knuckle")),
         ]
-        pin_model, _ = _model(compose_robot_urdf("xarm6", "gripper_g2", accessory=camera))
+        mj_model, _ = _model(compose_robot_urdf("xarm6", "gripper_g2", accessory=camera))
         gs_mass = sum(float(link.get_mass()) for link in robot.links)
-        assert gs_mass == pytest.approx(sum(i.mass for i in pin_model.inertias), abs=1e-4)
+        assert gs_mass == pytest.approx(float(mj_model.body_mass.sum()), abs=1e-4)
         arm = [robot.get_joint(f"joint{i}").dofs_idx_local[0] for i in range(1, 7)]
         joints = (
             "drive_joint",

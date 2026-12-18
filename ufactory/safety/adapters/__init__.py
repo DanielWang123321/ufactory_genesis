@@ -1,15 +1,13 @@
 """Optional implementation adapters for safety ports."""
 
-from ufactory.safety.adapters.pinocchio import (
+from ufactory.safety.adapters.mujoco import (
     EnvironmentObstacle,
-    PinocchioCollisionBackend,
-    PinocchioKinematicsBackend,
+    MujocoCollisionBackend,
     StageAwareObjectCollisionBackend,
 )
 
 __all__ = [
     "EnvironmentObstacle",
-    "PinocchioCollisionBackend",
-    "PinocchioKinematicsBackend",
+    "MujocoCollisionBackend",
     "StageAwareObjectCollisionBackend",
 ]

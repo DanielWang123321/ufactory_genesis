@@ -69,16 +69,18 @@ def test_unvalidated_supported_version_warns_only_once(monkeypatch, version: str
     assert len(caught) == 1
 
 
-def test_sim_extra_enforces_minimum_without_upper_bound():
+def test_core_dependencies_enforce_genesis_minimum_without_upper_bound():
     import tomllib
     from pathlib import Path
 
     from packaging.requirements import Requirement
 
     pyproject = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
-    sim_reqs = [Requirement(r) for r in pyproject["project"]["optional-dependencies"]["sim"]]
-    (genesis,) = [r for r in sim_reqs if r.name == "genesis-world"]
-    assert not any(r.name == "torch" for r in sim_reqs)
+    core_reqs = [Requirement(r) for r in pyproject["project"]["dependencies"]]
+    (genesis,) = [r for r in core_reqs if r.name == "genesis-world"]
+    assert not any(r.name in {"torch", "pin", "coal"} for r in core_reqs)
+    assert "sim" not in pyproject["project"]["optional-dependencies"]
+    assert "dynamics" not in pyproject["project"]["optional-dependencies"]
     assert genesis.specifier.contains(compat.VALIDATED_GENESIS_VERSION)
     assert genesis.specifier.contains(compat.MIN_GENESIS_VERSION)
     assert genesis.specifier.contains("1.5.0.post1")

@@ -6,13 +6,13 @@ xArm6 搭配 Gripper G2，在仿真中抓取随机位置的方块，搬运到固
 
 ## 准备
 
-在项目根目录运行以下命令。先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[sim,rl]`（见[示例总览](../../README_zh.md)）。
+在项目根目录运行以下命令。先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[rl]`（见[示例总览](../../README_zh.md)）。
 
 - **可选后端（`--backend`）**：`train`、`evaluate`、`visualize` 与 `run_seeds` 均支持 `--backend {gpu,cpu}`（默认 `gpu`，要求可用 CUDA 设备且不静默回退；无 GPU 调试或小批量评估可显式传入 `--backend cpu`）。
 - **已验证平台与硬件建议**：完整规模训练与基准测试已在 **Linux + NVIDIA GPU** 上验证（完整规模 `250 Hz` / `substeps = 2`、`-B 2048` 训练仍强烈建议使用 Linux + NVIDIA GPU；交互式推理需桌面显示环境）。
 
 ```bash
-pip install -e ".[sim,rl]"
+pip install -e ".[rl]"
 ```
 
 ## 任务说明

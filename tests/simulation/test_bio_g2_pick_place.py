@@ -598,8 +598,7 @@ def test_substeps_default_and_config_override(monkeypatch, tmp_path):
 
     with pytest.raises(SystemExit):
         pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "16"])
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
 
     seen = []
     monkeypatch.setattr(

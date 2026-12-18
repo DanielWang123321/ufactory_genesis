@@ -14,19 +14,17 @@
 # 先按平台预装 PyTorch >= 2.8（Python 3.14 需 >= 2.9；Apple Metal 需 >= 2.12）
 pip install "torch>=2.8"
 
-# 安装库、内置 URDF/网格资产与 Genesis 仿真支持
-pip install "ufactory-genesis[sim]"
+# 安装 ufactory-genesis（含 Genesis 仿真、MuJoCo 碰撞预检/动力学参考与内置资产）
+pip install ufactory-genesis
 ```
 
-按功能按需选择基础包与可选扩展（详见 [pyproject.toml](pyproject.toml) 与[示例指南](examples/README_zh.md)）：
+按功能按需选择可选扩展（详见 [pyproject.toml](pyproject.toml) 与[示例指南](examples/README_zh.md)）：
 
-- **基础包（无 extra）**：仅依赖 `numpy`、`packaging`、`pyyaml`，提供内置 URDF/网格资产、纯 NumPy 运动学与逆动力学（`ArmController`、`ArmDynamicsChain`）、配置加载及 `SafetyGate` 策略核心（不含碰撞几何后端）。
-- **`[sim]`**：`genesis-world>=1.4.2` 与 `trimesh>=4.8.2`（需先预装 `torch>=2.8`），提供 Genesis 物理仿真与可视化。
-- **`[real]`**：`xarm-python-sdk` 与 `pin==4.0.0`、`coal==3.0.3`；提供标准碰撞预检与 `sdk-sim` / `real` 真机控制（抓放与装箱所有模式均需 Pinocchio/Coal，常装 `[sim,real]`）。
-- **`[dynamics]`**：`matplotlib>=3.8` 与 `pin==4.0.0`、`coal==3.0.3`；提供动力学参考校验、力矩绘图及无 xArm SDK 的离线碰撞预检（常装 `[sim,dynamics]`）。
-- **`[rl]`**：`rsl-rl-lib`、`stable-baselines3`、`gymnasium`、`tensordict`、`tensorboard`；配合仿真使用 `[sim,rl]`。
+- **默认安装（无 extra）**：包含 `genesis-world>=1.4.2`、`mujoco>=3.2.5`、`trimesh>=4.8.2` 与 `numpy`、`packaging`、`pyyaml`（需先预装 `torch>=2.8`），覆盖全部纯仿真、3D 可视化、URDF/网格资产装配、FK/IK、MuJoCo `SafetyGate` 碰撞预检（抓放与装箱）及动力学参考（支持 Linux / macOS / Windows）。
+- **`[real]`**：仅额外包含 `xarm-python-sdk` 与 `matplotlib>=3.8`，仅连接真机、`sdk-sim` 或生成硬件力矩对比图时需要（`pip install "ufactory-genesis[real]"`）。
+- **`[rl]`**：`rsl-rl-lib`、`stable-baselines3`、`gymnasium`、`tensordict`、`tensorboard`，用于 RL 训练与评估（`pip install "ufactory-genesis[rl]"`）。
 - **`[dev]`**：贡献者测试与静态检查工具（`pytest`、`ruff`、`mypy`、`pip-audit` 等）。
-- **源码限制**：未带开源再分发许可的相机 CAD 网格（`gemini_305`、`zed_x_nano`）、`examples/` 示例脚本及除 `evidence-summary` 外的 `project-check` 均需源码仓库 editable 安装（`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e ".[sim]"`）。
+- **源码限制**：未带开源再分发许可的相机 CAD 网格（`gemini_305`、`zed_x_nano`）、`examples/` 示例脚本及除 `evidence-summary` 外的 `project-check` 均需源码仓库 editable 安装（`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e .`）。
 
 ## 仿真
 

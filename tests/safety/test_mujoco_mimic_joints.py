@@ -1,4 +1,4 @@
-"""Pinocchio mimic fallback for URDFs where <mimic> precedes its parent joint."""
+"""MuJoCo URDF mimic joint expansion, including URDFs where <mimic> precedes its parent."""
 
 from __future__ import annotations
 
@@ -6,24 +6,21 @@ import numpy as np
 import pytest
 
 from ufactory.robots.assembly import compose_robot_urdf
-from ufactory.safety.adapters.pinocchio import PinocchioCollisionBackend
+from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
 
 
-def test_bio_g2_mimic_fallback_and_symmetric_fingers() -> None:
-    pytest.importorskip("pinocchio")
+def test_bio_g2_mimic_expansion_and_symmetric_fingers() -> None:
+    pytest.importorskip("mujoco")
 
     bio_urdf = compose_robot_urdf("xarm6_1305", "bio_gripper_g2")
-    backend = PinocchioCollisionBackend(
+    backend = MujocoCollisionBackend(
         bio_urdf,
         joint_names=("joint1", "joint2", "joint3", "joint4", "joint5", "joint6"),
         ee_link="link6",
         passive_joint_positions={"bio_gripper_g2_right_finger_joint": 0.0395},
     )
-    assert backend._mimic_fallback is True
-    left_id = int(backend.model.getJointId("bio_gripper_g2_left_finger_joint"))
-    right_id = int(backend.model.getJointId("bio_gripper_g2_right_finger_joint"))
-    left_idx = int(backend.model.joints[left_id].idx_q)
-    right_idx = int(backend.model.joints[right_id].idx_q)
+    left_idx = backend.joint_qpos_index("bio_gripper_g2_left_finger_joint")
+    right_idx = backend.joint_qpos_index("bio_gripper_g2_right_finger_joint")
 
     q0 = np.zeros(6, dtype=np.float64)
     q_open = backend.full_q(q0)
@@ -35,26 +32,28 @@ def test_bio_g2_mimic_fallback_and_symmetric_fingers() -> None:
     assert q_closed[left_idx] == pytest.approx(0.0, abs=1e-9)
 
     # Verify the two finger frames are symmetric across the bio_gripper_g2_base_link Y midplane.
-    base_id = backend.model.getFrameId("bio_gripper_g2_base_link")
     for drive, expected_half_y in ((0.0395, 0.0395), (0.0, 0.0)):
-        q_full = backend.full_q(q0, gripper_drive=drive)
-        backend.pin.forwardKinematics(backend.model, backend.data, q_full)
-        backend.pin.updateFramePlacements(backend.model, backend.data)
-        base = backend.data.oMf[base_id]
-        left_pos = base.actInv(backend.data.oMf[backend.model.getFrameId("bio_gripper_g2_left_finger")]).translation
-        right_pos = base.actInv(backend.data.oMf[backend.model.getFrameId("bio_gripper_g2_right_finger")]).translation
+        base_pos, base_rot = backend.body_pose_in_base("bio_gripper_g2_base_link", q0, gripper_drive=drive)
+        left_world, _ = backend.body_pose_in_base("bio_gripper_g2_left_finger", q0, gripper_drive=drive)
+        right_world, _ = backend.body_pose_in_base("bio_gripper_g2_right_finger", q0, gripper_drive=drive)
+        left_pos = base_rot.T @ (left_world - base_pos)
+        right_pos = base_rot.T @ (right_world - base_pos)
         assert left_pos[1] == pytest.approx(-expected_half_y, abs=1e-6)
         assert right_pos[1] == pytest.approx(expected_half_y, abs=1e-6)
 
 
-def test_default_g2_keeps_native_pinocchio_mimic_path() -> None:
-    pytest.importorskip("pinocchio")
+def test_default_g2_expands_all_mimic_joints() -> None:
+    pytest.importorskip("mujoco")
 
     g2_urdf = compose_robot_urdf("xarm6_1305", "gripper_g2")
-    backend = PinocchioCollisionBackend(
+    backend = MujocoCollisionBackend(
         g2_urdf,
         joint_names=("joint1", "joint2", "joint3", "joint4", "joint5", "joint6"),
         ee_link="link6",
         passive_joint_positions={"drive_joint": 0.057210812728026743},
     )
-    assert backend._mimic_fallback is False
+    drive_idx = backend.joint_qpos_index("drive_joint")
+    right_outer_idx = backend.joint_qpos_index("right_outer_knuckle_joint")
+    q_full = backend.full_q(np.zeros(6), gripper_drive=0.4)
+    assert q_full[drive_idx] == pytest.approx(0.4, abs=1e-9)
+    assert q_full[right_outer_idx] == pytest.approx(0.4, abs=1e-9)

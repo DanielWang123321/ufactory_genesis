@@ -6,13 +6,13 @@ An xArm6 with Gripper G2 grasps a randomly spawned cube in simulation, transfers
 
 ## Setup
 
-Run the following commands from the repository root. Pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) before `.[sim,rl]` (see the [examples overview](../../README.md)).
+Run the following commands from the repository root. Pre-install `torch>=2.8` (Python 3.14 requires `>=2.9`; validated `2.15.0`) before `.[rl]` (see the [examples overview](../../README.md)).
 
 - **Optional backend (`--backend`)**: `train`, `evaluate`, `visualize`, and `run_seeds` accept `--backend {gpu,cpu}` (default `gpu`, which requires CUDA with no silent CPU fallback; pass `--backend cpu` explicitly for CPU debugging or small evaluations).
 - **Validated platform & hardware recommendation**: full-scale training and benchmarks were validated on **Linux + NVIDIA GPU** (Linux + NVIDIA GPU is still recommended for full-scale `-B 2048` training at `250 Hz` / `substeps = 2`; interactive inference also requires a desktop display).
 
 ```bash
-pip install -e ".[sim,rl]"
+pip install -e ".[rl]"
 ```
 
 ## Task overview

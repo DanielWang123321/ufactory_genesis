@@ -1,4 +1,4 @@
-"""Full-pose Pinocchio IK regressions for the fixed gripper-down contract."""
+"""Full-pose ArmController IK regressions for the fixed gripper-down contract."""
 
 from __future__ import annotations
 
@@ -10,26 +10,19 @@ import torch
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
+from ufactory.manipulation.commands import build_arm_controller
 from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.safety.adapters.pinocchio import PinocchioKinematicsBackend
 from ufactory.trajectory.scene import dry_heights
 
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 
 
 def _kinematics(robot: str):
-    pytest.importorskip("pinocchio")
     config = load_runtime_config(robot)
     urdf = resolve_robot_urdf(
         config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=RepositoryAssetStore.discover()
     )
-    passive = {config.gripper.drive_joint: config.gripper.open_drive}
-    return config, PinocchioKinematicsBackend(
-        urdf,
-        joint_names=config.robot.joint_names,
-        ee_link=config.robot.ee_link,
-        passive_joint_positions=passive,
-    )
+    return config, build_arm_controller(config, urdf)
 
 
 @pytest.mark.parametrize("robot", ROBOTS)
@@ -63,34 +56,15 @@ def test_gripper_down_key_poses_converge_for_every_robot(robot: str):
 @pytest.mark.parametrize(
     "pose,match",
     [
-        (np.zeros(4), "xyz or xyz\\+quaternion"),
+        (np.zeros(4), r"length 6 \(xyz\+rpy\) or 7"),
         (np.asarray([0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0]), "non-zero"),
-        (np.asarray([0.3, 0.0, np.nan]), "finite"),
+        (np.asarray([0.3, 0.0, np.nan, 1.0, 0.0, 0.0, 0.0]), "finite"),
     ],
 )
 def test_pose_ik_rejects_invalid_pose_contract(pose: np.ndarray, match: str):
     config, kinematics = _kinematics("xarm6")
     with pytest.raises(ValueError, match=match):
         kinematics.inverse(pose, np.asarray(config.arm.default_qpos_rad, dtype=np.float64))
-
-
-def test_pose_ik_uses_the_fixed_solver_contract():
-    _config, kinematics = _kinematics("xarm6")
-
-    assert kinematics.max_iterations == 120
-    assert kinematics.tolerance_m == pytest.approx(1e-7)
-    assert kinematics.orientation_tolerance_rad == pytest.approx(1e-5)
-    assert kinematics.damping == pytest.approx(1e-6)
-    assert kinematics.max_step_rad == pytest.approx(0.05)
-
-
-def test_three_element_target_keeps_position_only_compatibility():
-    config, kinematics = _kinematics("xarm6")
-    target = np.asarray((0.30, 0.00, 0.30), dtype=np.float64)
-
-    solved = kinematics.inverse(target, np.asarray(config.arm.default_qpos_rad, dtype=np.float64))
-
-    assert np.linalg.norm(kinematics.forward(solved)[:3] - target) <= 1e-6
 
 
 def test_genesis_ik_quaternion_is_converted_from_shared_xyzw_contract():

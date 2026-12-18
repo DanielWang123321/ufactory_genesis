@@ -3,7 +3,7 @@
 Reuses the calibrated kinematic geometry from :class:`CalibratedKinematicsChain`
 and URDF inertial properties (folding rigidly fixed end-effector/accessory links
 and downstream tool subtrees at their neutral pose onto their owning arm link).
-Zero runtime dependency on Pinocchio, Genesis, Torch, or xArm SDK.
+Zero runtime dependency on MuJoCo, Genesis, Torch, or xArm SDK.
 """
 
 from __future__ import annotations

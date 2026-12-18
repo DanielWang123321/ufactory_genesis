@@ -279,7 +279,7 @@ def _run_genesis_samples(
         if reference is not None:
             try:
                 g_ref = reference.gravity(sample.q_actual)
-                print(f"    pinocchio_G={format_torque_row(g_ref)}")
+                print(f"    reference_G={format_torque_row(g_ref)}")
                 static = build_static_pose_analysis(
                     pose.name,
                     pose.q,
@@ -295,7 +295,7 @@ def _run_genesis_samples(
                 if parts:
                     print(f"    static: {' '.join(parts)}")
             except Exception as exc:
-                print(f"    [WARN] Pinocchio gravity failed: {exc}")
+                print(f"    [WARN] MuJoCo reference gravity failed: {exc}")
     return out
 
 
@@ -442,7 +442,7 @@ def build_hardware_check_parser() -> argparse.ArgumentParser:
     parser.add_argument("--repeats", type=int, default=1, help="Hardware repeats per pose")
     parser.add_argument("--poses", type=str, default=None, help="Comma-separated pose names to run")
     parser.add_argument("--include-stress", action="store_true", help="Include stress/saturation pose set")
-    parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio is unavailable")
+    parser.add_argument("--require-reference", action="store_true", help="Fail if MuJoCo reference is unavailable")
     parser.add_argument(
         "--dynamics-profile",
         choices=VALID_DYNAMICS_PROFILES,
@@ -655,7 +655,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
         reference = load_reference_backend(urdf_path_str, required=args.require_reference)
         if reference is None:
-            print("[WARN] Pinocchio reference unavailable; continuing without independent G(q)/M(q)")
+            print("[WARN] MuJoCo reference unavailable; continuing without independent G(q)/M(q)")
 
         print("\n--- Genesis PD hold torques (torques to maintain target joint angles) ---")
         genesis_data = _run_genesis_samples(scene, robot, dof_idx, safe_poses, reference, runtime)
@@ -1068,7 +1068,7 @@ def build_sim_check_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--z-min-mm", type=float, default=None)
     parser.add_argument("--random-count", type=int, default=100)
-    parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio is unavailable")
+    parser.add_argument("--require-reference", action="store_true", help="Fail if MuJoCo reference is unavailable")
     parser.add_argument(
         "--dynamics-profile",
         choices=VALID_DYNAMICS_PROFILES,

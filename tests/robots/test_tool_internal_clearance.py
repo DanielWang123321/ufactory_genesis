@@ -1,7 +1,7 @@
 """Parts fixed to the flange never collide with each other over the full gripper stroke, except by design.
 
 Safety preflight skips every pair inside the flange subtree (flange link, camera stand, cameras, end effector;
-``PinocchioCollisionBackend(tool_root_link=...)``): their relative poses depend only on the gripper drive, never on
+``MujocoCollisionBackend(tool_root_link=...)``): their relative poses depend only on the gripper drive, never on
 the arm trajectory. This test is the check that replaces it: for every end-effector / accessory combination it sweeps
 the single independent drive joint over its full URDF range and allows only the designed contacts.
 """
@@ -14,12 +14,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-pytest.importorskip("pinocchio")
-pytest.importorskip("coal")
+pytest.importorskip("mujoco")
 
 from ufactory.robots.assembly import accessories, compose_robot_urdf  # noqa: E402
 from ufactory.robots.registry import get_robot_profile  # noqa: E402
-from ufactory.safety.adapters.pinocchio import PinocchioCollisionBackend, urdf_subtree_links  # noqa: E402
+from ufactory.safety.adapters.mujoco import MujocoCollisionBackend, urdf_subtree_links  # noqa: E402
 
 # One robot per tool flange: parts and their mounts are shared by every robot on the same flange.
 FLANGE_ROBOTS = ("xarm6_1305", "lite6")
@@ -31,7 +30,7 @@ END_EFFECTORS = (
     "lite6_gripper",
     "lite6_vacuum_gripper",
 )
-# Bio Gripper G2 has no Pinocchio preflight; ufactory/simulation/bio_g2_collision.py audits it separately.
+# Bio Gripper G2 uses BioG2WorkstationCollisionBackend (ufactory/simulation/bio_g2_collision.py).
 SAMPLES = 11
 
 
@@ -93,20 +92,12 @@ def _sweep(robot: str, end_effector: str | None, accessory: str | None) -> tuple
         lower, upper = float(limit.get("lower")), float(limit.get("upper"))
         passive = {str(drives[0].get("name")): lower}
         values = list(np.linspace(lower, upper, SAMPLES))
-    backend = PinocchioCollisionBackend(
+    backend = MujocoCollisionBackend(
         urdf, joint_names=arm_joints, ee_link=profile.ee_link, passive_joint_positions=passive
     )
     tool = urdf_subtree_links(root, profile.ee_link)
     # Keep only pairs inside the flange subtree (URDF parent-child pairs are already removed).
-    pin = backend.pin
-    outside = [
-        (int(pair.first), int(pair.second))
-        for pair in backend.geometry_model.collisionPairs
-        if not {backend._link_name(pair.first), backend._link_name(pair.second)} <= tool
-    ]
-    for first, second in outside:
-        backend.geometry_model.removeCollisionPair(pin.CollisionPair(first, second))
-    backend.geometry_data = backend.geometry_model.createData()
+    backend.filter_pairs(lambda pair: {pair.link_a, pair.link_b} <= tool)
     collisions: dict[frozenset[str], list[int]] = {}
     q_arm = np.zeros(profile.dof)
     for index, drive in enumerate(values):
@@ -117,7 +108,7 @@ def _sweep(robot: str, end_effector: str | None, accessory: str | None) -> tuple
         }
         for pair in hit_pairs:
             collisions.setdefault(pair, []).append(index)
-    return collisions, len(backend.geometry_model.collisionPairs)
+    return collisions, backend.collision_pair_count
 
 
 @pytest.mark.parametrize(("robot", "end_effector", "accessory"), _combinations())

@@ -11,7 +11,7 @@ from ufactory.simulation.compat import GenesisCompatibilityError
 def apply_collision_geometry_filters(robot: Any, excluded_geometry_pairs: Iterable[tuple[str, str]]) -> None:
     """Exclude requested URDF box pairs after adding entities, before ``scene.build()``.
 
-    IDs follow Pinocchio's ``<link>_<collision index>`` convention. Box geoms
+    IDs follow the unified ``<link>_<collision index>`` convention. Box geoms
     have a one-to-one mapping to URDF collision elements; decomposed meshes
     do not, so this entry deliberately rejects them. Reserved contact bits
     are unique within the scene, retaining contacts between different robots.

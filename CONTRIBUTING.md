@@ -17,20 +17,17 @@ source .venv/bin/activate
 # for CUDA 12.x drivers < 580 use e.g. --index-url https://download.pytorch.org/whl/cu128)
 pip install torch
 
-# Recommended contributor install (reference Genesis baseline + test tools)
-pip install -e ".[sim,dev]"
+# Recommended contributor install (Genesis simulation + MuJoCo + test tools)
+pip install -e ".[dev]"
 
-# For public-CI parity (no Genesis / no GPU):
-#   pip install -e ".[dev]"
-# Optional: Pinocchio for dynamics unit tests in the fast tier
-pip install -e ".[dynamics,dev]"
+# For public-CI parity without Torch/GPU, pip install -e ".[dev]" installs the same dev + MuJoCo stack.
 
 # Optional: real robot / RL library APIs
 pip install -e ".[real]"
-pip install -e ".[sim,rl]"   # public Reach + Pick-and-Place RL examples + ufactory.training
+pip install -e ".[rl]"       # public Reach + Pick-and-Place RL examples + ufactory.training
 ```
 
-The `[sim]` extra requires `genesis-world>=1.4.2` (no upper version cap) and does not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.6.0 and Quadrants 1.5.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` / `[dynamics]` pin `pin==4.0.0` and `coal==3.0.3`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.6.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` on Genesis releases (1.4.5–1.5.0) carrying the SupportField azimuth index underflow and restored on 1.5.1+ (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
+Core dependencies require `genesis-world>=1.4.2` (no upper version cap), `mujoco>=3.2.5`, and `trimesh>=4.8.2`, and do not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.6.0, Quadrants 1.5.0, and MuJoCo 4.0.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` includes `xarm-python-sdk` and `matplotlib>=3.8`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.6.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` on Genesis releases (1.4.5–1.5.0) carrying the SupportField azimuth index underflow and restored on 1.5.1+ (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
 
 The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.6.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
 
@@ -109,7 +106,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/robots/` | `ufactory.robots`, kinematics SN, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
 | `tests/config/` | `ufactory.config` | `test_runtime_config.py` |
 | `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py` |
-| `tests/kinematics/` | `ufactory.kinematics` | `test_pinocchio_pose_ik.py`, `test_strict_calibration.py` |
+| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_strict_calibration.py` |
 | `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_validation.py`, `test_dynamics_sim_regression.py` |
 | `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_real_robot_session.py`, `test_real_robot.py` (`hardware` marker) |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
@@ -175,7 +172,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 2. Make your changes, following the code style
 3. Run the **fast** tier to verify no regressions (must match public CI markers):
    `pytest -m "not slow and not hardware and not gpu and not integration and not display"`
-   or simply `project-check fast` when `[sim,dev]` (or at least `[dev]`) is installed
+   or simply `project-check fast` when `[dev]` is installed
 4. Update documentation if needed
 5. Submit a PR with a clear description of the change
 

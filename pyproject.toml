@@ -18,9 +18,14 @@ maintainers = [
 ]
 keywords = ["ufactory", "xarm", "genesis", "simulation", "robotics", "urdf", "robot-learning"]
 dependencies = [
+    # Pre-install torch>=2.8 matching your platform before installing ufactory-genesis
+    # (Python 3.14 requires >=2.9; Apple Metal requires >=2.12).
+    "genesis-world>=1.4.2",
+    "mujoco>=3.2.5",
     "numpy>=1.26",
     "packaging>=24",
     "pyyaml>=6.0",
+    "trimesh>=4.8.2",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -50,20 +55,9 @@ dev = [
     "pip-audit>=2.9",
     "types-PyYAML",
 ]
-dynamics = [
-    "matplotlib>=3.8",
-    "pin==4.0.0",
-    "coal==3.0.3",
-]
 real = [
     "xarm-python-sdk",
-    "pin==4.0.0",
-    "coal==3.0.3",
-]
-sim = [
-    "genesis-world>=1.4.2",
-    # Pre-install torch>=2.8 matching your platform before .[sim] (Python 3.14 requires >=2.9; Apple Metal >=2.12).
-    "trimesh>=4.8.2",
+    "matplotlib>=3.8",
 ]
 rl = [
     "rsl-rl-lib>=5.4.2,<6",
@@ -148,14 +142,14 @@ check_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = [
-    "coal",
     "genesis",
     "genesis.*",
     "gymnasium",
     "gymnasium.*",
     "matplotlib",
     "matplotlib.*",
-    "pinocchio",
+    "mujoco",
+    "mujoco.*",
     "pyglet",
     "pyglet.*",
     "rsl_rl",

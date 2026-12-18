@@ -265,21 +265,24 @@ def test_bio_g2_adapter_rejects_out_of_range_parameters(kwargs, match):
 
 
 def test_bio_g2_tcp_in_flange_constant_matches_composed_urdf_fk():
-    pin = pytest.importorskip("pinocchio")
+    mujoco = pytest.importorskip("mujoco")
     import numpy as np
 
     from ufactory.grippers.bio_g2 import BIO_GRIPPER_G2_TCP_IN_FLANGE_M
     from ufactory.robots.assembly import compose_robot_urdf
 
     urdf = compose_robot_urdf("xarm6_1305", "bio_gripper_g2")
-    model = pin.buildModelFromUrdf(str(urdf))
-    data = model.createData()
-    q = pin.neutral(model)
-    pin.forwardKinematics(model, data, q)
-    pin.updateFramePlacements(model, data)
-    flange = data.oMf[model.getFrameId("link6")]
-    tcp = data.oMf[model.getFrameId("bio_gripper_g2_tcp_link")]
-    measured = flange.actInv(tcp).translation
+    spec = mujoco.MjSpec.from_file(str(urdf))
+    spec.compiler.fusestatic = False
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    flange_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "link6"))
+    tcp_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "bio_gripper_g2_tcp_link"))
+    flange_rot = np.asarray(data.xmat[flange_id], dtype=np.float64).reshape(3, 3)
+    measured = flange_rot.T @ (
+        np.asarray(data.xpos[tcp_id], dtype=np.float64) - np.asarray(data.xpos[flange_id], dtype=np.float64)
+    )
     err_mm = float(np.linalg.norm(measured - np.asarray(BIO_GRIPPER_G2_TCP_IN_FLANGE_M)) * 1000.0)
     assert err_mm <= 0.05
 

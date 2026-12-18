@@ -124,8 +124,7 @@ def test_vacuum_xarm5_program_applies_126mm_tcp_offset() -> None:
 
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
 def test_vacuum_xarm5_dry_run_passes(tmp_path: Path, executor: str) -> None:
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     module = _pick_place_module()
     report = tmp_path / f"xarm5_vacuum_{executor}.json"
     rc = module.main(

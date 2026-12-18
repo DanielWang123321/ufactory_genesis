@@ -14,19 +14,17 @@ Install directly from [PyPI](https://pypi.org/project/ufactory-genesis/):
 # Pre-install PyTorch >= 2.8 matching your platform (Python 3.14 >= 2.9; Apple Metal >= 2.12)
 pip install "torch>=2.8"
 
-# Install the library, bundled URDF/mesh assets, and Genesis simulation support
-pip install "ufactory-genesis[sim]"
+# Install ufactory-genesis (includes Genesis simulation, MuJoCo collision preflight/dynamics reference, and bundled assets)
+pip install ufactory-genesis
 ```
 
-Select the base package or optional extras by capability (see [pyproject.toml](https://github.com/xArm-Developer/ufactory_genesis/blob/main/pyproject.toml) and the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md)):
+Select optional extras by capability (see [pyproject.toml](https://github.com/xArm-Developer/ufactory_genesis/blob/main/pyproject.toml) and the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md)):
 
-- **Base package (no extra)**: depends only on `numpy`, `packaging`, and `pyyaml`; provides bundled URDF/mesh assets, pure-NumPy kinematics and inverse dynamics (`ArmController`, `ArmDynamicsChain`), runtime configuration, and `SafetyGate` policy core (no collision geometry backend).
-- **`[sim]`**: `genesis-world>=1.4.2` and `trimesh>=4.8.2` (pre-install `torch>=2.8` first) for Genesis physics simulation and visualization.
-- **`[real]`**: `xarm-python-sdk`, `pin==4.0.0`, and `coal==3.0.3`; provides standard collision preflight and `sdk-sim` / `real` controller execution (pick-place and packaging need Pinocchio/Coal in every mode — typically `[sim,real]`).
-- **`[dynamics]`**: `matplotlib>=3.8`, `pin==4.0.0`, and `coal==3.0.3`; provides Pinocchio dynamics references, torque plots, and offline collision preflight without the xArm SDK (typically `[sim,dynamics]`).
-- **`[rl]`**: `rsl-rl-lib`, `stable-baselines3`, `gymnasium`, `tensordict`, and `tensorboard`; pair with `[sim]` as `[sim,rl]`.
+- **Default (no extra)**: includes `genesis-world>=1.4.2`, `mujoco>=3.2.5`, `trimesh>=4.8.2`, `numpy`, `packaging`, and `pyyaml` (pre-install `torch>=2.8` first); covers all pure simulation, visualization, URDF/mesh asset assembly, FK/IK, MuJoCo `SafetyGate` collision preflight (pick-place & packaging), and MuJoCo dynamics reference across Linux, macOS, and Windows.
+- **`[real]`**: `xarm-python-sdk` and `matplotlib>=3.8`; required only for connecting to a physical robot, `sdk-sim`, and hardware torque plots (`pip install "ufactory-genesis[real]"`).
+- **`[rl]`**: `rsl-rl-lib`, `stable-baselines3`, `gymnasium`, `tensordict`, and `tensorboard`; for RL training and evaluation (`pip install "ufactory-genesis[rl]"`).
 - **`[dev]`**: contributor test and lint/type tools (`pytest`, `ruff`, `mypy`, `pip-audit`).
-- **Source-checkout scope**: vendor CAD camera meshes without open-source redistribution terms (`gemini_305`, `zed_x_nano`), standalone `examples/` scripts, and `project-check` modes other than `evidence-summary` require a source checkout (`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e ".[sim]"`).
+- **Source-checkout scope**: vendor CAD camera meshes without open-source redistribution terms (`gemini_305`, `zed_x_nano`), standalone `examples/` scripts, and `project-check` modes other than `evidence-summary` require a source checkout (`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e .`).
 
 ## Simulation
 

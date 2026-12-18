@@ -107,8 +107,7 @@ def test_slerp_handles_antipodal_and_half_turn_quaternions():
     ],
 )
 def test_bio_cli_accepts_four_robots_and_passes_safety_gate(monkeypatch, robot, executor, cli_module, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     pick_place = cli_module
     calls = []
     monkeypatch.setattr(
@@ -204,8 +203,7 @@ def test_invalid_pose_still_saves_finite_json_and_separate_joint_artifact(tmp_pa
 
 
 def test_collision_audit_expands_both_fingers_and_detects_table_penetration():
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.simulation.bio_g2_collision import audit_collisions
 
     frames = BioG2TaskFrames.load()
@@ -225,8 +223,7 @@ def test_collision_audit_expands_both_fingers_and_detects_table_penetration():
 
 def test_collision_audit_detects_self_penetration():
     """Wrist folded back (J5 = 3.1 rad): the left finger enters the upper arm (link2) by about 17 mm."""
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.simulation.bio_g2_collision import audit_collisions
 
     frames = BioG2TaskFrames.load("xarm6")

@@ -1,7 +1,7 @@
 """Architectural layering rules: DAG enforcement, zero private imports, and CLI isolation.
 
-Pure AST inspection under ``ufactory/``: runs in pure ``.[dev]`` CI without Genesis,
-Torch, Pinocchio, or controller dependencies.
+Pure AST inspection under ``ufactory/``: runs in pure ``.[dev]`` CI without Torch,
+Genesis, MuJoCo, or controller dependencies.
 """
 
 from __future__ import annotations

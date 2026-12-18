@@ -10,14 +10,13 @@ import pytest
 from ufactory.config import RepositoryAssetStore, load_runtime_config
 from ufactory.manipulation.commands import build_manipulation_backends
 from ufactory.robots.assembly import compose_robot_urdf, resolve_robot_urdf
-from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
+from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend
 
-pytest.importorskip("pinocchio")
-pytest.importorskip("coal")
+pytest.importorskip("mujoco")
 
 
-def _backend(config, urdf: str | Path, **kwargs) -> PinocchioCollisionBackend:
-    return PinocchioCollisionBackend(
+def _backend(config, urdf: str | Path, **kwargs) -> MujocoCollisionBackend:
+    return MujocoCollisionBackend(
         urdf,
         joint_names=config.robot.joint_names,
         ee_link=config.robot.ee_link,
@@ -26,15 +25,8 @@ def _backend(config, urdf: str | Path, **kwargs) -> PinocchioCollisionBackend:
     )
 
 
-def _pairs(backend: PinocchioCollisionBackend) -> dict[tuple[str, str], frozenset[str]]:
-    out = {}
-    for pair in backend.geometry_model.collisionPairs:
-        geometries = (
-            str(backend.geometry_model.geometryObjects[pair.first].name),
-            str(backend.geometry_model.geometryObjects[pair.second].name),
-        )
-        out[geometries] = frozenset((backend._link_name(pair.first), backend._link_name(pair.second)))
-    return out
+def _pairs(backend: MujocoCollisionBackend) -> dict[tuple[str, str], frozenset[str]]:
+    return {(pair.geometry_a, pair.geometry_b): frozenset((pair.link_a, pair.link_b)) for pair in backend.active_pairs}
 
 
 def test_tool_root_skips_only_pairs_inside_the_flange_subtree() -> None:

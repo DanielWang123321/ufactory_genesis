@@ -184,7 +184,7 @@ def test_default_pick_place_holds_the_cube_without_creep(tmp_path: Path) -> None
     import pytest
 
     pytest.importorskip("genesis")
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     root = Path(__file__).resolve().parents[2]
     report = tmp_path / "pick.json"
     result = subprocess.run(

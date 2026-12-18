@@ -37,7 +37,7 @@ def _fast_hardware_sleeps(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class _StubCollision:
-    """Pure-CPU Pinocchio-free CollisionBackend stub returning safe clearances."""
+    """Pure-CPU MuJoCo-free CollisionBackend stub returning safe clearances."""
 
     def check(self, q_rad: np.ndarray, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
         del q_rad, stage, gripper_drive

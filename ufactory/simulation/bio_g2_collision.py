@@ -1,4 +1,4 @@
-"""Offline Pinocchio/Coal collision audit and safety backend for Bio G2 trajectories."""
+"""Offline MuJoCo collision audit and safety backend for Bio G2 trajectories."""
 
 from __future__ import annotations
 
@@ -8,6 +8,12 @@ from typing import Any
 
 import numpy as np
 
+from ufactory.safety.adapters.mujoco import (
+    build_urdf_kinematic_graph,
+    load_mujoco,
+    name_spec_body_geoms,
+    should_skip_robot_pair,
+)
 from ufactory.safety.interfaces import CollisionResult
 from ufactory.simulation.bio_g2_model import LEFT_JOINT, RIGHT_JOINT, gap_to_q
 from ufactory.simulation.bio_g2_workstation import (
@@ -22,128 +28,141 @@ from ufactory.types import FloatArray
 
 
 class _WorkstationCollisionModel:
-    """Expanded-mimic convex Pinocchio + Coal model for robot, table, and nests."""
+    """Expanded-mimic convex MuJoCo model for robot, table, and nests."""
 
     def __init__(self, frames: BioG2TaskFrames) -> None:
-        try:
-            import coal
-            import pinocchio as pin
-        except ImportError as exc:
-            raise RuntimeError(
-                "Pinocchio 4 and Coal are required for Bio G2 safety preflight; install with "
-                'pip install -e ".[sim,real]"'
-            ) from exc
-
+        mujoco = load_mujoco()
+        self.mujoco = mujoco
         self.frames = frames
-        self.pin = pin
-        self.coal = coal
-        self.model = pin.buildModelFromUrdf(str(frames.urdf_path), mimic=False)
-        self.data = self.model.createData()
-        self.geometry = pin.buildGeomFromUrdf(
-            self.model,
-            str(frames.urdf_path),
-            pin.GeometryType.COLLISION,
-            package_dirs=[str(frames.urdf_path.parent)],
+
+        urdf_root = ET.parse(frames.urdf_path).getroot()
+        graph = build_urdf_kinematic_graph(urdf_root)
+
+        spec = mujoco.MjSpec.from_file(str(frames.urdf_path))
+        spec.compiler.fusestatic = False
+        robot_geoms = name_spec_body_geoms(spec, disable_bitmask=False)
+
+        obstacle_specs = (
+            ("table", (0.65, 0.70, TABLE_TOP_Z), (0.25, 0.0, -TABLE_TOP_Z / 2.0)),
+            ("pick_nest", NEST_SIZE_M, (*PICK_XY, NEST_SIZE_M[2] / 2.0)),
+            ("place_nest", NEST_SIZE_M, (*PLACE_XY, NEST_SIZE_M[2] / 2.0)),
         )
-        # Coal returns 0, not a penetration depth, for two intersecting triangle meshes, so robot-robot distances
-        # never went negative. Every robot collision mesh is a convex hull, so its convex representation is exact
-        # and gives signed distances.
-        for obj in self.geometry.geometryObjects:
-            obj.geometry.buildConvexRepresentation(False)
-            obj.geometry = obj.geometry.convex
+        for name, size, center in obstacle_specs:
+            geom = spec.worldbody.add_geom()
+            geom.name = name
+            geom.type = mujoco.mjtGeom.mjGEOM_BOX
+            geom.size = [size[0] * 0.5, size[1] * 0.5, size[2] * 0.5]
+            geom.pos = list(center)
 
-        root = ET.parse(frames.urdf_path).getroot()
-        adjacent = {
-            frozenset((parent.get("link", ""), child.get("link", "")))
-            for joint in root.findall("joint")
-            if (parent := joint.find("parent")) is not None and (child := joint.find("child")) is not None
-        }
-        self.robot_count = len(self.geometry.geometryObjects)
-        # Select the pairs up front: removing from ``collisionPairs`` while iterating over it skips the pair
-        # after each removal, which left joint neighbours in the audit.
-        for first in range(self.robot_count):
-            for second in range(first + 1, self.robot_count):
-                same_body = (
-                    self.geometry.geometryObjects[first].parentJoint
-                    == self.geometry.geometryObjects[second].parentJoint
-                )
-                if not same_body and frozenset((self.link_name(first), self.link_name(second))) not in adjacent:
-                    self.geometry.addCollisionPair(pin.CollisionPair(first, second))
-        for name, size, center in (
-            ("table", (0.65, 0.70, TABLE_TOP_Z), (0.25, 0, -TABLE_TOP_Z / 2)),
-            ("pick_nest", NEST_SIZE_M, (*PICK_XY, NEST_SIZE_M[2] / 2)),
-            ("place_nest", NEST_SIZE_M, (*PLACE_XY, NEST_SIZE_M[2] / 2)),
-        ):
-            idx = self.geometry.addGeometryObject(
-                pin.GeometryObject(name, 0, 0, pin.SE3(np.eye(3), np.array(center)), coal.Box(*size))
-            )
-            for robot_idx in range(self.robot_count):
-                if name == "table" and self.link_name(robot_idx) == "link_base":
+        self.model = spec.compile()
+        self.data = mujoco.MjData(self.model)
+
+        robot_entries = [
+            (int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, geom_name)), geom_name, link_name)
+            for geom_name, link_name in robot_geoms
+        ]
+        obstacle_entries = [
+            (int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, name)), name, name)
+            for name, _, _ in obstacle_specs
+        ]
+
+        self._geom_names: dict[int, str] = {}
+        self._link_names: dict[int, str] = {}
+        self._robot_geom_ids: set[int] = set()
+        for gid, gname, lname in (*robot_entries, *obstacle_entries):
+            self._geom_names[gid] = gname
+            self._link_names[gid] = lname
+        self._robot_geom_ids = {gid for gid, _, _ in robot_entries}
+
+        pairs: list[tuple[int, int]] = []
+        for idx_a, (gid_a, _, link_a) in enumerate(robot_entries):
+            for gid_b, _, link_b in robot_entries[idx_a + 1 :]:
+                if should_skip_robot_pair(graph, link_a, link_b):
                     continue
-                self.geometry.addCollisionPair(pin.CollisionPair(robot_idx, idx))
+                pairs.append((gid_a, gid_b))
+        for gid_obs, obs_name, _ in obstacle_entries:
+            for gid_r, _, link_r in robot_entries:
+                if obs_name == "table" and link_r == "link_base":
+                    continue
+                pairs.append((gid_r, gid_obs))
 
-        self.geom_data = self.geometry.createData()
-        corners_list = []
-        for obj in self.geometry.geometryObjects:
-            obj.geometry.computeLocalAABB()
-            bounds = np.array([obj.geometry.aabb_local.min_, obj.geometry.aabb_local.max_])
-            corners_list.append([bounds[[i, j, k], [0, 1, 2]] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
-        self.local_corners = np.asarray(corners_list, dtype=np.float64)
-        self.pairs = list(self.geometry.collisionPairs)
-        self.pair_indices = np.array([[pair.first, pair.second] for pair in self.pairs], dtype=np.intp)
+        self.pairs: list[tuple[int, int]] = pairs
+        self.pair_indices = np.asarray(pairs, dtype=np.intp)
+        self.pair_rbound_sum = (
+            self.model.geom_rbound[self.pair_indices[:, 0]] + self.model.geom_rbound[self.pair_indices[:, 1]]
+            if len(pairs)
+            else np.empty((0,), dtype=np.float64)
+        )
+
         self.arm_joint_names = frames.runtime.arm.joint_names
-        self.arm_indices = [int(self.model.joints[self.model.getJointId(name)].idx_q) for name in self.arm_joint_names]
-        self.right_idx = int(self.model.joints[self.model.getJointId(RIGHT_JOINT)].idx_q)
-        self.left_idx = int(self.model.joints[self.model.getJointId(LEFT_JOINT)].idx_q)
-        for finger in (RIGHT_JOINT, LEFT_JOINT):
-            if self.model.joints[self.model.getJointId(finger)].nq != 1:
-                raise RuntimeError("Collision audit requires independently expanded finger joints")
-        self.flange_id = self.model.getFrameId(frames.runtime.arm.ee_link)
-        self.gripper_id = self.model.getFrameId("bio_gripper_g2_base_link")
+        self.arm_indices = [self._joint_qpos(name) for name in self.arm_joint_names]
+        self.right_idx = self._joint_qpos(RIGHT_JOINT)
+        self.left_idx = self._joint_qpos(LEFT_JOINT)
 
-    def link_name(self, index: int) -> str:
-        obj = self.geometry.geometryObjects[index]
-        if index >= self.robot_count:
-            return str(obj.name)
-        return str(self.model.frames[int(obj.parentFrame)].name)
+        self.flange_body_id = int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, frames.runtime.arm.ee_link))
+        self.gripper_body_id = int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, "bio_gripper_g2_base_link"))
+        self._fromto = np.zeros(6, dtype=np.float64)
 
-    def geom_name(self, index: int) -> str:
-        return str(self.geometry.geometryObjects[index].name)
+    def _joint_qpos(self, joint_name: str) -> int:
+        jid = int(self.mujoco.mj_name2id(self.model, self.mujoco.mjtObj.mjOBJ_JOINT, joint_name))
+        if jid < 0:
+            raise RuntimeError(f"Bio G2 collision audit missing joint {joint_name!r}")
+        return int(self.model.jnt_qposadr[jid])
+
+    def link_name(self, geom_id: int) -> str:
+        return self._link_names[geom_id]
+
+    def geom_name(self, geom_id: int) -> str:
+        return self._geom_names[geom_id]
 
     def update(self, arm_q: Any, right: float, left: float) -> np.ndarray:
-        q = self.pin.neutral(self.model)
+        self.data.qpos[:] = self.model.qpos0
         for idx, value in zip(self.arm_indices, arm_q, strict=True):
-            q[idx] = float(value)
-        q[self.right_idx], q[self.left_idx] = float(right), float(left)
-        self.pin.forwardKinematics(self.model, self.data, q)
-        self.pin.updateFramePlacements(self.model, self.data)
-        self.pin.updateGeometryPlacements(self.model, self.data, self.geometry, self.geom_data)
-        transforms = np.array([placement.homogeneous for placement in self.geom_data.oMg])
-        corners = np.einsum("gij,gkj->gki", transforms[:, :3, :3], self.local_corners) + transforms[:, None, :3, 3]
-        lower, upper = corners.min(axis=1), corners.max(axis=1)
-        a, b = self.pair_indices.T
-        return np.linalg.norm(np.maximum(0, np.maximum(lower[a] - upper[b], lower[b] - upper[a])), axis=1)
+            self.data.qpos[idx] = float(value)
+        self.data.qpos[self.right_idx] = float(right)
+        self.data.qpos[self.left_idx] = float(left)
+        self.mujoco.mj_kinematics(self.model, self.data)
+        if not len(self.pairs):
+            return np.empty((0,), dtype=np.float64)
+        a = self.pair_indices[:, 0]
+        b = self.pair_indices[:, 1]
+        centers_dist = np.linalg.norm(self.data.geom_xpos[a] - self.data.geom_xpos[b], axis=1)
+        return np.maximum(0.0, centers_dist - self.pair_rbound_sum)
+
+    def body_transform(self, body_id: int) -> np.ndarray:
+        mat = np.eye(4, dtype=np.float64)
+        mat[:3, :3] = np.asarray(self.data.xmat[body_id], dtype=np.float64).reshape(3, 3)
+        mat[:3, 3] = np.asarray(self.data.xpos[body_id], dtype=np.float64)
+        return mat
 
     def pair_distance(self, pair_idx: int) -> float:
-        return float(self.pin.computeDistance(self.geometry, self.geom_data, pair_idx).min_distance)
+        first, second = self.pairs[pair_idx]
+        return float(
+            self.mujoco.mj_geomDistance(
+                self.model,
+                self.data,
+                first,
+                second,
+                1e6,
+                self._fromto,
+            )
+        )
 
     def pair_result(self, pair_idx: int, distance_m: float) -> CollisionResult:
-        pair = self.pairs[pair_idx]
-        first = int(pair.first)
-        second = int(pair.second)
+        first, second = self.pairs[pair_idx]
         return CollisionResult(
             colliding=bool(distance_m < 0.0),
             min_distance_m=float(distance_m),
             link_a=self.link_name(first),
             link_b=self.link_name(second),
-            environment=first >= self.robot_count or second >= self.robot_count,
+            environment=first not in self._robot_geom_ids or second not in self._robot_geom_ids,
             geometry_a=self.geom_name(first),
             geometry_b=self.geom_name(second),
         )
 
 
 class BioG2WorkstationCollisionBackend:
-    """Pinocchio/Coal workstation collision backend for :class:`SafetyGate`."""
+    """MuJoCo workstation collision backend for :class:`SafetyGate`."""
 
     def __init__(self, frames: BioG2TaskFrames) -> None:
         self.frames = frames
@@ -196,7 +215,7 @@ class BioG2WorkstationCollisionBackend:
                 continue
             distance = self._ws.pair_distance(pair_idx)
             if not math.isfinite(distance):
-                raise RuntimeError("Coal returned a non-finite candidate distance")
+                raise RuntimeError("MuJoCo returned a non-finite candidate distance")
             if distance <= margin or distance < 0.0:
                 results.append(self._ws.pair_result(pair_idx, distance))
         return tuple(results)
@@ -229,15 +248,16 @@ def audit_collisions(frames: BioG2TaskFrames, joint_artifact: dict, *, exhaustiv
     for kind, index, phase, arm, right, left in samples:
         bounds = ws.update(arm, right, left)
         # Independent FK also verifies the mounting transform used for world TCP conversion.
-        predicted = ws.data.oMf[ws.flange_id].homogeneous @ frames.flange_to_gripper
+        predicted = ws.body_transform(ws.flange_body_id) @ frames.flange_to_gripper
         max_tcp_error_mm = max(
-            max_tcp_error_mm, float(np.linalg.norm(predicted[:3, 3] - ws.data.oMf[ws.gripper_id].translation) * 1000)
+            max_tcp_error_mm,
+            float(np.linalg.norm(predicted[:3, 3] - ws.data.xpos[ws.gripper_body_id]) * 1000.0),
         )
-        for pair_idx, pair in enumerate(ws.pairs):
-            second = ws.geom_name(int(pair.second))
-            category = "self" if pair.second < ws.robot_count else "table" if second == "table" else "nest"
-            # Disjoint world AABBs cannot penetrate. Their separation is also a
-            # lower bound on mesh distance, so a pair farther than the current
+        for pair_idx, (first, second_id) in enumerate(ws.pairs):
+            second = ws.geom_name(second_id)
+            category = "self" if second_id in ws._robot_geom_ids else "table" if second == "table" else "nest"
+            # Disjoint bounding spheres cannot penetrate. Their separation is also a
+            # lower bound on shape distance, so a pair farther than the current
             # category minimum cannot change it. Every overlapping pair is queried.
             if not exhaustive and bounds[pair_idx] > 1e-12 and bounds[pair_idx] * 1000 >= minima[category]:
                 continue
@@ -251,7 +271,7 @@ def audit_collisions(frames: BioG2TaskFrames, joint_artifact: dict, *, exhaustiv
                         "target_index": index,
                         "phase": phase,
                         "category": category,
-                        "first": ws.geom_name(int(pair.first)),
+                        "first": ws.geom_name(first),
                         "second": second,
                         "distance_mm": distance * 1000,
                     }

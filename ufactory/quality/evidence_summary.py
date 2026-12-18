@@ -50,8 +50,8 @@ def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
             "platform": env.get("platform"),
             "genesis": env.get("genesis"),
             "torch": env.get("torch"),
+            "mujoco_installed": bool(env.get("mujoco")),
             "xarm_sdk_installed": bool(env.get("xarm_sdk")),
-            "pinocchio_installed": bool(env.get("pinocchio")),
         },
         "checks": [summarize_check(item) for item in checks if isinstance(item, dict)],
         "check_counts": {
