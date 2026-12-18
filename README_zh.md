@@ -11,20 +11,20 @@
 直接从 [PyPI](https://pypi.org/project/ufactory-genesis/) 安装：
 
 ```bash
-# 先按平台预装 PyTorch >= 2.8（Python 3.14 需 >= 2.9；Apple Metal 需 >= 2.12）
+# 1. 先按平台预装 PyTorch >= 2.8（Python 3.14 需 >= 2.9；Apple Metal 需 >= 2.12）
 pip install "torch>=2.8"
 
-# 安装 ufactory-genesis（含 Genesis 仿真、MuJoCo 碰撞预检/动力学参考与内置资产）
+# 2. 纯仿真（推荐默认，含 Genesis 仿真、MuJoCo 碰撞预检/动力学参考与内置资产，支持 Linux / macOS / Windows）
 pip install ufactory-genesis
+
+# 可选：仿真 + 真机控制 / sdk-sim
+pip install "ufactory-genesis[real]"
+
+# 可选：强化学习训练与评估
+pip install "ufactory-genesis[rl]"
 ```
 
-按功能按需选择可选扩展（详见 [pyproject.toml](pyproject.toml) 与[示例指南](examples/README_zh.md)）：
-
-- **默认安装（无 extra）**：包含 `genesis-world>=1.4.2`、`mujoco>=3.2.5`、`trimesh>=4.8.2` 与 `numpy`、`packaging`、`pyyaml`（需先预装 `torch>=2.8`），覆盖全部纯仿真、3D 可视化、URDF/网格资产装配、FK/IK、MuJoCo `SafetyGate` 碰撞预检（抓放与装箱）及动力学参考（支持 Linux / macOS / Windows）。
-- **`[real]`**：仅额外包含 `xarm-python-sdk` 与 `matplotlib>=3.8`，仅连接真机、`sdk-sim` 或生成硬件力矩对比图时需要（`pip install "ufactory-genesis[real]"`）。
-- **`[rl]`**：`rsl-rl-lib`、`stable-baselines3`、`gymnasium`、`tensordict`、`tensorboard`，用于 RL 训练与评估（`pip install "ufactory-genesis[rl]"`）。
-- **`[dev]`**：贡献者测试与静态检查工具（`pytest`、`ruff`、`mypy`、`pip-audit` 等）。
-- **源码限制**：未带开源再分发许可的相机 CAD 网格（`gemini_305`、`zed_x_nano`）、`examples/` 示例脚本及除 `evidence-summary` 外的 `project-check` 均需源码仓库 editable 安装（`git clone https://github.com/xArm-Developer/ufactory_genesis.git && cd ufactory_genesis && pip install -e .`）。
+运行 `examples/` 脚本、使用完整源码资产或参与开发，请克隆仓库执行 `pip install -e .`（开发者测试工具见 `[dev]`）。PyTorch CUDA/CPU 索引与完整依赖说明见[示例指南](examples/README_zh.md)和 [pyproject.toml](pyproject.toml)。
 
 ## 仿真
 
@@ -37,8 +37,6 @@ pip install ufactory-genesis
 - [轨迹控制抓放](examples/simulation/pick_place/README_zh.md)：抓取、搬运并放置物体。
 - [装箱仿真](examples/simulation/packaging/README_zh.md)：通过 YAML 配置轨迹，模拟装箱与接触过程。
 
-安装方式与完整运行指令见[示例指南](examples/README_zh.md)。
-
 ## 强化学习
 
 [![Reach 评估演示](https://i.ytimg.com/vi/FRZopwFl-aM/maxresdefault.jpg)](https://www.bilibili.com/video/BV12rpk69ENc/)
@@ -48,8 +46,6 @@ pip install ufactory-genesis
 1. **[Reach：目标到达](examples/rl/reach/README_zh.md)**：让未安装夹爪的机械臂（`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`）末端到达目标点，成功距离严格小于 **5 mm**。支持单臂、四臂 GLB 实时推理，提供 [Hugging Face 预训练检查点](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl)。
 2. **[Pick & Place：桌面抓放](examples/rl/pick_place/README_zh.md)**：xArm6 + Gripper G2 抓取在 `x ∈ [300, 500] mm`、`y ∈ [-200, 200] mm` 内均匀随机采样的方块并搬运到桌面固定目标位置 `(300, 300) mm`，以纯 PPO 从零训练策略，提供 [Hugging Face 预训练检查点](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl)。
 
-
-
 ## 文档
 
 - [真机操作与硬件校验](examples/README_zh.md#真机操作与硬件校验)
@@ -57,7 +53,7 @@ pip install ufactory-genesis
 - [贡献与项目检查](CONTRIBUTING.md)
 - [当前入口](ROADMAP.md#current-entry-points) · [路线图](ROADMAP.md) · [变更记录](CHANGELOG.md)
 
-真机抓放与装箱运动需要逐台标定（`sdk-sim` 亦需）、预测安全预检、显式确认（`--confirm-real`）且单次限 1 轮；动力学校验（`dynamics-hardware-check`）及静持观测要求裸法兰与显式 `--confirm-real`（支持多姿态与重复采样，不走抓放 `SafetyGate`），详见[安全说明](SECURITY.md)。
+真机运动需逐台标定、安全预检与显式 `--confirm-real`（不同任务的安全边界见 [SECURITY.md](SECURITY.md) 与[真机操作指南](examples/README_zh.md#真机操作与硬件校验)）。
 
 ## 许可与引用
 
