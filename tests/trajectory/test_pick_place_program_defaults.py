@@ -146,22 +146,36 @@ def test_default_pick_place_layout_matches_reference_sequence():
     assert layout["obj_mass_kg"] == pytest.approx(0.017)
 
     program = _build_program(config, _FakeKinematics())
+    descend_xyz = None
     place_xyz = None
     for segment in program.segments:
+        if segment.kind == "movel" and segment.label == "descend" and segment.pose_end is not None:
+            descend_xyz = np.asarray(segment.pose_end[:3], dtype=np.float64)
         if segment.kind == "movel" and segment.label == "place-descend" and segment.pose_end is not None:
             place_xyz = np.asarray(segment.pose_end[:3], dtype=np.float64)
-    assert place_xyz is not None
+    assert descend_xyz is not None and place_xyz is not None
     assert place_xyz[0] == pytest.approx(0.30, abs=1e-6)
     assert place_xyz[1] == pytest.approx(0.30, abs=1e-6)
+    assert place_xyz[2] - descend_xyz[2] == pytest.approx(0.001, abs=1e-9)
+
+    zero_clearance_cfg = load_runtime_config(
+        "xarm6",
+        overrides={"task.parameters.place_object_bottom_clearance_m": 0.0},
+    )
+    zero_program = _build_program(zero_clearance_cfg, _FakeKinematics())
+    zero_descend = next(s for s in zero_program.segments if s.kind == "movel" and s.label == "descend")
+    zero_place = next(s for s in zero_program.segments if s.kind == "movel" and s.label == "place-descend")
+    assert zero_descend.pose_end is not None and zero_place.pose_end is not None
+    assert zero_place.pose_end[2] == pytest.approx(zero_descend.pose_end[2], abs=1e-9)
 
 
 @pytest.mark.gpu
 def test_default_pick_place_program_preflight_passes_servo_j():
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     pytest.importorskip("genesis")
     from ufactory.cli.pick_place import _arm_q_from_scene, _build_ik_scene
-    from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend, PinocchioKinematicsBackend
-    from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
     from ufactory.trajectory.preflight import create_safety_gate
@@ -170,17 +184,12 @@ def test_default_pick_place_program_preflight_passes_servo_j():
     store = RepositoryAssetStore.discover()
     urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
     passive = {config.gripper.drive_joint: config.gripper.open_drive}
-    kinematics = PinocchioKinematicsBackend(
-        urdf,
-        joint_names=config.robot.joint_names,
-        ee_link=config.robot.ee_link,
-        passive_joint_positions=passive,
-    )
+    kinematics = build_arm_controller(config, urdf)
     params = config.task.parameters
     object_pos = tuple(map(float, params["fixed_object_position_m"]))
     target_pos = tuple(map(float, params["fixed_target_position_m"]))
     collision = StageAwareObjectCollisionBackend(
-        PinocchioCollisionBackend(
+        MujocoCollisionBackend(
             urdf,
             joint_names=config.robot.joint_names,
             ee_link=config.robot.ee_link,
@@ -224,8 +233,7 @@ def test_default_pick_place_program_preflight_passes_servo_j():
 
 @pytest.mark.integration
 def test_lite6_cartesian_preflight_preserves_gripper_down_orientation():
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli.pick_place import _backends, _model_and_hashes
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.trajectory.preflight import create_safety_gate
@@ -256,7 +264,7 @@ def test_lite6_cartesian_preflight_preserves_gripper_down_orientation():
 
 
 def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit():
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     from ufactory.cli.pick_place import _backends, _model_and_hashes
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.safety.statistics import compute_motion_statistics

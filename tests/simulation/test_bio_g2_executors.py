@@ -54,8 +54,7 @@ def _stub_bio_g2_collision(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     _stub_bio_g2_collision(monkeypatch)
@@ -68,6 +67,8 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
         return {"passed": True, "metrics": {"place_xy_error_mm": 0.4, "home_return_error_mm": 0.1}}
 
     monkeypatch.setattr(replay, "run_bio_g2_pick_place", run)
+    overlay = tmp_path / "substeps_8.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
     assert (
         pick_place.main(
             [
@@ -79,8 +80,8 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
                 "sim",
                 "--executor",
                 executor,
-                "--substeps",
-                "32",
+                "--config",
+                str(overlay),
                 "--visual",
                 "--csv",
                 str(tmp_path / "samples.csv"),
@@ -93,7 +94,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
         == 0
     )
     assert calls[0]["executor"] == executor
-    assert calls[0]["substeps"] == 32
+    assert calls[0]["substeps"] == 8
     assert calls[0]["headless"] is False
     assert calls[0]["summary_path"] == sim_report_path
     preflight = json.loads(report_path.read_text(encoding="utf-8"))
@@ -103,8 +104,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
 
 
 def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatch, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     _stub_bio_g2_collision(monkeypatch)
@@ -137,12 +137,11 @@ def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatc
     assert "metrics" not in preflight
 
 
-@pytest.mark.parametrize("missing_pkg", ("coal", "pinocchio"))
-def test_bio_g2_sim_requires_pinocchio_and_coal(monkeypatch, missing_pkg):
+def test_bio_g2_sim_requires_mujoco(monkeypatch):
     from ufactory.cli import pick_place
 
-    monkeypatch.setitem(sys.modules, missing_pkg, None)
-    with pytest.raises(RuntimeError, match=r"Pinocchio 4 and Coal are required.*\.\[sim,real\]"):
+    monkeypatch.setitem(sys.modules, "mujoco", None)
+    with pytest.raises(RuntimeError, match=r"MuJoCo is required.*pip install ufactory-genesis"):
         pick_place.main(
             [
                 "--robot",
@@ -157,8 +156,7 @@ def test_bio_g2_sim_requires_pinocchio_and_coal(monkeypatch, missing_pkg):
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(monkeypatch, executor, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     orig_sample = replay.sample_cartesian_trajectory
@@ -241,8 +239,7 @@ def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
     with pytest.raises(ValueError, match="executor"):
         replay.run_bio_g2_pick_place(executor="unknown")
 
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     _stub_bio_g2_collision(monkeypatch)
     seen: list[str] = []
     monkeypatch.setattr(
@@ -502,8 +499,8 @@ def test_ik_failure_preserves_csv_and_structured_json(monkeypatch, tmp_path, sta
 
 @pytest.mark.parametrize("executor", replay.EXECUTORS)
 def test_substep_comparison_requires_same_executor_and_accepts_legacy_servo_j(executor):
-    first = {"substeps": 8, "executor": executor}
-    second = {"substeps": 32, "executor": "servo_cartesian" if executor == "servo_j" else "servo_j"}
+    first = {"substeps": 2, "executor": executor}
+    second = {"substeps": 8, "executor": "servo_cartesian" if executor == "servo_j" else "servo_j"}
     with pytest.raises(ValueError, match="executor"):
         replay.compare_substeps(first, second)
     first.pop("executor")
@@ -513,8 +510,7 @@ def test_substep_comparison_requires_same_executor_and_accepts_legacy_servo_j(ex
 
 
 def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeypatch, tmp_path):
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from dataclasses import replace
 
     from ufactory.config import load_runtime_config
@@ -750,3 +746,78 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
 
     assert seen["a"] == (75.0, 145.0)
     assert seen["b"] == (92.0, 138.0)
+
+
+def test_bio_g2_ft_sensor_assembly_frames_preflight_and_cli_passthrough(monkeypatch, tmp_path):
+    pytest.importorskip("mujoco")
+    from ufactory.cli import pick_place
+    from ufactory.config import ConfigError, load_runtime_config
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
+    from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    base_frames = BioG2TaskFrames.load("xarm6")
+    ft_frames = BioG2TaskFrames.load("xarm6", ft_sensor="ft_sensor_ai1500")
+    assert ft_frames.ft_sensor == "ft_sensor_ai1500"
+    assert ft_frames.flange_to_gripper[2, 3] == pytest.approx(base_frames.flange_to_gripper[2, 3] + 0.0586)
+    assert ft_frames.flange_to_tcp[2, 3] == pytest.approx(base_frames.flange_to_tcp[2, 3] + 0.0586)
+
+    manifest = replay.build_combo_model("xarm6", ft_sensor="ft_sensor_ai1500")
+    assert manifest["ft_sensor"] == "ft_sensor_ai1500"
+    assert manifest["ft_sensor_mass_kg"] == pytest.approx(0.6)
+    assert manifest["total_mass_kg"] == pytest.approx(manifest["arm_mass_kg"] + manifest["gripper_mass_kg"] + 0.6)
+
+    bad_overlay = tmp_path / "bad_ft.yaml"
+    bad_overlay.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
+        load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=bad_overlay)
+
+    ft_overlay = tmp_path / "ft_urdf.yaml"
+    ft_overlay.write_text(
+        "schema_version: 1\nrobot:\n  urdf: assembly:bio_gripper_g2+ft_sensor_ai1500\n",
+        encoding="utf-8",
+    )
+    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=ft_overlay)
+    scfg = replay.bio_g2_safety_config(cfg)
+    kin = build_arm_controller(scfg, ft_frames.urdf_path)
+    col = BioG2WorkstationCollisionBackend(ft_frames)
+    prog = replay.build_bio_g2_program(ft_frames, replay.default_phases(), executor="servo_cartesian", kinematics=kin)
+    assert prog.metadata["ft_sensor"] == "ft_sensor_ai1500"
+    gate = create_safety_gate(
+        scfg,
+        kinematics=kin,
+        collision=col,
+        calibration_sha256="",
+        scene_sha256="bio_ft_test",
+        urdf_path=ft_frames.urdf_path,
+    )
+    preflight = gate.preflight(prog, executor="servo_cartesian")
+    assert preflight.passed, [v.message for v in preflight.violations[:10]]
+    assert preflight.violations == ()
+
+    calls: list[dict] = []
+    report_path = tmp_path / "ft_preflight.json"
+    monkeypatch.setattr(
+        replay,
+        "run_bio_g2_pick_place",
+        lambda **kwargs: calls.append(kwargs) or {"passed": True, "metrics": {}},
+    )
+    rc = pick_place.main(
+        [
+            "--robot",
+            "xarm6",
+            "--gripper",
+            "bio_gripper_g2",
+            "--mode",
+            "sim",
+            "--config",
+            str(ft_overlay),
+            "--report",
+            str(report_path),
+        ]
+    )
+    assert rc == 0
+    assert calls[0]["ft_sensor"] == "ft_sensor_ai1500"
+    assert calls[0]["has_ft_sensor"] is True
+    assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True

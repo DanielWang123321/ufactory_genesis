@@ -122,7 +122,22 @@ def resolve_tool_tcp_spec(config_or_gripper: Any) -> ToolTcpSpec:
     if config_or_gripper is None:
         return ToolTcpSpec()
     if hasattr(config_or_gripper, "gripper") and hasattr(config_or_gripper, "robot"):
-        return resolve_tool_tcp_spec(config_or_gripper.gripper)
+        base_spec = resolve_tool_tcp_spec(config_or_gripper.gripper)
+        ft_sensor = getattr(config_or_gripper.robot, "ft_sensor", None)
+        if not ft_sensor:
+            return base_spec
+        from ufactory.robots.assembly import ft_sensors
+
+        sensor_spec = ft_sensors().get(str(ft_sensor))
+        if sensor_spec is None:
+            return base_spec
+        x_mm, y_mm, z_mm, r_deg, p_deg, yaw_deg = base_spec.tcp_offset_mm_deg
+        return ToolTcpSpec(
+            tcp_offset_mm_deg=(x_mm, y_mm, z_mm + sensor_spec.tool_lift_m * 1000.0, r_deg, p_deg, yaw_deg),
+            tool_tip_link=base_spec.tool_tip_link,
+            grasp_table_clearance_m=base_spec.grasp_table_clearance_m,
+            grasp_height_extra_m=base_spec.grasp_height_extra_m,
+        )
     if hasattr(config_or_gripper, "tcp_offset"):
         adapter = str(getattr(config_or_gripper, "adapter", ""))
         vec = _as_vec6(config_or_gripper.tcp_offset, name="gripper.tcp_offset")

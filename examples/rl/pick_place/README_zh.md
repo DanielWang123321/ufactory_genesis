@@ -6,13 +6,13 @@ xArm6 搭配 Gripper G2，在仿真中抓取随机位置的方块，搬运到固
 
 ## 准备
 
-在项目根目录运行以下命令。先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[sim,rl]`（见[示例总览](../../README_zh.md)）。
+在项目根目录运行以下命令。先按平台预装 `torch>=2.8`（Python 3.14 需 `>=2.9`；已验证 `2.15.0`），再安装 `.[rl]`（见[示例总览](../../README_zh.md)）。
 
 - **可选后端（`--backend`）**：`train`、`evaluate`、`visualize` 与 `run_seeds` 均支持 `--backend {gpu,cpu}`（默认 `gpu`，要求可用 CUDA 设备且不静默回退；无 GPU 调试或小批量评估可显式传入 `--backend cpu`）。
-- **已验证平台与硬件建议**：完整规模训练与基准测试已在 **Linux + NVIDIA GPU** 上验证（完整规模 `substeps=32`、`-B 2048` 训练仍强烈建议使用 Linux + NVIDIA GPU；交互式推理需桌面显示环境）。
+- **已验证平台与硬件建议**：完整规模训练与基准测试已在 **Linux + NVIDIA GPU** 上验证（完整规模 `250 Hz` / `substeps = 2`、`-B 2048` 训练仍强烈建议使用 Linux + NVIDIA GPU；交互式推理需桌面显示环境）。
 
 ```bash
-pip install -e ".[sim,rl]"
+pip install -e ".[rl]"
 ```
 
 ## 任务说明
@@ -66,13 +66,13 @@ python -m examples.rl.pick_place.evaluate \
 
 ## 基准与预训练结果
 
-在 `v0.3.13`（`JointServoDrive`、Genesis `1.5.0`）的 10 种子 `C10` 基准（`seeds 1..10`，`-B 2048`，上限 `1200` 轮）中，**8/10 (80.0%)** 个种子通过独立盲测（`seed = 18000 + s`，64 回合成功率 ≥98%、最大下压 ≤1.0 mm）与单环境 `GLB` 回放，通过种子合计盲测成功率 **`511/512 (99.80%)`**，全种子 `ik_rejects = 0.00`（其中 7 个种子 `64/64 = 100.0%`，1 个种子 `63/64 = 98.44%`；在活动部件简化为 14 凸包、连同底座 10 凸包共 24 个碰撞凸包的 `gripper_g2` URDF 上，全 8/8 种子零样本复测仍达 `511/512`）。
+在 `v0.4.0`（`JointServoDrive`、`250 Hz` 固件步进与 `substeps = 2`、`env_version = 5` 原生 `ContactForce`、Genesis `1.6.0`、RTX 5090）的 10 种子 `C10` 基准（`seeds 1..10`，`-B 2048`，上限 `1200` 轮）中，**`5/10 (50.0%)`** 个种子通过独立盲测（`seed = 18000 + s`，64 回合成功率 ≥98%、最大下压 ≤1.0 mm）与单环境 `GLB` 回放（`7/10` 盲测 ≥95%，通过种子为 `s4`、`s6`、`s7`、`s9`、`s10`），通过种子合计盲测成功率 **`316/320 (98.75%)`**，全种子 `ik_rejects = 0.00`。
 
-托管于 Hugging Face 的预训练检查点（`pick_place/xarm6-pick-place/seed-1/model_best.pt`，第 `600` 轮早停）在 Colab L4 与本地 **NVIDIA GeForce RTX 4060 Ti (8 GB)** 上实现双验证、盲测与 `GLB B=1` **`257/257 (100%)`** 全通过：
+托管于 Hugging Face 的预训练检查点（`pick_place/xarm6-pick-place/seed-10/model_best.pt`，`1200` 轮）通过双验证（`191/192 = 99.48%`，最大下压 `0.666 mm`）、RTX 5090（`64/64 = 100%`）与本地 **NVIDIA GeForce RTX 4060 Ti (8 GB)**（`63/64 = 98.44%`）独立盲测，以及单环境 `GLB B=1` 回放（`1/1`）：
 
-| 机械臂 + 夹爪 | 观测 / 动作维 | 检查点 | 双验证集 (`17000` / `17500`) | 独立盲测 (`18001`, 64 回合) | 最大下压 (`18001`) | 落点误差均值 / 中位 (`18001`) | GLB `B=1` 回放 |
+| 机械臂 + 夹爪 | 观测 / 动作维 | 检查点 | 双验证集 (`17000` / `17500`) | 独立盲测 (`18010`, 64 回合) | 最大下压 (`18010`) | 落点误差均值 / 中位 (`18010`) | GLB `B=1` 回放 |
 |---|---:|---|---|---|---|---|---|
-| `xarm6` + `gripper_g2` | 70 / 4 | `seed-1/model_best.pt` | **100%** (64/64) / **100%** (128/128) | **100%** (64/64) | `0.647 mm` (≤1.0 mm) | `4.94` / `4.85 mm` (≤20 mm) | **PASS** |
+| `xarm6` + `gripper_g2` | 70 / 4 | `seed-10/model_best.pt` | **100%** (64/64) / **99.22%** (127/128) | **100%** (`64/64` RTX 5090) · **98.44%** (`63/64` RTX 4060 Ti) | `0.594 mm` (5090) · `0.646 mm` (4060 Ti) | `4.20` / `3.82 mm` (5090) · `4.46` / `4.18 mm` (4060 Ti) | **PASS** |
 
 ## 评估与推理
 
@@ -83,18 +83,18 @@ python -m examples.rl.pick_place.evaluate \
 hf download UFACTORY-Developer/ufactory_genesis_rl --include "pick_place/**" --local-dir outputs/rl
 ```
 
-以下命令以下载后的 `outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt` 为例（若使用本地训练结果，将 `--checkpoint` 替换为 `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt`）。注意 `evaluate.py` 仅接受 `--checkpoint`（别名 `--ckpt`），`-e` 仅适用于 `train.py` 与 `visualize.py`。请先评估检查点，再用于推理。
+以下命令以下载后的 `outputs/rl/pick_place/xarm6-pick-place/seed-10/model_best.pt` 为例（若使用本地训练结果，将 `--checkpoint` 替换为 `outputs/rl/pick_place/pick_place_e2e_s1/model_best.pt`）。注意 `evaluate.py` 仅接受 `--checkpoint`（别名 `--ckpt`），`-e` 仅适用于 `train.py` 与 `visualize.py`。请先评估检查点，再用于推理。
 
 ### 评估
 
-以下示例评估预训练种子 1 的最佳检查点，要求 64 回合成功率 ≥98%、最大下压 ≤1 mm：
+以下示例评估托管的种子 10 最佳检查点，要求 64 回合成功率 ≥98%、最大下压 ≤1 mm：
 
 ```bash
 python -m examples.rl.pick_place.evaluate \
-  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt \
-  -B 32 --episodes 64 --seed 18001 \
+  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-10/model_best.pt \
+  -B 32 --episodes 64 --seed 18010 \
   --min-success-rate 0.98 --max-press-mm 1.0 \
-  --quiet-episodes --out outputs/rl/pick_place/xarm6-pick-place/seed-1/test.json
+  --quiet-episodes --out outputs/rl/pick_place/xarm6-pick-place/seed-10/test.json
 ```
 
 `--out` 同时生成 JSON 汇总和 CSV 逐回合结果；未达到门限时命令返回退出码 `1`。
@@ -104,13 +104,13 @@ python -m examples.rl.pick_place.evaluate \
 ```bash
 # 打开交互窗口
 python -m examples.rl.pick_place.visualize \
-  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt -B 1
+  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-10/model_best.pt -B 1
 
 # 无头录制单回合视频
 python -m examples.rl.pick_place.visualize \
-  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-1/model_best.pt \
+  --checkpoint outputs/rl/pick_place/xarm6-pick-place/seed-10/model_best.pt \
   -B 1 --episodes 1 --headless \
-  --record outputs/rl/pick_place/xarm6-pick-place/seed-1/replay.mp4
+  --record outputs/rl/pick_place/xarm6-pick-place/seed-10/replay.mp4
 ```
 
 `-e` 指定 `outputs/rl/pick_place/` 下的实验名（仅适用于 `train.py` 与 `visualize.py`，`visualize.py` 按 `model_best` → `model_final` → 最新 `model_*` 顺序查找 `.pt` / SB3 `.zip`）；也可使用 `--checkpoint` 显式指定检查点文件。`--headless` 无需桌面窗口，`--record` 指定 MP4 输出路径。检查点、`config.yaml` 与对应的 `*.checkpoint_manifest.json` 须放在同一目录；若清单声明了归一化统计文件（`vec_normalize_file`），还须同时提供同目录对应的 `*.vec_normalize.json` 并通过 SHA-256 哈希校验（Pick & Place 默认配方关闭归一化，自定义配方启用时生效）。

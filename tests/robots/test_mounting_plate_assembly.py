@@ -474,70 +474,55 @@ def test_robot_mounting_holes_and_bottom_plane_align_to_plate(arm: str, glb: boo
 
 @pytest.mark.parametrize("arm", ARMS)
 def test_kinematics_dynamics_and_safety_collision_with_mounting_plate(arm: str) -> None:
-    pin = pytest.importorskip("pinocchio")
-    coal = pytest.importorskip("coal")
-    from ufactory.safety.adapters.pinocchio import PinocchioCollisionBackend
+    mujoco = pytest.importorskip("mujoco")
+    from ufactory.dynamics.reference import MujocoReference
+    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
 
     profile = get_robot_profile(arm)
     plate = mounting_plate_for(arm)
     bare_urdf = str(profile.assets_dir / profile.default_urdf)
     plated_urdf = compose_robot_urdf(arm, None, mounting_plate=True, visual="stl")
 
-    bm = pin.buildModelFromUrdf(bare_urdf, mimic=True)
-    bd = bm.createData()
-    pm = pin.buildModelFromUrdf(plated_urdf, mimic=True)
-    pd = pm.createData()
+    bare_ref = MujocoReference(bare_urdf)
+    plated_ref = MujocoReference(plated_urdf)
+    bm, bd = bare_ref.model, bare_ref.data
+    pm, pd = plated_ref.model, plated_ref.data
     assert (pm.nq, pm.nv) == (bm.nq, bm.nv)
-    assert sum(i.mass for i in pm.inertias) - sum(i.mass for i in bm.inertias) == pytest.approx(
+    assert float(pm.body_mass.sum() - bm.body_mass.sum()) == pytest.approx(
         float(PLATES[plate.name]["mass_kg"]), abs=1e-4
     )
 
     rng = np.random.default_rng(17)
-    q = np.clip(rng.uniform(-1.0, 1.0, bm.nq), bm.lowerPositionLimit, bm.upperPositionLimit)
-    pin.framesForwardKinematics(bm, bd, q)
-    pin.framesForwardKinematics(pm, pd, q)
+    q = rng.uniform(-1.0, 1.0, bm.nq)
+    for j in range(bm.njnt):
+        if bm.jnt_limited[j]:
+            lo, hi = bm.jnt_range[j]
+            adr = int(bm.jnt_qposadr[j])
+            q[adr] = float(np.clip(q[adr], lo, hi))
+    bd.qpos[:] = q
+    pd.qpos[:] = q
+    mujoco.mj_kinematics(bm, bd)
+    mujoco.mj_kinematics(pm, pd)
     for frame_name in ("link_base", profile.ee_link):
-        b_pose = bd.oMf[bm.getFrameId(frame_name)]
-        p_pose = pd.oMf[pm.getFrameId(frame_name)]
-        np.testing.assert_allclose(p_pose.translation, b_pose.translation, atol=1e-12)
-        np.testing.assert_allclose(p_pose.rotation, b_pose.rotation, atol=1e-12)
-    np.testing.assert_allclose(pin.crba(pm, pd, q), pin.crba(bm, bd, q), atol=1e-12)
-    np.testing.assert_allclose(
-        pin.computeGeneralizedGravity(pm, pd, q), pin.computeGeneralizedGravity(bm, bd, q), atol=1e-12
-    )
+        b_id = int(mujoco.mj_name2id(bm, mujoco.mjtObj.mjOBJ_BODY, frame_name))
+        p_id = int(mujoco.mj_name2id(pm, mujoco.mjtObj.mjOBJ_BODY, frame_name))
+        np.testing.assert_allclose(pd.xpos[p_id], bd.xpos[b_id], atol=1e-12)
+        np.testing.assert_allclose(pd.xmat[p_id], bd.xmat[b_id], atol=1e-12)
+    np.testing.assert_allclose(plated_ref.mass_matrix(q), bare_ref.mass_matrix(q), atol=1e-12)
+    np.testing.assert_allclose(plated_ref.gravity(q), bare_ref.gravity(q), atol=1e-12)
 
-    geom = pin.buildGeomFromUrdf(
-        pm, plated_urdf, pin.GeometryType.COLLISION, package_dirs=[str(Path(plated_urdf).parent)]
-    )
-    gdata = geom.createData()
-    pin.updateGeometryPlacements(pm, pd, geom, gdata, pin.neutral(pm))
-    owners = [pm.frames[g.parentFrame].name for g in geom.geometryObjects]
-    plate_idx = [i for i, n in enumerate(owners) if n == plate.base_link]
-    base_idx = [i for i, n in enumerate(owners) if n == "link_base"]
+    pd.qpos[:] = pm.qpos0
+    mujoco.mj_kinematics(pm, pd)
+    plate_idx = [i for i in range(pm.ngeom) if pm.body(pm.geom_bodyid[i]).name == plate.base_link]
+    base_idx = [i for i in range(pm.ngeom) if pm.body(pm.geom_bodyid[i]).name == "link_base"]
     assert plate_idx and base_idx
-    req = coal.DistanceRequest()
-    nearest = min(
-        float(
-            coal.distance(
-                geom.geometryObjects[i].geometry,
-                gdata.oMg[i],
-                geom.geometryObjects[j].geometry,
-                gdata.oMg[j],
-                req,
-                coal.DistanceResult(),
-            )
-        )
-        for i in plate_idx
-        for j in base_idx
-    )
+    fromto = np.zeros(6, dtype=np.float64)
+    nearest = min(float(mujoco.mj_geomDistance(pm, pd, i, j, 1.0, fromto)) for i in plate_idx for j in base_idx)
     assert -1e-4 <= nearest <= 1e-4
 
     joint_names = tuple(f"joint{i}" for i in range(1, profile.dof + 1))
-    backend = PinocchioCollisionBackend(plated_urdf, joint_names=joint_names, ee_link=profile.ee_link)
-    pair_links = {
-        frozenset((backend._link_name(p.first), backend._link_name(p.second)))
-        for p in backend.geometry_model.collisionPairs
-    }
+    backend = MujocoCollisionBackend(plated_urdf, joint_names=joint_names, ee_link=profile.ee_link)
+    pair_links = {frozenset((p.link_a, p.link_b)) for p in backend.active_pairs}
     assert frozenset(("link_base", plate.base_link)) not in pair_links
     assert frozenset(("link1", plate.base_link)) not in pair_links
     assert frozenset(("link2", plate.base_link)) in pair_links
@@ -548,15 +533,14 @@ def test_kinematics_dynamics_and_safety_collision_with_mounting_plate(arm: str) 
 
 
 def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
     from ufactory.config import load_runtime_config
-    from ufactory.safety.adapters.pinocchio import PinocchioCollisionBackend
+    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
 
     x_cfg = load_runtime_config("xarm6")
     assert x_cfg.gripper is not None
     xarm_urdf = compose_robot_urdf("xarm6", "gripper_g2", accessory="d435", mounting_plate=True)
-    x_backend = PinocchioCollisionBackend(
+    x_backend = MujocoCollisionBackend(
         xarm_urdf,
         joint_names=x_cfg.robot.joint_names,
         ee_link=x_cfg.robot.ee_link,
@@ -570,7 +554,7 @@ def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
     l_cfg = load_runtime_config("lite6")
     assert l_cfg.gripper is not None
     lite_urdf = compose_robot_urdf("lite6", "lite6_gripper", accessory="d435", mounting_plate=True)
-    l_backend = PinocchioCollisionBackend(
+    l_backend = MujocoCollisionBackend(
         lite_urdf,
         joint_names=l_cfg.robot.joint_names,
         ee_link=l_cfg.robot.ee_link,
@@ -597,7 +581,7 @@ def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
 )
 def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
     gs = pytest.importorskip("genesis")
-    pin = pytest.importorskip("pinocchio")
+    mujoco = pytest.importorskip("mujoco")
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
@@ -616,9 +600,11 @@ def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
         scene.add_entity(gs.morphs.URDF(file="urdf/plane/plane.urdf", pos=(0.0, 0.0, -plate.thickness_m), fixed=True))
         robot = scene.add_entity(gs.morphs.URDF(file=urdf, fixed=True))
         scene.build()
-        pin_model = pin.buildModelFromUrdf(urdf, mimic=True)
+        spec = mujoco.MjSpec.from_file(urdf)
+        spec.compiler.fusestatic = False
+        mj_model = spec.compile()
         gs_mass = sum(float(link.get_mass()) for link in robot.links)
-        assert gs_mass == pytest.approx(sum(i.mass for i in pin_model.inertias), abs=1e-4)
+        assert gs_mass == pytest.approx(float(mj_model.body_mass.sum()), abs=1e-4)
         for _ in range(10):
             scene.step()
         qpos = robot.get_dofs_position().cpu().numpy()

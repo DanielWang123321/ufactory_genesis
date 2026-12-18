@@ -1,6 +1,6 @@
 """CLI contract guards, console-script checks, AST argparse check, and README command validation.
 
-Runs on CI ``.[dev]`` without Torch, Genesis, Pinocchio, Coal, or xArm SDK.
+Runs on CI ``.[dev]`` without Torch, Genesis runtime, or xArm SDK.
 """
 
 from __future__ import annotations

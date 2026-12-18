@@ -56,9 +56,25 @@ def test_packaging_simulation_does_not_hardcode_gs_gpu() -> None:
     assert "GenesisRuntimeManager(runtime_config.simulation)" in source
 
 
-def test_backend_init_hint_mentions_cpu_path() -> None:
+def test_backend_init_hint_mentions_cpu_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    from importlib import metadata
+
+    import ufactory.training.runtime as training_runtime_mod
+
     assert "--backend cpu" in BACKEND_INIT_HINT
     assert "pytorch.org" in BACKEND_INIT_HINT
+    assert "pip install -e ." in BACKEND_INIT_HINT
+    assert ".[sim" not in BACKEND_INIT_HINT
+
+    def _missing_pkg(name: str) -> str:
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(training_runtime_mod.metadata, "version", _missing_pkg)
+    with pytest.raises(ImportError) as exc_info:
+        training_runtime_mod.require_sb3_runtime("SAC")
+    msg = str(exc_info.value)
+    assert 'pip install -e ".[rl]"' in msg
+    assert ".[sim" not in msg
 
 
 def test_no_direct_gs_init_outside_runtime_manager() -> None:
@@ -184,7 +200,7 @@ def test_default_pick_place_holds_the_cube_without_creep(tmp_path: Path) -> None
     import pytest
 
     pytest.importorskip("genesis")
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     root = Path(__file__).resolve().parents[2]
     report = tmp_path / "pick.json"
     result = subprocess.run(

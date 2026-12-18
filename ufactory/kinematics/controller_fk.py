@@ -129,12 +129,12 @@ def rotation_vector(rotation: FloatArray) -> FloatArray:
     """Inverse of ``axis_angle_matrix`` for angles below pi."""
 
     r = np.asarray(rotation, dtype=np.float64)
-    vee = 0.5 * np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]])
+    vee = 0.5 * np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]], dtype=np.float64)
     sin_angle = float(np.linalg.norm(vee))
     angle = math.atan2(sin_angle, (float(np.trace(r)) - 1.0) / 2.0)
     if sin_angle < 1e-15:
-        return np.zeros(3)
-    return vee / sin_angle * angle
+        return np.zeros(3, dtype=np.float64)
+    return np.asarray((vee / sin_angle) * angle, dtype=np.float64)
 
 
 def rotation_angle(a: FloatArray, b: FloatArray) -> float:
@@ -430,7 +430,7 @@ def controller_flange_fk(arm: Any, tcp_offset: Sequence[float] | FloatArray) -> 
         values = np.asarray(pose, dtype=np.float64).reshape(-1)
         if int(code) != 0 or values.shape != (6,) or not np.all(np.isfinite(values)):
             raise RuntimeError(f"controller FK failed (SDK code={code})")
-        flange = pose_to_matrix(values) @ remove_offset
+        flange: FloatArray = np.asarray(pose_to_matrix(values) @ remove_offset, dtype=np.float64)
         flange[:3, 3] /= 1000.0
         return flange
 

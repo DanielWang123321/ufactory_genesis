@@ -88,7 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
         include_output_dir=True,
         include_robot_model=True,
     )
-    parser.add_argument("--require-reference", action="store_true", help="Fail if Pinocchio unavailable")
+    parser.add_argument("--require-reference", action="store_true", help="Fail if MuJoCo reference unavailable")
     parser.add_argument("--output", type=str, default=None, help="CSV output path (auto if omitted)")
     parser.add_argument("--summary-json", type=str, default=None, help="JSON summary path (auto if omitted)")
     add_confirm_real_arg(parser, help="Required: moves the physical robot through dynamics poses (bare flange)")

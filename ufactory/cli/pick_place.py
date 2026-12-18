@@ -181,16 +181,20 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: np.nda
     target_pos = np.asarray(params["fixed_target_position_m"], dtype=np.float64)
     tool_tcp = resolve_tool_tcp_spec(config)
     grasp_tcp_z = tool_tcp.grasp_tcp_z_m
+    place_clearance_m = float(params.get("place_object_bottom_clearance_m", 0.001))
     grasp_flange = tool_tcp.tcp_to_flange_xyz([float(object_pos[0]), float(object_pos[1]), grasp_tcp_z])
-    place_flange = tool_tcp.tcp_to_flange_xyz([float(target_pos[0]), float(target_pos[1]), grasp_tcp_z])
+    place_flange = tool_tcp.tcp_to_flange_xyz(
+        [float(target_pos[0]), float(target_pos[1]), grasp_tcp_z + place_clearance_m]
+    )
     is_lite6 = str(getattr(config.gripper, "adapter", "")) == "lite6"
     obj_x, obj_y = float(grasp_flange[0]), float(grasp_flange[1])
     place_x, place_y = float(place_flange[0]), float(place_flange[1])
     grasp_z = float(grasp_flange[2])
     pre_grasp_z = grasp_z + 0.10
+    place_grasp_z = float(place_flange[2])
     default_ee_z = float(params["default_ee_position_m"][2])
-    lift_z = default_ee_z
-    home_z = default_ee_z
+    lift_z = max(default_ee_z, pre_grasp_z) if bool(getattr(config.robot, "has_ft_sensor", False)) else default_ee_z
+    home_z = lift_z
     open_gap = float(config.gripper.open_gap_m)
     close_gap = _close_gap_m(config)
     gripper_duration_s = LITE6_GRIPPER_DURATION_S if is_lite6 else float(config.motion.gripper_duration_s)
@@ -199,7 +203,7 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: np.nda
     grasp = [obj_x, obj_y, grasp_z]
     lift = [obj_x, obj_y, lift_z]
     place_top = [place_x, place_y, lift_z]
-    place_grasp = [place_x, place_y, grasp_z]
+    place_grasp = [place_x, place_y, place_grasp_z]
     retreat = [place_x, place_y, lift_z]
     home = [obj_x, obj_y, home_z]
 
@@ -294,7 +298,14 @@ def _home_xyz_m(config: Any) -> np.ndarray:
     object_pos = np.asarray(params["fixed_object_position_m"], dtype=np.float64)
     tool_tcp = resolve_tool_tcp_spec(config)
     flange_xy = tool_tcp.tcp_to_flange_xyz([float(object_pos[0]), float(object_pos[1]), 0.0])[:2]
-    home_z = float(params["default_ee_position_m"][2])
+    default_ee_z = float(params["default_ee_position_m"][2])
+    if bool(getattr(config.robot, "has_ft_sensor", False)):
+        grasp_z = float(
+            tool_tcp.tcp_to_flange_xyz([float(object_pos[0]), float(object_pos[1]), tool_tcp.grasp_tcp_z_m])[2]
+        )
+        home_z = max(default_ee_z, grasp_z + 0.10)
+    else:
+        home_z = default_ee_z
     return np.asarray([float(flange_xy[0]), float(flange_xy[1]), home_z], dtype=np.float64)
 
 
@@ -313,6 +324,8 @@ def _build_ik_scene(
     arm_controller: Any | None = None,
     arm_servo_delay: bool = False,
     arm_feedforward: bool = False,
+    collision_sensitivity: int = 0,
+    collision_rebound: bool = False,
 ) -> Any:
     from ufactory.trajectory.scene import build_scene
 
@@ -343,6 +356,14 @@ def _build_ik_scene(
         home_xy_base=home_xy_base,
         arm_servo_delay=arm_servo_delay,
         arm_feedforward=arm_feedforward,
+        dynamics_profile=getattr(getattr(config, "arm", None), "dynamics_profile", None),
+        servo_rate_hz=float(config.motion.rate_hz),
+        allow_approx_motion=bool(getattr(config.motion, "allow_approx_motion", False)),
+        collision_sensitivity=collision_sensitivity,
+        collision_rebound=collision_rebound,
+        home_z=float(home_xy[2]),
+        lift_z=float(home_xy[2]),
+        ft_sensor=getattr(config.robot, "ft_sensor", None),
         **_scene_layout_kwargs(config),
     )
 
@@ -469,15 +490,15 @@ _BIO_SIM_UNSUPPORTED_FLAGS = (
     ("calibration", "--calibration"),
     ("position_mm", "--position-mm"),
     ("allow_approx_motion", "--allow-approx-motion"),
-    ("sim_rate_hz", "--sim-rate-hz"),
     ("arm_servo_delay", "--arm-servo-delay"),
     ("arm_feedforward", "--arm-feedforward"),
+    ("collision_sensitivity", "--collision-sensitivity"),
+    ("collision_rebound", "--collision-rebound"),
 )
 # Bio G2 replay parameters; other grippers have no equivalent and would silently ignore them.
 _BIO_ONLY_FLAGS = (
     ("speed_mm_s", "--speed-mm-s"),
     ("transport_speed_mm_s", "--transport-speed-mm-s"),
-    ("substeps", "--substeps"),
 )
 
 
@@ -517,7 +538,6 @@ def _bio_sim_options(parser: argparse.ArgumentParser, args: argparse.Namespace) 
     return {
         "speed_mm_s": speed_mm_s,
         "transport_speed_mm_s": transport_speed_mm_s,
-        "substeps": None if args.substeps is None else int(args.substeps),
         "force_percent": force_percent,
     }
 
@@ -535,10 +555,10 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     executor = str(args.executor or "servo_cartesian")
     speed_mm_s = float(_or_default(options["speed_mm_s"], replay.DEFAULT_PICK_PLACE_SPEED_MM_S))
     transport_speed_mm_s = float(_or_default(options["transport_speed_mm_s"], replay.DEFAULT_TRANSPORT_SPEED_MM_S))
-    substeps = int(_or_default(options["substeps"], replay.DEFAULT_SUBSTEPS))
+    substeps = int(config.simulation.substeps)
     force_percent = float(options["force_percent"])
 
-    frames = BioG2TaskFrames.load(config.robot.robot_name)
+    frames = BioG2TaskFrames.load(config.robot.robot_name, ft_sensor=config.robot.ft_sensor)
     phases = replay.default_phases(transport_speed_mm_s)
     safety_config = replay.bio_g2_safety_config(config, transport_speed_mm_s=transport_speed_mm_s)
     kinematics = build_arm_controller(safety_config, frames.urdf_path)
@@ -556,6 +576,7 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     scene_hash = _json_sha256(
         {
             "task": "bio_g2_microplate",
+            "ft_sensor": config.robot.ft_sensor,
             "transport_speed_mm_s": transport_speed_mm_s,
             "speed_mm_s": speed_mm_s,
             "force_percent": force_percent,
@@ -588,6 +609,8 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
         backend=config.simulation.backend,
         headless=not (bool(args.visual) or bool(config.simulation.show_viewer)),
         preflight_sha256=preflight.program_sha256,
+        has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
+        ft_sensor=config.robot.ft_sensor,
     )
     sim_report = execute_sim(
         approved,
@@ -713,6 +736,7 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
 
     _print_summary(config)
     urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, args.calibration, None)
+    collision_sensitivity = int(args.collision_sensitivity)
     arm_controller = build_arm_controller(config, urdf) if urdf.is_file() else None
     genesis_for_ik = GenesisRuntimeManager(config.simulation)
     genesis_for_ik.__enter__()
@@ -724,11 +748,28 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
             arm_controller=arm_controller,
             arm_servo_delay=bool(args.arm_servo_delay),
             arm_feedforward=bool(args.arm_feedforward),
+            collision_sensitivity=0,
+            collision_rebound=False,
         )
         urdf = Path(ik_ctx.robot_urdf_path)
         sha256_file(urdf)
         kinematics, collision = _backends(config, urdf, calibrated_g2=True)
-        ik_ctx.arm_controller = kinematics
+        if callable(getattr(ik_ctx, "rebind_arm_controller", None)):
+            ik_ctx.rebind_arm_controller(kinematics)
+        else:
+            ik_ctx.arm_controller = kinematics
+        if collision_sensitivity > 0:
+            from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig
+
+            ik_ctx.arm_collision_monitor = ArmCollisionMonitor(
+                ik_ctx.robot,
+                ik_ctx.arm_dof_idx,
+                kinematics,
+                ArmCollisionMonitorConfig(
+                    sensitivity=collision_sensitivity,
+                    rebound_enabled=bool(args.collision_rebound),
+                ),
+            )
         q_home = _arm_q_from_scene(ik_ctx)
         program = _build_program(config, q_home=q_home)
         if config.gripper is not None and is_calibrated_adaptive_gripper(config.gripper.adapter):
@@ -783,6 +824,8 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
                 f"completed={sim_report.completed} timing={'PASS' if sim_report.timing_passed else 'FAIL'} "
                 f"transport={'PASS' if sim_report.transport_passed else 'FAIL'}"
             )
+        if getattr(sim_report, "error_code", 0):
+            print(f"error_code={sim_report.error_code}")
         if sim_report.failure_reason:
             print(sim_report.failure_reason)
         return (
@@ -866,18 +909,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--speed-percent", type=float)
     parser.add_argument("--speed-mm-s", type=float)
     parser.add_argument("--transport-speed-mm-s", type=float)
-    parser.add_argument("--substeps", type=int, choices=(8, 32))
     parser.add_argument("--force-percent", type=float)
     parser.add_argument(
         "--allow-approx-motion",
         action="store_true",
         help="Enable firmware-aligned DLS singularity avoidance (mirrors set_allow_approx_motion(True))",
-    )
-    parser.add_argument(
-        "--sim-rate-hz",
-        type=float,
-        default=None,
-        help="Override Genesis physics simulation step rate in Hz (default: 50.0)",
     )
     add_viewer_arg(
         parser,
@@ -900,6 +936,18 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
     )
+    parser.add_argument(
+        "--collision-sensitivity",
+        type=int,
+        choices=range(6),
+        default=0,
+        help="Sim: enable C31 current-dynamics collision detection (0=off, 1..5=sensitivity)",
+    )
+    parser.add_argument(
+        "--collision-rebound",
+        action="store_true",
+        help="Sim: execute post-collision joint rebound when C31 triggers",
+    )
     return parser
 
 
@@ -911,6 +959,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--visual-start-hold-s must be non-negative")
     if args.visual and args.mode in {"dry-run", "sdk-sim"}:
         parser.error("--visual is only supported with --mode sim or --mode real")
+    if args.mode != "sim" and (args.collision_sensitivity > 0 or args.collision_rebound):
+        parser.error("--collision-sensitivity and --collision-rebound require --mode sim")
 
     mode_error = gripper_mode_error("pick_place", robot_name, args.gripper, args.mode)
     if mode_error is not None:
@@ -942,7 +992,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "force_percent",
                     "speed_mm_s",
                     "transport_speed_mm_s",
-                    "substeps",
                 )
             )
             or args.csv
@@ -974,8 +1023,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     cli_overrides: dict[str, Any] = dict(gripper_overrides)
     if args.allow_approx_motion:
         cli_overrides["motion.allow_approx_motion"] = True
-    if args.sim_rate_hz is not None:
-        cli_overrides["simulation.rate_hz"] = args.sim_rate_hz
     selected_gripper = None if args.gripper == "default" else args.gripper
     try:
         config = load_runtime_config(

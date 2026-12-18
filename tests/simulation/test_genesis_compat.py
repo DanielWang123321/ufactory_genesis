@@ -1,4 +1,4 @@
-"""Version and private-hook contract tests for the Genesis 1.5.1 baseline."""
+"""Version and private-hook contract tests for the Genesis 1.6.0 baseline."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def test_version_below_minimum_is_rejected(monkeypatch):
 
 
 def test_validated_version_is_accepted_without_warning(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -45,27 +45,42 @@ def test_older_version_is_rejected(monkeypatch):
 
 @pytest.mark.parametrize(
     "version",
-    ["1.4.2", "1.4.3", "1.4.4", "1.4.5", "1.4.6", "1.4.7", "1.5.0", "1.5.0.post1", "1.5.1.post1", "1.6.0", "2.0.0"],
+    [
+        "1.4.2",
+        "1.4.3",
+        "1.4.4",
+        "1.4.5",
+        "1.4.6",
+        "1.4.7",
+        "1.5.0",
+        "1.5.0.post1",
+        "1.5.1",
+        "1.5.1.post1",
+        "1.6.0.post1",
+        "2.0.0",
+    ],
 )
 def test_unvalidated_supported_version_warns_only_once(monkeypatch, version: str):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
 
-    with pytest.warns(RuntimeWarning, match="only 1.5.1 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.6.0 is the project's reference baseline") as caught:
         assert compat.require_genesis_version() == compat.Version(version)
         assert compat.require_genesis_version() == compat.Version(version)
     assert len(caught) == 1
 
 
-def test_sim_extra_enforces_minimum_without_upper_bound():
+def test_core_dependencies_enforce_genesis_minimum_without_upper_bound():
     import tomllib
     from pathlib import Path
 
     from packaging.requirements import Requirement
 
     pyproject = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
-    sim_reqs = [Requirement(r) for r in pyproject["project"]["optional-dependencies"]["sim"]]
-    (genesis,) = [r for r in sim_reqs if r.name == "genesis-world"]
-    assert not any(r.name == "torch" for r in sim_reqs)
+    core_reqs = [Requirement(r) for r in pyproject["project"]["dependencies"]]
+    (genesis,) = [r for r in core_reqs if r.name == "genesis-world"]
+    assert not any(r.name in {"torch", "pin", "coal"} for r in core_reqs)
+    assert "sim" not in pyproject["project"]["optional-dependencies"]
+    assert "dynamics" not in pyproject["project"]["optional-dependencies"]
     assert genesis.specifier.contains(compat.VALIDATED_GENESIS_VERSION)
     assert genesis.specifier.contains(compat.MIN_GENESIS_VERSION)
     assert genesis.specifier.contains("1.5.0.post1")
@@ -77,7 +92,7 @@ def test_unvalidated_version_with_complete_capabilities_passes_and_warns(monkeyp
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
     gs = pytest.importorskip("genesis")
 
-    with pytest.warns(RuntimeWarning, match="only 1.5.1 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.6.0 is the project's reference baseline") as caught:
         assert compat.require_genesis_capabilities(gs, pbr=True, deferred_viewer=True) is gs
     assert len(caught) == 1
 
@@ -111,13 +126,52 @@ def _direction_cell_both_wraps(theta, support_res):  # upstream-fixed style
     return i
 
 
-def _direction_cell_elif_lower_wrap(theta, support_res):  # Genesis 1.5.1+ elif style
+def _direction_cell_elif_lower_wrap(theta, support_res):  # Genesis 1.5.1 elif style
     i = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
     if i >= support_res:
         i = i - support_res
     elif i < 0:
         i = i + support_res
     return i
+
+
+def _direction_cell_i_theta_elif_lower_wrap(theta, support_res):  # Genesis 1.6.0+ i_theta style
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i_theta >= support_res:
+        i_theta = i_theta - support_res
+    elif i_theta < 0:
+        i_theta = i_theta + support_res
+    return i_theta
+
+
+def _direction_cell_i_theta_upper_wrap_only(theta, support_res):  # Hypothetical 1.6.0+ regression
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i_theta >= support_res:
+        i_theta = i_theta - support_res
+    return i_theta
+
+
+def _direction_cell_commented_lower_wrap(theta, support_res):  # Commented-out lower wrap must still be rejected
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i_theta >= support_res:
+        i_theta = i_theta - support_res
+    # elif i_theta < 0:
+    #     i_theta = i_theta + support_res
+    return i_theta
+
+
+def _direction_cell_docstring_lower_wrap(theta, support_res):
+    """Previously used elif i_theta < 0: for lower wrap."""
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res))
+    if i_theta >= support_res:
+        i_theta = i_theta - support_res
+    return i_theta
+
+
+def _direction_cell_commented_upper_wrap_with_modulo(theta, support_res):
+    # Legacy code once used: if bogus >= support_res:
+    i_theta = int(math.floor((theta + math.pi) / math.pi / 2 * support_res)) % support_res
+    return i_theta
 
 
 @pytest.mark.parametrize(("backend", "precision"), [("gpu", "32"), ("cpu", "64"), ("cpu", "32")])
@@ -127,7 +181,14 @@ def test_gpu_fp64_guard_ignores_fp32_and_cpu(backend: str, precision: str):
 
 
 @pytest.mark.parametrize(
-    "func", [_direction_cell_modulo_wrap, _direction_cell_both_wraps, _direction_cell_elif_lower_wrap]
+    "func",
+    [
+        _direction_cell_modulo_wrap,
+        _direction_cell_both_wraps,
+        _direction_cell_elif_lower_wrap,
+        _direction_cell_i_theta_elif_lower_wrap,
+        _direction_cell_commented_upper_wrap_with_modulo,
+    ],
 )
 def test_gpu_fp64_guard_allows_modulo_wrap_and_restored_lower_wrap(func):
     module = SimpleNamespace(_func_direction_cell=func)
@@ -138,12 +199,21 @@ def test_gpu_fp64_guard_allows_missing_function():
     compat.require_gpu_fp64_support("gpu", "64", support_field=SimpleNamespace())
 
 
-def test_gpu_fp64_guard_rejects_unpatched_underflow_without_mutating_module():
-    module = SimpleNamespace(_func_direction_cell=_direction_cell_upper_wrap_only)
+@pytest.mark.parametrize(
+    "func",
+    [
+        _direction_cell_upper_wrap_only,
+        _direction_cell_i_theta_upper_wrap_only,
+        _direction_cell_commented_lower_wrap,
+        _direction_cell_docstring_lower_wrap,
+    ],
+)
+def test_gpu_fp64_guard_rejects_unpatched_underflow_without_mutating_module(func):
+    module = SimpleNamespace(_func_direction_cell=func)
 
     with pytest.raises(compat.GenesisCompatibilityError, match=r"precision='32'.*backend='cpu'"):
         compat.require_gpu_fp64_support("gpu", "64", support_field=module)
-    assert module._func_direction_cell is _direction_cell_upper_wrap_only
+    assert module._func_direction_cell is func
 
 
 def test_gpu_fp64_guard_matches_installed_genesis():
@@ -300,7 +370,7 @@ def test_pbr_hook_contract_accepts_required_signatures(monkeypatch):
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
     mesh = SimpleNamespace(surface_uvs_to_trimesh_visual=_surface_uvs_to_trimesh_visual)
 
-    with pytest.warns(RuntimeWarning, match="only 1.5.1"):
+    with pytest.warns(RuntimeWarning, match="only 1.6.0"):
         compat.require_pbr_hooks(gs, gltf, mesh)
 
 
@@ -309,17 +379,27 @@ def test_pbr_hook_contract_requires_surface_visual_below_1_5_1(monkeypatch):
     gs = SimpleNamespace(Mesh=_CompatibleMesh)
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
 
-    with pytest.warns(RuntimeWarning, match="only 1.5.1"):
+    with pytest.warns(RuntimeWarning, match="only 1.6.0"):
         with pytest.raises(compat.GenesisCompatibilityError, match="surface_uvs_to_trimesh_visual"):
             compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
 
 
-def test_pbr_hook_contract_skips_surface_visual_hook_on_genesis_1_5_1(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+@pytest.mark.parametrize(("version", "expects_warning"), [("1.5.1", True), ("1.6.0", False)])
+def test_pbr_hook_contract_skips_surface_visual_hook_on_genesis_1_5_1_plus(
+    monkeypatch, version: str, expects_warning: bool
+):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
     gs = SimpleNamespace(Mesh=_CompatibleMesh)
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
 
-    compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
+    if expects_warning:
+        with pytest.warns(RuntimeWarning, match="only 1.6.0"):
+            compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
+    else:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
+        assert caught == []
 
 
 def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
@@ -335,7 +415,7 @@ def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
 
 @pytest.mark.parametrize("style", ["legacy", "v1_5_1"])
 def test_present_hold_hook_contract_accepts_required_methods(monkeypatch, style: str):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
 
     class _ViewerLegacy:
         def _render(self, camera_node=None, renderer=None, normal=False):
@@ -381,7 +461,7 @@ def test_present_hold_hook_contract_accepts_required_methods(monkeypatch, style:
 
 
 def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
 
     class _Viewer:
         def _render(self, bogus=None):
@@ -411,7 +491,7 @@ def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch
 
 
 def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
 
     class _Viewer:
         def _render(self, renderer, request=None):
@@ -438,7 +518,7 @@ def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
 
 
 def test_viewer_contract_rejects_missing_private_registry(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
 
     with pytest.raises(compat.GenesisCompatibilityError, match="_scene_registry"):
         compat.load_deferred_viewer_api(SimpleNamespace())
@@ -677,3 +757,126 @@ def test_dynamic_performance_mode_switch_in_same_process_on_genesis_1_5_1():
         assert gs.use_ndarray is True
     with GenesisRuntimeManager.for_backend("gpu", performance_mode=True, require_gpu_device=True):
         assert gs.use_ndarray is False
+
+
+def test_diffuse_surface_and_opacity_modes_on_genesis_1_6_0():
+    gs = pytest.importorskip("genesis")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.6.0"):
+        pytest.skip(f"Genesis>=1.6.0 required for DiffuseSurface and OPACITY_MODE; found {version}")
+
+    assert issubclass(gs.surfaces.Rough, gs.surfaces.DiffuseSurface)
+    assert gs.OPACITY_MODE.OPAQUE == "opaque"
+    assert gs.OPACITY_MODE.TRANSPARENT == "transparent"
+    opaque_rough = gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=(0.2, 0.3, 0.4)))
+    assert opaque_rough.opacity_mode == gs.OPACITY_MODE.OPAQUE
+    default_surf = gs.surfaces.Default(double_sided=True)
+    assert default_surf.opacity_mode is None
+    forced_opaque = gs.surfaces.Rough(
+        diffuse_texture=gs.textures.ColorTexture(color=(0.2, 0.3, 0.4)),
+        opacity="opaque",
+    )
+    assert forced_opaque.opacity_mode == gs.OPACITY_MODE.OPAQUE
+
+
+@pytest.mark.gpu
+def test_get_contacts_envs_idx_and_weld_partial_reset_on_genesis_1_6_0():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.6.0"):
+        pytest.skip(f"Genesis>=1.6.0 required for get_contacts(envs_idx) and weld partial reset; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene = gs.Scene(show_viewer=False, sim_options=gs.options.SimOptions(dt=0.01, substeps=2))
+        plane = scene.add_entity(gs.morphs.Plane())
+        box_a = scene.add_entity(gs.morphs.Box(size=(0.05, 0.05, 0.05), pos=(0.0, 0.0, 0.025)))
+        box_b = scene.add_entity(gs.morphs.Box(size=(0.05, 0.05, 0.05), pos=(0.0, 0.0, 0.075)))
+        scene.build(n_envs=3)
+        # Differentiate environments: env 0 grounded at x=0.0, env 1 airborne, env 2 grounded at x=0.5.
+        box_a.set_pos(torch.tensor([[0.25, 0.0, 1.0]], device=gs.device), envs_idx=[1], zero_velocity=True)
+        box_b.set_pos(torch.tensor([[0.25, 0.0, 1.5]], device=gs.device), envs_idx=[1], zero_velocity=True)
+        box_a.set_pos(torch.tensor([[0.5, 0.0, 0.025]], device=gs.device), envs_idx=[2], zero_velocity=True)
+        box_b.set_pos(torch.tensor([[0.5, 0.0, 0.075]], device=gs.device), envs_idx=[2], zero_velocity=True)
+        for _ in range(5):
+            scene.step()
+
+        c_rev = box_a.get_contacts(with_entity=plane, envs_idx=[2, 1, 0])
+        assert c_rev is not None and c_rev["link_a"].shape[0] == 3
+        assert c_rev["valid_mask"].any(dim=-1).tolist() == [True, False, True]
+        env_force = (torch.linalg.norm(c_rev["force_a"], dim=-1) * c_rev["valid_mask"]).sum(dim=-1)
+        assert float(env_force[0].item()) > 0.1
+        assert float(env_force[1].item()) == 0.0
+        assert float(env_force[2].item()) > 0.1
+        pos_x_env2 = c_rev["position"][0, c_rev["valid_mask"][0], 0]
+        pos_x_env0 = c_rev["position"][2, c_rev["valid_mask"][2], 0]
+        assert pos_x_env2.numel() > 0 and torch.allclose(pos_x_env2, torch.full_like(pos_x_env2, 0.5), atol=0.05)
+        assert pos_x_env0.numel() > 0 and torch.allclose(pos_x_env0, torch.zeros_like(pos_x_env0), atol=0.05)
+
+        c_air = box_a.get_contacts(with_entity=plane, envs_idx=[1])
+        assert c_air is not None and c_air["valid_mask"].shape[0] == 1
+        assert not bool(c_air["valid_mask"].any().item())
+
+        c_sub = box_a.get_contacts(with_entity=plane, envs_idx=[2, 1])
+        assert c_sub is not None and c_sub["valid_mask"].shape[0] == 2
+        assert c_sub["valid_mask"].any(dim=-1).tolist() == [True, False]
+        sub_force = (torch.linalg.norm(c_sub["force_a"], dim=-1) * c_sub["valid_mask"]).sum(dim=-1)
+        assert float(sub_force[0].item()) > 0.1
+        assert float(sub_force[1].item()) == 0.0
+        sub_pos_x = c_sub["position"][0, c_sub["valid_mask"][0], 0]
+        assert sub_pos_x.numel() > 0 and torch.allclose(sub_pos_x, torch.full_like(sub_pos_x, 0.5), atol=0.05)
+
+        solver = scene.rigid_solver
+        solver.add_weld_constraint(box_a.links[0].idx, box_b.links[0].idx, envs_idx=[0, 1])
+        scene.reset(envs_idx=[0])
+        welds = solver.get_weld_constraints()
+        assert int(welds["link_a"][0, 0].item()) == -1
+        assert int(welds["link_a"][1, 0].item()) == box_a.links[0].idx
+        assert int(welds["link_a"][2, 0].item()) == -1
+        solver.delete_weld_constraint(box_a.links[0].idx, box_b.links[0].idx, envs_idx=[0])
+
+
+@pytest.mark.gpu
+def test_partial_reset_isolation_with_device_index_on_genesis_1_6_0():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.6.0"):
+        pytest.skip(f"Genesis>=1.6.0 required for partial reset isolation; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene = gs.Scene(show_viewer=False)
+        scene.add_entity(gs.morphs.Plane())
+        box = scene.add_entity(gs.morphs.Box(size=(0.05, 0.05, 0.05), pos=(0.0, 0.0, 0.15)))
+        scene.build(n_envs=3)
+        init_state = scene.get_state()
+        for _ in range(10):
+            scene.step()
+        mid_state = scene.get_state()
+        box.set_dofs_velocity(box.get_dofs_velocity(envs_idx=[1]) + 0.2, envs_idx=[1])
+        for _ in range(10):
+            scene.step()
+        expected_untouched = box.get_pos()[[1, 2]].clone()
+
+        scene.reset(state=mid_state)
+        box.set_dofs_velocity(box.get_dofs_velocity(envs_idx=[1]) + 0.2, envs_idx=[1])
+        scene.reset(state=init_state, envs_idx=torch.tensor([0], device=gs.device, dtype=torch.int32))
+        for _ in range(10):
+            scene.step()
+        pos_after = box.get_pos()
+        assert torch.allclose(pos_after[[1, 2]], expected_untouched, atol=1e-6)
+        assert float(pos_after[0, 2]) > float(expected_untouched[1, 2]) + 0.03

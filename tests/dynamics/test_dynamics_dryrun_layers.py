@@ -1,6 +1,6 @@
 """Real-URDF dry-run layered analysis regression (L2/L3 finite-ness).
 
-This is a *non-simulation* regression: it builds the Pinocchio reference oracle
+This is a *non-simulation* regression: it builds the MuJoCo reference oracle
 straight from the real ``xarm6_1305`` URDF and drives ``build_dynamics_sample``
 with a self-consistent synthetic Genesis sample (whose ``pd_hold_tau`` equals the
 gravity oracle and whose mass matrix equals the reference CRBA). It pins down
@@ -14,7 +14,7 @@ that, under the refactored semantics:
 * armature-aligned mass comparison is a no-op (rel-Frobenius ~0) when Genesis
   and the reference share the same mass matrix
 
-The genuine Genesis-vs-Pinocchio CRBA discrepancy (a large mass_rel_fro on the
+The genuine Genesis-vs-reference CRBA discrepancy (a large mass_rel_fro on the
 real simulation) is exercised by ``test_dynamics_sim_regression``; this test
 isolates the analysis logic deterministically and without GPU.
 """
@@ -24,7 +24,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-pytest.importorskip("pinocchio")
+pytest.importorskip("mujoco")
 
 from ufactory.dynamics.analysis import build_dynamics_sample
 from ufactory.dynamics.poses import dynamics_default_configs

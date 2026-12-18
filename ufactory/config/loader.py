@@ -28,9 +28,16 @@ from ufactory.config.models import (
     RobotSpec,
     SimulationConfig,
     TaskProfile,
+    resolve_firmware_control_rate_hz,
 )
 from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
-from ufactory.robots.assembly import AssemblyError, parse_assembly_ref, validate_assembly, validate_robot_urdf
+from ufactory.robots.assembly import (
+    AssemblyError,
+    parse_assembly_ref,
+    supports_ft_sensor,
+    validate_assembly,
+    validate_robot_urdf,
+)
 from ufactory.robots.capabilities import find_end_effector_capability, validate_carrier_combination
 from ufactory.robots.registry import get_profile_key_for_robot_name
 
@@ -119,6 +126,8 @@ def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[s
     payload.pop("sha256", None)
     if config.carrier is None:
         payload.pop("carrier", None)
+    if config.robot.ft_sensor is None:
+        payload["robot"].pop("ft_sensor", None)
     payload["robot"]["capabilities"] = sorted(config.robot.capabilities)
     if config.gripper is not None:
         payload["gripper"]["allowed_contact_links"] = sorted(config.gripper.allowed_contact_links)
@@ -202,23 +211,46 @@ def load_arm_dynamics_spec(
     return profile_name, _parse_arm_dynamics(arm_data["dynamics"], dof=dof)
 
 
-def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedRuntimeConfig:
+def _build_resolved(
+    data: dict[str, Any],
+    sources: tuple[str, ...],
+    *,
+    asset_root: Path | None = None,
+) -> ResolvedRuntimeConfig:
     _validate_finite(data)
     robot_data = data["robot"]
     dof = int(robot_data["dof"])
+    urdf_ref_str = str(robot_data["urdf"])
+    try:
+        parsed_urdf_ref = parse_assembly_ref(urdf_ref_str)
+    except AssemblyError as exc:
+        raise ConfigError(str(exc)) from exc
+    raw_ft_sensor = robot_data.get("ft_sensor")
+    if raw_ft_sensor is not None:
+        if isinstance(raw_ft_sensor, bool) or not isinstance(raw_ft_sensor, str) or not raw_ft_sensor.strip():
+            raise ConfigError("robot.ft_sensor must be a non-empty string or null")
+        raw_ft_sensor = raw_ft_sensor.strip()
+    ref_ft_sensor = parsed_urdf_ref.ft_sensor if parsed_urdf_ref is not None else None
+    if parsed_urdf_ref is not None and raw_ft_sensor is not None and raw_ft_sensor != ref_ft_sensor:
+        raise ConfigError(f"robot.ft_sensor ({raw_ft_sensor!r}) conflicts with assembly urdf ({urdf_ref_str!r})")
+    resolved_ft_sensor = ref_ft_sensor if parsed_urdf_ref is not None else raw_ft_sensor
+    robot_key_str = str(robot_data["key"])
+    if resolved_ft_sensor is not None and not supports_ft_sensor(robot_key_str, resolved_ft_sensor, root=asset_root):
+        raise ConfigError(f"robot {robot_key_str} does not support ft_sensor {resolved_ft_sensor!r}")
     robot = RobotSpec(
-        key=str(robot_data["key"]),
+        key=robot_key_str,
         robot_name=str(robot_data["robot_name"]),
         variant=str(robot_data["variant"]),
         dof=dof,
         joint_names=tuple(map(str, robot_data["joint_names"])),
         ee_link=str(robot_data["ee_link"]),
         assets_dir=str(robot_data["assets_dir"]),
-        urdf=str(robot_data["urdf"]),
+        urdf=urdf_ref_str,
         capabilities=frozenset(map(str, robot_data["capabilities"])),
         environment_contact_pairs=tuple(
             (str(pair[0]), str(pair[1])) for pair in robot_data["environment_contact_pairs"]
         ),
+        ft_sensor=resolved_ft_sensor,
     )
     arm_data = data["arm"]
     raw_dyn_profile = arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED)
@@ -303,6 +335,11 @@ def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedR
             raise ConfigError("pick_place requires a configured gripper")
         _positive(task_parameters["episode_length_s"], field="task.parameters.episode_length_s")
         _positive(task_parameters["control_dt_s"], field="task.parameters.control_dt_s")
+        _positive(
+            task_parameters["place_object_bottom_clearance_m"],
+            field="task.parameters.place_object_bottom_clearance_m",
+            allow_zero=True,
+        )
         ws_lower = _tuple_floats(
             task_parameters["workspace_lower_m"],
             field="task.parameters.workspace_lower_m",
@@ -452,10 +489,23 @@ def _build_resolved(data: dict[str, Any], sources: tuple[str, ...]) -> ResolvedR
         allow_approx_motion=raw_allow_approx,
     )
     simulation_data = data["simulation"]
-    raw_sim_rate = simulation_data.get("rate_hz", 50.0)
-    if isinstance(raw_sim_rate, bool):
-        raise ConfigError("simulation.rate_hz must be finite and positive")
-    simulation_rate_hz = _positive(raw_sim_rate, field="simulation.rate_hz")
+    expected_sim_rate = resolve_firmware_control_rate_hz(has_ft_sensor=robot.has_ft_sensor)
+    raw_sim_rate = simulation_data.get("rate_hz")
+    if raw_sim_rate is None:
+        simulation_rate_hz = expected_sim_rate
+    else:
+        if isinstance(raw_sim_rate, bool):
+            raise ConfigError("simulation.rate_hz must be finite and positive")
+        try:
+            simulation_rate_hz = _positive(raw_sim_rate, field="simulation.rate_hz")
+        except (TypeError, ValueError) as exc:
+            raise ConfigError("simulation.rate_hz must be finite and positive") from exc
+        if not math.isclose(simulation_rate_hz, expected_sim_rate, rel_tol=1e-9, abs_tol=1e-9):
+            ft_label = "with" if robot.has_ft_sensor else "without"
+            raise ConfigError(
+                f"simulation.rate_hz must match official firmware rate {expected_sim_rate:g} Hz "
+                f"({ft_label} F/T sensor), got {raw_sim_rate}"
+            )
     raw_simulation_substeps = simulation_data["substeps"]
     if isinstance(raw_simulation_substeps, bool) or not isinstance(raw_simulation_substeps, int):
         raise ConfigError("simulation.substeps must be a positive integer")
@@ -572,6 +622,8 @@ def load_runtime_config(
                     raise ConfigError(f"duplicate default configuration section: {key}")
                 data[key] = value
         sources.append(str(path.relative_to(store.root)))
+    if isinstance(data.get("robot"), dict):
+        data["robot"].setdefault("ft_sensor", None)
     task_layer = _read_yaml(task_path)
     if "task" not in task_layer:
         raise ConfigError(f"{task_path}: missing required 'task' section")
@@ -636,10 +688,19 @@ def load_runtime_config(
         if leaf not in target or isinstance(target[leaf], dict):
             raise ConfigError(f"unknown scalar configuration override: {dotted}")
         target[leaf] = value
-    resolved = _build_resolved(data, tuple(sources))
+    resolved = _build_resolved(data, tuple(sources), asset_root=store.root)
     if resolved.robot.key != canonical:
         raise ConfigError(f"requested robot {canonical}, but configuration identifies {resolved.robot.key}")
-    validate_robot_urdf(resolved.robot.key, resolved.robot.urdf, assets_dir=resolved.robot.assets_dir, store=store)
+    try:
+        validate_robot_urdf(
+            resolved.robot.key,
+            resolved.robot.urdf,
+            assets_dir=resolved.robot.assets_dir,
+            store=store,
+            ft_sensor=resolved.robot.ft_sensor,
+        )
+    except AssemblyError as exc:
+        raise ConfigError(str(exc)) from exc
     return resolved
 
 

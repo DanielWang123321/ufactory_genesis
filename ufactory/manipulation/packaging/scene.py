@@ -225,6 +225,8 @@ def build_packaging_scene(
     resolved_sim_dt = 1.0 / float(config.simulation.rate_hz) if sim_dt is None else float(sim_dt)
     layout = make_layout(table_top_z, config)
     substeps = int(config.simulation.substeps)
+    substep_dt = resolved_sim_dt / max(1, substeps)
+    constraint_timeconst = max(float(config.simulation.constraint_time_constant_s), 2.0 * substep_dt)
     if config.gripper.adapter == "g2":
         validate_g2_contact_substeps(dt=resolved_sim_dt, substeps=substeps)
     elif config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
@@ -244,7 +246,7 @@ def build_packaging_scene(
             enable_joint_limit=True,
             iterations=int(config.simulation.solver_iterations),
             noslip_iterations=int(config.simulation.noslip_iterations),
-            constraint_timeconst=float(config.simulation.constraint_time_constant_s),
+            constraint_timeconst=float(constraint_timeconst),
             use_gjk_collision=config.simulation.use_gjk_collision,
         ),
         viewer_options=gs.options.ViewerOptions(
@@ -274,7 +276,7 @@ def build_packaging_scene(
             if adapter_name in {"robotiq_2f_85", "robotiq_2f_140"}
             else "gripper_g2"
         )
-        urdf_path = compose_robot_urdf(config.robot.key, end_effector)
+        urdf_path = compose_robot_urdf(config.robot.key, end_effector, ft_sensor=config.robot.ft_sensor)
     else:
         urdf_path = robot_urdf_path
     robot = _add_packaging_robot(scene, layout, urdf_path)

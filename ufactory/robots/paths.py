@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from ufactory.robots.assembly import (
+    AssemblyError,
     compose_robot_urdf,
     compose_standalone_adapter_urdf,
     compose_standalone_end_effector_urdf,
@@ -57,7 +58,7 @@ def kinematics_user_dir(robot_name: str) -> Path:
     return get_robot_profile(robot_name).assets_dir / "kinematics" / "user"
 
 
-def robot_urdf(robot_key: str, name: str | None = None) -> str:
+def robot_urdf(robot_key: str, name: str | None = None, *, ft_sensor: str | None = None) -> str:
     """Return the absolute path of a robot URDF by profile key or robot name.
 
     ``name`` is a file in the arm asset directory (default: the dynamics URDF) or an assembly reference such as
@@ -68,6 +69,8 @@ def robot_urdf(robot_key: str, name: str | None = None) -> str:
     urdf_name = name or profile.default_urdf
     ref = parse_assembly_ref(urdf_name)
     if ref is not None:
+        if ft_sensor is not None and ref.ft_sensor != ft_sensor:
+            raise AssemblyError(f"ft_sensor {ft_sensor!r} conflicts with assembly urdf {urdf_name!r}")
         return compose_robot_urdf(
             profile.key,
             ref.end_effector,
@@ -77,7 +80,18 @@ def robot_urdf(robot_key: str, name: str | None = None) -> str:
             ft_sensor=ref.ft_sensor,
             carrier=ref.carrier,
         )
-    return _urdf_path(profile.assets_dir, urdf_name)
+    if ft_sensor is None:
+        return _urdf_path(profile.assets_dir, urdf_name)
+    if urdf_name == profile.default_urdf:
+        visual = "stl"
+    elif urdf_name == profile.visual_glb_urdf:
+        visual = "glb"
+    else:
+        raise AssemblyError(
+            f"ft_sensor {ft_sensor!r} cannot be applied to custom static urdf {urdf_name!r}; "
+            f"use {profile.default_urdf!r}, {profile.visual_glb_urdf!r}, or an assembly: reference"
+        )
+    return compose_robot_urdf(profile.key, None, visual=visual, ft_sensor=ft_sensor)
 
 
 _ACCESSORY_FLAGS = tuple(

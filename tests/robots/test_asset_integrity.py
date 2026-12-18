@@ -2239,9 +2239,8 @@ def test_robotiq_urdfs_share_joint_limits_mimic_and_glb_budget(variant: str) -> 
 def test_lite6_link6_three_hull_enclosure_and_wrist_clearance() -> None:
     """Lite6 link6's three convex hulls enclose link6.stl tightly without hiding near-limit link4/link6 contact."""
     trimesh = pytest.importorskip("trimesh")
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
-    from ufactory.safety.adapters.pinocchio import PinocchioCollisionBackend
+    pytest.importorskip("mujoco")
+    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
 
     meshes_dir = _URDF_ROOT / "robots" / "lite6" / "meshes" / "lite6"
     visual = trimesh.load(meshes_dir / "visual" / "link6.stl", force="mesh")
@@ -2262,7 +2261,7 @@ def test_lite6_link6_three_hull_enclosure_and_wrist_clearance() -> None:
         min_outside = np.minimum(min_outside, outside)
     assert float(np.max(min_outside)) < 1e-6
 
-    backend = PinocchioCollisionBackend(
+    backend = MujocoCollisionBackend(
         _URDF_ROOT / "robots" / "lite6" / "lite6.urdf",
         joint_names=("joint1", "joint2", "joint3", "joint4", "joint5", "joint6"),
         ee_link="link6",

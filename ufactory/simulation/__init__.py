@@ -44,6 +44,7 @@ _LAZY_EXPORTS = {
     "BinaryGripperCommand": "ufactory.simulation.gripper_protocol",
     "ContinuousGripperCommand": "ufactory.simulation.gripper_protocol",
     "GripperActuationKind": "ufactory.simulation.gripper_protocol",
+    "GripperSetpointCommand": "ufactory.simulation.gripper_protocol",
     "GripperSimCapabilities": "ufactory.simulation.gripper_protocol",
     "GripperSimCommand": "ufactory.simulation.gripper_protocol",
     "GripperSimSample": "ufactory.simulation.gripper_protocol",
@@ -56,6 +57,17 @@ _LAZY_EXPORTS = {
     "BioG2GenesisController": "ufactory.simulation.bio_g2_adapter",
     "BIO_G2_CONTACT_SOL_PARAMS": "ufactory.simulation.bio_g2_adapter",
     "BIO_G2_MIMIC_SOL_PARAMS": "ufactory.simulation.bio_g2_adapter",
+    "ArmCollisionMonitor": "ufactory.simulation.collision_monitor",
+    "ArmCollisionMonitorConfig": "ufactory.simulation.collision_monitor",
+    "ArmJointTorqueAdapter": "ufactory.simulation.joint_torque",
+    "ArmJointTorqueConfig": "ufactory.simulation.joint_torque",
+    "build_arm_torque_adapter": "ufactory.simulation.joint_torque",
+    "CollisionMonitorError": "ufactory.simulation.collision_monitor",
+    "JointTorqueReading": "ufactory.simulation.joint_torque",
+    "JointTorqueRegime": "ufactory.simulation.joint_torque",
+    "compute_sim_friction_model_nm": "ufactory.simulation.joint_torque",
+    "compute_sim_net_joint_torque_nm": "ufactory.simulation.joint_torque",
+    "compute_sim_net_joint_torque_torch": "ufactory.simulation.joint_torque",
     "configure_bio_g2_drive": "ufactory.simulation.bio_g2_adapter",
     "configure_bio_g2_mimic_constraints": "ufactory.simulation.bio_g2_adapter",
     "ControlOutput": "ufactory.simulation.g2_controller",
@@ -72,6 +84,8 @@ _LAZY_EXPORTS = {
     "VacuumSuctionSimGripper": "ufactory.simulation.pneumatic_gripper",
     "reset_arm_servo": "ufactory.simulation.joint_servo",
     "step_arm_servo": "ufactory.simulation.joint_servo",
+    "step_batched_arm_firmware_subticks": "ufactory.simulation.firmware_stepper",
+    "step_single_arm_firmware_subticks": "ufactory.simulation.firmware_stepper",
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
     "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
     "add_contact_sensor": "ufactory.simulation.contact_sensors",
@@ -79,7 +93,7 @@ _LAZY_EXPORTS = {
     "validate_g2_contact_substeps": "ufactory.simulation.g2_adapter",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.robotiq_adapter",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.robotiq_adapter",
-    "RobotiqContactCollisionBackend": "ufactory.simulation.robotiq_adapter",
+    "RobotiqContactCollisionBackend": "ufactory.simulation.linkage_collision",
     "RobotiqController": "ufactory.simulation.robotiq_controller",
     "RobotiqGenesisController": "ufactory.simulation.robotiq_adapter",
     "apply_robotiq_batch_control": "ufactory.simulation.robotiq_adapter",
@@ -90,10 +104,27 @@ _LAZY_EXPORTS = {
 }
 
 if TYPE_CHECKING:
+    from ufactory.simulation.bio_g2_adapter import (
+        BIO_G2_CONTACT_SOL_PARAMS,
+        BIO_G2_MIMIC_SOL_PARAMS,
+        BioG2GenesisAdapter,
+        BioG2GenesisController,
+        configure_bio_g2_drive,
+        configure_bio_g2_mimic_constraints,
+    )
+    from ufactory.simulation.collision_monitor import (
+        ArmCollisionMonitor,
+        ArmCollisionMonitorConfig,
+        CollisionMonitorError,
+    )
     from ufactory.simulation.contact_sensors import (
         add_contact_force_sensor,
         add_contact_sensor,
         reset_scene_sensors,
+    )
+    from ufactory.simulation.firmware_stepper import (
+        step_batched_arm_firmware_subticks,
+        step_single_arm_firmware_subticks,
     )
     from ufactory.simulation.g2_adapter import (
         G2_MAX_RIGID_SUBSTEP_DT_S,
@@ -107,6 +138,7 @@ if TYPE_CHECKING:
         BinaryGripperCommand,
         ContinuousGripperCommand,
         GripperActuationKind,
+        GripperSetpointCommand,
         GripperSimCapabilities,
         GripperSimCommand,
         GripperSimSample,
@@ -123,11 +155,21 @@ if TYPE_CHECKING:
         reset_arm_servo,
         step_arm_servo,
     )
+    from ufactory.simulation.joint_torque import (
+        ArmJointTorqueAdapter,
+        ArmJointTorqueConfig,
+        JointTorqueReading,
+        JointTorqueRegime,
+        build_arm_torque_adapter,
+        compute_sim_friction_model_nm,
+        compute_sim_net_joint_torque_nm,
+        compute_sim_net_joint_torque_torch,
+    )
+    from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
     from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
-        RobotiqContactCollisionBackend,
         RobotiqGenesisController,
         apply_robotiq_batch_control,
         configure_robotiq_drive,
@@ -155,6 +197,7 @@ __all__ = [
     "BinaryGripperCommand",
     "ContinuousGripperCommand",
     "GripperActuationKind",
+    "GripperSetpointCommand",
     "GripperSimCapabilities",
     "GripperSimCommand",
     "GripperSimSample",
@@ -163,6 +206,11 @@ __all__ = [
     "sim_capabilities_for",
     "BACKEND_INIT_HINT",
     "SIMULATION_CACHE_ENV_VARS",
+    "ArmCollisionMonitor",
+    "ArmCollisionMonitorConfig",
+    "ArmJointTorqueAdapter",
+    "ArmJointTorqueConfig",
+    "build_arm_torque_adapter",
     "BIO_G2_CONTACT_SOL_PARAMS",
     "BIO_G2_MIMIC_SOL_PARAMS",
     "BIO_G2_PHYSICS_PROFILE",
@@ -171,6 +219,7 @@ __all__ = [
     "BioG2GenesisController",
     "BioGripperG2Controller",
     "BioGripperG2Model",
+    "CollisionMonitorError",
     "DEFAULT_CONSTRAINT_SOLVER",
     "DEFAULT_CONSTRAINT_TIMECONST",
     "DEFAULT_CONTACT_RESOLUTION",
@@ -189,10 +238,17 @@ __all__ = [
     "JointServoDrive",
     "JointServoLagSpec",
     "JointServoOutput",
+    "JointTorqueReading",
+    "JointTorqueRegime",
+    "compute_sim_friction_model_nm",
+    "compute_sim_net_joint_torque_nm",
+    "compute_sim_net_joint_torque_torch",
     "Lite6PneumaticSimGripper",
     "VacuumSuctionSimGripper",
     "reset_arm_servo",
     "step_arm_servo",
+    "step_batched_arm_firmware_subticks",
+    "step_single_arm_firmware_subticks",
     "GenesisRuntimeError",
     "GenesisRuntimeManager",
     "add_contact_force_sensor",

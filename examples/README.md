@@ -4,9 +4,9 @@
 
 ## Prerequisites
 
-Validated with Python 3.12/3.13/3.14 and Genesis World 1.5.1, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.5.1 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
+Validated with Python 3.12/3.13/3.14 and Genesis World 1.6.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.6.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
-The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install "ufactory-genesis[sim]"` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
+The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install ufactory-genesis` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
 
 - `project-check` requires a full source checkout for every mode except `evidence-summary`.
 - When running `ufactory-gen-kinematics-params` from a wheel install, pass `--output-dir <writable-dir>` so exported calibration YAML does not attempt to write inside `site-packages`.
@@ -23,17 +23,16 @@ cd ufactory_genesis
 #   pip install "torch>=2.8"                                                    # default PyPI CUDA build (driver >= 580 for cu132)
 #   pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128  # CUDA 12.x drivers (< 580)
 #   pip install "torch>=2.8" --index-url https://download.pytorch.org/whl/cpu     # CPU-only / no supported GPU
-pip install -e ".[sim]"
+pip install -e .
 
 # Optional:
-#   pip install -e ".[sim,rl]"        # Reach and pick-place RL (validated on Linux/NVIDIA; --backend cpu supported; rsl-rl-lib>=5.4.2,<6, stable-baselines3>=2.4,<3)
-#   pip install -e ".[sim,real]"      # xArm SDK + Pinocchio 4.0.0 / Coal 3.0.3; pick-place and packaging need it in every mode
-#   pip install -e ".[sim,dynamics]"  # dynamics reference checks (Pinocchio 4.0.0 / Coal 3.0.3)
+#   pip install -e ".[rl]"    # Reach and pick-place RL (validated on Linux/NVIDIA; --backend cpu supported; rsl-rl-lib>=5.4.2,<6, stable-baselines3>=2.4,<3)
+#   pip install -e ".[real]"  # xArm SDK + matplotlib for physical robot, sdk-sim, and hardware torque plots
 ```
 
-`[sim]` does not pin or declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e ".[sim]"`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
+The base installation includes `genesis-world>=1.4.2`, `mujoco>=4.0.0`, and `trimesh>=4.8.2`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
-Pick-place and packaging run the Pinocchio/Coal collision preflight in every mode, including `sim` and Bio G2 `sim`, so install `.[sim,real]` (or `.[sim,dynamics]` for offline preflight). `pin==4.0.0` and `coal==3.0.3` publish PyPI wheels for Linux (x86_64/aarch64) and macOS only; on Windows use WSL2 (conda-forge win-64 builds exist but are untested here).
+Pick-place and packaging run the MuJoCo `SafetyGate` collision preflight in every mode (including `sim` and Bio G2 `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
 
 3. Cache directory rules differ between standard simulation and RL examples:
    - **Standard simulation & viewers (`ufactory.simulation`)**: automatically initialize the 6 unset cache variables (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) under `~/.cache/ufactory_genesis` (honoring `UFACTORY_CACHE_DIR`, `XDG_CACHE_HOME`, and Windows `LOCALAPPDATA`), preserving any pre-set non-empty environment variables.
@@ -51,7 +50,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e ".[sim]"` (pick-place and packaging also need `[real]`, which has no native Windows wheels; see above). Pass `--backend cpu` on visualization, pick-place, packaging, `verify_robot.py`, and `dynamics-sim-check` / `dynamics-hardware-check` commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). All of them default to `gpu` while FK/IK verification defaults to `cpu`. Both `examples/rl/reach` (`cpu`/`gpu`/`cuda`/`amdgpu`/`metal`) and `examples/rl/pick_place` (`gpu`/`cpu`) also support explicit `--backend cpu`, though full-scale RL training still recommends Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e .`. Pass `--backend cpu` on visualization, pick-place, packaging, `verify_robot.py`, and `dynamics-sim-check` / `dynamics-hardware-check` commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). All of them default to `gpu` while FK/IK verification defaults to `cpu`. Both `examples/rl/reach` (`cpu`/`gpu`/`cuda`/`amdgpu`/`metal`) and `examples/rl/pick_place` (`gpu`/`cpu`) also support explicit `--backend cpu`, though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 
@@ -238,9 +237,9 @@ See the [RL index](rl/README.md) for training and inference. The packaging showc
 
 > [!CAUTION]
 > **Safety Requirements**:
-> 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes xArm SDK and Pinocchio/Coal collision checks).
+> 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes `xarm-python-sdk` and `matplotlib`).
 > 2. Physical motion carries collision and equipment damage risks. Every physical motion command, as well as `dynamics-hardware-check` (including read-only `--hold-current-only`), requires `--confirm-real`.
-> 3. **Pick-place and packaging**: both `sdk-sim` and `real` modes require exact per-unit kinematics calibration (`--calibration`) and run Pinocchio/Coal `SafetyGate` collision preflight; omitting `--calibration`, or omitting `--confirm-real` in `real`, rejects before connection. Real pick-place and packaging commands are strictly capped at **1 cycle**.
+> 3. **Pick-place and packaging**: both `sdk-sim` and `real` modes require exact per-unit kinematics calibration (`--calibration`) and run MuJoCo `SafetyGate` collision preflight; omitting `--calibration`, or omitting `--confirm-real` in `real`, rejects before connection. Real pick-place and packaging commands are strictly capped at **1 cycle**.
 > 4. **Dynamics verification (`dynamics-hardware-check`)**: does not take `--calibration` (auto-resolves per-unit kinematics YAML from the controller serial number or accepts `--nominal-urdf`) and uses URDF/path/tool-z checks instead of `SafetyGate`; it supports multiple poses (`--poses`, `--include-stress`) and repetitions (`--repeats`).
 
 Per-unit calibration (`--calibration`): `ufactory-gen-kinematics-params --ip <ip>` identifies the unit's kinematics from the controller FK (read-only queries) and writes `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<suffix>.yaml` by default (suffix: last 6 SN characters by default; git-ignored). From a wheel install or read-only tree, pass `--output-dir <writable-dir>` (and pass the exported file to `--calibration`). It writes nothing when held-out validation exceeds 1 mm / 0.5°. See [ROADMAP.md](../ROADMAP.md#current-entry-points).

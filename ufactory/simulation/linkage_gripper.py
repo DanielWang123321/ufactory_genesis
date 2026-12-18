@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Callable
 from dataclasses import dataclass
 from numbers import Integral
 from typing import Any
@@ -15,13 +14,16 @@ import torch
 from ufactory.robots.capabilities import GripperActuationKind
 from ufactory.simulation.g2_model import checked
 from ufactory.simulation.gripper_protocol import (
-    ContinuousGripperCommand,
+    GripperSetpointCommand,
     GripperSimCapabilities,
     GripperSimCommand,
     GripperSimSample,
 )
+from ufactory.simulation.linkage_collision import (
+    LinkageContactCollisionBackend as LinkageContactCollisionBackend,
+)
 
-LINKAGE_MAX_RIGID_SUBSTEP_DT_S = 0.000625
+LINKAGE_MAX_RIGID_SUBSTEP_DT_S = 0.0025
 # Genesis solver tuple:
 # (timeconst, dampratio, dmin, dmax, width, midpoint, power).
 LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS = (0.02, 1.0, 0.9, 0.95, 0.001, 0.5, 2.0)
@@ -283,7 +285,7 @@ def validate_linkage_contact_substeps(
         required_substeps = math.ceil(dt / max_substep_dt_s)
         raise ValueError(
             f"The {profile_name} project policy requires a rigid substep no longer than "
-            f"0.625 ms; dt={dt:g}s with substeps={normalized_substeps} "
+            f"{max_substep_dt_s * 1000.0:g} ms; dt={dt:g}s with substeps={normalized_substeps} "
             f"gives {substep_dt * 1000.0:g} ms. Use at least {required_substeps} substeps."
         )
     return substep_dt
@@ -429,10 +431,12 @@ class LinkageGenesisController(ABC):
         position_mm: float | GripperSimCommand | None = None,
         **kwargs: Any,
     ) -> None:
-        if isinstance(position_mm, ContinuousGripperCommand):
+        if isinstance(position_mm, GripperSetpointCommand):
             pos = float(position_mm.gap_mm)
         elif position_mm is not None and not isinstance(position_mm, (int, float)):
-            raise TypeError("LinkageGenesisController.reset expects gap_mm or ContinuousGripperCommand")
+            raise TypeError(
+                "LinkageGenesisController.reset expects gap_mm or GripperSetpointCommand (ContinuousGripperCommand)"
+            )
         else:
             pos = self.open_gap_mm if position_mm is None else float(position_mm)
         self.controller.reset(position_mm=pos, **kwargs)
@@ -442,8 +446,11 @@ class LinkageGenesisController(ABC):
         self.controller.command(position_mm, speed_percent, force_percent)
 
     def send_command(self, cmd: GripperSimCommand) -> None:
-        if not isinstance(cmd, ContinuousGripperCommand):
-            raise TypeError(f"{type(self).__name__} requires ContinuousGripperCommand, got {type(cmd).__name__}")
+        if not isinstance(cmd, GripperSetpointCommand):
+            raise TypeError(
+                f"{type(self).__name__} requires GripperSetpointCommand (ContinuousGripperCommand), "
+                f"got {type(cmd).__name__}"
+            )
         if cmd.speed_percent is not None:
             speed_percent = cmd.speed_percent
         elif cmd.speed_mm_s is not None:
@@ -482,43 +489,4 @@ class LinkageGenesisController(ABC):
             actuation_kind=GripperActuationKind.LINKAGE_SERVO,
             gap_mm=self.gap_mm(),
             extra=extra,
-        )
-
-
-class LinkageContactCollisionBackend:
-    """Clamp preflight grasp envelope to ``object_width_m`` so object contact is allowed."""
-
-    def __init__(
-        self,
-        backend: Any,
-        *,
-        model: Any,
-        open_gap_m: float,
-        drive_to_gap_m: Callable[[float], float],
-        object_width_m: float,
-        error_label: str,
-    ) -> None:
-        self.backend = backend
-        self.model = model
-        self._open_gap_m = float(open_gap_m)
-        self._drive_to_gap_m = drive_to_gap_m
-        if not 0.0 < object_width_m < self._open_gap_m:
-            raise ValueError(f"{error_label} requires object width within (0, {self._open_gap_m * 1000.0:g}) mm")
-        self.object_width_m = float(object_width_m)
-
-    def _drive(self, drive: float | None) -> float:
-        gap = self._open_gap_m if drive is None else self._drive_to_gap_m(drive)
-        return float(self.model.linkage.drive_for_gap_m(max(gap, self.object_width_m)))
-
-    def check(self, q_rad: Any, *, stage: str, gripper_drive: float | None = None) -> Any:
-        return self.backend.check(q_rad, stage=stage, gripper_drive=self._drive(gripper_drive))
-
-    def check_all(self, q_rad: Any, *, stage: str, gripper_drive: float | None = None) -> Any:
-        return self.backend.check_all(q_rad, stage=stage, gripper_drive=self._drive(gripper_drive))
-
-    def check_all_within_margin(
-        self, q_rad: Any, *, stage: str, margin_m: float, gripper_drive: float | None = None
-    ) -> Any:
-        return self.backend.check_all_within_margin(
-            q_rad, stage=stage, margin_m=margin_m, gripper_drive=self._drive(gripper_drive)
         )

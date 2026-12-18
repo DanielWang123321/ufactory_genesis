@@ -116,7 +116,7 @@ def main() -> None:
         )
     env_cfg = dict(artifact["env"])
     env_cfg["num_envs"] = args.num_envs
-    robot_cfg["urdf_path"] = robot_visual_glb_urdf(runtime_config.robot.key)
+    robot_cfg["urdf_path"] = robot_visual_glb_urdf(runtime_config.robot.key, ft_sensor=runtime_config.robot.ft_sensor)
 
     require_genesis_runtime(gs)
     completed = 0

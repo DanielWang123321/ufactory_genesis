@@ -77,8 +77,8 @@ def test_analytical_jacobian_matches_finite_difference_all_5_robots(robot: str) 
 
 
 @pytest.mark.parametrize("robot", ALL_ROBOTS)
-def test_pure_numpy_fk_and_jacobian_match_pinocchio(robot: str) -> None:
-    pin = pytest.importorskip("pinocchio")
+def test_pure_numpy_fk_and_jacobian_match_mujoco(robot: str) -> None:
+    mujoco = pytest.importorskip("mujoco")
     from ufactory.config import RepositoryAssetStore
     from ufactory.robots.assembly import resolve_robot_urdf
     from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
@@ -89,9 +89,13 @@ def test_pure_numpy_fk_and_jacobian_match_pinocchio(robot: str) -> None:
     urdf = resolve_robot_urdf(profile.key, profile.default_urdf, assets_dir=assets_rel, store=store)
     chain = CalibratedKinematicsChain.from_robot(robot, urdf_path=urdf)
 
-    model = pin.buildModelFromUrdf(str(urdf))
-    data = model.createData()
-    fid = model.getFrameId(chain.ee_link)
+    spec = mujoco.MjSpec.from_file(str(urdf))
+    spec.compiler.fusestatic = False
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    bid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, chain.ee_link))
+    jacp = np.zeros((3, model.nv), dtype=np.float64)
+    jacr = np.zeros((3, model.nv), dtype=np.float64)
 
     rng = np.random.default_rng(1234 + chain.dof)
     lo = np.maximum(chain.lower + 0.1, -1.5)
@@ -99,13 +103,14 @@ def test_pure_numpy_fk_and_jacobian_match_pinocchio(robot: str) -> None:
     for _ in range(5):
         q = rng.uniform(lo, hi)
         t_np, j_np = chain.forward_and_jacobian(q, include_tcp=False)
-        pin.computeJointJacobians(model, data, q)
-        pin.updateFramePlacements(model, data)
-        oMf = data.oMf[fid]
-        j_pin = pin.getFrameJacobian(model, data, fid, pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
-        assert np.allclose(t_np[:3, 3], oMf.translation, atol=1e-11)
-        assert np.allclose(t_np[:3, :3], oMf.rotation, atol=1e-11)
-        assert np.allclose(j_np, j_pin, atol=1e-11)
+        data.qpos[:] = q
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_jacBody(model, data, jacp, jacr, bid)
+        j_mj = np.vstack((jacp, jacr))
+        assert np.allclose(t_np[:3, 3], data.xpos[bid], atol=1e-11)
+        assert np.allclose(t_np[:3, :3], data.xmat[bid].reshape(3, 3), atol=1e-11)
+        assert np.allclose(j_np, j_mj, atol=1e-11)
 
 
 def test_parameter_compensation_yaml_updates_fk(tmp_path: Path) -> None:

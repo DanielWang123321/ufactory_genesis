@@ -98,7 +98,8 @@ def setup_bio_g2_pd(robot: Any, bio_gripper: BioGripperG2 | None = None) -> BioG
         configure_bio_g2_mimic_constraints,
     )
 
-    gripper = bio_gripper if bio_gripper is not None else BioGripperG2(robot)
+    demo_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
+    gripper = bio_gripper if bio_gripper is not None else BioGripperG2(robot, demo_dt=demo_dt)
     if not gripper.found:
         return gripper
     configure_bio_g2_mimic_constraints(robot)

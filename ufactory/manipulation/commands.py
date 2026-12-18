@@ -15,6 +15,7 @@ from typing import Any, Callable, Sequence
 import numpy as np
 
 from ufactory.config import discover_asset_store
+from ufactory.config.models import DYNAMICS_PROFILE_RAW
 from ufactory.control import ArmController
 from ufactory.control.kinematics_chain import (
     quat_xyzw_to_rotation,
@@ -43,8 +44,7 @@ from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability
-from ufactory.safety.adapters import EnvironmentObstacle, PinocchioCollisionBackend
-from ufactory.safety.adapters.pinocchio import StageAwareObjectCollisionBackend
+from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
 from ufactory.safety.gate import sha256_file
 from ufactory.trajectory.mirror_process import paced_start_hold as paced_start_hold
 from ufactory.trajectory.segments import JointLimits, Program, Segment, make_movej
@@ -59,10 +59,13 @@ def build_arm_controller(
 ) -> ArmController:
     """Construct the unified pure-NumPy ArmController for runtime config + URDF."""
 
+    dynamics_profile = str(getattr(getattr(config, "arm", None), "dynamics_profile", DYNAMICS_PROFILE_RAW))
     return ArmController.from_robot(
         config.robot.key,
         urdf_path=urdf,
         tcp_offset_mm_rpy=tcp_offset,
+        dynamics_profile=dynamics_profile,
+        has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
         servo_rate_hz=float(config.motion.rate_hz),
         allow_approx_motion=bool(getattr(config.motion, "allow_approx_motion", False)),
     )
@@ -86,7 +89,7 @@ def build_manipulation_backends(
     )
     kinematics = build_arm_controller(config, urdf)
     collision: Any = StageAwareObjectCollisionBackend(
-        PinocchioCollisionBackend(
+        MujocoCollisionBackend(
             urdf,
             joint_names=config.robot.joint_names,
             ee_link=config.robot.ee_link,
@@ -102,11 +105,11 @@ def build_manipulation_backends(
         cap = find_end_effector_capability(config.gripper.adapter)
         backend_kind = cap.contact_collision_backend if cap is not None else None
         if backend_kind == "g2":
-            from ufactory.simulation.g2_adapter import G2ContactCollisionBackend
+            from ufactory.simulation.linkage_collision import G2ContactCollisionBackend
 
             collision = G2ContactCollisionBackend(collision, object_width_m=float(object_width_m))
         elif backend_kind == "robotiq":
-            from ufactory.simulation.robotiq_adapter import RobotiqContactCollisionBackend
+            from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
 
             collision = RobotiqContactCollisionBackend(
                 collision,
@@ -253,7 +256,13 @@ def print_sdk_sim_failures(evidence: Any, evidence_path: Path | None) -> None:
 
 def model_and_hashes(config: Any, calibration_path: Path | None, serial_number: str | None) -> tuple[Path, str, str]:
     store = discover_asset_store()
-    base = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+    base = resolve_robot_urdf(
+        config.robot.key,
+        config.robot.urdf,
+        assets_dir=config.robot.assets_dir,
+        store=store,
+        ft_sensor=getattr(config.robot, "ft_sensor", None),
+    )
     if calibration_path is None:
         calibration_hash = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
         return base, sha256_file(base), calibration_hash

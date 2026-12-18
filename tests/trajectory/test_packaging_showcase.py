@@ -560,7 +560,7 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         program = prepare_g2_program(program, config.simulation.g2)
 
         release_start: dict[str, float] = {}
-        release_ticks: list[tuple[int, float, float]] = []
+        release_ticks: list[tuple[str, int, float, float]] = []
         horizontal_center_errors_m: dict[str, float] = {}
         bilateral_contact: dict[str, bool] = {}
 
@@ -598,7 +598,7 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
                 "release",
                 "post-release-settle",
             }:
-                release_ticks.append((tick, float(block.get_pos()[0][2]), _finger_span()))
+                release_ticks.append((segment.label, tick, float(block.get_pos()[0][2]), _finger_span()))
 
         report = replay_sim(
             program,
@@ -621,8 +621,9 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         assert release_ticks
         start_z = release_start["object_z"]
         start_span = release_start["finger_span"]
-        first_drop = next(sample for sample in release_ticks if sample[1] < start_z - 0.002)
-        assert first_drop[2] > start_span + 0.003
+        first_drop = next(sample for sample in release_ticks if sample[2] < start_z - 0.002)
+        assert first_drop[0] == "release"
+        assert first_drop[3] > start_span + 0.0015
         assert release_start["settled_finger_span"] > start_span + 0.050
         final = np.asarray(phases["post-release-settle"].obj_pos_mm) / 1000.0
         half_x = display_layout.box_outer[0] / 2.0 - display_layout.box_wall

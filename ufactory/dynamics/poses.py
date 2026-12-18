@@ -48,7 +48,7 @@ def _yaml_robot_key(robot_key: str) -> str:
 def _lerp_deg(a_deg: Sequence[float], b_deg: Sequence[float], t: float) -> np.ndarray:
     a = np.deg2rad(np.asarray(a_deg, dtype=np.float64))
     b = np.deg2rad(np.asarray(b_deg, dtype=np.float64))
-    return a + float(t) * (b - a)
+    return np.asarray(a + float(t) * (b - a), dtype=np.float64)
 
 
 def expand_round_trip(

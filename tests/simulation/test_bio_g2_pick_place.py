@@ -36,7 +36,7 @@ def ik_sim():
     return sim
 
 
-@pytest.mark.parametrize("substeps", [8, 32])
+@pytest.mark.parametrize("substeps", [2, 8])
 def test_scene_is_hidden_even_for_visual_run(monkeypatch, substeps):
     gs = pytest.importorskip("genesis")
 
@@ -46,10 +46,10 @@ def test_scene_is_hidden_even_for_visual_run(monkeypatch, substeps):
     def capture_scene(**kwargs):
         assert kwargs["show_viewer"] is False
         assert kwargs["sim_options"].substeps == substeps
-        assert kwargs["sim_options"].dt == 0.02
+        assert kwargs["sim_options"].dt == pytest.approx(0.004)
         assert kwargs["viewer_options"].refresh_rate == 30
         assert kwargs["viewer_options"].realtime_factor is None
-        assert kwargs["rigid_options"].constraint_timeconst == 0.005
+        assert kwargs["rigid_options"].constraint_timeconst == pytest.approx(0.005)
         assert kwargs["rigid_options"].tolerance is None
         raise SceneRequested
 
@@ -593,13 +593,12 @@ def test_transport_cli_rejects_invalid_speed(value):
     assert exc.value.code == 2
 
 
-def test_substeps_cli_default_and_allowed_values(monkeypatch, tmp_path):
+def test_substeps_default_and_config_override(monkeypatch, tmp_path):
     from ufactory.cli import pick_place as pick_place_cli
 
     with pytest.raises(SystemExit):
         pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "16"])
-    pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
+    pytest.importorskip("mujoco")
 
     seen = []
     monkeypatch.setattr(
@@ -626,16 +625,21 @@ def test_substeps_cli_default_and_allowed_values(monkeypatch, tmp_path):
         )
         == 0
     )
-    assert (seen[-1]["substeps"], seen[-1]["transport_speed_mm_s"]) == (8, 250)
+    assert pick_place.DEFAULT_SUBSTEPS == 2
+    assert (seen[-1]["substeps"], seen[-1]["transport_speed_mm_s"]) == (2, 250)
     assert seen[-1]["summary_path"] == sim_report_path
     import json
 
     assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True
+    overlay = tmp_path / "bio_8.yaml"
+    overlay.write_text("schema_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
     assert (
-        pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "32"])
+        pick_place_cli.main(
+            ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--config", str(overlay)]
+        )
         == 0
     )
-    assert seen[-1]["substeps"] == 32
+    assert seen[-1]["substeps"] == 8
 
 
 @pytest.mark.parametrize(
@@ -644,7 +648,7 @@ def test_substeps_cli_default_and_allowed_values(monkeypatch, tmp_path):
 )
 def test_substep_comparison_enforces_position_and_force_thresholds(position_delta, force_delta, passed):
     first = {
-        "substeps": 8,
+        "substeps": 2,
         "backend": "gpu",
         "speed_mm_s": 166,
         "transport_speed_mm_s": 250,
@@ -658,7 +662,7 @@ def test_substep_comparison_enforces_position_and_force_thresholds(position_delt
         },
     }
     second = first | {
-        "substeps": 32,
+        "substeps": 8,
         "metrics": first["metrics"]
         | {
             "final_kit_xyz_mm": [380.0 + position_delta, 120.0, 437.175],

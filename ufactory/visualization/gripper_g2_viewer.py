@@ -67,7 +67,8 @@ def setup_gripper_pd(robot, gripper_dof_idx: list[int], all_gripper_dof_idx: lis
     robot._ufactory_g2_controller = G2GenesisController(
         robot, robot.get_link("left_finger"), robot.get_link("right_finger")
     )
-    robot._ufactory_g2_demo_cycle = G2DemoCycle()
+    demo_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
+    robot._ufactory_g2_demo_cycle = G2DemoCycle(dt=demo_dt)
     set_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, GRIPPER_OPEN)
 
 
@@ -93,18 +94,25 @@ def set_gripper_pose(robot, gripper_dof_idx: list[int], all_gripper_dof_idx: lis
         robot.set_dofs_position(np.full(len(active), value), active)
         adapter.reset(gap_mm)
         adapter.command(gap_mm)
-        adapter.apply()
+        adapter.apply(float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)))
         return
     target = np.full(len(active), value)
     robot.set_dofs_position(target, active)
     robot.control_dofs_position(target, active)
 
 
-def control_gripper_pose(robot, gripper_dof_idx: list[int], all_gripper_dof_idx: list[int], value: float) -> None:
+def control_gripper_pose(
+    robot,
+    gripper_dof_idx: list[int],
+    all_gripper_dof_idx: list[int],
+    value: float,
+    dt: float | None = None,
+) -> None:
     adapter = robot._ufactory_g2_controller
     position, speed, force = getattr(robot, "_ufactory_g2_demo_settings", (0, 50, 50))
+    step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)) if dt is None else float(dt)
     adapter.command(position if value > GRIPPER_OPEN else 84, speed, force)
-    adapter.apply(0.02)
+    adapter.apply(step_dt)
 
 
 def gripper_demo_target(step: int) -> float:

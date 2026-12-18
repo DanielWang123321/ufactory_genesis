@@ -383,7 +383,7 @@ class VacuumProfileAdapter(ConfiguredGripperAdapter):
         return code
 
 
-_ADAPTERS = {
+_ADAPTERS: dict[str, type[ConfiguredGripperAdapter]] = {
     "g2": G2Adapter,
     "bio_g2": BioG2Adapter,
     "lite6": Lite6Adapter,
@@ -399,7 +399,5 @@ def create_gripper_adapter(profile: GripperProfile, *, hardware_version: int = 1
     except KeyError as exc:
         raise ValueError(f"unknown gripper adapter: {profile.adapter}") from exc
     if adapter_type is VacuumProfileAdapter:
-        adapter: GripperAdapter = VacuumProfileAdapter(profile, hardware_version=hardware_version)
-        return adapter
-    adapter = adapter_type(profile)
-    return adapter
+        return VacuumProfileAdapter(profile, hardware_version=hardware_version)
+    return adapter_type(profile)

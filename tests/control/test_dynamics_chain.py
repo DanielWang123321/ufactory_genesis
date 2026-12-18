@@ -1,4 +1,4 @@
-"""Unit and Pinocchio parity tests for ArmDynamicsChain, analytical LSPB, and ArmController dynamics/overload."""
+"""Unit and MuJoCo parity tests for ArmDynamicsChain, analytical LSPB, and ArmController dynamics/overload."""
 
 from __future__ import annotations
 
@@ -160,8 +160,9 @@ def test_joint_lspb_trajectory_analytical_derivatives() -> None:
 
 
 @pytest.mark.parametrize("robot_key", ROBOT_KEYS)
-def test_pinocchio_rnea_and_gravity_parity(robot_key: str) -> None:
-    pin = pytest.importorskip("pinocchio")
+def test_mujoco_rnea_and_gravity_parity(robot_key: str) -> None:
+    mujoco = pytest.importorskip("mujoco")
+    from ufactory.dynamics.reference import MujocoReference
 
     runtime = get_robot_runtime_profile(robot_key)
     urdf_path = robot_urdf(robot_key)
@@ -171,9 +172,8 @@ def test_pinocchio_rnea_and_gravity_parity(robot_key: str) -> None:
         dynamics_profile="raw",
     )
 
-    pin_model = pin.buildModelFromUrdf(str(urdf_path))
-    pin_data = pin_model.createData()
-    assert pin_model.nq == chain_dyn.chain.dof
+    ref = MujocoReference(urdf_path)
+    assert ref.model.nq == chain_dyn.chain.dof
 
     rng = np.random.default_rng(42)
     for _ in range(4):
@@ -181,74 +181,93 @@ def test_pinocchio_rnea_and_gravity_parity(robot_key: str) -> None:
         qd = rng.uniform(-1.5, 1.5, size=chain_dyn.chain.dof)
         qdd = rng.uniform(-3.0, 3.0, size=chain_dyn.chain.dof)
 
-        tau_pin = pin.rnea(pin_model, pin_data, q, qd, qdd)
+        tau_mj = ref.rnea(q, qd, qdd)
         tau_our = chain_dyn.rnea_rigid(q, qd, qdd)
-        np.testing.assert_allclose(tau_our, tau_pin, atol=1e-10, rtol=1e-10)
+        np.testing.assert_allclose(tau_our, tau_mj, atol=1e-10, rtol=1e-10)
 
-        g_pin = pin.computeGeneralizedGravity(pin_model, pin_data, q)
+        g_mj = ref.gravity(q)
         g_our = chain_dyn.gravity(q)
-        np.testing.assert_allclose(g_our, g_pin, atol=1e-10, rtol=1e-10)
+        np.testing.assert_allclose(g_our, g_mj, atol=1e-10, rtol=1e-10)
 
-    # Check inverse_dynamics vs manual Pinocchio + armature + damping + frictionloss
+    # Check inverse_dynamics vs manual MuJoCo RNEA + armature + damping + frictionloss
     q = rng.uniform(-0.8, 0.8, size=chain_dyn.chain.dof)
     qd = rng.uniform(-1.2, 1.2, size=chain_dyn.chain.dof)
     qdd = rng.uniform(-2.0, 2.0, size=chain_dyn.chain.dof)
-    tau_pin = pin.rnea(pin_model, pin_data, q, qd, qdd)
+    tau_mj = ref.rnea(q, qd, qdd)
     tau_em = chain_dyn.armature * qdd + chain_dyn.damping * qd + chain_dyn.frictionloss * np.tanh(qd / 0.05)
-    np.testing.assert_allclose(chain_dyn.inverse_dynamics(q, qd, qdd), tau_pin + tau_em, atol=1e-10)
+    np.testing.assert_allclose(chain_dyn.inverse_dynamics(q, qd, qdd), tau_mj + tau_em, atol=1e-10)
 
-    # Check non-zero TcpLoad + tilted gravity direction against Pinocchio
+    # Check non-zero TcpLoad + tilted gravity direction against MuJoCo
     mass = 3.0
     com_m = np.array([0.01, -0.02, 0.021], dtype=np.float64)
     iner_mat = _cylinder_inertia(mass, 0.11, 0.042)
-    load_pin = pin.Inertia(mass, com_m, iner_mat)
-    ee_fid = pin_model.getFrameId(runtime.arm.ee_link)
-    ee_frame = pin_model.frames[ee_fid]
-    loaded_pin = pin_model.copy()
-    loaded_pin.inertias[ee_frame.parentJoint] = loaded_pin.inertias[ee_frame.parentJoint] + ee_frame.placement.act(
-        load_pin
-    )
     dir_raw = np.array([0.2, -0.3, -0.9], dtype=np.float64)
     dir_unit = dir_raw / np.linalg.norm(dir_raw)
-    loaded_pin.gravity.linear = STANDARD_GRAVITY_M_S2 * dir_unit
-    loaded_data = loaded_pin.createData()
+
+    spec = mujoco.MjSpec.from_file(str(urdf_path))
+    spec.compiler.fusestatic = False
+    spec.option.gravity = (STANDARD_GRAVITY_M_S2 * dir_unit).tolist()
+    ee_body = next(b for b in spec.bodies if b.name == runtime.arm.ee_link)
+    load_body = ee_body.add_body()
+    load_body.name = "test_tcp_load"
+    load_body.explicitinertial = True
+    load_body.mass = mass
+    load_body.pos = [0.0, 0.0, 0.0]
+    load_body.ipos = com_m.tolist()
+    load_body.fullinertia = [
+        float(iner_mat[0, 0]),
+        float(iner_mat[1, 1]),
+        float(iner_mat[2, 2]),
+        float(iner_mat[0, 1]),
+        float(iner_mat[0, 2]),
+        float(iner_mat[1, 2]),
+    ]
+    loaded_model = spec.compile()
+    loaded_model.dof_damping[:] = 0.0
+    loaded_model.dof_frictionloss[:] = 0.0
+    loaded_model.dof_armature[:] = 0.0
+    loaded_model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_LIMIT)
+    loaded_data = mujoco.MjData(loaded_model)
 
     our_loaded = chain_dyn.with_tcp_load(mass, com_m, inertia_kg_m2=iner_mat).with_gravity_direction(dir_raw)
-    np.testing.assert_allclose(
-        our_loaded.rnea_rigid(q, qd, qdd),
-        pin.rnea(loaded_pin, loaded_data, q, qd, qdd),
-        atol=1e-10,
-        rtol=1e-10,
-    )
-    np.testing.assert_allclose(
-        our_loaded.gravity(q),
-        pin.computeGeneralizedGravity(loaded_pin, loaded_data, q),
-        atol=1e-10,
-        rtol=1e-10,
-    )
+    loaded_data.qpos[:] = q
+    loaded_data.qvel[:] = qd
+    loaded_data.qacc[:] = qdd
+    mujoco.mj_kinematics(loaded_model, loaded_data)
+    mujoco.mj_comPos(loaded_model, loaded_data)
+    mujoco.mj_comVel(loaded_model, loaded_data)
+    tau_loaded = np.zeros(loaded_model.nv, dtype=np.float64)
+    mujoco.mj_rne(loaded_model, loaded_data, 1, tau_loaded)
+    np.testing.assert_allclose(our_loaded.rnea_rigid(q, qd, qdd), tau_loaded, atol=1e-10, rtol=1e-10)
+
+    loaded_data.qpos[:] = q
+    loaded_data.qvel[:] = 0.0
+    loaded_data.qacc[:] = 0.0
+    mujoco.mj_forward(loaded_model, loaded_data)
+    np.testing.assert_allclose(our_loaded.gravity(q), loaded_data.qfrc_bias, atol=1e-10, rtol=1e-10)
 
 
-def test_pinocchio_bio_g2_subtree_gravity_parity() -> None:
-    pin = pytest.importorskip("pinocchio")
+def test_mujoco_bio_g2_subtree_gravity_parity() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    from ufactory.dynamics.reference import MujocoReference
 
     arm_joints = pick_place.ARM_JOINT_NAMES
     combo_urdf = pick_place.COMBO_MODEL_PATH
     dyn = ArmDynamicsChain.from_urdf(combo_urdf, arm_joints, robot_key="xarm6")
 
-    pin_model = pin.buildModelFromUrdf(str(combo_urdf))
-    pin_data = pin_model.createData()
-
+    ref = MujocoReference(combo_urdf)
     q_arm = np.array([0.2, -0.6, 0.4, -0.3, 0.7, -0.2], dtype=np.float64)
-
-    q_pin = pin.neutral(pin_model)
+    q_full = ref.model.qpos0.copy()
+    dof_indices: list[int] = []
     for jname, val in zip(arm_joints, q_arm, strict=True):
-        jid = pin_model.getJointId(jname)
-        q_pin[pin_model.joints[jid].idx_q] = val
+        jid = int(mujoco.mj_name2id(ref.model, mujoco.mjtObj.mjOBJ_JOINT, jname))
+        q_full[int(ref.model.jnt_qposadr[jid])] = val
+        dof_indices.append(int(ref.model.jnt_dofadr[jid]))
 
-    g_pin_full = pin.computeGeneralizedGravity(pin_model, pin_data, q_pin)
-    g_pin_arm = np.array([g_pin_full[pin_model.joints[pin_model.getJointId(j)].idx_v] for j in arm_joints])
+    g_mj_full = ref.gravity(q_full)
+    g_mj_arm = g_mj_full[dof_indices]
     g_our = dyn.gravity(q_arm)
-    np.testing.assert_allclose(g_our, g_pin_arm, atol=1e-11)
+    np.testing.assert_allclose(g_our, g_mj_arm, atol=1e-11)
 
 
 def test_arm_controller_dynamics_api_and_hardware_forwarding() -> None:

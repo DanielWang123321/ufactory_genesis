@@ -114,7 +114,12 @@ def add_contact_sensor(
 
 
 def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
-    """Work around Genesis SimpleSensor.reset fancy-indexing copy bug on ``_cur_random_walk``."""
+    """Work around Genesis SimpleSensor.reset fancy-indexing copy bug on ``_cur_random_walk``.
+
+    Confirmed still present in Genesis 1.6.0 (``base_sensor.py`` writes to a copy via
+    ``_cur_random_walk[envs_idx, ...].fill_(0.0)``). Use device-side indexing to avoid
+    CUDA host-scalar synchronization on partial resets.
+    """
 
     metadata_map = getattr(manager, "_sensors_metadata", None)
     if not isinstance(metadata_map, Mapping) or not metadata_map:
@@ -136,7 +141,44 @@ def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
                 if hasattr(resolved_idx, "to") and hasattr(cur_rw, "device")
                 else resolved_idx
             )
-            cur_rw[idx] = 0.0
+            idx_dtype = getattr(idx, "dtype", None)
+            is_bool_dtype = idx_dtype is not None and (idx_dtype is bool or str(idx_dtype) in {"torch.bool", "bool"})
+            is_float_dtype = bool(getattr(idx_dtype, "is_floating_point", False))
+            if (
+                hasattr(cur_rw, "index_fill_")
+                and hasattr(idx, "ndim")
+                and idx.ndim == 1
+                and idx_dtype is not None
+                and not is_bool_dtype
+                and not is_float_dtype
+                and hasattr(idx, "long")
+            ):
+                cur_rw.index_fill_(0, idx.long(), 0.0)
+            elif hasattr(cur_rw, "new_zeros"):
+                cur_rw[idx] = cur_rw.new_zeros(())
+            else:
+                cur_rw[idx] = 0.0
+
+
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"})
+
+
+def _normalize_envs_idx(envs_idx: Any) -> Any:
+    """Convert non-empty Python boolean sequences into ``torch.bool`` masks for Genesis."""
+
+    if (
+        isinstance(envs_idx, (list, tuple))
+        and envs_idx
+        and _is_bool_scalar(envs_idx[0])
+        and all(_is_bool_scalar(v) for v in envs_idx[1:])
+    ):
+        try:
+            import torch
+        except ImportError:
+            return envs_idx
+        return torch.tensor([bool(v) for v in envs_idx], dtype=torch.bool)
+    return envs_idx
 
 
 def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
@@ -149,8 +191,9 @@ def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
         raise GenesisCompatibilityError(
             "Genesis scene does not expose _sim._sensor_manager.reset for partial sensor reset."
         )
-    reset_fn(envs_idx=envs_idx)
-    _clear_sensor_random_walk(sim, manager, envs_idx)
+    normalized_idx = _normalize_envs_idx(envs_idx)
+    reset_fn(envs_idx=normalized_idx)
+    _clear_sensor_random_walk(sim, manager, normalized_idx)
 
 
 __all__ = [

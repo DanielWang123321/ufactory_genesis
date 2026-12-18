@@ -12,6 +12,7 @@ singularity avoidance.
 from __future__ import annotations
 
 import math
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -21,7 +22,25 @@ from typing import Any
 import numpy as np
 
 from ufactory.config.assets import AssetStore, discover_asset_store
-from ufactory.config.models import DYNAMICS_PROFILE_RAW
+from ufactory.config.models import (
+    DYNAMICS_PROFILE_RAW,
+)
+from ufactory.config.models import (
+    FIRMWARE_CONTROL_RATE_HZ_NO_FT as FIRMWARE_CONTROL_RATE_HZ_NO_FT,
+)
+from ufactory.config.models import (
+    FIRMWARE_CONTROL_RATE_HZ_WITH_FT as FIRMWARE_CONTROL_RATE_HZ_WITH_FT,
+)
+from ufactory.config.models import (
+    resolve_firmware_control_rate_hz as resolve_firmware_control_rate_hz,
+)
+from ufactory.control.collision_detection import (
+    DEFAULT_COLLISION_SENSITIVITY,
+    MAX_COLLISION_SENSITIVITY,
+    MIN_COLLISION_SENSITIVITY,
+    CollisionCheckResult,
+    CurrentCollisionDetector,
+)
 from ufactory.control.dynamics_chain import (
     DEFAULT_GRAVITY_DIRECTION,
     ArmDynamicsChain,
@@ -49,7 +68,8 @@ from ufactory.control.solvers import (
     solve_cartesian_step,
     solve_exact_ik,
 )
-from ufactory.robots.assembly import resolve_robot_urdf
+from ufactory.kinematics.tcp_offset import ensure_tcp_offset_reported
+from ufactory.robots.assembly import FT_SENSOR_PREFIX, resolve_robot_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.types import FloatArray
 
@@ -65,11 +85,28 @@ ERROR_NONE = 0
 ERROR_IK_FAILED = 21
 ERROR_OVERSPEED = 24
 ERROR_OVERLOAD = 31
+ERROR_COLLISION = ERROR_OVERLOAD
 ERROR_INVALID_MODE = -1
 ERROR_INVALID_ARG = -2
 
-DEFAULT_CONTROL_RATE_HZ = 250.0  # Firmware Mode 0 internal interpolation rate (4 ms)
+DEFAULT_CONTROL_RATE_HZ = FIRMWARE_CONTROL_RATE_HZ_NO_FT
 DEFAULT_SERVO_RATE_HZ = 50.0  # Default Mode 1 streaming rate (20 ms)
+_HARDWARE_REPORT_SETTLE_WINDOW_S = 0.5
+
+
+def _urdf_has_ft_sensor(urdf_path: Path) -> bool:
+    """Detect whether a resolved URDF includes a mounted F/T sensor link."""
+    import xml.etree.ElementTree as ET
+
+    if not urdf_path.is_file():
+        return False
+    try:
+        root = ET.parse(urdf_path).getroot()
+    except (OSError, ET.ParseError):
+        return False
+    return any((link.get("name") or "").startswith(FT_SENSOR_PREFIX) for link in root.findall("link"))
+
+
 MIN_SERVO_RATE_HZ = 30.0
 MAX_SERVO_RATE_HZ = 250.0
 
@@ -127,6 +164,97 @@ def _resolve_robot_urdf_path(
     )
 
 
+def _extract_sdk_code(raw: Any) -> int:
+    """Normalize xArm SDK return codes (handles list/tuple replies such as ``[0]`` in SDK 1.18.4)."""
+
+    if isinstance(raw, (list, tuple)):
+        if not raw:
+            raise ValueError("hardware SDK returned an empty status sequence")
+        raw = raw[0]
+    if isinstance(raw, bool):
+        raise TypeError("hardware SDK return code must be an integer, got bool")
+    return int(raw)
+
+
+def _unpack_sdk_get_reply(raw: Any) -> tuple[int, Any]:
+    """Unpack ``(code, value)`` hardware SDK query responses."""
+
+    if not isinstance(raw, (list, tuple)) or len(raw) < 2:
+        raise ValueError(f"hardware SDK getter must return (code, value), got {type(raw).__name__}")
+    return _extract_sdk_code(raw[0]), raw[1]
+
+
+def _parse_vec(raw: Any, length: int) -> list[float] | None:
+    """Parse a finite numeric vector of exact ``length`` without bool elements."""
+
+    if isinstance(raw, (str, bytes, bytearray)):
+        return None
+    try:
+        seq = np.asarray(raw, dtype=object).reshape(-1).tolist() if isinstance(raw, np.ndarray) else list(raw)
+    except TypeError:
+        return None
+    if len(seq) != length:
+        return None
+    out: list[float] = []
+    for item in seq:
+        if isinstance(item, bool) or not isinstance(item, (int, float, np.integer, np.floating)):
+            return None
+        fv = float(item)
+        if not math.isfinite(fv):
+            return None
+        out.append(fv)
+    return out
+
+
+def _parse_tcp_load_payload(raw: Any) -> tuple[float, list[float]] | None:
+    """Parse XArmAPI ``tcp_load`` payloads ``[weight_kg, [x_mm, y_mm, z_mm]]``."""
+
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2:
+        return None
+    w_raw, com_raw = raw[0], raw[1]
+    if isinstance(w_raw, bool) or not isinstance(w_raw, (int, float, np.integer, np.floating)):
+        return None
+    weight = float(w_raw)
+    if not math.isfinite(weight) or weight < 0.0:
+        return None
+    com = _parse_vec(com_raw, 3)
+    if com is None:
+        return None
+    return (weight, com)
+
+
+def _map_hardware_reported_state(reported_state: int) -> int:
+    """Map xArm protocol reported state (1/2=ready, 3=pause, 4/5=stop) to ArmController state."""
+
+    if reported_state in (0, 1, 2):
+        return STATE_READY
+    if reported_state == STATE_PAUSE:
+        return STATE_PAUSE
+    return STATE_STOP
+
+
+def _parse_hardware_angles(raw: Any, dof: int) -> FloatArray | None:
+    """Parse the first ``dof`` finite joint angles from a hardware SDK sequence."""
+
+    if isinstance(raw, (str, bytes, bytearray)):
+        return None
+    try:
+        seq = np.asarray(raw, dtype=object).reshape(-1).tolist() if isinstance(raw, np.ndarray) else list(raw)
+    except TypeError:
+        return None
+    if len(seq) < dof:
+        return None
+    out: list[float] = []
+    for item in seq[:dof]:
+        if isinstance(item, bool) or not isinstance(item, (int, float, np.integer, np.floating)):
+            return None
+        fv = float(item)
+        if not math.isfinite(fv):
+            return None
+        out.append(fv)
+    return np.asarray(out, dtype=np.float64)
+
+
 def _smooth_velocities(qd: FloatArray) -> FloatArray:
     """Light 5-point smoothing applied only to noisy non-analytical velocity sequences."""
     if qd.shape[0] < 5:
@@ -147,22 +275,38 @@ class ArmController:
         chain: CalibratedKinematicsChain,
         *,
         dynamics: ArmDynamicsChain | None = None,
-        control_rate_hz: float = DEFAULT_CONTROL_RATE_HZ,
+        control_rate_hz: float | None = None,
+        has_ft_sensor: bool = False,
         servo_rate_hz: float = DEFAULT_SERVO_RATE_HZ,
         allow_approx_motion: bool = False,
         approx_config: ApproxMotionConfig | None = None,
         joint_speed_limit_rad_s: float = DEFAULT_HARDWARE_JOINT_SPEED_LIMIT_RAD_S,
         check_torque_limits: bool = True,
         overload_duration_s: float = 0.0,
+        collision_sensitivity: int = DEFAULT_COLLISION_SENSITIVITY,
+        collision_rebound: bool = False,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
     ) -> None:
-        if not math.isfinite(control_rate_hz) or control_rate_hz <= 0.0:
+        if not isinstance(has_ft_sensor, bool):
+            raise TypeError(f"has_ft_sensor must be a bool, got {type(has_ft_sensor).__name__}")
+        resolved_control_rate_hz = (
+            resolve_firmware_control_rate_hz(has_ft_sensor=has_ft_sensor)
+            if control_rate_hz is None
+            else float(control_rate_hz)
+        )
+        if (
+            isinstance(control_rate_hz, bool)
+            or not math.isfinite(resolved_control_rate_hz)
+            or resolved_control_rate_hz <= 0.0
+        ):
             raise ValueError("control_rate_hz must be finite and positive")
         if not math.isfinite(servo_rate_hz) or not (MIN_SERVO_RATE_HZ <= servo_rate_hz <= MAX_SERVO_RATE_HZ):
             raise ValueError(f"servo_rate_hz must lie in [{MIN_SERVO_RATE_HZ}, {MAX_SERVO_RATE_HZ}] Hz")
         if not isinstance(allow_approx_motion, bool):
             raise TypeError("allow_approx_motion must be a bool")
+        if not isinstance(collision_rebound, bool):
+            raise TypeError("collision_rebound must be a bool")
         if not math.isfinite(joint_speed_limit_rad_s) or joint_speed_limit_rad_s <= 0.0:
             raise ValueError("joint_speed_limit_rad_s must be finite and positive")
         if not math.isfinite(overload_duration_s) or overload_duration_s < 0.0:
@@ -172,17 +316,26 @@ class ArmController:
 
         self._chain = chain
         self._dynamics = dynamics
-        self._control_rate_hz = float(control_rate_hz)
+        self._has_ft_sensor = has_ft_sensor
+        self._control_rate_hz = resolved_control_rate_hz
         self._servo_rate_hz = float(servo_rate_hz)
         self._allow_approx_motion = bool(allow_approx_motion)
         self._approx_config = approx_config or ApproxMotionConfig()
         self._joint_speed_limit_rad_s = float(joint_speed_limit_rad_s)
         self._check_torque_limits = bool(check_torque_limits)
         self._overload_duration_s = float(overload_duration_s)
+        self._collision_rebound = bool(collision_rebound)
+        self._report_tau_or_i: int = 0
         self._hardware_arm = hardware_arm
 
         self._fallback_tcp_load = TcpLoad()
         self._fallback_gravity_direction: FloatArray = np.asarray(DEFAULT_GRAVITY_DIRECTION, dtype=np.float64)
+        self._collision_detector = CurrentCollisionDetector(
+            chain.robot_key,
+            chain.dof,
+            sensitivity=collision_sensitivity,
+            kt_output_nm_per_a=None if dynamics is None else dynamics.kt_output_nm_per_a,
+        )
 
         self._mode: int = MODE_POSITION
         self._state: int = STATE_READY
@@ -194,6 +347,16 @@ class ArmController:
         self._servo_overload_s: FloatArray = np.zeros(chain.dof, dtype=np.float64)
         self._last_motion: PlannedMotion | None = None
         self._last_step: IKStepResult | None = None
+        self._last_collision_check: CollisionCheckResult | None = None
+        self._latched_collision: CollisionCheckResult | None = None
+        self._rebounded_collision: CollisionCheckResult | None = None
+        self._pending_collision_sensitivity: tuple[int, float] | None = None
+        self._pending_collision_rebound: tuple[bool, float] | None = None
+        self._pending_tcp_offset: tuple[FloatArray, float] | None = None
+        self._pending_tcp_load: tuple[float, FloatArray, float] | None = None
+        self._pending_gravity_direction: tuple[FloatArray, float] | None = None
+        if self._hardware_arm is not None:
+            self._sync_initial_hardware_state(sync_angles=(initial_q_rad is None))
 
     @classmethod
     def from_robot(
@@ -209,13 +372,16 @@ class ArmController:
         tcp_load_kg: float = 0.0,
         tcp_load_com_mm: Sequence[float] | FloatArray = (0.0, 0.0, 0.0),
         gravity_direction: Sequence[float] | FloatArray = DEFAULT_GRAVITY_DIRECTION,
-        control_rate_hz: float = DEFAULT_CONTROL_RATE_HZ,
+        control_rate_hz: float | None = None,
+        has_ft_sensor: bool | None = None,
         servo_rate_hz: float = DEFAULT_SERVO_RATE_HZ,
         allow_approx_motion: bool = False,
         approx_config: ApproxMotionConfig | None = None,
         joint_speed_limit_rad_s: float = DEFAULT_HARDWARE_JOINT_SPEED_LIMIT_RAD_S,
         check_torque_limits: bool = True,
         overload_duration_s: float = 0.0,
+        collision_sensitivity: int = DEFAULT_COLLISION_SENSITIVITY,
+        collision_rebound: bool = False,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
         asset_store: AssetStore | None = None,
@@ -223,6 +389,7 @@ class ArmController:
         """Instantiate a unified controller for any of the 5 UFACTORY arms."""
 
         resolved_urdf = _resolve_robot_urdf_path(robot_key, urdf_path=urdf_path, asset_store=asset_store)
+        resolved_has_ft_sensor = _urdf_has_ft_sensor(resolved_urdf) if has_ft_sensor is None else has_ft_sensor
         chain = CalibratedKinematicsChain.from_robot(
             robot_key,
             urdf_path=resolved_urdf,
@@ -248,12 +415,15 @@ class ArmController:
             chain,
             dynamics=dynamics,
             control_rate_hz=control_rate_hz,
+            has_ft_sensor=resolved_has_ft_sensor,
             servo_rate_hz=servo_rate_hz,
             allow_approx_motion=allow_approx_motion,
             approx_config=approx_config,
             joint_speed_limit_rad_s=joint_speed_limit_rad_s,
             check_torque_limits=check_torque_limits,
             overload_duration_s=overload_duration_s,
+            collision_sensitivity=collision_sensitivity,
+            collision_rebound=collision_rebound,
             initial_q_rad=initial_q_rad,
             hardware_arm=hardware_arm,
         )
@@ -281,6 +451,10 @@ class ArmController:
         return self._control_rate_hz
 
     @property
+    def has_ft_sensor(self) -> bool:
+        return self._has_ft_sensor
+
+    @property
     def servo_rate_hz(self) -> float:
         return self._servo_rate_hz
 
@@ -296,26 +470,206 @@ class ArmController:
     def error_code(self) -> int:
         return self._error_code
 
+    def _hardware_rich_report_available(self) -> bool:
+        if self._hardware_arm is None:
+            return False
+        inner = getattr(self._hardware_arm, "_arm", None)
+        if inner is not None:
+            return (
+                bool(getattr(inner, "_enable_report", True)) and str(getattr(inner, "_report_type", "rich")) == "rich"
+            )
+        return True
+
+    def _read_hardware_angles_rad(self) -> tuple[int, FloatArray | None]:
+        hw = self._hardware_arm
+        if hw is None:
+            return (ERROR_NONE, None)
+        getter = getattr(hw, "get_servo_angle", None)
+        if not callable(getter):
+            return (ERROR_NONE, None)
+        code, raw = _unpack_sdk_get_reply(getter(is_radian=True))
+        if code != ERROR_NONE:
+            return (code, None)
+        parsed = _parse_hardware_angles(raw, self.dof)
+        if parsed is None:
+            raise ValueError(f"hardware_arm.get_servo_angle returned invalid {self.dof}-DOF angles")
+        return (ERROR_NONE, parsed)
+
+    def _sync_initial_hardware_state(self, *, sync_angles: bool) -> None:
+        hw = self._hardware_arm
+        if hw is None:
+            return
+        if sync_angles and callable(getattr(hw, "get_servo_angle", None)):
+            code, q_hw = self._read_hardware_angles_rad()
+            if code != ERROR_NONE or q_hw is None:
+                raise RuntimeError(f"hardware_arm.get_servo_angle failed during initialization (SDK code={code})")
+            self._q_rad = q_hw.copy()
+
+        mode_getter = getattr(hw, "get_mode", None)
+        if callable(mode_getter):
+            m_code, m_val = _unpack_sdk_get_reply(mode_getter())
+            if m_code == ERROR_NONE and not isinstance(m_val, bool) and isinstance(m_val, (int, np.integer)):
+                self._mode = int(m_val)
+        elif self._hardware_rich_report_available() and hasattr(hw, "mode"):
+            m_val = hw.mode
+            if not isinstance(m_val, bool) and isinstance(m_val, (int, np.integer)):
+                self._mode = int(m_val)
+
+        state_getter = getattr(hw, "get_state", None)
+        if callable(state_getter):
+            s_code, s_val = _unpack_sdk_get_reply(state_getter())
+            if s_code == ERROR_NONE and not isinstance(s_val, bool) and isinstance(s_val, (int, np.integer)):
+                self._state = _map_hardware_reported_state(int(s_val))
+            elif s_code != ERROR_NONE:
+                self._state = STATE_STOP
+        elif self._hardware_rich_report_available() and hasattr(hw, "state"):
+            s_val = hw.state
+            if not isinstance(s_val, bool) and isinstance(s_val, (int, np.integer)):
+                self._state = _map_hardware_reported_state(int(s_val))
+
+        err_getter = getattr(hw, "get_err_warn_code", None)
+        if callable(err_getter):
+            e_code, e_val = _unpack_sdk_get_reply(err_getter())
+            if e_code == ERROR_NONE and isinstance(e_val, (list, tuple, np.ndarray)) and len(e_val) >= 1:
+                err_item = e_val[0]
+                if not isinstance(err_item, bool) and isinstance(err_item, (int, np.integer)):
+                    self._error_code = int(err_item)
+        elif self._hardware_rich_report_available() and hasattr(hw, "error_code"):
+            err_item = hw.error_code
+            if not isinstance(err_item, bool) and isinstance(err_item, (int, np.integer)):
+                self._error_code = int(err_item)
+
+        if self._error_code != ERROR_NONE:
+            self._state = STATE_STOP
+
+    def _local_tcp_load(self) -> tuple[float, FloatArray]:
+        load = self._fallback_tcp_load if self._dynamics is None else self._dynamics.tcp_load
+        return float(load.mass_kg), np.asarray(load.com_m * 1000.0, dtype=np.float64)
+
+    def _local_gravity_direction(self) -> FloatArray:
+        if self._dynamics is None:
+            return self._fallback_gravity_direction.copy()
+        return self._dynamics.gravity_direction.copy()
+
+    def _commit_local_chain(self, new_chain: CalibratedKinematicsChain) -> None:
+        self._chain = new_chain
+        if self._dynamics is not None:
+            self._dynamics = ArmDynamicsChain(
+                chain=new_chain,
+                link_inertias=self._dynamics.link_inertias,
+                effort_limits=self._dynamics.effort_limits,
+                armature=self._dynamics.armature,
+                damping=self._dynamics.damping,
+                frictionloss=self._dynamics.frictionloss,
+                gravity_direction=self._dynamics.gravity_direction,
+                gravity_vector=self._dynamics.gravity_vector,
+                tcp_load=self._dynamics.tcp_load,
+                dynamics_profile=self._dynamics.dynamics_profile,
+                base_mass_kg=self._dynamics.base_mass_kg,
+                kt_output_nm_per_a=self._dynamics.kt_output_nm_per_a,
+            )
+
+    def _apply_local_tcp_offset(self, offset_rad: FloatArray) -> None:
+        if np.allclose(offset_rad, self._chain.tcp_offset_mm_rpy, atol=1e-9, rtol=0.0):
+            return
+        self._commit_local_chain(self._chain.with_tcp_offset(offset_rad))
+
+    def _apply_local_tcp_load(self, weight_kg: float, com_mm: Sequence[float] | FloatArray) -> None:
+        w = float(weight_kg)
+        com_mm_arr: FloatArray = np.asarray(com_mm, dtype=np.float64).reshape(3)
+        cur_w, cur_com_mm = self._local_tcp_load()
+        if math.isclose(w, cur_w, rel_tol=0.0, abs_tol=1e-9) and np.allclose(
+            com_mm_arr, cur_com_mm, atol=1e-9, rtol=0.0
+        ):
+            return
+        com_m: FloatArray = np.asarray(com_mm_arr * 1e-3, dtype=np.float64)
+        new_dynamics = None if self._dynamics is None else self._dynamics.with_tcp_load(w, com_m)
+        self._fallback_tcp_load = TcpLoad(mass_kg=w, com_m=com_m)
+        if new_dynamics is not None:
+            self._dynamics = new_dynamics
+
+    def _apply_local_gravity_direction(self, direction: Sequence[float] | FloatArray) -> bool:
+        arr: FloatArray = np.asarray(direction, dtype=np.float64).reshape(3)
+        if not np.all(np.isfinite(arr)):
+            return False
+        norm = float(np.linalg.norm(arr))
+        if norm < 1e-9:
+            return False
+        unit_dir: FloatArray = np.asarray(arr / norm, dtype=np.float64)
+        if np.allclose(unit_dir, self._local_gravity_direction(), atol=1e-9, rtol=0.0):
+            return True
+        new_dynamics = None if self._dynamics is None else self._dynamics.with_gravity_direction(unit_dir)
+        self._fallback_gravity_direction = unit_dir
+        if new_dynamics is not None:
+            self._dynamics = new_dynamics
+        return True
+
     @property
     def is_approx_motion(self) -> bool:
         """Mirror ``XArmAPI.is_approx_motion``."""
 
+        if self._hardware_arm is not None:
+            code, val = self.get_allow_approx_motion()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_allow_approx_motion failed with SDK code {code}")
+            return bool(val)
         return self._allow_approx_motion
 
     @property
     def tcp_offset(self) -> FloatArray:
+        hw = self._hardware_arm
+        if hw is not None:
+            raw_offset: Any | None = None
+            from_rich_report = False
+            getter = getattr(hw, "get_tcp_offset", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    raise RuntimeError(f"get_tcp_offset failed with SDK code {code}")
+                raw_offset = val
+            elif self._hardware_rich_report_available() and hasattr(hw, "tcp_offset"):
+                ensure_tcp_offset_reported(hw, sync_rpc=True)
+                raw_offset = hw.tcp_offset
+                from_rich_report = True
+            if raw_offset is not None:
+                parsed = _parse_vec(raw_offset, 6)
+                if parsed is not None:
+                    arr = np.asarray(parsed, dtype=np.float64)
+                    if not bool(getattr(hw, "default_is_radian", True)):
+                        arr[3:] = np.deg2rad(arr[3:])
+                    if from_rich_report:
+                        pending = self._pending_tcp_offset
+                        if pending is not None:
+                            expected_arr, deadline = pending
+                            if np.allclose(arr, expected_arr, atol=1e-4, rtol=0.0):
+                                self._pending_tcp_offset = None
+                            elif time.monotonic() < deadline:
+                                return self._chain.tcp_offset_mm_rpy.copy()
+                            else:
+                                self._pending_tcp_offset = None
+                    else:
+                        self._pending_tcp_offset = None
+                    self._apply_local_tcp_offset(arr)
+                    return arr
         return self._chain.tcp_offset_mm_rpy.copy()
 
     @property
     def tcp_load(self) -> tuple[float, FloatArray]:
-        load = self._fallback_tcp_load if self._dynamics is None else self._dynamics.tcp_load
-        return float(load.mass_kg), np.asarray(load.com_m * 1000.0, dtype=np.float64)
+        if self._hardware_arm is not None:
+            code, (mass_kg, com_mm) = self.get_tcp_load()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_tcp_load failed with SDK code {code}")
+            return float(mass_kg), np.asarray(com_mm, dtype=np.float64)
+        return self._local_tcp_load()
 
     @property
     def gravity_direction(self) -> FloatArray:
-        if self._dynamics is None:
-            return self._fallback_gravity_direction.copy()
-        return self._dynamics.gravity_direction.copy()
+        if self._hardware_arm is not None:
+            code, vec = self.get_gravity_direction()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_gravity_direction failed with SDK code {code}")
+            return np.asarray(vec, dtype=np.float64)
+        return self._local_gravity_direction()
 
     @property
     def check_torque_limits_enabled(self) -> bool:
@@ -337,52 +691,307 @@ class ArmController:
     def approx_config(self) -> ApproxMotionConfig:
         return self._approx_config
 
+    @property
+    def collision_sensitivity(self) -> int:
+        if self._hardware_arm is not None:
+            code, val = self.get_collision_sensitivity()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_collision_sensitivity failed with SDK code {code}")
+            return val
+        return self._collision_detector.sensitivity
+
+    @property
+    def collision_rebound(self) -> bool:
+        if self._hardware_arm is not None:
+            code, val = self.get_collision_rebound()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_collision_rebound failed with SDK code {code}")
+            return bool(val)
+        return self._collision_rebound
+
+    @property
+    def collision_detector(self) -> CurrentCollisionDetector:
+        return self._collision_detector
+
+    @property
+    def last_collision_check(self) -> CollisionCheckResult | None:
+        return self._last_collision_check
+
+    @property
+    def latched_collision(self) -> CollisionCheckResult | None:
+        """Return the actively latched C31 current/dynamics collision event, if any."""
+
+        return self._latched_collision
+
+    @property
+    def has_latched_collision(self) -> bool:
+        """Return whether a C31 current/dynamics collision event is actively latched."""
+
+        return (
+            self._error_code == ERROR_COLLISION
+            and self._latched_collision is not None
+            and self._latched_collision.triggered
+        )
+
+    @property
+    def latched_collision_rebounded(self) -> bool:
+        """Return whether the currently latched C31 event has already executed rebound."""
+
+        return (
+            self.has_latched_collision
+            and self._latched_collision is not None
+            and self._rebounded_collision is self._latched_collision
+        )
+
+    def mark_latched_collision_rebounded(self, result: CollisionCheckResult | None = None) -> bool:
+        """Atomically mark the active latched C31 event as rebounded (returns False if already consumed)."""
+
+        if not self.has_latched_collision or self._latched_collision is None:
+            return False
+        if result is not None and result is not self._latched_collision:
+            return False
+        if self._rebounded_collision is self._latched_collision:
+            return False
+        self._rebounded_collision = self._latched_collision
+        return True
+
+    @property
+    def has_hardware_arm(self) -> bool:
+        return self._hardware_arm is not None
+
+    @property
+    def report_tau_or_i(self) -> int:
+        if self._hardware_arm is not None:
+            code, val = self.get_report_tau_or_i()
+            if code != ERROR_NONE:
+                raise RuntimeError(f"get_report_tau_or_i failed with SDK code {code}")
+            return int(val)
+        return self._report_tau_or_i
+
     # ------------------------------------------------------------------ xArm-SDK-compatible configuration & state
 
     def set_mode(self, mode: int) -> int:
         if isinstance(mode, bool) or int(mode) not in (MODE_POSITION, MODE_SERVO):
             return ERROR_INVALID_MODE
-        self._mode = int(mode)
+        new_mode = int(mode)
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.set_mode(new_mode))
+            if code != ERROR_NONE:
+                return code
+        self._mode = new_mode
         self._qd_rad.fill(0.0)
         self._servo_overload_s.fill(0.0)
-        if self._hardware_arm is not None:
-            return int(self._hardware_arm.set_mode(self._mode))
+        self._collision_detector.reset()
         return ERROR_NONE
 
     def set_state(self, state: int) -> int:
         if isinstance(state, bool) or int(state) not in (STATE_READY, STATE_PAUSE, STATE_STOP):
             return ERROR_INVALID_ARG
-        self._state = int(state)
+        new_state = int(state)
+        if self._error_code != ERROR_NONE and new_state != STATE_STOP:
+            return ERROR_INVALID_MODE
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.set_state(new_state))
+            if code != ERROR_NONE:
+                return code
+        self._state = new_state
         if self._state != STATE_READY:
             self._qd_rad.fill(0.0)
             self._servo_overload_s.fill(0.0)
-        if self._hardware_arm is not None:
-            return int(self._hardware_arm.set_state(self._state))
+            self._collision_detector.reset()
         return ERROR_NONE
 
     def clean_error(self) -> int:
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.clean_error())
+            if code != ERROR_NONE:
+                return code
         self._error_code = ERROR_NONE
         self._servo_overload_s.fill(0.0)
+        self._collision_detector.reset()
+        self._last_collision_check = None
+        self._latched_collision = None
+        self._rebounded_collision = None
         if self._state == STATE_STOP:
             self._state = STATE_READY
-        if self._hardware_arm is not None:
-            return int(self._hardware_arm.clean_error())
         return ERROR_NONE
+
+    def set_collision_sensitivity(self, value: int, *, wait: bool = True) -> int:
+        """Set C31 collision sensitivity (0=disabled, 1..5=sensitivity; mirrors ``XArmAPI.set_collision_sensitivity``)."""
+
+        if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+            return ERROR_INVALID_ARG
+        iv = int(value)
+        if not (MIN_COLLISION_SENSITIVITY <= iv <= MAX_COLLISION_SENSITIVITY):
+            return ERROR_INVALID_ARG
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.set_collision_sensitivity(iv, wait=wait))
+            if code != ERROR_NONE:
+                return code
+            self._pending_collision_sensitivity = (iv, time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_collision_sensitivity = None
+        self._collision_detector.set_sensitivity(iv)
+        if self._latched_collision is None:
+            self._last_collision_check = None
+        return ERROR_NONE
+
+    def get_collision_sensitivity(self) -> tuple[int, int]:
+        """Return ``(0, sensitivity)`` matching xArm controller sensitivity setting."""
+
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_collision_sensitivity", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    return (code, self._collision_detector.sensitivity)
+                if (
+                    not isinstance(val, bool)
+                    and isinstance(val, (int, np.integer))
+                    and MIN_COLLISION_SENSITIVITY <= int(val) <= MAX_COLLISION_SENSITIVITY
+                ):
+                    iv = int(val)
+                    self._pending_collision_sensitivity = None
+                    if iv != self._collision_detector.sensitivity:
+                        self._collision_detector.set_sensitivity(iv)
+                    return (ERROR_NONE, iv)
+            elif self._hardware_rich_report_available() and hasattr(hw, "collision_sensitivity"):
+                val = hw.collision_sensitivity
+                if (
+                    not isinstance(val, bool)
+                    and isinstance(val, (int, np.integer))
+                    and MIN_COLLISION_SENSITIVITY <= int(val) <= MAX_COLLISION_SENSITIVITY
+                ):
+                    iv = int(val)
+                    pending = self._pending_collision_sensitivity
+                    if pending is not None:
+                        expected_val, deadline = pending
+                        if iv == expected_val:
+                            self._pending_collision_sensitivity = None
+                        elif time.monotonic() < deadline:
+                            return (ERROR_NONE, self._collision_detector.sensitivity)
+                        else:
+                            self._pending_collision_sensitivity = None
+                    if iv != self._collision_detector.sensitivity:
+                        self._collision_detector.set_sensitivity(iv)
+                    return (ERROR_NONE, iv)
+        return (ERROR_NONE, self._collision_detector.sensitivity)
+
+    def set_collision_rebound(self, on: bool) -> int:
+        """Enable/disable post-collision rebound (mirrors ``XArmAPI.set_collision_rebound``)."""
+
+        if not isinstance(on, bool):
+            raise TypeError("on must be a bool")
+        flag = bool(on)
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.set_collision_rebound(flag))
+            if code != ERROR_NONE:
+                return code
+            self._pending_collision_rebound = (flag, time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_collision_rebound = None
+        self._collision_rebound = flag
+        return ERROR_NONE
+
+    def get_collision_rebound(self) -> tuple[int, int]:
+        """Return ``(0, 1 if enabled else 0)`` for collision rebound state."""
+
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_collision_rebound", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    return (code, 1 if self._collision_rebound else 0)
+                self._pending_collision_rebound = None
+                self._collision_rebound = bool(val)
+                return (ERROR_NONE, 1 if self._collision_rebound else 0)
+            if self._hardware_rich_report_available():
+                for attr_name in ("is_collision_rebound", "collision_rebound"):
+                    if hasattr(hw, attr_name):
+                        val = getattr(hw, attr_name)
+                        if val is not None:
+                            reported = bool(val)
+                            pending = self._pending_collision_rebound
+                            if pending is not None:
+                                expected_flag, deadline = pending
+                                if reported == expected_flag:
+                                    self._pending_collision_rebound = None
+                                elif time.monotonic() < deadline:
+                                    return (ERROR_NONE, 1 if self._collision_rebound else 0)
+                                else:
+                                    self._pending_collision_rebound = None
+                            self._collision_rebound = reported
+                            return (ERROR_NONE, 1 if self._collision_rebound else 0)
+        return (ERROR_NONE, 1 if self._collision_rebound else 0)
 
     def set_allow_approx_motion(self, on_off: bool) -> int:
         """Enable/disable singularity approximate DLS motion (mirrors ``XArmAPI.set_allow_approx_motion``)."""
 
         if not isinstance(on_off, bool):
             raise TypeError("on_off must be a bool")
-        self._allow_approx_motion = bool(on_off)
+        flag = bool(on_off)
         if self._hardware_arm is not None:
-            return int(self._hardware_arm.set_allow_approx_motion(self._allow_approx_motion))
+            code = _extract_sdk_code(self._hardware_arm.set_allow_approx_motion(flag))
+            if code != ERROR_NONE:
+                return code
+        self._allow_approx_motion = flag
         return ERROR_NONE
 
     def get_allow_approx_motion(self) -> tuple[int, int]:
         """Return ``(0, 1 if enabled else 0)`` matching ``XArmAPI.get_allow_approx_motion``."""
 
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_allow_approx_motion", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    return (code, 1 if self._allow_approx_motion else 0)
+                self._allow_approx_motion = bool(val)
+                return (ERROR_NONE, 1 if self._allow_approx_motion else 0)
+            if self._hardware_rich_report_available() and hasattr(hw, "is_approx_motion"):
+                val = hw.is_approx_motion
+                if val is not None:
+                    self._allow_approx_motion = bool(val)
+                    return (ERROR_NONE, 1 if self._allow_approx_motion else 0)
         return (ERROR_NONE, 1 if self._allow_approx_motion else 0)
+
+    def set_report_tau_or_i(self, tau_or_i: int = 0) -> int:
+        """Select torque (`0`, default) vs current (`1`) report flag (mirrors ``XArmAPI.set_report_tau_or_i``)."""
+
+        if isinstance(tau_or_i, bool) or not isinstance(tau_or_i, (int, np.integer)):
+            return ERROR_INVALID_ARG
+        flag = int(tau_or_i)
+        if flag not in (0, 1):
+            return ERROR_INVALID_ARG
+        if self._hardware_arm is not None:
+            code = _extract_sdk_code(self._hardware_arm.set_report_tau_or_i(flag))
+            if code != ERROR_NONE:
+                return code
+        self._report_tau_or_i = flag
+        return ERROR_NONE
+
+    def get_report_tau_or_i(self) -> tuple[int, int]:
+        """Return ``(0, 0|1)`` matching ``XArmAPI.get_report_tau_or_i``."""
+
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_report_tau_or_i", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    return (code, self._report_tau_or_i)
+                if not isinstance(val, bool) and isinstance(val, (int, np.integer)) and int(val) in (0, 1):
+                    self._report_tau_or_i = int(val)
+                    return (ERROR_NONE, self._report_tau_or_i)
+            elif self._hardware_rich_report_available() and hasattr(hw, "is_report_current"):
+                val = hw.is_report_current
+                if val is not None:
+                    self._report_tau_or_i = 1 if int(val) != 0 else 0
+                    return (ERROR_NONE, self._report_tau_or_i)
+        return (ERROR_NONE, self._report_tau_or_i)
 
     def set_tcp_offset(self, offset: Sequence[float] | FloatArray, *, is_radian: bool = True) -> int:
         """Set tool-center-point offset ``[x_mm, y_mm, z_mm, roll, pitch, yaw]``."""
@@ -393,23 +1002,15 @@ class ArmController:
         offset_rad = arr.copy()
         if not is_radian:
             offset_rad[3:] = np.deg2rad(offset_rad[3:])
-        self._chain = self._chain.with_tcp_offset(offset_rad)
-        if self._dynamics is not None:
-            self._dynamics = ArmDynamicsChain(
-                chain=self._chain,
-                link_inertias=self._dynamics.link_inertias,
-                effort_limits=self._dynamics.effort_limits,
-                armature=self._dynamics.armature,
-                damping=self._dynamics.damping,
-                frictionloss=self._dynamics.frictionloss,
-                gravity_direction=self._dynamics.gravity_direction,
-                gravity_vector=self._dynamics.gravity_vector,
-                tcp_load=self._dynamics.tcp_load,
-                dynamics_profile=self._dynamics.dynamics_profile,
-                base_mass_kg=self._dynamics.base_mass_kg,
-            )
+        new_chain = self._chain.with_tcp_offset(offset_rad)
         if self._hardware_arm is not None:
-            return int(self._hardware_arm.set_tcp_offset(offset_rad.tolist(), is_radian=True))
+            code = _extract_sdk_code(self._hardware_arm.set_tcp_offset(offset_rad.tolist(), is_radian=True))
+            if code != ERROR_NONE:
+                return code
+            self._pending_tcp_offset = (offset_rad.copy(), time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_tcp_offset = None
+        self._commit_local_chain(new_chain)
         return ERROR_NONE
 
     def set_tcp_load(
@@ -426,17 +1027,55 @@ class ArmController:
         if not math.isfinite(w) or w < 0.0 or com_mm.shape != (3,) or not np.all(np.isfinite(com_mm)):
             return ERROR_INVALID_ARG
         com_m = np.asarray(com_mm * 1e-3, dtype=np.float64)
-        self._fallback_tcp_load = TcpLoad(mass_kg=w, com_m=com_m)
-        if self._dynamics is not None:
-            self._dynamics = self._dynamics.with_tcp_load(w, com_m)
+        new_dynamics = None if self._dynamics is None else self._dynamics.with_tcp_load(w, com_m)
         if self._hardware_arm is not None:
-            return int(self._hardware_arm.set_tcp_load(w, [float(v) for v in com_mm]))
+            code = _extract_sdk_code(self._hardware_arm.set_tcp_load(w, [float(v) for v in com_mm]))
+            if code != ERROR_NONE:
+                return code
+            self._pending_tcp_load = (w, com_mm.copy(), time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_tcp_load = None
+        self._fallback_tcp_load = TcpLoad(mass_kg=w, com_m=com_m)
+        if new_dynamics is not None:
+            self._dynamics = new_dynamics
         return ERROR_NONE
 
     def get_tcp_load(self) -> tuple[int, tuple[float, list[float]]]:
         """Return ``(0, (weight_kg, [x_mm, y_mm, z_mm]))``."""
 
-        mass_kg, com_mm = self.tcp_load
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_tcp_load", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    local_mass, local_com = self._local_tcp_load()
+                    return (code, (local_mass, [float(v) for v in local_com]))
+                parsed = _parse_tcp_load_payload(val)
+                if parsed is not None:
+                    self._pending_tcp_load = None
+                    self._apply_local_tcp_load(parsed[0], parsed[1])
+                    return (ERROR_NONE, parsed)
+            elif self._hardware_rich_report_available() and hasattr(hw, "tcp_load"):
+                parsed = _parse_tcp_load_payload(hw.tcp_load)
+                if parsed is not None:
+                    rep_w, rep_com = parsed
+                    rep_com_arr = np.asarray(rep_com, dtype=np.float64)
+                    pending = self._pending_tcp_load
+                    if pending is not None:
+                        exp_w, exp_com_mm, deadline = pending
+                        if math.isclose(rep_w, exp_w, rel_tol=0.0, abs_tol=1e-4) and np.allclose(
+                            rep_com_arr, exp_com_mm, atol=1e-4, rtol=0.0
+                        ):
+                            self._pending_tcp_load = None
+                        elif time.monotonic() < deadline:
+                            local_mass, local_com = self._local_tcp_load()
+                            return (ERROR_NONE, (local_mass, [float(v) for v in local_com]))
+                        else:
+                            self._pending_tcp_load = None
+                    self._apply_local_tcp_load(rep_w, rep_com_arr)
+                    return (ERROR_NONE, parsed)
+        mass_kg, com_mm = self._local_tcp_load()
         return (ERROR_NONE, (mass_kg, [float(v) for v in com_mm]))
 
     def set_gravity_direction(self, direction: Sequence[float] | FloatArray) -> int:
@@ -449,17 +1088,57 @@ class ArmController:
         if norm < 1e-9:
             return ERROR_INVALID_ARG
         unit_dir = np.asarray(arr / norm, dtype=np.float64)
-        self._fallback_gravity_direction = unit_dir
-        if self._dynamics is not None:
-            self._dynamics = self._dynamics.with_gravity_direction(unit_dir)
+        new_dynamics = None if self._dynamics is None else self._dynamics.with_gravity_direction(unit_dir)
         if self._hardware_arm is not None:
-            return int(self._hardware_arm.set_gravity_direction([float(v) for v in unit_dir]))
+            code = _extract_sdk_code(self._hardware_arm.set_gravity_direction([float(v) for v in unit_dir]))
+            if code != ERROR_NONE:
+                return code
+            self._pending_gravity_direction = (unit_dir.copy(), time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_gravity_direction = None
+        self._fallback_gravity_direction = unit_dir
+        if new_dynamics is not None:
+            self._dynamics = new_dynamics
         return ERROR_NONE
 
     def get_gravity_direction(self) -> tuple[int, list[float]]:
         """Return ``(0, [gx, gy, gz])`` unit gravity direction."""
 
-        return (ERROR_NONE, [float(v) for v in self.gravity_direction])
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_gravity_direction", None)
+            if callable(getter):
+                code, val = _unpack_sdk_get_reply(getter())
+                if code != ERROR_NONE:
+                    return (code, [float(v) for v in self._local_gravity_direction()])
+                parsed = _parse_vec(val, 3)
+                if parsed is not None:
+                    arr = np.asarray(parsed, dtype=np.float64)
+                    if float(np.linalg.norm(arr)) < 1e-9:
+                        return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
+                    self._pending_gravity_direction = None
+                    self._apply_local_gravity_direction(arr)
+                    return (ERROR_NONE, parsed)
+            elif self._hardware_rich_report_available() and hasattr(hw, "gravity_direction"):
+                parsed = _parse_vec(hw.gravity_direction, 3)
+                if parsed is not None:
+                    arr = np.asarray(parsed, dtype=np.float64)
+                    norm = float(np.linalg.norm(arr))
+                    if norm < 1e-9:
+                        return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
+                    unit_rep: FloatArray = np.asarray(arr / norm, dtype=np.float64)
+                    pending = self._pending_gravity_direction
+                    if pending is not None:
+                        exp_dir, deadline = pending
+                        if np.allclose(unit_rep, exp_dir, atol=1e-4, rtol=0.0):
+                            self._pending_gravity_direction = None
+                        elif time.monotonic() < deadline:
+                            return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
+                        else:
+                            self._pending_gravity_direction = None
+                    self._apply_local_gravity_direction(unit_rep)
+                    return (ERROR_NONE, parsed)
+        return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
 
     def set_overload_duration(self, duration_s: float) -> None:
         if not math.isfinite(duration_s) or duration_s < 0.0:
@@ -488,18 +1167,53 @@ class ArmController:
             np.zeros(self.dof, dtype=np.float64) if qd_rad_s is None else self._chain.validate_q(qd_rad_s).copy()
         )
         self._servo_overload_s.fill(0.0)
+        self._collision_detector.reset()
+        self._last_collision_check = None
+        self._latched_collision = None
+        self._rebounded_collision = None
         self._error_code = ERROR_NONE
         self._state = STATE_READY
 
     def get_servo_angle(self, *, is_radian: bool = True) -> tuple[int, list[float]]:
         """Return ``(0, angles)`` matching ``XArmAPI.get_servo_angle``."""
 
+        hw = self._hardware_arm
+        if hw is not None and callable(getattr(hw, "get_servo_angle", None)):
+            code, q_hw = self._read_hardware_angles_rad()
+            if code != ERROR_NONE:
+                fallback = self._q_rad if is_radian else np.rad2deg(self._q_rad)
+                return (code, [float(v) for v in fallback])
+            if q_hw is not None:
+                self._q_rad = q_hw.copy()
         angles = self._q_rad if is_radian else np.rad2deg(self._q_rad)
         return (ERROR_NONE, [float(v) for v in angles])
 
     def get_position(self, *, is_radian: bool = True) -> tuple[int, list[float]]:
         """Return ``(0, [x_mm, y_mm, z_mm, roll, pitch, yaw])`` matching ``XArmAPI.get_position``."""
 
+        hw = self._hardware_arm
+        if hw is not None:
+            getter = getattr(hw, "get_position", None)
+            if callable(getter):
+                code, raw_pose = _unpack_sdk_get_reply(getter(is_radian=is_radian))
+                if code != ERROR_NONE:
+                    fallback = self._chain.forward_pose_mm_rpy(self._q_rad, include_tcp=True)
+                    if not is_radian:
+                        fallback[3:] = np.rad2deg(fallback[3:])
+                    return (code, [float(v) for v in fallback])
+                parsed = _parse_vec(raw_pose, 6)
+                if parsed is None:
+                    raise ValueError("hardware_arm.get_position returned invalid 6D pose")
+                return (ERROR_NONE, parsed)
+            if callable(getattr(hw, "get_servo_angle", None)):
+                code, q_hw = self._read_hardware_angles_rad()
+                if code != ERROR_NONE:
+                    fallback = self._chain.forward_pose_mm_rpy(self._q_rad, include_tcp=True)
+                    if not is_radian:
+                        fallback[3:] = np.rad2deg(fallback[3:])
+                    return (code, [float(v) for v in fallback])
+                if q_hw is not None:
+                    self._q_rad = q_hw.copy()
         pose = self._chain.forward_pose_mm_rpy(self._q_rad, include_tcp=True)
         if not is_radian:
             pose[3:] = np.rad2deg(pose[3:])
@@ -573,6 +1287,75 @@ class ArmController:
             include_friction=include_friction,
         )
 
+    def check_collision_feedback(
+        self,
+        q_rad: Sequence[float] | FloatArray,
+        qd_rad_s: Sequence[float] | FloatArray,
+        *,
+        currents_a: Sequence[float] | FloatArray | None = None,
+        tau_measured_nm: Sequence[float] | FloatArray | None = None,
+        qdd_rad_s2: Sequence[float] | FloatArray | None = None,
+        dt_s: float | None = None,
+        include_friction: bool = True,
+    ) -> CollisionCheckResult:
+        """Evaluate one feedback step against model inverse dynamics for C31 collision detection.
+
+        When ``dt_s`` is omitted, integrates at the controller's underlying loop
+        rate ``control_rate_hz`` (250 Hz default, or 200 Hz with an F/T sensor)
+        in both Mode 0 and Mode 1. Trips ``error_code = ERROR_COLLISION (31)``
+        and transitions ``state = STATE_STOP`` when any joint credit accumulates
+        to ``GOAL = 30``.
+        """
+
+        if self._dynamics is None:
+            raise RuntimeError("ArmController dynamics chain is not configured")
+        if self._error_code != ERROR_NONE or self._state == STATE_STOP:
+            if self.has_latched_collision:
+                assert self._latched_collision is not None
+                return self._latched_collision
+            zeros = np.zeros(self.dof, dtype=np.float64)
+            return CollisionCheckResult(
+                triggered=False,
+                error_code=int(self._error_code),
+                sensitivity=self._collision_detector.sensitivity,
+                tau_theory_nm=zeros,
+                tau_measured_nm=zeros.copy(),
+                tau_diff_nm=zeros.copy(),
+                credits=self._collision_detector.credits,
+                trigger_joint=None,
+                rebound_joint=None,
+                rebound_direction=0.0,
+                max_tau_diff_joint=0,
+                max_credit_joint=0,
+                active_levels=(0,) * self.dof,
+                message=(
+                    f"{self.robot_key} controller halted (state={self._state}, error_code={self._error_code}); "
+                    "call clean_error()"
+                ),
+            )
+        step_dt = (1.0 / self._control_rate_hz) if dt_s is None else float(dt_s)
+        tau_theory = self._dynamics.inverse_dynamics(
+            q_rad,
+            qd_rad_s,
+            qdd_rad_s2,
+            include_friction=include_friction,
+        )
+        result = self._collision_detector.update(
+            tau_theory,
+            qd_rad_s=qd_rad_s,
+            dt_s=step_dt,
+            currents_a=currents_a,
+            tau_measured_nm=tau_measured_nm,
+        )
+        self._last_collision_check = result
+        if result.triggered:
+            self._latched_collision = result
+            self._rebounded_collision = None
+            self._error_code = ERROR_COLLISION
+            self._state = STATE_STOP
+            self._qd_rad.fill(0.0)
+        return result
+
     def _evaluate_trajectory_torques(
         self,
         q_samples: FloatArray,
@@ -624,6 +1407,9 @@ class ArmController:
         if bool(np.any(self._servo_overload_s > self._overload_duration_s + 1e-12)):
             self._error_code = ERROR_OVERLOAD
             self._state = STATE_STOP
+            self._last_collision_check = None
+            self._latched_collision = None
+            self._rebounded_collision = None
             return ERROR_OVERLOAD
         return ERROR_NONE
 
@@ -756,15 +1542,24 @@ class ArmController:
             DEFAULT_MOVEJ_SPEED_RAD_S if speed is None else (float(speed) if is_radian else math.radians(float(speed)))
         )
         acc = DEFAULT_MOVEJ_ACC_RAD_S2 if mvacc is None else (float(mvacc) if is_radian else math.radians(float(mvacc)))
+        if self._hardware_arm is not None and callable(getattr(self._hardware_arm, "get_servo_angle", None)):
+            sync_code, q_hw = self._read_hardware_angles_rad()
+            if sync_code != ERROR_NONE:
+                return sync_code
+            if q_hw is not None:
+                self._q_rad = q_hw.copy()
         motion = self.plan_move_j(target_rad, speed_rad_s=spd, acc_rad_s2=acc)
         self._last_motion = motion
         if motion.error_code != ERROR_NONE:
             self._error_code = motion.error_code
             self._state = STATE_STOP
             self._qd_rad.fill(0.0)
+            self._last_collision_check = None
+            self._latched_collision = None
+            self._rebounded_collision = None
             return motion.error_code
         if self._hardware_arm is not None:
-            code = int(
+            code = _extract_sdk_code(
                 self._hardware_arm.set_servo_angle(
                     angle=target_rad.tolist(),
                     speed=spd,
@@ -1030,6 +1825,13 @@ class ArmController:
         if motion_type not in (0, 1, 2):
             return ERROR_INVALID_ARG
 
+        if self._hardware_arm is not None and callable(getattr(self._hardware_arm, "get_servo_angle", None)):
+            sync_code, q_hw = self._read_hardware_angles_rad()
+            if sync_code != ERROR_NONE:
+                return sync_code
+            if q_hw is not None:
+                self._q_rad = q_hw.copy()
+
         cur_pose = self._chain.forward_pose_mm_rpy(self._q_rad, include_tcp=True)
         vals = [
             cur_pose[0] if x is None else float(x),
@@ -1062,10 +1864,13 @@ class ArmController:
             self._qd_rad.fill(0.0)
             self._error_code = motion.error_code
             self._state = STATE_STOP
+            self._last_collision_check = None
+            self._latched_collision = None
+            self._rebounded_collision = None
             return motion.error_code
 
         if self._hardware_arm is not None:
-            code = int(
+            code = _extract_sdk_code(
                 self._hardware_arm.set_position(
                     x=vals[0],
                     y=vals[1],
@@ -1107,6 +1912,9 @@ class ArmController:
         if np.any(q_target < self._chain.lower - 1e-7) or np.any(q_target > self._chain.upper + 1e-7):
             self._error_code = ERROR_INVALID_ARG
             self._state = STATE_STOP
+            self._last_collision_check = None
+            self._latched_collision = None
+            self._rebounded_collision = None
             return ERROR_INVALID_ARG
         step_dt = (1.0 / self._servo_rate_hz) if dt_s is None else float(dt_s)
         if not math.isfinite(step_dt) or step_dt <= 0.0:
@@ -1116,7 +1924,7 @@ class ArmController:
         if ov_code != ERROR_NONE:
             return ov_code
         if self._hardware_arm is not None:
-            code = int(self._hardware_arm.set_servo_angle_j(angles=q_target.tolist(), is_radian=True))
+            code = _extract_sdk_code(self._hardware_arm.set_servo_angle_j(angles=q_target.tolist(), is_radian=True))
             if code != 0:
                 return code
         self._q_rad = q_target.copy()
@@ -1157,6 +1965,9 @@ class ArmController:
         except ValueError:
             self._error_code = ERROR_IK_FAILED
             self._state = STATE_STOP
+            self._last_collision_check = None
+            self._latched_collision = None
+            self._rebounded_collision = None
             return ERROR_IK_FAILED
         self._last_step = res
         qd_step = np.asarray((res.q_rad - self._q_rad) / step_dt, dtype=np.float64)
@@ -1164,7 +1975,7 @@ class ArmController:
         if ov_code != ERROR_NONE:
             return ov_code
         if self._hardware_arm is not None:
-            code = int(self._hardware_arm.set_servo_cartesian(mvpose=pose_rad.tolist(), is_radian=True))
+            code = _extract_sdk_code(self._hardware_arm.set_servo_cartesian(mvpose=pose_rad.tolist(), is_radian=True))
             if code != 0:
                 return code
         self._q_rad = res.q_rad.copy()

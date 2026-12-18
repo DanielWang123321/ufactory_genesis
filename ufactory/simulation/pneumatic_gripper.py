@@ -214,6 +214,10 @@ class Lite6PneumaticSimGripper:
             return None
         if not self.has_bilateral_object_contact():
             return None
+        return self.latch_current_hold(target_drive)
+
+    def latch_current_hold(self, target_drive: float | None = None) -> float:
+        """Compute and latch a contact-limited holding drive from the current jaw drive."""
         hold_drive = self.biased_hold_drive(target_drive)
         self._contact_latched = True
         self._target_drive = hold_drive

@@ -1,4 +1,4 @@
-"""Complete Bio G2 executor acceptance and 8/32-substep agreement in isolated GPU processes."""
+"""Complete Bio G2 executor acceptance and 2/8-substep agreement in isolated GPU processes."""
 
 from __future__ import annotations
 
@@ -21,6 +21,8 @@ pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_path: Path) -> dict:
     report_path = tmp_path / f"{robot}_{executor}_{substeps}.json"
     csv_path = report_path.with_suffix(".csv")
+    overlay_path = tmp_path / f"{robot}_{executor}_{substeps}_overlay.yaml"
+    overlay_path.write_text(f"schema_version: 1\nsimulation:\n  substeps: {substeps}\n", encoding="utf-8")
     result = subprocess.run(
         [
             sys.executable,
@@ -35,8 +37,8 @@ def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_pat
             "gpu",
             "--executor",
             executor,
-            "--substeps",
-            str(substeps),
+            "--config",
+            str(overlay_path),
             "--csv",
             str(csv_path),
             "--sim-report",
@@ -91,8 +93,8 @@ def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_pat
 
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
 def test_microplate_substep_agreement_representative(executor: str, tmp_path: Path) -> None:
-    """Compare 8 vs 32 substeps for both executors on representative xarm6."""
-    reports = [_run_and_verify_microplate("xarm6", executor, substeps, tmp_path) for substeps in (8, 32)]
+    """Compare 2 vs 8 substeps for both executors on representative xarm6."""
+    reports = [_run_and_verify_microplate("xarm6", executor, substeps, tmp_path) for substeps in (2, 8)]
     comparison = compare_substeps(*reports)
     (tmp_path / "comparison.json").write_text(json.dumps(comparison, indent=2) + "\n")
     assert comparison["passed"], comparison
@@ -106,8 +108,8 @@ def test_microplate_substep_agreement_representative(executor: str, tmp_path: Pa
     ],
 )
 def test_microplate_multirobot_default_substeps(robot: str, executor: str, tmp_path: Path) -> None:
-    """Verify remaining Bio G2 robots at default 8 substeps with orthogonal executors."""
-    _run_and_verify_microplate(robot, executor, 8, tmp_path)
+    """Verify remaining Bio G2 robots at default 2 substeps with orthogonal executors."""
+    _run_and_verify_microplate(robot, executor, 2, tmp_path)
 
 
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])

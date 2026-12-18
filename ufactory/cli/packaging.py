@@ -115,6 +115,8 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
         report=args.report,
         arm_servo_delay=bool(args.arm_servo_delay),
         arm_feedforward=bool(args.arm_feedforward),
+        collision_sensitivity=int(args.collision_sensitivity),
+        collision_rebound=bool(args.collision_rebound),
     )
     return run_packaging_simulation(options, config)
 
@@ -258,12 +260,6 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable firmware-aligned DLS singularity avoidance (mirrors set_allow_approx_motion(True))",
     )
-    parser.add_argument(
-        "--sim-rate-hz",
-        type=float,
-        default=None,
-        help="Override Genesis physics simulation step rate in Hz (default: 50.0)",
-    )
     add_viewer_arg(parser, default_open=False, help="Sim: hold final viewer frame; real: mirror viewer")
     parser.add_argument("--playback-speed", type=float, default=1.0, help="Simulation-only playback multiplier")
     parser.add_argument("--cycles", type=_positive_cycles, default=None, help="Simulation cycle count (default: 1)")
@@ -277,6 +273,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--arm-feedforward",
         action="store_true",
         help="Sim: enable ArmController gravity feedforward torque port alongside JointServoDrive",
+    )
+    parser.add_argument(
+        "--collision-sensitivity",
+        type=int,
+        choices=range(6),
+        default=0,
+        help="Sim: enable C31 current-dynamics collision detection (0=off, 1..5=sensitivity)",
+    )
+    parser.add_argument(
+        "--collision-rebound",
+        action="store_true",
+        help="Sim: execute post-collision joint rebound when C31 triggers",
     )
     return parser
 
@@ -296,6 +304,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     }
     if args.mode != "sim" and (gripper_overrides or args.csv or args.sim_report):
         parser.error("percentage commands and execution records require --mode sim")
+    if args.mode != "sim" and (args.collision_sensitivity > 0 or args.collision_rebound):
+        parser.error("--collision-sensitivity and --collision-rebound require --mode sim")
 
     if args.playback_speed <= 0.0:
         parser.error("--playback-speed must be positive")
@@ -309,8 +319,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     cli_overrides: dict[str, Any] = dict(gripper_overrides)
     if args.allow_approx_motion:
         cli_overrides["motion.allow_approx_motion"] = True
-    if args.sim_rate_hz is not None:
-        cli_overrides["simulation.rate_hz"] = args.sim_rate_hz
     try:
         config = load_runtime_config(
             robot_name,

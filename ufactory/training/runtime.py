@@ -69,7 +69,7 @@ def require_sb3_runtime(policy: str) -> None:
     except metadata.PackageNotFoundError as exc:
         raise ImportError(
             f"Please install 'stable-baselines3>=2.4,<3' and 'gymnasium>=1.0,<2' "
-            f'(e.g. `pip install -e ".[sim,rl]"`) for the {policy} policy.'
+            f'(e.g. `pip install -e ".[rl]"`) for the {policy} policy.'
         ) from exc
     if sb3_ver < Version("2.4.0") or gym_ver < Version("1.0.0"):
         raise ImportError(

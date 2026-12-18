@@ -69,7 +69,8 @@ def lite6_gripper_dof_indices(robot) -> tuple[list[int], list[int]]:
 
 def setup_lite6_gripper_pd(robot, gripper_dof_idx: list[int], all_gripper_dof_idx: list[int]) -> None:
     configure_lite6_gripper_drive(robot, gripper_dof_idx, all_gripper_dof_idx)
-    robot._ufactory_lite6_demo_cycle = Lite6GripperDemoCycle(drive_dof_idx=gripper_dof_idx)
+    demo_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
+    robot._ufactory_lite6_demo_cycle = Lite6GripperDemoCycle(drive_dof_idx=gripper_dof_idx, dt=demo_dt)
 
 
 def get_lite6_gripper_demo_cycle(

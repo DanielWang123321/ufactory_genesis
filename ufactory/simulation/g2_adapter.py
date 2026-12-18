@@ -11,14 +11,19 @@ from typing import Any
 import torch
 
 from ufactory.config.models import G2_PHYSICS_PROFILE
-from ufactory.grippers.g2 import G2_JOINT_NAMES, gripper_g2_sim_drive_to_gap_m
+from ufactory.grippers.g2 import G2_JOINT_NAMES
 from ufactory.simulation.g2_controller import ControlOutput, G2Controller
 from ufactory.simulation.g2_model import G2_ARMATURE, G2_KP, G2_KV, G2Model, sdk_position_counts
 from ufactory.simulation.gripper_protocol import sim_capabilities_for
+from ufactory.simulation.linkage_collision import (
+    G2ContactCollisionBackend as G2ContactCollisionBackend,
+)
+from ufactory.simulation.linkage_collision import (
+    LinkageContactCollisionBackend as LinkageContactCollisionBackend,
+)
 from ufactory.simulation.linkage_gripper import (
     LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
     LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS,
-    LinkageContactCollisionBackend,
     LinkageGenesisController,
     apply_linkage_batch_control,
     configure_linkage_drive,
@@ -139,17 +144,3 @@ def apply_batch_control(
 ) -> ControlOutput:
     """Requires RigidOptions(batch_dofs_info=True) for independent force caps."""
     return apply_linkage_batch_control(robot, controller, drive_idx, gap_mm, dt)
-
-
-class G2ContactCollisionBackend(LinkageContactCollisionBackend):
-    """Check the physical grasp envelope using the unchanged collision margins."""
-
-    def __init__(self, backend: Any, *, object_width_m: float) -> None:
-        super().__init__(
-            backend,
-            model=G2Model.load(),
-            open_gap_m=0.084,
-            drive_to_gap_m=gripper_g2_sim_drive_to_gap_m,
-            object_width_m=object_width_m,
-            error_label="G2 contact preflight",
-        )

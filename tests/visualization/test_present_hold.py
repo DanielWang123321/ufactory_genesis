@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import inspect
+
+import pytest
+
 import ufactory.visualization.render_patch as render_patch
 
 
@@ -317,3 +321,28 @@ def test_install_present_hold_is_idempotent(monkeypatch):
     render_patch.uninstall_present_hold()
     render_patch.uninstall_present_hold()
     assert restores == [1]
+
+
+def test_render_wrapper_preserves_viewer_render_signature() -> None:
+    class _Viewer151:
+        def _render(self, renderer, request=None):
+            return (renderer, request)
+
+    wrapped_legacy = render_patch.wrap_render_method(_Viewer.render)
+    wrapped_151 = render_patch.wrap_render_method(_Viewer151._render)
+
+    assert {"camera_node", "renderer"} <= set(inspect.signature(wrapped_legacy).parameters)
+    assert {"renderer", "request"} <= set(inspect.signature(wrapped_151).parameters)
+
+
+def test_installed_present_hold_keeps_compat_hooks_valid() -> None:
+    pytest.importorskip("genesis")
+    from ufactory.simulation.compat import require_present_hold_hooks
+
+    was_installed = render_patch._INSTALLED
+    render_patch.install_present_hold()
+    try:
+        require_present_hold_hooks()
+    finally:
+        if not was_installed:
+            render_patch.uninstall_present_hold()

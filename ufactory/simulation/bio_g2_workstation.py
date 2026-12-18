@@ -117,13 +117,19 @@ class BioG2TaskFrames:
     urdf_path: Path
     flange_to_gripper: np.ndarray
     flange_to_tcp: np.ndarray
+    ft_sensor: str | None = None
 
     @classmethod
-    def load(cls, robot: str = "xarm6") -> BioG2TaskFrames:
+    def load(cls, robot: str = "xarm6", *, ft_sensor: str | None = None) -> BioG2TaskFrames:
+        resolved_ft_sensor: str | None = None
+        if ft_sensor is not None:
+            if not isinstance(ft_sensor, str) or not ft_sensor.strip():
+                raise ValueError("ft_sensor must be a non-empty string or None")
+            resolved_ft_sensor = ft_sensor.strip()
         runtime = get_robot_runtime_profile(robot)
         if runtime.model.robot_name not in SUPPORTED_ROBOTS:
             raise ValueError(f"Bio G2 simulation robot must be one of {SUPPORTED_ROBOTS}")
-        path = Path(compose_robot_urdf(runtime.model.key, "bio_gripper_g2"))
+        path = Path(compose_robot_urdf(runtime.model.key, "bio_gripper_g2", ft_sensor=resolved_ft_sensor))
         root = ET.parse(path).getroot()
         attach = root.find("joint[@name='bio_gripper_g2_attach']")
         parent_elem = attach.find("parent") if attach is not None else None
@@ -133,14 +139,52 @@ class BioG2TaskFrames:
             or attach.get("type") != "fixed"
             or parent_elem is None
             or child_elem is None
-            or parent_elem.get("link") != runtime.arm.ee_link
             or child_elem.get("link") != "bio_gripper_g2_base_link"
         ):
+            raise ValueError("Bio G2 URDF must attach bio_gripper_g2_base_link via a fixed joint")
+        if resolved_ft_sensor is None and parent_elem.get("link") != runtime.arm.ee_link:
             raise ValueError("Bio G2 URDF must attach the gripper directly to the configured flange")
-        mounting = origin_transform(attach.find("origin"))
-        offset = np.eye(4)
+
+        by_child: dict[str, tuple[str, ET.Element]] = {}
+        for joint in root.findall("joint"):
+            j_parent = joint.find("parent")
+            j_child = joint.find("child")
+            if j_parent is not None and j_child is not None:
+                p_name = j_parent.get("link") or ""
+                c_name = j_child.get("link") or ""
+                if p_name and c_name:
+                    by_child[c_name] = (p_name, joint)
+
+        chain_joints: list[ET.Element] = []
+        visited: set[str] = set()
+        cur_link = "bio_gripper_g2_base_link"
+        saw_ft_link = False
+        while cur_link != runtime.arm.ee_link:
+            if cur_link in visited or cur_link not in by_child:
+                raise ValueError(
+                    f"Bio G2 URDF must attach {cur_link!r} to flange {runtime.arm.ee_link!r} through fixed joints"
+                )
+            visited.add(cur_link)
+            parent_link, joint = by_child[cur_link]
+            if joint.get("type") != "fixed":
+                raise ValueError(
+                    f"Bio G2 URDF mounting joint {joint.get('name')!r} must be fixed, got {joint.get('type')!r}"
+                )
+            chain_joints.append(joint)
+            if resolved_ft_sensor is not None and (
+                parent_link == resolved_ft_sensor or parent_link.startswith(f"{resolved_ft_sensor}_")
+            ):
+                saw_ft_link = True
+            cur_link = parent_link
+        if resolved_ft_sensor is not None and not saw_ft_link:
+            raise ValueError(f"Bio G2 URDF flange-to-gripper chain does not traverse ft_sensor {resolved_ft_sensor!r}")
+
+        mounting = np.eye(4, dtype=np.float64)
+        for joint in reversed(chain_joints):
+            mounting = mounting @ origin_transform(joint.find("origin"))
+        offset = np.eye(4, dtype=np.float64)
         offset[:3, 3] = GRASP_OFFSET_IN_BASE_LINK
-        return cls(runtime, path, mounting, mounting @ offset)
+        return cls(runtime, path, mounting, mounting @ offset, ft_sensor=resolved_ft_sensor)
 
     @property
     def ik_seed(self) -> np.ndarray:

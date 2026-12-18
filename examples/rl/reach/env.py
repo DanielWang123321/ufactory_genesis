@@ -26,7 +26,7 @@ import torch
 from ufactory.control.dynamics_chain import ArmDynamicsChain
 from ufactory.dynamics.poses import parse_joint_limits
 from ufactory.robots.runtime import get_robot_runtime_profile
-from ufactory.simulation import JointServoDrive, make_rigid_options
+from ufactory.simulation import JointServoDrive, make_rigid_options, step_batched_arm_firmware_subticks
 from ufactory.training.env_protocol import TERMINAL_OBS_ENV_IDS_KEY, TERMINAL_OBSERVATIONS_KEY
 from ufactory.training.logic import action_penalty, reach_action_delta_torch, reach_observation, reward_reach_position
 from ufactory.training.reach_config import REACH_ENV_VERSION, REACH_SUCCESS_DISTANCE_M
@@ -66,6 +66,14 @@ class ReachEnv:
             raise ValueError(f"reach environment version changed; retrain the policy with {expected_obs} observations")
 
         self.ctrl_dt = float(env_cfg["ctrl_dt"])
+        self.sim_rate_hz = float(env_cfg.get("sim_rate_hz", 250.0))
+        if not math.isfinite(self.sim_rate_hz) or self.sim_rate_hz <= 0.0:
+            raise ValueError(f"sim_rate_hz must be finite and positive, got {self.sim_rate_hz!r}")
+        self.sim_dt = 1.0 / self.sim_rate_hz
+        self.sim_substeps = int(env_cfg.get("substeps", 2))
+        if self.sim_substeps < 1:
+            raise ValueError(f"substeps must be a positive integer, got {self.sim_substeps!r}")
+        self.n_phys_steps = max(1, int(round(self.ctrl_dt / self.sim_dt)))
         self.max_episode_length = math.ceil(float(env_cfg["episode_length_s"]) / self.ctrl_dt)
         self.action_scale = float(env_cfg["action_scale"])
         self.action_clip = float(env_cfg["action_clip"])
@@ -89,8 +97,10 @@ class ReachEnv:
 
     def _build_scene(self, *, show_viewer: bool) -> None:
         env_cfg, robot_cfg = self.env_cfg, self.robot_cfg
+        substep_dt = self.sim_dt / max(1, self.sim_substeps)
+        constraint_timeconst = max(float(env_cfg["constraint_time_constant_s"]), 2.0 * substep_dt)
         self.scene = gs.Scene(
-            sim_options=gs.options.SimOptions(dt=self.ctrl_dt, substeps=int(env_cfg["substeps"])),
+            sim_options=gs.options.SimOptions(dt=self.sim_dt, substeps=self.sim_substeps),
             rigid_options=make_rigid_options(
                 gs,
                 constraint_solver=env_cfg["constraint_solver"],
@@ -100,7 +110,7 @@ class ReachEnv:
                 enable_joint_limit=True,
                 iterations=int(env_cfg["solver_iterations"]),
                 noslip_iterations=int(env_cfg["noslip_iterations"]),
-                constraint_timeconst=float(env_cfg["constraint_time_constant_s"]),
+                constraint_timeconst=constraint_timeconst,
                 use_gjk_collision=bool(env_cfg["use_gjk_collision"]),
             ),
             vis_options=gs.options.VisOptions(rendered_envs_idx=list(range(min(10, self.num_envs)))),
@@ -237,20 +247,23 @@ class ReachEnv:
         )
         if active is not None:
             joint_delta = joint_delta * active[:, None]
+        q_prev = self.position_command.clone()
         self.position_command.copy_(
             torch.clamp(self.position_command + joint_delta, self.joint_lower, self.joint_upper)
         )
-        if arm_servo is not None:
-            q_meas = self.robot.get_dofs_position(self.dof_idx)
-            qd_meas = self.robot.get_dofs_velocity(self.dof_idx)
-            out = arm_servo.step(self.position_command, q_meas, qd_meas, dt_s=self.ctrl_dt)
-            arm_servo.apply(self.robot, self.dof_idx, out)
-        else:
-            self.robot.control_dofs_position(self.position_command, self.dof_idx)
-        if update_visualizer:
-            self.scene.step()
-        else:
-            self.scene.step(update_visualizer=False)
+        target_qd = (self.position_command - q_prev) / self.ctrl_dt
+        step_batched_arm_firmware_subticks(
+            self.scene,
+            self.robot,
+            self.dof_idx,
+            q_prev=q_prev,
+            q_target=self.position_command,
+            target_qd=target_qd,
+            n_phys=int(getattr(self, "n_phys_steps", 1)),
+            sim_dt=float(getattr(self, "sim_dt", self.ctrl_dt)),
+            arm_servo=arm_servo,
+            update_visualizer=update_visualizer,
+        )
         self.metric_steps += mask
         self.metric_sums["action_saturation_rate"] += (actions.abs() >= 0.99 * self.action_clip).float().mean(-1) * mask
         self.metric_sums["command_tracking_error_rad"] += (

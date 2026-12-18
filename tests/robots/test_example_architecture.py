@@ -83,17 +83,19 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
     assert not (PROJECT_ROOT / "examples" / "rl" / "pick_place" / "pretrained").exists()
 
 
-def test_sim_and_rl_extras_do_not_install_pinocchio_or_coal() -> None:
+def test_core_dependencies_include_simulation_and_no_pinocchio_or_coal() -> None:
     pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    extras = pyproject["project"]["optional-dependencies"]
-    for name in ("sim", "rl"):
-        normalized = " ".join(extras[name]).lower()
-        assert "pin==" not in normalized
-        assert "coal==" not in normalized
-    for name in ("real", "dynamics"):
-        normalized = " ".join(extras[name]).lower()
-        assert "pin==4.0.0" in normalized
-        assert "coal==3.0.3" in normalized
+    project = pyproject["project"]
+    core_deps = " ".join(project["dependencies"]).lower()
+    for required in ("genesis-world", "mujoco", "trimesh"):
+        assert required in core_deps
+    extras = project["optional-dependencies"]
+    assert set(extras) == {"dev", "real", "rl"}
+    all_specs = " ".join([*project["dependencies"], *(dep for group in extras.values() for dep in group)]).lower()
+    assert "pin==" not in all_specs
+    assert "coal==" not in all_specs
+    assert "xarm-python-sdk" in " ".join(extras["real"]).lower()
+    assert "matplotlib" in " ".join(extras["real"]).lower()
 
 
 def test_public_runtime_has_no_development_imports():

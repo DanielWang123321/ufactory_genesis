@@ -57,8 +57,8 @@ def test_scene_rejects_ambiguous_or_invalid_object_contract_before_genesis_init(
 
 
 def test_g2_scene_rejects_unsafe_substep_size_before_genesis_init() -> None:
-    with pytest.raises(ValueError, match=r"0\.625 ms.*substeps=31.*at least 32"):
-        build_scene(robot_key="xarm6", rate=50.0, substeps=31)
+    with pytest.raises(ValueError, match=r"2\.5 ms.*substeps=1.*at least 2"):
+        build_scene(robot_key="xarm6", rate=250.0, substeps=1)
 
 
 def test_lite6_default_grasp_height_targets_flat_finger_pad():
@@ -649,3 +649,48 @@ def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
     assert arm_servo.integral_torque_nm[0, 0].item() > 12.0 or abs(
         arm_servo.integral_torque_nm[0, 0].item()
     ) != pytest.approx(12.0)
+
+
+def test_dry_heights_and_build_scene_defaults_with_ft_sensor(monkeypatch) -> None:
+    from ufactory.trajectory import scene as scene_mod
+
+    plain_g2 = dry_heights("xarm6")
+    ft_g2 = dry_heights("xarm6", ft_sensor="ft_sensor_ai1500")
+    assert ft_g2.finger_z_offset == pytest.approx(plain_g2.finger_z_offset + 0.0586)
+    assert ft_g2.grasp_link6_z == pytest.approx(plain_g2.grasp_link6_z + 0.0586)
+    assert ft_g2.pre_grasp_link6_z == pytest.approx(ft_g2.grasp_link6_z + 0.10)
+    assert ft_g2.home_pos_base[2] == pytest.approx(max(0.30, ft_g2.grasp_link6_z + 0.10))
+    assert ft_g2.lift_link6_z == pytest.approx(ft_g2.home_pos_base[2])
+
+    plain_bare = dry_heights("xarm6", gripper="bare")
+    ft_bare = dry_heights("xarm6", gripper="bare", ft_sensor="ft_sensor_ai1500")
+    assert ft_bare.finger_z_offset == pytest.approx(plain_bare.finger_z_offset + 0.0586)
+    assert ft_bare.grasp_link6_z == pytest.approx(plain_bare.grasp_link6_z + 0.0586)
+
+    with pytest.raises(ValueError, match="does not support F/T sensor"):
+        dry_heights("lite6", ft_sensor="ft_sensor_ai1500")
+
+    # Exercise build_scene default rate=None -> 200 Hz and ft_sensor-aware metadata without needing GPU.
+    captured_dt: list[float] = []
+
+    def _stop_after_substeps(runtime_profile, visual_model: str, *, ft_sensor: str | None = None):
+        raise RuntimeError(f"stop:{runtime_profile.model.key}:{visual_model}:{ft_sensor}")
+
+    def _fake_validate(*, dt: float, substeps: int) -> float:
+        captured_dt.append(dt)
+        return dt / substeps
+
+    monkeypatch.setattr(scene_mod.GenesisRuntimeManager, "active", staticmethod(lambda: None))
+    monkeypatch.setattr(scene_mod, "validate_g2_contact_substeps", _fake_validate)
+    monkeypatch.setattr(scene_mod, "_robot_urdf_for_visual_model", _stop_after_substeps)
+
+    with pytest.raises(RuntimeError, match="stop:xarm6_1305:glb:ft_sensor_ai1500"):
+        build_scene(robot_key="xarm6", ft_sensor="ft_sensor_ai1500")
+    assert captured_dt == [pytest.approx(1.0 / 200.0)]
+
+    with pytest.raises(RuntimeError, match="stop:xarm6_1305:glb:None"):
+        build_scene(robot_key="xarm6")
+    assert captured_dt[-1] == pytest.approx(1.0 / 250.0)
+
+    defaults_ft = scene_mod._robot_defaults("xarm6_1305", gripper="g2", ft_sensor="ft_sensor_ai1500")
+    assert defaults_ft["tcp_offset_flange_m"][2] == pytest.approx(0.1786 + 0.0586)

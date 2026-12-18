@@ -1,4 +1,4 @@
-"""AI1500 six-axis F/T sensor asset, assembly, Pinocchio FK/collision, and Genesis smoke tests."""
+"""AI1500 six-axis F/T sensor asset, assembly, MuJoCo FK/collision, and Genesis smoke tests."""
 
 from __future__ import annotations
 
@@ -197,34 +197,33 @@ def test_backward_compatibility_without_ft_sensor() -> None:
     assert root.find("./link[@name='ft_sensor_ai1500']") is None
 
 
-def test_pinocchio_cumulative_lift_mass_and_internal_clearance() -> None:
-    pin = pytest.importorskip("pinocchio")
-    pytest.importorskip("coal")
-    from ufactory.safety.adapters.pinocchio import PinocchioCollisionBackend, urdf_subtree_links
+def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
+    mujoco = pytest.importorskip("mujoco")
+    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend, urdf_subtree_links
 
-    def _build_pin_model(urdf_path: str):
-        try:
-            return pin.buildModelFromUrdf(urdf_path, mimic=True)
-        except ValueError as exc:
-            if "mimic" not in str(exc).lower():
-                raise
-            return pin.buildModelFromUrdf(urdf_path)
+    def _compile_mj(urdf_path: str):
+        spec = mujoco.MjSpec.from_file(urdf_path)
+        spec.compiler.fusestatic = False
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        mujoco.mj_kinematics(model, data)
+        return model, data
 
     def link_in_flange_z(urdf_path: str, flange_link: str, target_link: str) -> tuple[float, float]:
-        model = _build_pin_model(urdf_path)
-        data = model.createData()
-        pin.framesForwardKinematics(model, data, pin.neutral(model))
-        flange_id = model.getFrameId(flange_link)
-        target_id = model.getFrameId(target_link)
-        rel = data.oMf[flange_id].actInv(data.oMf[target_id])
-        total_mass = sum(float(inertia.mass) for inertia in model.inertias)
-        return float(rel.translation[2]), total_mass
+        model, data = _compile_mj(urdf_path)
+        flange_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, flange_link))
+        target_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, target_link))
+        flange_rot = np.asarray(data.xmat[flange_id], dtype=np.float64).reshape(3, 3)
+        rel = flange_rot.T @ (
+            np.asarray(data.xpos[target_id], dtype=np.float64) - np.asarray(data.xpos[flange_id], dtype=np.float64)
+        )
+        return float(rel[2]), float(model.body_mass.sum())
 
     for robot_key in XARM_ARMS:
         profile = get_robot_profile(robot_key)
         bare_urdf = str(profile.assets_dir / profile.default_urdf)
-        bare_model = pin.buildModelFromUrdf(bare_urdf, mimic=True)
-        m_bare = sum(float(inertia.mass) for inertia in bare_model.inertias)
+        bare_model, _ = _compile_mj(bare_urdf)
+        m_bare = float(bare_model.body_mass.sum())
 
         # 1. Bare + FT sensor -> output frame at +58.6 mm in flange +Z, mass +0.6 kg.
         ft_bare = compose_robot_urdf(robot_key, None, ft_sensor="ft_sensor_ai1500", visual="stl")
@@ -233,7 +232,7 @@ def test_pinocchio_cumulative_lift_mass_and_internal_clearance() -> None:
         assert m_ft_bare - m_bare == pytest.approx(SENSOR_MASS_KG, abs=1e-6)
 
         # 2. If the arm defines link_eef (e.g. xarm6_1305), link_eef lifts +58.6 mm / +61.6 mm.
-        if bare_model.existFrame("link_eef"):
+        if int(mujoco.mj_name2id(bare_model, mujoco.mjtObj.mjOBJ_BODY, "link_eef")) >= 0:
             z_bare, _ = link_in_flange_z(bare_urdf, profile.ee_link, "link_eef")
             z_ft_eef, _ = link_in_flange_z(ft_bare, profile.ee_link, "link_eef")
             assert z_ft_eef - z_bare == pytest.approx(SENSOR_LIFT_M, abs=1e-6)
@@ -296,20 +295,14 @@ def test_pinocchio_cumulative_lift_mass_and_internal_clearance() -> None:
             lo, hi = float(lim.attrib["lower"]), float(lim.attrib["upper"])
             passive = {str(drives[0].attrib["name"]): lo}
             values = list(np.linspace(lo, hi, 11))
-        backend = PinocchioCollisionBackend(
-            urdf, joint_names=arm_joints, ee_link="link6", passive_joint_positions=passive
-        )
+        backend = MujocoCollisionBackend(urdf, joint_names=arm_joints, ee_link="link6", passive_joint_positions=passive)
         tool = urdf_subtree_links(root_xml, "link6")
-        for pair in list(backend.geometry_model.collisionPairs):
-            names = {backend._link_name(pair.first), backend._link_name(pair.second)}
-            if not names <= tool:
-                backend.geometry_model.removeCollisionPair(pin.CollisionPair(int(pair.first), int(pair.second)))
-        backend.geometry_data = backend.geometry_model.createData()
+        backend.filter_pairs(lambda pair, _tool=tool: {pair.link_a, pair.link_b} <= _tool)
         q_arm = np.zeros(6)
         for val in values:
             for res in backend.check_all(q_arm, stage="sweep", gripper_drive=val):
                 if res.colliding:
-                    # Only expected four-bar pin / closed-finger pairs inside the gripper; never ft_sensor_ai1500.
+                    # Only expected four-bar linkage / closed-finger pairs inside the gripper; never ft_sensor_ai1500.
                     assert "ft_sensor_ai1500" not in (res.link_a, res.link_b)
 
 
@@ -347,3 +340,100 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
             scene.step()
         assert sensor_ent.n_links >= 1
         assert arm_ent.n_links >= 7
+
+
+def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
+    from ufactory.config import ConfigError, discover_asset_store, load_runtime_config
+    from ufactory.manipulation.commands import model_and_hashes
+    from ufactory.training.tasks import build_reach_task_configs
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    store = discover_asset_store()
+    profile = get_robot_profile("xarm6_1305")
+
+    assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT)
+
+    stl_resolved = resolve_robot_urdf(
+        profile.key,
+        profile.default_urdf,
+        assets_dir=assets_rel,
+        store=store,
+        ft_sensor="ft_sensor_ai1500",
+    )
+    assert str(stl_resolved) == compose_robot_urdf(profile.key, None, visual="stl", ft_sensor="ft_sensor_ai1500")
+    assert robot_urdf(profile.key, profile.default_urdf, ft_sensor="ft_sensor_ai1500") == str(stl_resolved)
+    assert robot_urdf(profile.key, profile.visual_glb_urdf, ft_sensor="ft_sensor_ai1500") == compose_robot_urdf(
+        profile.key, None, visual="glb", ft_sensor="ft_sensor_ai1500"
+    )
+    assert "ft_sensor_ai1500_output" in {
+        link.attrib["name"] for link in ET.parse(stl_resolved).getroot().findall("link")
+    }
+
+    validate_robot_urdf(
+        profile.key,
+        profile.default_urdf,
+        assets_dir=assets_rel,
+        store=store,
+        ft_sensor="ft_sensor_ai1500",
+    )
+    with pytest.raises(AssemblyError, match="conflicts with assembly urdf"):
+        resolve_robot_urdf(profile.key, "assembly:gripper_g2", store=store, ft_sensor="ft_sensor_ai1500")
+    with pytest.raises(AssemblyError, match="conflicts with assembly urdf"):
+        robot_urdf(profile.key, "assembly:gripper_g2", ft_sensor="ft_sensor_ai1500")
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        robot_urdf(profile.key, "custom_static.urdf", ft_sensor="ft_sensor_ai1500")
+
+    custom_file = tmp_path / "custom_static.urdf"
+    custom_file.write_text("<robot name='custom'/>\n", encoding="utf-8")
+
+    class _TmpStore:
+        root = tmp_path
+
+        def require(self, rel: str | Path) -> Path:
+            return tmp_path / rel
+
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        validate_robot_urdf(
+            profile.key,
+            "custom_static.urdf",
+            assets_dir=Path("."),
+            store=_TmpStore(),
+            ft_sensor="ft_sensor_ai1500",
+        )
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        resolve_robot_urdf(
+            profile.key,
+            "custom_static.urdf",
+            assets_dir=Path("."),
+            store=_TmpStore(),
+            ft_sensor="ft_sensor_ai1500",
+        )
+    with pytest.raises(ConfigError, match="ft_sensor_ai1500"):
+        load_runtime_config("lite6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
+
+    cfg = load_runtime_config("xarm6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
+    recipe_path = PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml"
+    ft_yaml = tmp_path / "reach_ft.yaml"
+    ft_yaml.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    _env_cfg, _reward_cfg, robot_cfg = build_reach_task_configs(
+        "xarm6",
+        recipe_path=recipe_path,
+        runtime_config_path=ft_yaml,
+    )
+    assert "ft_sensor_ai1500_output" in {
+        link.attrib["name"] for link in ET.parse(robot_cfg["urdf_path"]).getroot().findall("link")
+    }
+    assert robot_cfg["urdf_path"] == str(stl_resolved)
+    from ufactory.safety.gate import sha256_file
+
+    cmd_urdf, urdf_sha, _cal_sha = model_and_hashes(cfg, None, None)
+    assert cmd_urdf == stl_resolved
+    gate = create_safety_gate(
+        cfg,
+        kinematics=None,
+        collision=None,
+        calibration_sha256="0" * 64,
+        scene_sha256="0" * 64,
+    )
+    assert gate is not None
+    assert urdf_sha == sha256_file(stl_resolved)

@@ -9,11 +9,16 @@ import torch
 from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.grippers.robotiq import get_robotiq_spec
 from ufactory.simulation.gripper_protocol import sim_capabilities_for
+from ufactory.simulation.linkage_collision import (
+    LinkageContactCollisionBackend as LinkageContactCollisionBackend,
+)
+from ufactory.simulation.linkage_collision import (
+    RobotiqContactCollisionBackend as RobotiqContactCollisionBackend,
+)
 from ufactory.simulation.linkage_gripper import (
     LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
     LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS,
     ControlOutput,
-    LinkageContactCollisionBackend,
     LinkageGenesisController,
     apply_linkage_batch_control,
     configure_linkage_drive,
@@ -158,18 +163,3 @@ def apply_robotiq_batch_control(
 ) -> ControlOutput:
     """Requires ``RigidOptions(batch_dofs_info=True)`` for independent per-env force caps."""
     return apply_linkage_batch_control(robot, controller, drive_idx, gap_mm, dt)
-
-
-class RobotiqContactCollisionBackend(LinkageContactCollisionBackend):
-    """Clamp preflight grasp envelope to ``object_width_m`` so object contact is allowed."""
-
-    def __init__(self, backend: Any, *, variant: str, object_width_m: float) -> None:
-        model = RobotiqModel.load(variant)
-        super().__init__(
-            backend,
-            model=model,
-            open_gap_m=model.spec.open_gap_m,
-            drive_to_gap_m=model.spec.sim_drive_to_gap_m,
-            object_width_m=object_width_m,
-            error_label=f"{model.spec.display_name} contact preflight",
-        )

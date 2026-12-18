@@ -60,7 +60,7 @@ def test_visual_compatibility_fails_before_hardware_connection(monkeypatch):
     ],
 )
 def test_headless_servo_j_skips_genesis_for_pick_place_and_packaging(monkeypatch, tmp_path, cli_name, argv):
-    pytest.importorskip("pinocchio")
+    pytest.importorskip("mujoco")
     import ufactory.simulation as simulation_pkg
     from ufactory.cli import packaging
 

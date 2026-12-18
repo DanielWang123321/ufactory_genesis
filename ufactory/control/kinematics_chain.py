@@ -3,7 +3,7 @@
 Reuses the repository's nominal URDF parser (:func:`load_nominal_chain`),
 schema-v1 calibration loader (:func:`load_kinematics_calibration`), and SDK TCP
 offset conventions (:mod:`ufactory.kinematics.tcp_offset`). No dependency on
-Pinocchio, Genesis, Torch, or xArm SDK.
+MuJoCo, Genesis, Torch, or xArm SDK.
 """
 
 from __future__ import annotations

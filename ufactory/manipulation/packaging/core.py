@@ -11,6 +11,7 @@ import numpy as np
 
 from ufactory.config import ResolvedRuntimeConfig, resolve_manipulation_object_spec
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
+from ufactory.robots.assembly import ft_sensors
 from ufactory.safety.adapters import EnvironmentObstacle
 from ufactory.trajectory.planner import CartesianWaypoint, JointWaypoint, TrajectoryPlannerConfig, plan_mixed_waypoints
 
@@ -117,19 +118,52 @@ def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
     if config.gripper is None:
         raise ValueError("packaging showcase requires a configured gripper")
     gripper = config.gripper
+    object_position_m = _vec3(p["fixed_object_position_m"])
+    home_position_m = _vec3(p["default_ee_position_m"])
+    pregrasp_clearance_m = float(p["pregrasp_clearance_m"])
+
+    ft_sensor_name = getattr(config.robot, "ft_sensor", None)
+    ft_lift_m = 0.0
+    if ft_sensor_name:
+        sensor_spec = ft_sensors().get(str(ft_sensor_name))
+        if sensor_spec is not None:
+            ft_lift_m = float(sensor_spec.tool_lift_m)
+
+    tool_tip_offset_z_m = float(gripper.tool_tip_offset_z_m) + ft_lift_m
+    finger_pad_below_center_m = float(gripper.finger_pad_below_center_m)
+    finger_close_descent_m = float(gripper.finger_close_descent_m)
+    grasp_table_clearance_m = float(gripper.grasp_table_clearance_m)
+    grasp_height_extra_m = float(gripper.grasp_height_extra_m)
+
+    if bool(getattr(config.robot, "has_ft_sensor", False)) or ft_lift_m > 0.0:
+        object_support_z_m = object_position_m[2] - obj.size_m[2] / 2.0
+        grasp_link6_z_m = (
+            object_support_z_m
+            + grasp_table_clearance_m
+            + finger_close_descent_m
+            + finger_pad_below_center_m
+            + tool_tip_offset_z_m
+            + grasp_height_extra_m
+        )
+        home_position_m = (
+            home_position_m[0],
+            home_position_m[1],
+            max(home_position_m[2], grasp_link6_z_m + pregrasp_clearance_m),
+        )
+
     return PackagingLayout(
         object_size_m=obj.size_m,
         object_mass_kg=obj.mass_kg,
-        object_position_m=_vec3(p["fixed_object_position_m"]),
+        object_position_m=object_position_m,
         target_position_m=_vec3(p["fixed_target_position_m"]),
-        home_position_m=_vec3(p["default_ee_position_m"]),
+        home_position_m=home_position_m,
         table_size_m=_vec3(p["table_size_m"]),
         table_center_m=_vec3(p["table_center_m"]),
         box_outer_size_m=_vec3(p["box_outer_size_m"]),
         box_center_xy_m=_vec2(p["box_center_xy_m"]),
         box_wall_m=float(p["box_wall_thickness_m"]),
         box_floor_top_z_m=float(p["box_floor_top_z_m"]),
-        pregrasp_clearance_m=float(p["pregrasp_clearance_m"]),
+        pregrasp_clearance_m=pregrasp_clearance_m,
         release_object_bottom_clearance_m=float(p["release_object_bottom_clearance_m"]),
         grasp_gap_m=float(p["grasp_gap_m"]),
         grasp_settle_s=float(p["grasp_settle_s"]),
@@ -141,11 +175,11 @@ def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
         simulation_home_settle_s=float(p["simulation_home_settle_s"]),
         lift_success_clearance_m=float(p["lift_success_clearance_m"]),
         home_success_distance_m=float(p["home_success_distance_m"]),
-        tool_tip_offset_z_m=float(gripper.tool_tip_offset_z_m),
-        finger_pad_below_center_m=float(gripper.finger_pad_below_center_m),
-        finger_close_descent_m=float(gripper.finger_close_descent_m),
-        grasp_table_clearance_m=float(gripper.grasp_table_clearance_m),
-        grasp_height_extra_m=float(gripper.grasp_height_extra_m),
+        tool_tip_offset_z_m=tool_tip_offset_z_m,
+        finger_pad_below_center_m=finger_pad_below_center_m,
+        finger_close_descent_m=finger_close_descent_m,
+        grasp_table_clearance_m=grasp_table_clearance_m,
+        grasp_height_extra_m=grasp_height_extra_m,
     )
 
 

@@ -35,8 +35,10 @@ class RealtimeReachEnv(ReachEnv):
 
     def _build_scene(self, *, show_viewer: bool) -> None:
         env_cfg, robot_cfg = self.env_cfg, self.robot_cfg
+        substep_dt = self.sim_dt / max(1, self.sim_substeps)
+        constraint_timeconst = max(float(env_cfg["constraint_time_constant_s"]), 2.0 * substep_dt)
         self.scene = gs.Scene(
-            sim_options=gs.options.SimOptions(dt=self.ctrl_dt, substeps=int(env_cfg["substeps"])),
+            sim_options=gs.options.SimOptions(dt=self.sim_dt, substeps=self.sim_substeps),
             rigid_options=make_rigid_options(
                 gs,
                 constraint_solver=env_cfg["constraint_solver"],
@@ -46,7 +48,7 @@ class RealtimeReachEnv(ReachEnv):
                 enable_joint_limit=True,
                 iterations=int(env_cfg["solver_iterations"]),
                 noslip_iterations=int(env_cfg["noslip_iterations"]),
-                constraint_timeconst=float(env_cfg["constraint_time_constant_s"]),
+                constraint_timeconst=constraint_timeconst,
                 use_gjk_collision=bool(env_cfg["use_gjk_collision"]),
             ),
             vis_options=gs.options.VisOptions(rendered_envs_idx=list(range(self.num_envs))),

@@ -7,9 +7,9 @@
 - No compatibility shims for historical renames (for example `grasp_place` → `pick_place`).
 - Public CI covers the **fast** CPU check only. Simulation and hardware evidence stay on maintainer machines; optional sanitized summaries may attach to GitHub Releases.
 
-## 0.3.x (current — xArm-Developer/ufactory_genesis)
+## 0.3.x / 0.4.x (current — xArm-Developer/ufactory_genesis)
 
-The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). This project is still 0.x. Entry points may be renamed or removed before 1.0.0. Genesis World 1.5.1 is the validated reference baseline. 1.4.2 is the minimum with no upper version cap; other versions >= 1.4.2 still run and emit one warning. This repository does not promise that today's interfaces keep working on later Genesis versions, or that contact numbers on older releases match 1.5.1.
+The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). This project is still 0.x. Entry points may be renamed or removed before 1.0.0. Genesis World 1.6.0 is the validated reference baseline. 1.4.2 is the minimum with no upper version cap; other versions >= 1.4.2 still run and emit one warning. This repository does not promise that today's interfaces keep working on later Genesis versions, or that contact numbers on older releases match 1.6.0.
 
 ### Official repository migration
 

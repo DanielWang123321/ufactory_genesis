@@ -11,6 +11,7 @@ from ufactory.trajectory.g2_confirmation import (
     GripForceGate,
     force_at_target,
     grip_timeout_s,
+    is_adjacent_control_tick,
     prepare_g2_program,
     summarize,
 )
@@ -457,3 +458,147 @@ def test_confirmation_controls_next_tick_and_timeout_saves_failure(fault, monkey
         assert report.confirmations["grip"]["next_action_delay_s"] == 0.02
         assert report.confirmations["release"]["next_action_delay_s"] == 0.02
     assert path.with_suffix(".csv").read_text().count("\n") == len(report.records) + 1
+
+
+def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    torch = pytest.importorskip("torch")
+    import ufactory.trajectory.g2_replay as replay
+    from ufactory.trajectory.g2_replay import replay_g2
+    from ufactory.trajectory.segments import Program, Segment
+
+    # Discrete step helper: 100/250 Hz accepts 8/10/12 ms only; rejects 4 ms and missed-frame 16/20/24 ms
+    for valid_dt in (0.008, 0.010, 0.012):
+        assert is_adjacent_control_tick(valid_dt, 100.0, sim_rate_hz=250.0) is True
+    for invalid_dt in (0.0, -0.01, 0.004, 0.016, 0.020, 0.024):
+        assert is_adjacent_control_tick(invalid_dt, 100.0, sim_rate_hz=250.0) is False
+    # Integer ratio (50/250) and unspecified sim_rate_hz stay strictly at 1/rate_hz
+    assert is_adjacent_control_tick(0.020, 50.0, sim_rate_hz=250.0) is True
+    assert is_adjacent_control_tick(0.016, 50.0, sim_rate_hz=250.0) is False
+    assert is_adjacent_control_tick(0.024, 50.0, sim_rate_hz=250.0) is False
+    assert is_adjacent_control_tick(0.008, 100.0, sim_rate_hz=None) is False
+
+    # Alternating 8/12 ms confirms GripForceGate & ReleaseGate on frame 2 and resets on missed frames
+    fgate = GripForceGate(100.0, sim_rate_hz=250.0)
+    assert not fgate.observe(
+        {"time_s": 0.008, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
+    )
+    assert fgate.observe(
+        {"time_s": 0.020, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
+    )
+    assert fgate.confirmed_time_s == pytest.approx(0.020)
+
+    fgate_gap = GripForceGate(100.0, sim_rate_hz=250.0)
+    assert not fgate_gap.observe(
+        {"time_s": 0.008, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
+    )
+    assert not fgate_gap.observe(
+        {"time_s": 0.028, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
+    )
+    assert fgate_gap.consecutive_frames == 1
+    assert fgate_gap.observe(
+        {"time_s": 0.040, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
+    )
+
+    rgate = ReleaseGate(100.0, sim_rate_hz=250.0, open_position_mm=84.0)
+    assert not rgate.observe({"time_s": 0.040, "gap_mm": 84.0, "left_normal_n": 0.0, "right_normal_n": 0.0})
+    assert rgate.observe({"time_s": 0.048, "gap_mm": 84.0, "left_normal_n": 0.0, "right_normal_n": 0.0})
+    assert rgate.confirmed_time_s == pytest.approx(0.048)
+
+    # Full replay_g2 at 100 Hz control + 250 Hz sim completes grip and release in 2 ticks instead of 24-frame timeout
+    state = SimpleNamespace(command=84.0, phase_ticks={})
+    position = torch.zeros(1, 3)
+    robot = SimpleNamespace(
+        get_dofs_position=lambda idx: torch.zeros(1, len(idx)),
+        control_dofs_position=lambda *_: None,
+    )
+    adapter = SimpleNamespace(
+        open_gap_mm=84.0,
+        controller=SimpleNamespace(reference_gap_mm=torch.tensor([84.0], dtype=torch.float64)),
+        reset=lambda *_: None,
+        gap_mm=lambda: 84.0 if state.command > 40 else 30.0,
+        apply=lambda *_: None,
+        command=lambda p, *_: setattr(state, "command", p),
+    )
+    ctx = SimpleNamespace(
+        robot=robot,
+        scene=SimpleNamespace(step=lambda: None),
+        obj=SimpleNamespace(get_pos=lambda: position),
+        ik_link=SimpleNamespace(get_pos=lambda: position),
+        arm_dof_idx=[0],
+        gripper_dof_idx=[1],
+        home_qpos=np.zeros(2),
+        home_pos_base=(0.0, 0.0, 0.0),
+        obj_pos_base=(0.0, 0.0, 0.0),
+        place_pos_base=(0.0, 0.0, 0.0),
+        obj_size=(0.03, 0.03, 0.03),
+        base_to_world=lambda p: p,
+        g2_settings=G2SimulationConfig(),
+        g2_controller=adapter,
+        sim_rate_hz=250.0,
+    )
+
+    def _record(_ctx, _adapter, _output, phase, time_s, _prev_gap, _q_arm, _dt):
+        state.phase_ticks[phase] = state.phase_ticks.get(phase, 0) + 1
+        closed = state.command == 0
+        gap = 30.0 if closed else 84.0
+        force = 10.0 if (phase in {"grip", "lift", "transit"} and closed) else 0.0
+        z_mm = 115.0 if phase in {"lift", "transit"} else 15.0
+        row = {
+            "time_s": time_s,
+            "phase": phase,
+            "gap_mm": gap,
+            "left_normal_n": force,
+            "right_normal_n": force,
+            "expected_static_force_n": 10.0,
+            "sensor_force_n": force,
+            "drive_torque_nm": 1.0,
+            "torque_limit_nm": 2.0,
+            "motor_torque_estimate_nm": 0.1,
+            "object_speed_mm_s": 0.0,
+            "home_error_mm": 0.0,
+            "object_base_x_mm": 0.0,
+            "object_base_y_mm": 0.0,
+            "object_base_z_mm": z_mm,
+            "object_in_pad_x_mm": 0.0,
+            "object_in_pad_y_mm": 0.0,
+            "object_in_pad_z_mm": 0.0,
+            "object_in_tool_x_mm": 0.0,
+            "object_in_tool_y_mm": 0.0,
+            "object_in_tool_z_mm": 0.0,
+        }
+        return row
+
+    monkeypatch.setattr(replay, "_record", _record)
+    monkeypatch.setattr("ufactory.trajectory.sim_executor.assert_finite_replay_state", lambda *_a, **_kw: None)
+    segments = [
+        Segment("gripper", 0.24, 0.0, 0.0, label="grip", gap_start=0.084, gap_end=0.0),
+        Segment("movej", 0.01, 1.0, 1.0, label="lift", q_start=np.zeros(1), q_end=np.zeros(1)),
+        Segment("movej", 0.01, 1.0, 1.0, label="transit", q_start=np.zeros(1), q_end=np.zeros(1)),
+        Segment("gripper", 0.24, 0.0, 0.0, label="release", gap_start=0.0, gap_end=0.084),
+        Segment("movej", 0.01, 1.0, 1.0, label="retreat", q_start=np.zeros(1), q_end=np.zeros(1)),
+        Segment("movej", 0.01, 1.0, 1.0, label="return-home", q_start=np.zeros(1), q_end=np.zeros(1)),
+    ]
+    report = replay_g2(
+        Program(rate=100, segments=segments),
+        ctx,
+        final_metric_settle_s=0.0,
+        csv_path=tmp_path / "g2_100hz_confirm.csv",
+        sim_report_path=tmp_path / "g2_100hz_confirm.json",
+    )
+    assert report.completed is True, report.failure_reason
+    assert report.timeout_phase is None
+    assert state.phase_ticks["grip"] == 2
+    assert state.phase_ticks["release"] == 2
+    # grip confirms at 0.020 s (12 ms after tick 0 at 0.008 s); lift follows 8 ms later (0.028 s)
+    assert report.confirmations["grip"]["confirmed_time_s"] == pytest.approx(0.020)
+    assert report.confirmations["grip"]["next_action_delay_s"] == pytest.approx(0.008)
+    # release confirms at 0.052 s; retreat follows 8 ms later (or 12 ms depending on subtick phase)
+    assert report.confirmations["release"]["next_action_delay_s"] in {0.008, 0.012}
+    assert report.acceptance["timing_passed"] is True
+    assert report.acceptance["timing_checks"]["grip_force_confirmed"] is True
+    assert report.acceptance["timing_checks"]["lift_next_control_tick"] is True
+    assert report.acceptance["timing_checks"]["release_confirmed"] is True
+    assert report.acceptance["timing_checks"]["retreat_next_control_tick"] is True
+    assert report.timing_passed is True

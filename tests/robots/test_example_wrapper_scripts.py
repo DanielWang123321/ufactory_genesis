@@ -21,13 +21,12 @@ from ufactory.config import load_runtime_config
 ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 XARM_FAMILY = ("xarm5", "xarm6", "xarm7", "uf850")
-# Top-level modules of the sim / real / rl / dynamics extras (and Genesis' own dependencies).
+# Heavy simulation / hardware / RL runtime modules blocked when checking lazy CLI config printing.
 NOT_IN_DEV = (
     "torch",
     "genesis",
     "trimesh",
-    "pinocchio",
-    "coal",
+    "mujoco",
     "xarm",
     "matplotlib",
     "rsl_rl",

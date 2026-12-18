@@ -23,6 +23,7 @@ from ufactory.kinematics.calibration import (
 )
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
 from ufactory.kinematics.tcp_offset import (
+    ensure_tcp_offset_reported,
     pose_flange_to_tcp,
     pose_tcp_to_flange,
     read_tcp_offset,
@@ -30,6 +31,7 @@ from ufactory.kinematics.tcp_offset import (
 
 __all__ = [
     "DEFAULT_KINEMATICS_SUFFIX_ENV",
+    "ensure_tcp_offset_reported",
     "GRIPPER_DOWN_QUAT_XYZW",
     "GRIPPER_DOWN_RPY_RAD",
     "LITE6_KINEMATICS_MIN_SN_MODEL_CODE",

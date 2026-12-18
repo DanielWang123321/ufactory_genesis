@@ -230,20 +230,21 @@ class BioGripperG2:
             gap_mm = 1000.0 * bio_gripper_g2_sim_drive_to_gap_m(right_value)
             controller.reset(gap_mm)
             controller.command(gap_mm)
-            controller.apply(0.02)
+            controller.apply(float(getattr(self._robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)))
             return
         target = self._targets(active, right_value)
         self._robot.set_dofs_position(target, active)
         if hasattr(self._robot, "control_dofs_position"):
             self._robot.control_dofs_position(target, active)
 
-    def control_pose(self, right_value: float, dt: float = 0.02) -> None:
+    def control_pose(self, right_value: float, dt: float | None = None) -> None:
         """Servo-control gripper toward *right_value* without teleporting DOFs."""
         active = self.all_dof_idx or self.drive_dof_idx
         if not active:
             return
         controller = self._controller or getattr(self._robot, "_ufactory_bio_g2_controller", None)
         if controller is not None:
+            step_dt = float(getattr(self._robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)) if dt is None else float(dt)
             settings = getattr(
                 self._robot,
                 "_ufactory_bio_g2_demo_settings",
@@ -259,7 +260,7 @@ class BioGripperG2:
                 controller.command(target_mm, speed_mm_s=float(speed_mm_s), force_percent=float(force_percent))
             else:
                 controller.command(target_mm, speed_percent=float(speed_percent), force_percent=float(force_percent))
-            controller.apply(dt)
+            controller.apply(step_dt)
             return
         target = self._targets(active, float(right_value))
         self._robot.control_dofs_position(target, active)

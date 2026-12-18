@@ -13,7 +13,7 @@ ROBOT_DISPLAY_ORDER: Final[tuple[str, ...]] = ("xarm5", "xarm6", "xarm7", "uf850
 
 # Pyramidal friction with DEFAULT_IMPRATIO=100.0 stiffens tangential regularization so held objects
 # do not creep under gravity, keeping the post-solve no-slip PGS pass off globally.
-G2_CONSTRAINT_TIME_CONSTANT_S: Final[float] = 0.00125
+G2_CONSTRAINT_TIME_CONSTANT_S: Final[float] = 0.005
 G2_NOSLIP_ITERATIONS: Final[int] = 0
 
 BIO_G2_MIN_SPEED_MM_S: Final[float] = 500.0 * 5.0 / 60.0

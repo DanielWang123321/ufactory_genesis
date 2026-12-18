@@ -21,7 +21,7 @@ BACKEND_INIT_HINT = (
     "Genesis backend init failed. If this machine has no Genesis-supported GPU "
     "(including older cards that still enumerate under CUDA), use --backend cpu "
     "or set simulation.backend: cpu in a --config overlay, and install the CPU "
-    "PyTorch wheel from https://pytorch.org before pip install -e '.[sim]'."
+    "PyTorch wheel from https://pytorch.org before 'pip install -e .'."
 )
 
 SIMULATION_CACHE_ENV_VARS: Final[tuple[tuple[str, str], ...]] = (
@@ -118,13 +118,13 @@ class GenesisRuntimeManager(AbstractContextManager["GenesisRuntimeManager"]):
             backend=backend,
             precision=precision,
             seed=seed,
-            substeps=1,
+            substeps=2,
             constraint_solver="newton",
             solver_iterations=100,
             noslip_iterations=0,
             friction_cone="pyramidal",
             contact_resolution="convex",
-            constraint_time_constant_s=0.02,
+            constraint_time_constant_s=0.005,
             use_gjk_collision=None,
             show_viewer=show_viewer,
         )

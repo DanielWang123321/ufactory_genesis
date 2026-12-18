@@ -288,10 +288,10 @@ def analyze_pd_vs_pinocchio(
     reference: Any,
     runtime_profile: Any,
 ) -> StaticLayerResult:
-    """L2b: Genesis PD hold torque vs Pinocchio gravity oracle G(q_actual).
+    """L2b: Genesis PD hold torque vs reference URDF gravity oracle G(q_actual).
 
-    The gravity oracle is ``pin_G(q_actual)`` evaluated on the independent
-    reference backend. ``pd_hold_tau`` is the Genesis controller output at the
+    The gravity oracle is ``pin_G(q_actual)`` (legacy schema name) evaluated on
+    the independent MuJoCo reference backend. ``pd_hold_tau`` is the Genesis controller output at the
     settled configuration, which at steady state carries the gravity-compensating
     torque plus joint friction/damping. This compares those two quantities instead
     of the previous ``gravity_est = pd_hold_tau - pd_residual`` term, which is
@@ -518,13 +518,13 @@ def build_static_pose_analysis(
     analysis.layers.append(analyze_genesis_internal(genesis_sample, runtime_profile=runtime_profile))
 
     if reference is None:
-        analysis.warnings.append("pinocchio reference unavailable")
+        analysis.warnings.append("mujoco reference unavailable")
         return analysis
 
     static_ref = pinocchio_static_at_q(reference, genesis_sample.q_actual)
     pin_g = static_ref["pin_gravity"]
     if static_ref["rnea_delta"] > 1e-4:
-        analysis.warnings.append(f"pin rnea(q,0,0) delta={static_ref['rnea_delta']:.2e}")
+        analysis.warnings.append(f"ref rnea(q,0,0) delta={static_ref['rnea_delta']:.2e}")
 
     analysis.layers.append(
         analyze_pd_vs_pinocchio(

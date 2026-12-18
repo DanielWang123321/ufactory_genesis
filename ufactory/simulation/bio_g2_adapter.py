@@ -23,7 +23,7 @@ from ufactory.simulation.bio_g2_model import (
     gap_to_q,
 )
 from ufactory.simulation.gripper_protocol import (
-    ContinuousGripperCommand,
+    GripperSetpointCommand,
     GripperSimCapabilities,
     GripperSimCommand,
     GripperSimSample,
@@ -190,20 +190,24 @@ class BioG2GenesisController:
     def reset(self, position_mm: float | GripperSimCommand | None = 150.0) -> None:
         if position_mm is None:
             gap_mm = 150.0
-        elif isinstance(position_mm, ContinuousGripperCommand):
+        elif isinstance(position_mm, GripperSetpointCommand):
             gap_mm = float(position_mm.gap_mm)
         elif isinstance(position_mm, (int, float)) and not isinstance(position_mm, bool):
             gap_mm = float(position_mm)
         else:
             raise TypeError(
-                f"BioG2GenesisController.reset expects gap_mm or ContinuousGripperCommand, got {type(position_mm).__name__}"
+                "BioG2GenesisController.reset expects gap_mm or GripperSetpointCommand "
+                f"(ContinuousGripperCommand), got {type(position_mm).__name__}"
             )
         self.controller.reset(gap_mm)
         self.output = None
 
     def send_command(self, cmd: GripperSimCommand) -> None:
-        if not isinstance(cmd, ContinuousGripperCommand):
-            raise TypeError(f"{type(self).__name__} requires ContinuousGripperCommand, got {type(cmd).__name__}")
+        if not isinstance(cmd, GripperSetpointCommand):
+            raise TypeError(
+                f"{type(self).__name__} requires GripperSetpointCommand (ContinuousGripperCommand), "
+                f"got {type(cmd).__name__}"
+            )
         # Route through self.command so fault-injection tests monkeypatching .command() continue working.
         self.command(
             cmd.gap_mm,

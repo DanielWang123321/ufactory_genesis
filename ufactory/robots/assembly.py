@@ -1304,17 +1304,32 @@ def compose_robot_urdf(
     )
 
 
+def _static_urdf_visual_mode(robot_key: str, urdf: str, ft_sensor: str) -> str:
+    profile = get_robot_profile(robot_key)
+    if urdf == profile.default_urdf:
+        return "stl"
+    if urdf == profile.visual_glb_urdf:
+        return "glb"
+    raise AssemblyError(
+        f"ft_sensor {ft_sensor!r} cannot be applied to custom static urdf {urdf!r}; "
+        f"use {profile.default_urdf!r}, {profile.visual_glb_urdf!r}, or an assembly: reference"
+    )
+
+
 def resolve_robot_urdf(
     robot_key: str,
     urdf: str,
     *,
     assets_dir: str | Path | None = None,
     store: _AssetStore | None = None,
+    ft_sensor: str | None = None,
 ) -> Path:
     """Resolve a configured URDF value: an assembly reference is composed, a file name is looked up."""
     root = store.root if store is not None else PROJECT_ROOT
     ref = parse_assembly_ref(urdf)
     if ref is not None:
+        if ft_sensor is not None and ref.ft_sensor != ft_sensor:
+            raise AssemblyError(f"ft_sensor {ft_sensor!r} conflicts with assembly urdf {urdf!r}")
         return Path(
             compose_robot_urdf(
                 robot_key,
@@ -1329,11 +1344,24 @@ def resolve_robot_urdf(
         )
     directory = Path(assets_dir) if assets_dir is not None else get_robot_profile(robot_key).assets_dir
     if store is not None and not directory.is_absolute():
-        return store.require(directory / urdf)
-    path = (directory if directory.is_absolute() else root / directory) / urdf
-    if not path.is_file():
-        raise FileNotFoundError(path)
-    return path.resolve()
+        resolved_path = store.require(directory / urdf)
+    else:
+        path = (directory if directory.is_absolute() else root / directory) / urdf
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        resolved_path = path.resolve()
+    if ft_sensor is None:
+        return resolved_path
+    visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
+    return Path(
+        compose_robot_urdf(
+            robot_key,
+            None,
+            visual=visual,
+            ft_sensor=ft_sensor,
+            root=root,
+        )
+    )
 
 
 def validate_robot_urdf(
@@ -1342,12 +1370,24 @@ def validate_robot_urdf(
     *,
     assets_dir: str | Path,
     store: _AssetStore,
+    ft_sensor: str | None = None,
 ) -> None:
     """Validate a configured URDF value without composing (no files are written)."""
     ref = parse_assembly_ref(urdf)
     if ref is None:
         store.require(Path(assets_dir) / urdf)
+        if ft_sensor is not None:
+            visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
+            validate_assembly(
+                robot_key,
+                None,
+                visual=visual,
+                ft_sensor=ft_sensor,
+                root=store.root,
+            )
         return
+    if ft_sensor is not None and ref.ft_sensor != ft_sensor:
+        raise AssemblyError(f"ft_sensor {ft_sensor!r} conflicts with assembly urdf {urdf!r}")
     validate_assembly(
         robot_key,
         ref.end_effector,

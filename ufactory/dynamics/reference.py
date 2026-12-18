@@ -1,8 +1,8 @@
-"""Independent rigid-body reference backend (Pinocchio) for dynamics validation.
+"""Independent rigid-body reference backend (MuJoCo) for dynamics validation.
 
-Holds :class:`PinocchioReference` and the gravity default vector. This module
-imports ``pinocchio`` lazily inside the constructor so that merely importing the
-report/analysis layer never hard-requires Pinocchio; ``load_reference_backend``
+Holds :class:`MujocoReference` and the gravity default vector. This module
+imports ``mujoco`` lazily inside the constructor so that merely importing the
+report/analysis layer never hard-requires MuJoCo; ``load_reference_backend``
 controls the ``--require-reference`` CLI option.
 """
 
@@ -18,7 +18,17 @@ import numpy.typing as npt
 DEFAULT_GRAVITY_VECTOR = (0.0, 0.0, -9.81)
 
 
-class PinocchioReference:
+def _full_mass_matrix(mujoco: Any, model: Any, data: Any) -> np.ndarray:
+    """Populate a dense symmetric mass matrix across MuJoCo 3.x and 4.x signatures."""
+    mat = np.zeros((model.nv, model.nv), dtype=np.float64)
+    if hasattr(data, "qM"):
+        mujoco.mj_fullM(model, mat, data.qM)
+    else:
+        mujoco.mj_fullM(model, data, mat)
+    return np.asarray((mat + mat.T) * 0.5, dtype=np.float64)
+
+
+class MujocoReference:
     """Optional independent rigid-body dynamics reference backend."""
 
     def __init__(
@@ -28,26 +38,39 @@ class PinocchioReference:
         gravity_vector: Sequence[float] | npt.NDArray[Any] | None = None,
     ):
         try:
-            import pinocchio as pin
+            import mujoco
         except ImportError as exc:
             raise ImportError(
-                "Pinocchio reference backend is unavailable. Install optional dependency: pip install '.[dynamics]'"
+                "MuJoCo reference backend is unavailable. Install with: pip install ufactory-genesis"
             ) from exc
 
-        self.pin = pin
-        self.model = pin.buildModelFromUrdf(str(urdf_path))
-        self.data = self.model.createData()
+        self.mujoco = mujoco
+        spec = mujoco.MjSpec.from_file(str(urdf_path))
+        spec.compiler.fusestatic = False
         g = np.asarray(gravity_vector if gravity_vector is not None else DEFAULT_GRAVITY_VECTOR, dtype=np.float64)
-        self.model.gravity.linear = g
+        spec.option.gravity = [float(v) for v in g]
+        self.model = spec.compile()
+        # Strip damping, frictionloss, armature, and contact/limit forces so G/M/RNEA
+        # represent pure rigid-body URDF inertia matching the simulator dynamics layer.
+        self.model.dof_damping[:] = 0.0
+        self.model.dof_frictionloss[:] = 0.0
+        self.model.dof_armature[:] = 0.0
+        self.model.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_CONTACT | mujoco.mjtDisableBit.mjDSBL_LIMIT)
+        self.data = mujoco.MjData(self.model)
 
     def mass_matrix(self, q: Sequence[float] | npt.NDArray[Any]) -> np.ndarray:
-        q_np = np.asarray(q, dtype=np.float64)
-        mat = self.pin.crba(self.model, self.data, q_np)
-        return np.asarray((mat + mat.T) * 0.5, dtype=np.float64)
+        self.data.qpos[:] = np.asarray(q, dtype=np.float64)
+        self.data.qvel[:] = 0.0
+        self.data.qacc[:] = 0.0
+        self.mujoco.mj_forward(self.model, self.data)
+        return _full_mass_matrix(self.mujoco, self.model, self.data)
 
     def gravity(self, q: Sequence[float] | npt.NDArray[Any]) -> np.ndarray:
-        q_np = np.asarray(q, dtype=np.float64)
-        return np.asarray(self.pin.computeGeneralizedGravity(self.model, self.data, q_np), dtype=np.float64)
+        self.data.qpos[:] = np.asarray(q, dtype=np.float64)
+        self.data.qvel[:] = 0.0
+        self.data.qacc[:] = 0.0
+        self.mujoco.mj_forward(self.model, self.data)
+        return np.asarray(self.data.qfrc_bias, dtype=np.float64).copy()
 
     def rnea(
         self,
@@ -55,16 +78,15 @@ class PinocchioReference:
         qd: Sequence[float] | npt.NDArray[Any],
         qdd: Sequence[float] | npt.NDArray[Any],
     ) -> np.ndarray:
-        return np.asarray(
-            self.pin.rnea(
-                self.model,
-                self.data,
-                np.asarray(q, dtype=np.float64),
-                np.asarray(qd, dtype=np.float64),
-                np.asarray(qdd, dtype=np.float64),
-            ),
-            dtype=np.float64,
-        )
+        self.data.qpos[:] = np.asarray(q, dtype=np.float64)
+        self.data.qvel[:] = np.asarray(qd, dtype=np.float64)
+        self.data.qacc[:] = np.asarray(qdd, dtype=np.float64)
+        self.mujoco.mj_kinematics(self.model, self.data)
+        self.mujoco.mj_comPos(self.model, self.data)
+        self.mujoco.mj_comVel(self.model, self.data)
+        out = np.zeros(self.model.nv, dtype=np.float64)
+        self.mujoco.mj_rne(self.model, self.data, 1, out)
+        return out
 
 
 def load_reference_backend(
@@ -72,9 +94,9 @@ def load_reference_backend(
     *,
     required: bool = False,
     gravity_vector: Sequence[float] | None = None,
-) -> PinocchioReference | None:
+) -> MujocoReference | None:
     try:
-        return PinocchioReference(urdf_path, gravity_vector=gravity_vector)
+        return MujocoReference(urdf_path, gravity_vector=gravity_vector)
     except ImportError:
         if required:
             raise
