@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-18
+
+### Added
+
+- Native Genesis contact-sensor infrastructure (`ufactory.simulation.contact_sensors`: `add_contact_force_sensor`, `add_contact_sensor`, `reset_scene_sensors`) and direct tabletop `Contact` / bilateral finger `ContactForce` predicates across trajectory replay, packaging, Bio G2, pneumatic grippers, and `XArm6PickPlaceEnv` (`PICK_PLACE_ENV_VERSION = 5`, `cartesian_and_g2_gap_delta_v5`, optional `contact_force_sensor` observation delay/jitter/noise/bias/random-walk/resolution validated by `validate_pick_place_contact_force_sensor_config` while keeping reward and acceptance on ground truth).
+- Native Stable-Baselines3 `SAC` training support (`build_sb3_sac_kwargs`) and algorithm consistency checks (`train.py`, `tasks.py`, `artifacts.py`) across `examples/rl/reach` and `examples/rl/pick_place`, rejecting unimplemented SB3 algorithms fail-closed.
+- C31 feedback-current and inverse-dynamics collision detection and simulation monitor (`ufactory.control.collision_detection`, `ufactory.simulation.collision_monitor`: `ArmCollisionMonitor`, `ArmCollisionMonitorConfig`, `CollisionMonitorError`, `build_halted_collision_result`, `collision_result_to_event_dict`, `hold_arm_stopped`), hardware sensitivity/rebound APIs (`set_collision_sensitivity`/`get_collision_sensitivity`, `set_collision_rebound`/`get_collision_rebound`), and non-blocking `ufactory.kinematics.ensure_tcp_offset_reported`.
+- Firmware-aligned simulation joint torque adapter (`ufactory.simulation.joint_torque`: `ArmJointTorqueAdapter`, `ArmJointTorqueConfig`, `JointTorqueReading`, `JointTorqueRegime`, `build_arm_torque_adapter`, `compute_sim_friction_model_nm`, `compute_sim_net_joint_torque_nm`, `compute_sim_net_joint_torque_torch`), Mode 1/2/3 (`STEADY_GRAVITY`, `DISTURBED_HOLD`, `MOVING`) tracking `tcp_load` and `gravity_direction`, `ArmController.set_report_tau_or_i` / `get_report_tau_or_i`, and `TrajSceneContext.rebind_arm_controller`.
+- Decoupled firmware sub-tick stepping helpers (`ufactory.simulation.firmware_stepper`: `step_single_arm_firmware_subticks`, `step_batched_arm_firmware_subticks`, `GripperSetpointCommand`) and Torch-free linkage contact collision backend module `ufactory.simulation.linkage_collision` (`LinkageContactCollisionBackend`, `G2ContactCollisionBackend`, `RobotiqContactCollisionBackend`).
+- AI1500 F/T sensor bilingual documentation (`assets/urdf/accessories/ft_sensor_ai1500/README.md`, `README_zh.md`).
+
+### Changed
+
+- **Breaking (Collision & Reference Backend):** Replaced `pin` (`pinocchio`) + `coal` with `mujoco>=4.0.0` (`MujocoCollisionBackend`, `StageAwareObjectCollisionBackend`, `EnvironmentObstacle` in `ufactory.safety.adapters.mujoco`, `MujocoReference` in `ufactory.dynamics.reference`, and `_WorkstationCollisionModel` in `ufactory.simulation.bio_g2_collision`), removing platform/WSL2 packaging restrictions.
+- **Breaking (Packaging Extras):** Promoted `genesis-world>=1.4.2`, `mujoco>=4.0.0`, and `trimesh>=4.8.2` to core `[project.dependencies]` in `pyproject.toml`, removed the `[sim]` and `[dynamics]` optional extras (retaining `[real]`, `[rl]`, and `[dev]`), refreshed `uv.lock`, and updated installation documentation (`pip install ufactory-genesis` / `pip install -e .` / `pip install -e ".[rl]"`).
+- Upgraded the validated simulation reference baseline from `genesis-world==1.5.0` to `1.6.0` (supporting `1.5.1+` native PBR, `DiffuseSurface` opacity modes, `make_rigid_vis_options`, deferred viewer `sync_rasterizer_context`, generalized `SupportField._func_direction_cell` FP64 guard, and device-side `_clear_sensor_random_walk`).
+- Standardized official firmware controller-to-servo rates as SSOT (`FIRMWARE_CONTROL_RATE_HZ_NO_FT = 250.0`, `FIRMWARE_CONTROL_RATE_HZ_WITH_FT = 200.0`, `resolve_firmware_control_rate_hz`), unified rigid simulation defaults to `substeps = 2` and `constraint_time_constant_s = 0.005` (`LINKAGE_MAX_RIGID_SUBSTEP_DT_S = 0.0025`), and added `+1 mm` `place-descend` clearance in `pick_place`.
+- **Breaking (RL checkpoints):** Retrained and published updated `0.4.0` Hugging Face checkpoints (`UFACTORY-Developer/ufactory_genesis_rl`) matching `250 Hz` / `substeps = 2` / `JointServoDrive` / Genesis `1.6.0`: all five `Reach` bare-arm policies (`seed-7`, `99.22–100%` holdout success) and `xarm6` + `gripper_g2` `Pick & Place` (`seed-10/model_best.pt`, `v5` contract, `5/10` `C10` benchmark passing strict blind eval + `GLB B=1` replay, `98.44%` RTX 4060 Ti blind eval with `0.646 mm` max pressing).
+
+### Removed
+
+- **Breaking:** Removed `ufactory.safety.adapters.pinocchio` (`pin` / `coal` dependencies) and manual `get_contacts()` aggregation (`examples/rl/pick_place/contacts.py`, `object_finger_contact_forces_n`, `pad_normal`, `linkage_pad_normal`).
+- **Breaking (CLI & API):** Removed `--sim-rate-hz` and `--substeps` from `ufactory-pick-place` and `ufactory-packaging-showcase` (rates derive automatically from F/T sensor presence), `target_qd_rad_s` from `ArmJointTorqueAdapter.observe_step` and C31 velocity gating (feedback-only `|qd| > 0.01 rad/s`), and deprecated `requires_jac_and_IK=True` flags in viewers/scenes.
+
+### Fixed
+
+- Propagated `robot.ft_sensor` URDF assembly, `tool_lift_m`, and `200 Hz` rate consistently across static URDF resolution (`resolve_robot_urdf`, `validate_robot_urdf`, `robot_urdf`), RL tasks/evaluators/visualizers, `packaging_layout` (lifting `home_position_m.z`), `BioG2TaskFrames` / `bio_g2_replay`, and direct `build_scene` / `dry_heights` calls.
+- Scaled `measure_natural_drop` (`ufactory.manipulation.packaging.drop`) steps and `dt` by `simulation.rate_hz`, aligned `test_trajectory_mirror.py` and `test_robotiq_gpu.py` to config-driven rates (`250 Hz / substeps=2`), and updated `test_packaging_showcase.py` drop verification to require `first_drop` during `"release"` with `> 1.5 mm` jaw opening.
+- Synced `ArmController` initial state (`q`/`mode`/`state`/`error_code`) to bound hardware and forwarded live `get_servo_angle()` / `get_position()`, protected `sensitivity`/`rebound`/`tcp_offset`/`tcp_load`/`gravity_direction` writes against stale `rich report` overwrites with a `0.5 s` settle window (`_HARDWARE_REPORT_SETTLE_WINDOW_S`), guarded `ArmController.tcp_offset` with non-blocking `ensure_tcp_offset_reported`, guarded zero-norm hardware gravity vectors, and attached/rebound `arm_torque_adapter` across packaging and `pick_place._run_sim`.
+- Hardened C31 stop gates (`packaging` `hold_robot_home`, rebound isolation and latch guards, `on_trigger` error isolation, `100/250 Hz` non-integer subtick confirmation timing, `get_pos()` failure preservation in replay reports, and `_clear_sensor_random_walk` partial reset).
+- Fixed Torch-less `.[dev]` CI compatibility (`linkage_collision`, lazy `gs`/`torch` dispatch in `sim_executor.py`, `@functools.wraps` in `render_patch.py`, `_TORCH_OR_GENESIS_COLLECTION_MODULES` and `pytest.importorskip("genesis")` torch guard in `tests/conftest.py`, `test_robot_viewer_controls.py` stubbing, and `mypy 2.5` strict return annotations).
+
 ## [0.3.14] — 2026-12-14
 
 ### Added
