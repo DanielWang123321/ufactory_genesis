@@ -877,3 +877,108 @@ def test_stale_rich_report_does_not_overwrite_sensitivity_rebound_or_clear_credi
     clock[0] += 0.6
     assert ctrl.get_collision_sensitivity() == (ERROR_NONE, 2)
     assert ctrl.get_collision_rebound() == (ERROR_NONE, 0)
+
+
+def test_hardware_tcp_offset_freeze_guard_and_dynamics_sync_with_settle_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ufactory.control.arm_controller as arm_ctrl_mod
+    import ufactory.kinematics.tcp_offset as tcp_offset_mod
+
+    class _SyncRichReportArm:
+        def __init__(self) -> None:
+            self.error_code = 2
+            self.tcp_offset = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+            self.tcp_load = [2.0, [10.0, -5.0, 25.0]]
+            self.gravity_direction = [0.0, 1.0, 0.0]
+            self.default_is_radian = True
+
+        def set_tcp_offset(self, offset: list[float], *, is_radian: bool = True) -> int:
+            del offset, is_radian
+            return 0
+
+        def set_tcp_load(self, weight: float, center_of_gravity: list[float]) -> int:
+            del weight, center_of_gravity
+            return 0
+
+        def set_gravity_direction(self, direction: list[float]) -> int:
+            del direction
+            return 0
+
+    clock = [100.0]
+    sdk_ver = ["1.18.4"]
+    monkeypatch.setattr(arm_ctrl_mod.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(tcp_offset_mod, "_installed_xarm_sdk_version", lambda: sdk_ver[0])
+
+    hw = _SyncRichReportArm()
+    ctrl_baseline = ArmController.from_robot("xarm6_1305")
+    ctrl = ArmController.from_robot("xarm6_1305", hardware_arm=hw)
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    g_default = ctrl_baseline.compute_gravity(q)
+
+    # 1. SDK < 1.18.15 refuses frozen zero tcp_offset during error 1-17 without blocking
+    with pytest.raises(RuntimeError, match="error code 2"):
+        _ = ctrl.tcp_offset
+
+    # SDK >= 1.18.15 permits read; once cleared on < 1.18.15, degrees convert and sync to chain
+    sdk_ver[0] = "1.18.15"
+    np.testing.assert_allclose(ctrl.tcp_offset, np.zeros(6))
+
+    sdk_ver[0] = "1.18.4"
+    hw.error_code = 0
+    hw.default_is_radian = False
+    hw.tcp_offset = [1.0, 2.0, 3.0, 90.0, 0.0, -90.0]
+    np.testing.assert_allclose(ctrl.tcp_offset, [1.0, 2.0, 3.0, math.pi / 2, 0.0, -math.pi / 2])
+    np.testing.assert_allclose(ctrl.chain.tcp_offset_mm_rpy, [1.0, 2.0, 3.0, math.pi / 2, 0.0, -math.pi / 2])
+
+    # 2. Reading tcp_load / gravity_direction syncs self._dynamics and updates compute_gravity()
+    assert ctrl.get_tcp_load() == (ERROR_NONE, (2.0, [10.0, -5.0, 25.0]))
+    assert ctrl.get_gravity_direction() == (ERROR_NONE, [0.0, 1.0, 0.0])
+    assert ctrl.dynamics is not None
+    assert ctrl.dynamics.tcp_load.mass_kg == pytest.approx(2.0)
+    np.testing.assert_allclose(ctrl.dynamics.tcp_load.com_m, [0.01, -0.005, 0.025])
+    np.testing.assert_allclose(ctrl.dynamics.gravity_direction, [0.0, 1.0, 0.0])
+    assert float(np.max(np.abs(ctrl.compute_gravity(q) - g_default))) > 1.0
+
+    # 3. Writes enter 0.5s settle window so stale rich report does not overwrite local models
+    hw.default_is_radian = True
+    assert ctrl.set_tcp_load(3.5, [0.0, 0.0, 40.0]) == ERROR_NONE
+    assert ctrl.set_gravity_direction([0.0, 0.0, -1.0]) == ERROR_NONE
+    assert ctrl.set_tcp_offset([0.0, 0.0, 120.0, 0.0, 0.25, 0.0], is_radian=True) == ERROR_NONE
+
+    clock[0] = 100.05
+    assert ctrl.get_tcp_load() == (ERROR_NONE, (3.5, [0.0, 0.0, 40.0]))
+    assert ctrl.get_gravity_direction() == (ERROR_NONE, [0.0, 0.0, -1.0])
+    np.testing.assert_allclose(ctrl.tcp_offset, [0.0, 0.0, 120.0, 0.0, 0.25, 0.0])
+    assert ctrl.dynamics.tcp_load.mass_kg == pytest.approx(3.5)
+    np.testing.assert_allclose(ctrl.dynamics.gravity_direction, [0.0, 0.0, -1.0])
+    np.testing.assert_allclose(ctrl.chain.tcp_offset_mm_rpy, [0.0, 0.0, 120.0, 0.0, 0.25, 0.0])
+
+    # Rich report catching up clears guard; later external updates sync through
+    hw.tcp_load = [3.5, [0.0, 0.0, 40.0]]
+    hw.gravity_direction = [0.0, 0.0, -1.0]
+    hw.tcp_offset = [0.0, 0.0, 120.0, 0.0, 0.25, 0.0]
+    assert ctrl.get_tcp_load() == (ERROR_NONE, (3.5, [0.0, 0.0, 40.0]))
+    assert ctrl.get_gravity_direction() == (ERROR_NONE, [0.0, 0.0, -1.0])
+    np.testing.assert_allclose(ctrl.tcp_offset, [0.0, 0.0, 120.0, 0.0, 0.25, 0.0])
+
+    hw.tcp_load = [1.0, [0.0, 0.0, 13.0]]
+    hw.gravity_direction = [1.0, 0.0, 0.0]
+    hw.tcp_offset = [0.0, 0.0, 80.0, 0.0, 0.0, 0.0]
+    assert ctrl.get_tcp_load() == (ERROR_NONE, (1.0, [0.0, 0.0, 13.0]))
+    assert ctrl.dynamics.tcp_load.mass_kg == pytest.approx(1.0)
+    assert ctrl.get_gravity_direction() == (ERROR_NONE, [1.0, 0.0, 0.0])
+    np.testing.assert_allclose(ctrl.dynamics.gravity_direction, [1.0, 0.0, 0.0])
+    np.testing.assert_allclose(ctrl.tcp_offset, [0.0, 0.0, 80.0, 0.0, 0.0, 0.0])
+    np.testing.assert_allclose(ctrl.chain.tcp_offset_mm_rpy, [0.0, 0.0, 80.0, 0.0, 0.0, 0.0])
+
+    # After settle window expires, stale/external hardware values take effect again
+    assert ctrl.set_tcp_load(4.0, [0.0, 0.0, 50.0]) == ERROR_NONE
+    clock[0] += 0.6
+    assert ctrl.get_tcp_load() == (ERROR_NONE, (1.0, [0.0, 0.0, 13.0]))
+    assert ctrl.dynamics.tcp_load.mass_kg == pytest.approx(1.0)
+
+    # 4. Zero-norm uninitialized gravity_direction report does not raise and keeps valid local direction
+    hw.gravity_direction = [0.0, 0.0, 0.0]
+    assert ctrl.get_gravity_direction() == (ERROR_NONE, [1.0, 0.0, 0.0])
+    np.testing.assert_allclose(ctrl.dynamics.gravity_direction, [1.0, 0.0, 0.0])

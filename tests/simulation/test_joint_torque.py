@@ -201,8 +201,6 @@ def test_torque_config_and_adapter_validation() -> None:
         adapter.reset(settled=1)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="dt_s"):
         adapter.observe_step(dt_s=0.0)
-    with pytest.raises(ValueError, match="target_qd_rad_s"):
-        adapter.observe_step(dt_s=0.004, target_qd_rad_s=[0.0, np.nan, 0.0, 0.0, 0.0, 0.0])
 
     robot.tau[0] = np.nan
     with pytest.raises(RuntimeError, match="non-finite"):
@@ -377,8 +375,8 @@ def test_three_regime_switching_hysteresis_tcp_load_gravity_and_rtoi() -> None:
     robot_raw.tau[:] = physical_net + fric_raw
 
     adapter_comp = ArmJointTorqueAdapter(robot_comp, list(range(6)), ctrl_comp)
-    r_comp = adapter_comp.observe_step(dt_s=0.004, target_qd_rad_s=qd_move)
-    r_raw = adapter.observe_step(dt_s=0.004, target_qd_rad_s=qd_move)
+    r_comp = adapter_comp.observe_step(dt_s=0.004)
+    r_raw = adapter.observe_step(dt_s=0.004)
     for j in (0, 1, 2, 4):
         assert r_comp.regimes[j] is JointTorqueRegime.MOVING
         assert r_raw.regimes[j] is JointTorqueRegime.MOVING
@@ -607,13 +605,13 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
                     arm_controller=ctrl,
                 )
                 scene.step()
-                move_readings.append(adapter.observe_step(dt_s=dt_s, target_qd_rad_s=qd_traj[k]))
+                move_readings.append(adapter.observe_step(dt_s=dt_s))
                 qd_hist.append(robot.get_dofs_velocity(dof_idx).detach().cpu().numpy().reshape(-1).astype(np.float64))
 
             for _ in range(hold_steps):
                 step_arm_servo(robot, dof_idx, q1, dt_s=dt_s, arm_servo=servo, target_qd=zero_qd, arm_controller=ctrl)
                 scene.step()
-                hold_readings.append(adapter.observe_step(dt_s=dt_s, target_qd_rad_s=zero_qd))
+                hold_readings.append(adapter.observe_step(dt_s=dt_s))
 
             traces[profile] = {
                 "move_readings": move_readings,

@@ -108,6 +108,16 @@ def _raise_if_tcp_offset_unreported(arm: object, *, sdk_version: str | None = No
         )
 
 
+def ensure_tcp_offset_reported(
+    arm: object,
+    *,
+    sdk_version: str | None = None,
+    sync_rpc: bool = True,
+) -> None:
+    """Non-blocking guard raising ``RuntimeError`` when ``xarm-python-sdk < 1.18.15`` freezes ``tcp_offset``."""
+    _raise_if_tcp_offset_unreported(arm, sdk_version=sdk_version, sync_rpc=sync_rpc)
+
+
 def _as_pose6(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarray:
     arr = np.asarray(values, dtype=np.float64).reshape(-1)
     if arr.size != _TCP_OFFSET_LEN:

@@ -68,6 +68,7 @@ from ufactory.control.solvers import (
     solve_cartesian_step,
     solve_exact_ik,
 )
+from ufactory.kinematics.tcp_offset import ensure_tcp_offset_reported
 from ufactory.robots.assembly import FT_SENSOR_PREFIX, resolve_robot_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.types import FloatArray
@@ -351,6 +352,9 @@ class ArmController:
         self._rebounded_collision: CollisionCheckResult | None = None
         self._pending_collision_sensitivity: tuple[int, float] | None = None
         self._pending_collision_rebound: tuple[bool, float] | None = None
+        self._pending_tcp_offset: tuple[FloatArray, float] | None = None
+        self._pending_tcp_load: tuple[float, FloatArray, float] | None = None
+        self._pending_gravity_direction: tuple[FloatArray, float] | None = None
         if self._hardware_arm is not None:
             self._sync_initial_hardware_state(sync_angles=(initial_q_rad is None))
 
@@ -547,6 +551,59 @@ class ArmController:
             return self._fallback_gravity_direction.copy()
         return self._dynamics.gravity_direction.copy()
 
+    def _commit_local_chain(self, new_chain: CalibratedKinematicsChain) -> None:
+        self._chain = new_chain
+        if self._dynamics is not None:
+            self._dynamics = ArmDynamicsChain(
+                chain=new_chain,
+                link_inertias=self._dynamics.link_inertias,
+                effort_limits=self._dynamics.effort_limits,
+                armature=self._dynamics.armature,
+                damping=self._dynamics.damping,
+                frictionloss=self._dynamics.frictionloss,
+                gravity_direction=self._dynamics.gravity_direction,
+                gravity_vector=self._dynamics.gravity_vector,
+                tcp_load=self._dynamics.tcp_load,
+                dynamics_profile=self._dynamics.dynamics_profile,
+                base_mass_kg=self._dynamics.base_mass_kg,
+                kt_output_nm_per_a=self._dynamics.kt_output_nm_per_a,
+            )
+
+    def _apply_local_tcp_offset(self, offset_rad: FloatArray) -> None:
+        if np.allclose(offset_rad, self._chain.tcp_offset_mm_rpy, atol=1e-9, rtol=0.0):
+            return
+        self._commit_local_chain(self._chain.with_tcp_offset(offset_rad))
+
+    def _apply_local_tcp_load(self, weight_kg: float, com_mm: Sequence[float] | FloatArray) -> None:
+        w = float(weight_kg)
+        com_mm_arr: FloatArray = np.asarray(com_mm, dtype=np.float64).reshape(3)
+        cur_w, cur_com_mm = self._local_tcp_load()
+        if math.isclose(w, cur_w, rel_tol=0.0, abs_tol=1e-9) and np.allclose(
+            com_mm_arr, cur_com_mm, atol=1e-9, rtol=0.0
+        ):
+            return
+        com_m: FloatArray = np.asarray(com_mm_arr * 1e-3, dtype=np.float64)
+        new_dynamics = None if self._dynamics is None else self._dynamics.with_tcp_load(w, com_m)
+        self._fallback_tcp_load = TcpLoad(mass_kg=w, com_m=com_m)
+        if new_dynamics is not None:
+            self._dynamics = new_dynamics
+
+    def _apply_local_gravity_direction(self, direction: Sequence[float] | FloatArray) -> bool:
+        arr: FloatArray = np.asarray(direction, dtype=np.float64).reshape(3)
+        if not np.all(np.isfinite(arr)):
+            return False
+        norm = float(np.linalg.norm(arr))
+        if norm < 1e-9:
+            return False
+        unit_dir: FloatArray = np.asarray(arr / norm, dtype=np.float64)
+        if np.allclose(unit_dir, self._local_gravity_direction(), atol=1e-9, rtol=0.0):
+            return True
+        new_dynamics = None if self._dynamics is None else self._dynamics.with_gravity_direction(unit_dir)
+        self._fallback_gravity_direction = unit_dir
+        if new_dynamics is not None:
+            self._dynamics = new_dynamics
+        return True
+
     @property
     def is_approx_motion(self) -> bool:
         """Mirror ``XArmAPI.is_approx_motion``."""
@@ -563,6 +620,7 @@ class ArmController:
         hw = self._hardware_arm
         if hw is not None:
             raw_offset: Any | None = None
+            from_rich_report = False
             getter = getattr(hw, "get_tcp_offset", None)
             if callable(getter):
                 code, val = _unpack_sdk_get_reply(getter())
@@ -570,13 +628,28 @@ class ArmController:
                     raise RuntimeError(f"get_tcp_offset failed with SDK code {code}")
                 raw_offset = val
             elif self._hardware_rich_report_available() and hasattr(hw, "tcp_offset"):
+                ensure_tcp_offset_reported(hw, sync_rpc=True)
                 raw_offset = hw.tcp_offset
+                from_rich_report = True
             if raw_offset is not None:
                 parsed = _parse_vec(raw_offset, 6)
                 if parsed is not None:
                     arr = np.asarray(parsed, dtype=np.float64)
                     if not bool(getattr(hw, "default_is_radian", True)):
                         arr[3:] = np.deg2rad(arr[3:])
+                    if from_rich_report:
+                        pending = self._pending_tcp_offset
+                        if pending is not None:
+                            expected_arr, deadline = pending
+                            if np.allclose(arr, expected_arr, atol=1e-4, rtol=0.0):
+                                self._pending_tcp_offset = None
+                            elif time.monotonic() < deadline:
+                                return self._chain.tcp_offset_mm_rpy.copy()
+                            else:
+                                self._pending_tcp_offset = None
+                    else:
+                        self._pending_tcp_offset = None
+                    self._apply_local_tcp_offset(arr)
                     return arr
         return self._chain.tcp_offset_mm_rpy.copy()
 
@@ -934,22 +1007,10 @@ class ArmController:
             code = _extract_sdk_code(self._hardware_arm.set_tcp_offset(offset_rad.tolist(), is_radian=True))
             if code != ERROR_NONE:
                 return code
-        self._chain = new_chain
-        if self._dynamics is not None:
-            self._dynamics = ArmDynamicsChain(
-                chain=self._chain,
-                link_inertias=self._dynamics.link_inertias,
-                effort_limits=self._dynamics.effort_limits,
-                armature=self._dynamics.armature,
-                damping=self._dynamics.damping,
-                frictionloss=self._dynamics.frictionloss,
-                gravity_direction=self._dynamics.gravity_direction,
-                gravity_vector=self._dynamics.gravity_vector,
-                tcp_load=self._dynamics.tcp_load,
-                dynamics_profile=self._dynamics.dynamics_profile,
-                base_mass_kg=self._dynamics.base_mass_kg,
-                kt_output_nm_per_a=self._dynamics.kt_output_nm_per_a,
-            )
+            self._pending_tcp_offset = (offset_rad.copy(), time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_tcp_offset = None
+        self._commit_local_chain(new_chain)
         return ERROR_NONE
 
     def set_tcp_load(
@@ -971,6 +1032,9 @@ class ArmController:
             code = _extract_sdk_code(self._hardware_arm.set_tcp_load(w, [float(v) for v in com_mm]))
             if code != ERROR_NONE:
                 return code
+            self._pending_tcp_load = (w, com_mm.copy(), time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_tcp_load = None
         self._fallback_tcp_load = TcpLoad(mass_kg=w, com_m=com_m)
         if new_dynamics is not None:
             self._dynamics = new_dynamics
@@ -989,10 +1053,27 @@ class ArmController:
                     return (code, (local_mass, [float(v) for v in local_com]))
                 parsed = _parse_tcp_load_payload(val)
                 if parsed is not None:
+                    self._pending_tcp_load = None
+                    self._apply_local_tcp_load(parsed[0], parsed[1])
                     return (ERROR_NONE, parsed)
             elif self._hardware_rich_report_available() and hasattr(hw, "tcp_load"):
                 parsed = _parse_tcp_load_payload(hw.tcp_load)
                 if parsed is not None:
+                    rep_w, rep_com = parsed
+                    rep_com_arr = np.asarray(rep_com, dtype=np.float64)
+                    pending = self._pending_tcp_load
+                    if pending is not None:
+                        exp_w, exp_com_mm, deadline = pending
+                        if math.isclose(rep_w, exp_w, rel_tol=0.0, abs_tol=1e-4) and np.allclose(
+                            rep_com_arr, exp_com_mm, atol=1e-4, rtol=0.0
+                        ):
+                            self._pending_tcp_load = None
+                        elif time.monotonic() < deadline:
+                            local_mass, local_com = self._local_tcp_load()
+                            return (ERROR_NONE, (local_mass, [float(v) for v in local_com]))
+                        else:
+                            self._pending_tcp_load = None
+                    self._apply_local_tcp_load(rep_w, rep_com_arr)
                     return (ERROR_NONE, parsed)
         mass_kg, com_mm = self._local_tcp_load()
         return (ERROR_NONE, (mass_kg, [float(v) for v in com_mm]))
@@ -1012,6 +1093,9 @@ class ArmController:
             code = _extract_sdk_code(self._hardware_arm.set_gravity_direction([float(v) for v in unit_dir]))
             if code != ERROR_NONE:
                 return code
+            self._pending_gravity_direction = (unit_dir.copy(), time.monotonic() + _HARDWARE_REPORT_SETTLE_WINDOW_S)
+        else:
+            self._pending_gravity_direction = None
         self._fallback_gravity_direction = unit_dir
         if new_dynamics is not None:
             self._dynamics = new_dynamics
@@ -1029,10 +1113,30 @@ class ArmController:
                     return (code, [float(v) for v in self._local_gravity_direction()])
                 parsed = _parse_vec(val, 3)
                 if parsed is not None:
+                    arr = np.asarray(parsed, dtype=np.float64)
+                    if float(np.linalg.norm(arr)) < 1e-9:
+                        return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
+                    self._pending_gravity_direction = None
+                    self._apply_local_gravity_direction(arr)
                     return (ERROR_NONE, parsed)
             elif self._hardware_rich_report_available() and hasattr(hw, "gravity_direction"):
                 parsed = _parse_vec(hw.gravity_direction, 3)
                 if parsed is not None:
+                    arr = np.asarray(parsed, dtype=np.float64)
+                    norm = float(np.linalg.norm(arr))
+                    if norm < 1e-9:
+                        return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
+                    unit_rep: FloatArray = np.asarray(arr / norm, dtype=np.float64)
+                    pending = self._pending_gravity_direction
+                    if pending is not None:
+                        exp_dir, deadline = pending
+                        if np.allclose(unit_rep, exp_dir, atol=1e-4, rtol=0.0):
+                            self._pending_gravity_direction = None
+                        elif time.monotonic() < deadline:
+                            return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
+                        else:
+                            self._pending_gravity_direction = None
+                    self._apply_local_gravity_direction(unit_rep)
                     return (ERROR_NONE, parsed)
         return (ERROR_NONE, [float(v) for v in self._local_gravity_direction()])
 

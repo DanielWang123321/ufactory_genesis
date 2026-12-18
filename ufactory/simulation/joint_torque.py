@@ -342,18 +342,12 @@ class ArmJointTorqueAdapter:
         self,
         *,
         dt_s: float | None = None,
-        target_qd_rad_s: Sequence[float] | FloatArray | None = None,
     ) -> JointTorqueReading:
         """Read post-step simulation state/drive force and evaluate three-regime joint torque."""
 
         dof = self._arm_controller.dof
         resolved_dt = 1.0 / float(self._arm_controller.control_rate_hz) if dt_s is None else dt_s
         dt = _validate_finite_real(resolved_dt, "dt_s", allow_zero=False)
-
-        if target_qd_rad_s is not None:
-            tqd = _to_1d_f64(target_qd_rad_s, expected_len=dof)
-            if not np.all(np.isfinite(tqd)):
-                raise ValueError("target_qd_rad_s must be finite")
 
         q = _to_1d_f64(self._robot.get_dofs_position(self._arm_dof_idx), expected_len=dof)
         qd = _to_1d_f64(self._robot.get_dofs_velocity(self._arm_dof_idx), expected_len=dof)

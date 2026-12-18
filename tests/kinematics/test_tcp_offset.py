@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from ufactory.kinematics.tcp_offset import (
+    ensure_tcp_offset_reported,
     matrix_to_rpy,
     pose_flange_to_tcp,
     pose_tcp_to_flange,
@@ -137,3 +138,21 @@ def test_pose_tcp_round_trip_at_gimbal_lock(pitch: float):
     restored = pose_tcp_to_flange(tcp, offset)
     assert restored[:3] == pytest.approx(flange[:3], abs=1e-9)
     assert float(np.linalg.norm(rpy_matrix(*restored[3:]) - rpy_matrix(*flange[3:]))) < 1e-12
+
+
+def test_ensure_tcp_offset_reported_is_nonblocking_and_guards_old_sdk(monkeypatch):
+    def _forbid_sleep(_dt: float) -> None:
+        raise AssertionError("ensure_tcp_offset_reported must not sleep")
+
+    monkeypatch.setattr(time, "sleep", _forbid_sleep)
+
+    ensure_tcp_offset_reported(SimpleNamespace(error_code=0), sdk_version="1.18.4")
+    ensure_tcp_offset_reported(SimpleNamespace(error_code=18), sdk_version="1.18.4")
+    ensure_tcp_offset_reported(SimpleNamespace(error_code=2), sdk_version="1.18.15")
+
+    with pytest.raises(RuntimeError, match="error code 2"):
+        ensure_tcp_offset_reported(SimpleNamespace(error_code=2), sdk_version="1.18.4")
+
+    arm_rpc_error = SimpleNamespace(error_code=0, get_err_warn_code=lambda: (0, [2, 0]))
+    with pytest.raises(RuntimeError, match="error code 2"):
+        ensure_tcp_offset_reported(arm_rpc_error, sdk_version="1.18.4", sync_rpc=True)

@@ -13,7 +13,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 # Public CI installs ``.[dev]`` only (no Torch / Genesis). Modules that import
 # those stacks at collection time must be ignored there; maintainer machines
-# with ``.[sim]`` still collect and run them under the usual markers.
+# with Torch / Genesis installed still collect and run them under the usual markers.
 _TORCH_OR_GENESIS_COLLECTION_MODULES = frozenset(
     {
         "test_genesis_home_ik.py",
