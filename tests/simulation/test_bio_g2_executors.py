@@ -746,3 +746,78 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
 
     assert seen["a"] == (75.0, 145.0)
     assert seen["b"] == (92.0, 138.0)
+
+
+def test_bio_g2_ft_sensor_assembly_frames_preflight_and_cli_passthrough(monkeypatch, tmp_path):
+    pytest.importorskip("mujoco")
+    from ufactory.cli import pick_place
+    from ufactory.config import ConfigError, load_runtime_config
+    from ufactory.manipulation.commands import build_arm_controller
+    from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
+    from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    base_frames = BioG2TaskFrames.load("xarm6")
+    ft_frames = BioG2TaskFrames.load("xarm6", ft_sensor="ft_sensor_ai1500")
+    assert ft_frames.ft_sensor == "ft_sensor_ai1500"
+    assert ft_frames.flange_to_gripper[2, 3] == pytest.approx(base_frames.flange_to_gripper[2, 3] + 0.0586)
+    assert ft_frames.flange_to_tcp[2, 3] == pytest.approx(base_frames.flange_to_tcp[2, 3] + 0.0586)
+
+    manifest = replay.build_combo_model("xarm6", ft_sensor="ft_sensor_ai1500")
+    assert manifest["ft_sensor"] == "ft_sensor_ai1500"
+    assert manifest["ft_sensor_mass_kg"] == pytest.approx(0.6)
+    assert manifest["total_mass_kg"] == pytest.approx(manifest["arm_mass_kg"] + manifest["gripper_mass_kg"] + 0.6)
+
+    bad_overlay = tmp_path / "bad_ft.yaml"
+    bad_overlay.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
+        load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=bad_overlay)
+
+    ft_overlay = tmp_path / "ft_urdf.yaml"
+    ft_overlay.write_text(
+        "schema_version: 1\nrobot:\n  urdf: assembly:bio_gripper_g2+ft_sensor_ai1500\n",
+        encoding="utf-8",
+    )
+    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=ft_overlay)
+    scfg = replay.bio_g2_safety_config(cfg)
+    kin = build_arm_controller(scfg, ft_frames.urdf_path)
+    col = BioG2WorkstationCollisionBackend(ft_frames)
+    prog = replay.build_bio_g2_program(ft_frames, replay.default_phases(), executor="servo_cartesian", kinematics=kin)
+    assert prog.metadata["ft_sensor"] == "ft_sensor_ai1500"
+    gate = create_safety_gate(
+        scfg,
+        kinematics=kin,
+        collision=col,
+        calibration_sha256="",
+        scene_sha256="bio_ft_test",
+        urdf_path=ft_frames.urdf_path,
+    )
+    preflight = gate.preflight(prog, executor="servo_cartesian")
+    assert preflight.passed, [v.message for v in preflight.violations[:10]]
+    assert preflight.violations == ()
+
+    calls: list[dict] = []
+    report_path = tmp_path / "ft_preflight.json"
+    monkeypatch.setattr(
+        replay,
+        "run_bio_g2_pick_place",
+        lambda **kwargs: calls.append(kwargs) or {"passed": True, "metrics": {}},
+    )
+    rc = pick_place.main(
+        [
+            "--robot",
+            "xarm6",
+            "--gripper",
+            "bio_gripper_g2",
+            "--mode",
+            "sim",
+            "--config",
+            str(ft_overlay),
+            "--report",
+            str(report_path),
+        ]
+    )
+    assert rc == 0
+    assert calls[0]["ft_sensor"] == "ft_sensor_ai1500"
+    assert calls[0]["has_ft_sensor"] is True
+    assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True

@@ -3217,7 +3217,7 @@ requires-dist = [
     { name = "genesis-world", specifier = ">=1.4.2" },
     { name = "gymnasium", marker = "extra == 'rl'", specifier = ">=1.0,<2" },
     { name = "matplotlib", marker = "extra == 'real'", specifier = ">=3.8" },
-    { name = "mujoco", specifier = ">=3.2.5" },
+    { name = "mujoco", specifier = ">=4.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.16" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "packaging", specifier = ">=24" },

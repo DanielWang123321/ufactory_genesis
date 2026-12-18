@@ -218,12 +218,13 @@ class PhaseSpec:
     gripper_target_mm: float | None = None
 
 
-def build_combo_model(robot: str = "xarm6") -> dict:
+def build_combo_model(robot: str = "xarm6", *, ft_sensor: str | None = None) -> dict:
     """Return provenance metadata for the selected movable GLB URDF."""
-    frames = BioG2TaskFrames.load(robot)
+    frames = BioG2TaskFrames.load(robot, ft_sensor=ft_sensor)
     root = ET.parse(frames.urdf_path).getroot()
     arm_masses = {}
     gripper_masses = {}
+    ft_sensor_masses = {}
     for link in root.findall("link"):
         mass_node = link.find("inertial/mass")
         if mass_node is None:
@@ -232,18 +233,22 @@ def build_combo_model(robot: str = "xarm6") -> dict:
         mass = float(mass_node.get("value"))
         if name.startswith("bio_gripper_g2_"):
             gripper_masses[name] = mass
+        elif name.startswith("ft_sensor_"):
+            ft_sensor_masses[name] = mass
         else:
             arm_masses[name] = mass
     attach_joint = root.find("joint[@name='bio_gripper_g2_attach']")
     attach_origin = attach_joint.find("origin") if attach_joint is not None else None
     return {
         "robot": frames.runtime.model.key,
+        "ft_sensor": frames.ft_sensor,
         "gripper_dynamics_urdf_sha256": sha256(standalone_bio_g2_path()),
         "combo_urdf_sha256": sha256(frames.urdf_path),
         "visual_format": "glb",
         "arm_mass_kg": sum(arm_masses.values()),
         "gripper_mass_kg": sum(gripper_masses.values()),
-        "total_mass_kg": sum(arm_masses.values()) + sum(gripper_masses.values()),
+        "ft_sensor_mass_kg": sum(ft_sensor_masses.values()),
+        "total_mass_kg": sum(arm_masses.values()) + sum(gripper_masses.values()) + sum(ft_sensor_masses.values()),
         "attach_origin_xyz": attach_origin.get("xyz") if attach_origin is not None else "0 0 0",
         "attach_origin_rpy": attach_origin.get("rpy") if attach_origin is not None else "0 0 0",
         "glb_finger_visual_y_offset_m": GLB_FINGER_VISUAL_Y_OFFSET_M,
@@ -535,9 +540,9 @@ def sample_task_trajectory(
     return ticks
 
 
-def arm_joint_limits(robot: str = "xarm6") -> np.ndarray:
+def arm_joint_limits(robot: str = "xarm6", *, ft_sensor: str | None = None) -> np.ndarray:
     """Read lower/upper position and velocity limits in arm DOF order from the task URDF."""
-    frames = BioG2TaskFrames.load(robot)
+    frames = BioG2TaskFrames.load(robot, ft_sensor=ft_sensor)
     root = ET.parse(frames.urdf_path).getroot()
     return np.array(
         [
@@ -780,6 +785,7 @@ class BioG2PickPlaceSimulation:
         executor: str = "servo_cartesian",
         robot: str = "xarm6",
         has_ft_sensor: bool = False,
+        ft_sensor: str | None = None,
     ) -> None:
         if backend not in ("cpu", "gpu"):
             raise ValueError("backend must be cpu or gpu")
@@ -787,11 +793,16 @@ class BioG2PickPlaceSimulation:
             raise ValueError("substeps must be a positive integer")
         if not isinstance(has_ft_sensor, bool):
             raise TypeError("has_ft_sensor must be a bool")
+        resolved_ft_sensor: str | None = None
+        if ft_sensor is not None:
+            if not isinstance(ft_sensor, str) or not ft_sensor.strip():
+                raise ValueError("ft_sensor must be a non-empty string or None")
+            resolved_ft_sensor = ft_sensor.strip()
         if executor not in EXECUTORS:
             raise ValueError(f"executor must be one of {EXECUTORS}")
         if not math.isfinite(transport_speed_mm_s) or transport_speed_mm_s <= 0:
             raise ValueError("transport_speed_mm_s must be finite and positive")
-        self.frames = BioG2TaskFrames.load(robot)
+        self.frames = BioG2TaskFrames.load(robot, ft_sensor=resolved_ft_sensor)
         self.runtime = self.frames.runtime
         self.arm_joint_names = self.runtime.arm.joint_names
         self.plate_urdf = microplate_urdf_path()
@@ -835,12 +846,13 @@ class BioG2PickPlaceSimulation:
             self.gs, self.backend, self.headless, self.parameters = gs, backend, headless, parameters
             self.executor = executor
             self.substeps, self.transport_speed_mm_s = substeps, transport_speed_mm_s
-            self.has_ft_sensor = has_ft_sensor
+            self.ft_sensor = resolved_ft_sensor
+            self.has_ft_sensor = bool(has_ft_sensor or resolved_ft_sensor is not None)
             self.sim_rate_hz = resolve_firmware_control_rate_hz(has_ft_sensor=self.has_ft_sensor)
             self.sim_dt = 1.0 / self.sim_rate_hz
             self.n_phys_steps = max(1, round(DT / self.sim_dt))
             self.constraint_timeconst_s = max(0.005, 2.0 * (self.sim_dt / self.substeps))
-            self.arm_limits = arm_joint_limits(robot)
+            self.arm_limits = arm_joint_limits(robot, ft_sensor=resolved_ft_sensor)
             self.ik_total_ms = 0.0
             self.ik_calls = 0
             self.arm_controller = ArmController.from_robot(
@@ -1728,6 +1740,7 @@ def run_bio_g2_pick_place(
     substeps: int = DEFAULT_SUBSTEPS,
     force_percent: float = 50.0,
     has_ft_sensor: bool = False,
+    ft_sensor: str | None = None,
     csv_path: Path | None = None,
     summary_path: Path | None = None,
     program: Program | None = None,
@@ -1738,21 +1751,34 @@ def run_bio_g2_pick_place(
         raise ValueError(f"executor must be one of {EXECUTORS}")
     if not math.isfinite(transport_speed_mm_s) or transport_speed_mm_s <= 0:
         raise ValueError("transport_speed_mm_s must be finite and positive")
+    resolved_ft_sensor: str | None = None
+    if ft_sensor is not None:
+        if not isinstance(ft_sensor, str) or not ft_sensor.strip():
+            raise ValueError("ft_sensor must be a non-empty string or None")
+        resolved_ft_sensor = ft_sensor.strip()
+    resolved_has_ft_sensor = bool(has_ft_sensor or resolved_ft_sensor is not None)
     finger_force_n(force_percent)
 
     started = time.perf_counter()
-    frames = BioG2TaskFrames.load(robot)
-    manifest = build_combo_model(robot)
-    plate_manifest = build_microplate()
-    sim = BioG2PickPlaceSimulation(
-        robot=robot,
-        backend=backend,
-        headless=headless,
-        executor=executor,
-        substeps=substeps,
-        transport_speed_mm_s=transport_speed_mm_s,
-        has_ft_sensor=has_ft_sensor,
+    frames = BioG2TaskFrames.load(robot, ft_sensor=resolved_ft_sensor)
+    manifest = (
+        build_combo_model(robot)
+        if resolved_ft_sensor is None
+        else build_combo_model(robot, ft_sensor=resolved_ft_sensor)
     )
+    plate_manifest = build_microplate()
+    sim_kwargs: dict[str, Any] = {
+        "robot": robot,
+        "backend": backend,
+        "headless": headless,
+        "executor": executor,
+        "substeps": substeps,
+        "transport_speed_mm_s": transport_speed_mm_s,
+        "has_ft_sensor": resolved_has_ft_sensor,
+    }
+    if resolved_ft_sensor is not None:
+        sim_kwargs["ft_sensor"] = resolved_ft_sensor
+    sim = BioG2PickPlaceSimulation(**sim_kwargs)
     try:
         phases = None if program is not None else default_phases(transport_speed_mm_s)
 
@@ -1838,7 +1864,7 @@ def run_bio_g2_pick_place(
                 failed = [name for name, passed in evaluation["checks"].items() if not passed]
                 failure = f"Physical acceptance failed: {', '.join(failed)}"
                 failure_details = {"type": "AcceptanceError", "stage": "evaluation", "failed_checks": failed}
-        default_sim_rate_hz = resolve_firmware_control_rate_hz(has_ft_sensor=has_ft_sensor)
+        default_sim_rate_hz = resolve_firmware_control_rate_hz(has_ft_sensor=resolved_has_ft_sensor)
         default_sim_dt = 1.0 / default_sim_rate_hz
         default_timeconst_s = max(0.005, 2.0 * (default_sim_dt / max(1, substeps)))
         summary = {
@@ -1847,6 +1873,7 @@ def run_bio_g2_pick_place(
             "headless": headless,
             "executor": sim.executor,
             "robot": frames.runtime.model.key,
+            "ft_sensor": resolved_ft_sensor,
             "flange_link": frames.runtime.arm.ee_link,
             "home_flange_target": pose_report(frames.home_flange(), "robot_base"),
             "task_start_tcp_target": pose_report(pose_matrix(TASK_START_TCP_WORLD_M, DOWN_QUAT_WXYZ), "world"),
@@ -1918,6 +1945,7 @@ class BioG2SimContext:
     headless: bool = True
     preflight_sha256: str | None = None
     has_ft_sensor: bool = False
+    ft_sensor: str | None = None
 
 
 def bio_g2_safety_config(
@@ -2285,6 +2313,7 @@ def build_bio_g2_program(
             "task": "bio_g2_microplate",
             "robot": frames.runtime.model.key,
             "robot_name": frames.runtime.model.robot_name,
+            "ft_sensor": frames.ft_sensor,
             "executor": executor,
             "speed_mm_s": float(speed_mm_s),
             "transport_speed_mm_s": float(transport_speed_mm_s),
@@ -2313,7 +2342,13 @@ def replay_bio_g2(
     force_percent = float(meta.get("force_percent", 50.0))  # type: ignore[arg-type]
     backend = str(getattr(ctx, "backend", "gpu"))
     headless = bool(getattr(ctx, "headless", True))
-    has_ft_sensor = bool(getattr(ctx, "has_ft_sensor", False))
+    raw_ft_sensor = getattr(ctx, "ft_sensor", None)
+    if raw_ft_sensor is None:
+        raw_ft_sensor = meta.get("ft_sensor")
+    ft_sensor = str(raw_ft_sensor).strip() if raw_ft_sensor is not None else None
+    if ft_sensor == "":
+        ft_sensor = None
+    has_ft_sensor = bool(getattr(ctx, "has_ft_sensor", False) or ft_sensor is not None)
     preflight_sha256 = getattr(ctx, "preflight_sha256", None)
     actual_sha256 = program_sha256(program)
     if preflight_sha256 is not None and actual_sha256 != str(preflight_sha256):
@@ -2322,20 +2357,23 @@ def replay_bio_g2(
     resolved_csv = Path(csv_path) if csv_path is not None else None  # type: ignore[arg-type]
     resolved_report = Path(sim_report_path) if sim_report_path is not None else None  # type: ignore[arg-type]
 
-    summary = run_bio_g2_pick_place(
-        backend=backend,
-        robot=robot_name,
-        headless=headless,
-        executor=executor,
-        speed_mm_s=speed_mm_s,
-        transport_speed_mm_s=transport_speed_mm_s,
-        substeps=substeps,
-        force_percent=force_percent,
-        has_ft_sensor=has_ft_sensor,
-        csv_path=resolved_csv,
-        summary_path=resolved_report,
-        program=program,
-    )
+    run_kwargs: dict[str, Any] = {
+        "backend": backend,
+        "robot": robot_name,
+        "headless": headless,
+        "executor": executor,
+        "speed_mm_s": speed_mm_s,
+        "transport_speed_mm_s": transport_speed_mm_s,
+        "substeps": substeps,
+        "force_percent": force_percent,
+        "has_ft_sensor": has_ft_sensor,
+        "csv_path": resolved_csv,
+        "summary_path": resolved_report,
+        "program": program,
+    }
+    if ft_sensor is not None:
+        run_kwargs["ft_sensor"] = ft_sensor
+    summary = run_bio_g2_pick_place(**run_kwargs)
     summary["executed_program_sha256"] = actual_sha256
     if preflight_sha256 is not None:
         summary["preflight_program_sha256"] = str(preflight_sha256)

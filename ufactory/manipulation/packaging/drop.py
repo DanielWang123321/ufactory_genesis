@@ -28,9 +28,11 @@ class NaturalDropReport:
 def measure_natural_drop(
     config: ResolvedRuntimeConfig,
     *,
-    max_steps: int = 250,
+    max_steps: int | None = None,
     settle_velocity_m_s: float = 0.002,
-    settle_samples: int = 20,
+    settle_samples: int | None = None,
+    max_duration_s: float = 5.0,
+    settle_duration_s: float = 0.4,
 ) -> NaturalDropReport:
     """Drop the configured cube into its box without correcting its trajectory.
 
@@ -39,10 +41,32 @@ def measure_natural_drop(
     dynamics; no weld, reset, velocity clear, or rebound scaling is applied.
     """
 
-    if max_steps < 1 or settle_samples < 1:
-        raise ValueError("drop measurement step counts must be positive")
+    rate_hz = float(config.simulation.rate_hz)
+    if not math.isfinite(rate_hz) or rate_hz <= 0.0:
+        raise ValueError("simulation.rate_hz must be finite and positive")
+    if isinstance(settle_velocity_m_s, bool) or not math.isfinite(settle_velocity_m_s) or settle_velocity_m_s < 0.0:
+        raise ValueError("settle_velocity_m_s must be finite and non-negative")
+
+    if max_steps is None:
+        if isinstance(max_duration_s, bool) or not math.isfinite(max_duration_s) or max_duration_s <= 0.0:
+            raise ValueError("drop measurement duration must be finite and positive")
+        resolved_max_steps = max(1, round(float(max_duration_s) * rate_hz))
+    else:
+        if isinstance(max_steps, bool) or max_steps < 1:
+            raise ValueError("drop measurement step counts must be positive")
+        resolved_max_steps = int(max_steps)
+
+    if settle_samples is None:
+        if isinstance(settle_duration_s, bool) or not math.isfinite(settle_duration_s) or settle_duration_s <= 0.0:
+            raise ValueError("drop measurement duration must be finite and positive")
+        resolved_settle_samples = max(1, round(float(settle_duration_s) * rate_hz))
+    else:
+        if isinstance(settle_samples, bool) or settle_samples < 1:
+            raise ValueError("drop measurement step counts must be positive")
+        resolved_settle_samples = int(settle_samples)
+
     task = packaging_layout(config)
-    dt = 1.0 / float(config.motion.rate_hz)
+    dt = 1.0 / rate_hz
     with GenesisRuntimeManager(config.simulation):
         scene, _robot, block, display = build_packaging_scene(
             sim_dt=dt,
@@ -73,7 +97,7 @@ def measure_natural_drop(
         quiet = 0
         previous_vz = 0.0
         steps_run = 0
-        for step in range(1, max_steps + 1):
+        for step in range(1, resolved_max_steps + 1):
             scene.step()
             steps_run = step
             center_z = float(block.get_pos()[0, 2].item())
@@ -90,7 +114,7 @@ def measure_natural_drop(
                     rebound_peak_z = max(rebound_peak_z, center_z)
                 if speed <= settle_velocity_m_s and abs(center_z - rest_center_z) <= 0.002:
                     quiet += 1
-                    if quiet >= settle_samples:
+                    if quiet >= resolved_settle_samples:
                         settled_step = step
                         break
                 else:

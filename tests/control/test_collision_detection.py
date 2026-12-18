@@ -811,3 +811,69 @@ def test_hardware_bound_config_getters_read_from_hardware_arm() -> None:
     np.testing.assert_allclose(ctrl_fallback.tcp_offset, np.zeros(6))
     # Direct RPC getter remains active even when socket report is disabled
     assert ctrl_fallback.get_allow_approx_motion() == (ERROR_NONE, 1)
+
+
+def test_stale_rich_report_does_not_overwrite_sensitivity_rebound_or_clear_credits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import ufactory.control.arm_controller as arm_ctrl_mod
+
+    class _StaleRichReportArm:
+        def __init__(self) -> None:
+            self.collision_sensitivity = 1
+            self.is_collision_rebound = False
+
+        def set_collision_sensitivity(self, value: int, *, wait: bool = True) -> int:
+            del value, wait
+            # Mirrors XArmAPI 1.18.4: RPC succeeds before rich report refreshes (~100 ms later)
+            return 0
+
+        def set_collision_rebound(self, on: bool) -> list[int]:
+            del on
+            return [0]
+
+    clock = [100.0]
+    monkeypatch.setattr(arm_ctrl_mod.time, "monotonic", lambda: clock[0])
+
+    hw = _StaleRichReportArm()
+    ctrl = ArmController.from_robot("xarm6_1305", hardware_arm=hw)
+
+    assert ctrl.set_collision_sensitivity(4) == ERROR_NONE
+    assert ctrl.set_collision_rebound(True) == ERROR_NONE
+
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    assert ctrl.dynamics is not None
+    tau_bad = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+    tau_bad[0] += 16.0
+    ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_bad, dt_s=0.02)
+    credits_before = ctrl.collision_detector.credits[0]
+    assert credits_before > 0.0
+
+    # Immediate reads while rich report still holds stale values must preserve writes & credits
+    clock[0] = 100.05
+    assert ctrl.get_collision_sensitivity() == (ERROR_NONE, 4)
+    assert ctrl.collision_sensitivity == 4
+    assert ctrl.collision_detector.sensitivity == 4
+    assert ctrl.collision_detector.credits[0] == pytest.approx(credits_before)
+    assert ctrl.get_collision_rebound() == (ERROR_NONE, 1)
+    assert ctrl.collision_rebound is True
+
+    # Once rich report catches up, pending guard clears and future external changes sync
+    hw.collision_sensitivity = 4
+    hw.is_collision_rebound = True
+    assert ctrl.get_collision_sensitivity() == (ERROR_NONE, 4)
+    assert ctrl.get_collision_rebound() == (ERROR_NONE, 1)
+    assert ctrl.collision_detector.credits[0] == pytest.approx(credits_before)
+
+    hw.collision_sensitivity = 2
+    hw.is_collision_rebound = False
+    assert ctrl.get_collision_sensitivity() == (ERROR_NONE, 2)
+    assert ctrl.collision_rebound is False
+
+    # After settle window expires, stale/external hardware value takes effect again
+    assert ctrl.set_collision_sensitivity(5) == ERROR_NONE
+    assert ctrl.set_collision_rebound(True) == ERROR_NONE
+    clock[0] += 0.6
+    assert ctrl.get_collision_sensitivity() == (ERROR_NONE, 2)
+    assert ctrl.get_collision_rebound() == (ERROR_NONE, 0)

@@ -368,3 +368,38 @@ def test_packaging_physics_representative_two_cycles() -> None:
 def test_multi_robot_packaging_physics_one_cycle(robot: str) -> None:
     """Deep GPU matrix: remaining four robots, servo_j, one cycle (xarm6 2-cycle is in sim)."""
     _run_packaging_physics_cycles(robot, "servo_j", cycles=1)
+
+
+@pytest.mark.parametrize("gripper", ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140"))
+def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_preflight(gripper: str) -> None:
+    base_config = load_runtime_config("xarm6", gripper=gripper, task="packaging_showcase")
+    ft_config = load_runtime_config(
+        "xarm6",
+        gripper=gripper,
+        task="packaging_showcase",
+        overrides={"robot.urdf": f"assembly:{gripper}+ft_sensor_ai1500"},
+    )
+    base_layout = packaging_layout(base_config)
+    ft_layout = packaging_layout(ft_config)
+
+    assert ft_layout.tool_tip_offset_z_m == pytest.approx(base_layout.tool_tip_offset_z_m + 0.0586)
+    assert ft_layout.grasp_link6_z_m == pytest.approx(base_layout.grasp_link6_z_m + 0.0586)
+    assert ft_layout.home_position_m[2] == pytest.approx(
+        max(base_layout.home_position_m[2], ft_layout.grasp_link6_z_m + ft_layout.pregrasp_clearance_m)
+    )
+    assert ft_layout.home_position_m[2] >= ft_layout.grasp_link6_z_m + ft_layout.pregrasp_clearance_m - 1e-12
+
+    urdf, _urdf_hash, calibration_hash = _model_and_hashes(ft_config, None, None)
+    kinematics, collision = _backends(ft_config, urdf)
+    program = build_packaging_program(ft_config, kinematics=kinematics)
+    gate = create_safety_gate(
+        ft_config,
+        kinematics=kinematics,
+        collision=collision,
+        calibration_sha256=calibration_hash,
+        scene_sha256=packaging_scene_sha256(ft_config),
+        urdf_path=urdf,
+    )
+    report = gate.preflight(program, executor="servo_j")
+    assert report.passed, [violation.message for violation in report.violations[:10]]
+    assert report.violations == ()

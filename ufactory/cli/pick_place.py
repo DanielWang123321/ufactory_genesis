@@ -558,7 +558,7 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     substeps = int(config.simulation.substeps)
     force_percent = float(options["force_percent"])
 
-    frames = BioG2TaskFrames.load(config.robot.robot_name)
+    frames = BioG2TaskFrames.load(config.robot.robot_name, ft_sensor=config.robot.ft_sensor)
     phases = replay.default_phases(transport_speed_mm_s)
     safety_config = replay.bio_g2_safety_config(config, transport_speed_mm_s=transport_speed_mm_s)
     kinematics = build_arm_controller(safety_config, frames.urdf_path)
@@ -576,6 +576,7 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     scene_hash = _json_sha256(
         {
             "task": "bio_g2_microplate",
+            "ft_sensor": config.robot.ft_sensor,
             "transport_speed_mm_s": transport_speed_mm_s,
             "speed_mm_s": speed_mm_s,
             "force_percent": force_percent,
@@ -609,6 +610,7 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
         headless=not (bool(args.visual) or bool(config.simulation.show_viewer)),
         preflight_sha256=preflight.program_sha256,
         has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
+        ft_sensor=config.robot.ft_sensor,
     )
     sim_report = execute_sim(
         approved,

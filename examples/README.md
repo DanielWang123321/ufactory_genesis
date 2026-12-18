@@ -30,7 +30,7 @@ pip install -e .
 #   pip install -e ".[real]"  # xArm SDK + matplotlib for physical robot, sdk-sim, and hardware torque plots
 ```
 
-The base installation includes `genesis-world>=1.4.2`, `mujoco>=3.2.5`, and `trimesh>=4.8.2`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
+The base installation includes `genesis-world>=1.4.2`, `mujoco>=4.0.0`, and `trimesh>=4.8.2`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
 Pick-place and packaging run the MuJoCo `SafetyGate` collision preflight in every mode (including `sim` and Bio G2 `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
 
