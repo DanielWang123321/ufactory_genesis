@@ -19,10 +19,11 @@ import torch
 from genesis.utils.geom import xyz_to_quat
 
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
+from ufactory.config.models import resolve_firmware_control_rate_hz
 from ufactory.kinematics.calibration import prepare_robot_model_for_verification
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
-from ufactory.robots.assembly import compose_robot_urdf
+from ufactory.robots.assembly import compose_robot_urdf, get_ft_sensor, supports_ft_sensor
 from ufactory.robots.registry import joint_names
 from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation import (
@@ -34,10 +35,10 @@ from ufactory.simulation import (
     DEFAULT_SOLVER_ITERATIONS,
     ArmCollisionMonitor,
     ArmCollisionMonitorConfig,
-    ArmJointTorqueAdapter,
     GenesisRuntimeManager,
     JointServoDrive,
     add_contact_force_sensor,
+    build_arm_torque_adapter,
     configure_g2_mimic_constraints,
     configure_robotiq_mimic_constraints,
     make_rigid_options,
@@ -166,6 +167,11 @@ class TrajSceneContext:
             return ctrl.get_joints_torque()
         raise RuntimeError("TrajSceneContext has neither arm_torque_adapter nor arm_controller")
 
+    def rebind_arm_controller(self, arm_controller: object | None) -> None:
+        """Replace ``arm_controller`` and keep ``arm_torque_adapter`` bound to the same controller."""
+        self.arm_controller = arm_controller
+        self.arm_torque_adapter = build_arm_torque_adapter(self.robot, self.arm_dof_idx, arm_controller)
+
 
 def _base_to_world(base_pos_world: tuple[float, float, float], pos_base) -> list[float]:
     p = [float(pos_base[0]), float(pos_base[1]), float(pos_base[2])]
@@ -223,11 +229,20 @@ def gripper_dof_multipliers(gripper: GripperControlParams | None) -> tuple[float
     return tuple(1.0 for _ in gripper.all_joint_names)
 
 
-def _robot_defaults(robot_key: str, *, gripper: str | None = None) -> dict:
+def _resolve_ft_sensor_lift_m(robot_key: str, ft_sensor: str | None) -> float:
+    if ft_sensor is None:
+        return 0.0
+    if not supports_ft_sensor(robot_key, ft_sensor):
+        raise ValueError(f"Robot {robot_key} does not support F/T sensor {ft_sensor!r}")
+    return float(get_ft_sensor(ft_sensor).tool_lift_m)
+
+
+def _robot_defaults(robot_key: str, *, gripper: str | None = None, ft_sensor: str | None = None) -> dict:
     """Per-robot default scene geometry (object/place xy, key heights)."""
     from ufactory.manipulation.tcp import resolve_tool_tcp_spec
 
     runtime = get_robot_runtime_profile(robot_key, gripper=gripper)
+    sensor_lift_m = _resolve_ft_sensor_lift_m(runtime.model.key, ft_sensor)
     is_zero_dof_choice = gripper in {"bare", "vacuum_gripper", "lite6_vacuum_gripper"}
     config = load_runtime_config(runtime.model.key, gripper=None if is_zero_dof_choice else gripper)
     params = config.task.parameters
@@ -238,6 +253,11 @@ def _robot_defaults(robot_key: str, *, gripper: str | None = None) -> dict:
     is_lite6 = runtime.model.key == "lite6"
     if is_zero_dof_choice:
         tool_tcp = resolve_tool_tcp_spec(runtime.gripper)
+        tcp_flange = tool_tcp.tcp_offset_flange_m
+        tcp_offset_flange_m = (tcp_flange[0], tcp_flange[1], tcp_flange[2] + sensor_lift_m)
+        tool_tip_offset_z_m = float(tcp_offset_flange_m[2])
+        grasp_link6_z = 0.010 + tool_tip_offset_z_m
+        raised_z = max(default_ee[2], grasp_link6_z + 0.10) if ft_sensor is not None else default_ee[2]
         return {
             "base_pos": DEFAULT_ROBOT_BASE_POS,
             "obj_xy": obj_pos_base[:2],
@@ -246,22 +266,33 @@ def _robot_defaults(robot_key: str, *, gripper: str | None = None) -> dict:
             "place_pos_base": place_pos_base,
             "obj_size": object_spec.size_m,
             "obj_mass_kg": object_spec.mass_kg,
-            "lift_z": default_ee[2],
-            "home_z": default_ee[2],
+            "lift_z": raised_z,
+            "home_z": raised_z,
             "grasp_gap_m": 0.0,
-            "tool_tip_offset_z_m": tool_tcp.tcp_offset_flange_m[2],
+            "tool_tip_offset_z_m": tool_tip_offset_z_m,
             "finger_pad_below_center_m": 0.0,
             "finger_close_descent_m": 0.0,
             "grasp_table_clearance_m": 0.010,
             "grasp_height_extra_m": 0.0,
             "excluded_geometry_pairs": (),
             "default_qpos_rad": config.arm.default_qpos_rad,
-            "tcp_offset_flange_m": tool_tcp.tcp_offset_flange_m,
+            "tcp_offset_flange_m": tcp_offset_flange_m,
         }
     gripper_profile = config.gripper
     if gripper_profile is None:
         raise ValueError(f"{runtime.model.key} has no configured gripper geometry")
     tool_tcp = resolve_tool_tcp_spec(config)
+    tcp_flange = tool_tcp.tcp_offset_flange_m
+    tcp_offset_flange_m = (tcp_flange[0], tcp_flange[1], tcp_flange[2] + sensor_lift_m)
+    tool_tip_offset_z_m = float(gripper_profile.tool_tip_offset_z_m) + sensor_lift_m
+    grasp_link6_z = (
+        float(gripper_profile.grasp_table_clearance_m)
+        + float(gripper_profile.finger_close_descent_m)
+        + float(gripper_profile.finger_pad_below_center_m)
+        + tool_tip_offset_z_m
+        + float(gripper_profile.grasp_height_extra_m)
+    )
+    raised_z = max(default_ee[2], grasp_link6_z + 0.10) if ft_sensor is not None else default_ee[2]
     return {
         "base_pos": DEFAULT_ROBOT_BASE_POS,
         "obj_xy": obj_pos_base[:2],
@@ -270,17 +301,17 @@ def _robot_defaults(robot_key: str, *, gripper: str | None = None) -> dict:
         "place_pos_base": place_pos_base,
         "obj_size": object_spec.size_m,
         "obj_mass_kg": object_spec.mass_kg,
-        "lift_z": default_ee[2],
-        "home_z": default_ee[2],
+        "lift_z": raised_z,
+        "home_z": raised_z,
         "grasp_gap_m": LITE6_DEFAULT_GRIPPER_GRASP_GAP_M if is_lite6 else DEFAULT_GRIPPER_GRASP_GAP_M,
-        "tool_tip_offset_z_m": gripper_profile.tool_tip_offset_z_m,
+        "tool_tip_offset_z_m": tool_tip_offset_z_m,
         "finger_pad_below_center_m": gripper_profile.finger_pad_below_center_m,
         "finger_close_descent_m": gripper_profile.finger_close_descent_m,
         "grasp_table_clearance_m": gripper_profile.grasp_table_clearance_m,
         "grasp_height_extra_m": gripper_profile.grasp_height_extra_m,
         "excluded_geometry_pairs": gripper_profile.excluded_geometry_pairs,
         "default_qpos_rad": config.arm.default_qpos_rad,
-        "tcp_offset_flange_m": tool_tcp.tcp_offset_flange_m,
+        "tcp_offset_flange_m": tcp_offset_flange_m,
     }
 
 
@@ -305,13 +336,13 @@ class DryHeights:
     gripper: GripperControlParams | None
 
 
-def dry_heights(robot_key: str, *, gripper: str | None = None) -> DryHeights:
+def dry_heights(robot_key: str, *, gripper: str | None = None, ft_sensor: str | None = None) -> DryHeights:
     """Build a :class:`DryHeights` for ``robot_key`` without a Genesis scene."""
     runtime = get_robot_runtime_profile(robot_key, gripper=gripper)
     resolved_gripper = runtime.gripper
     if resolved_gripper is None and gripper != "bare":
         raise ValueError(f"{runtime.model.key} has no supported gripper for the trajectory scene")
-    defaults = _robot_defaults(runtime.model.key, gripper=gripper)
+    defaults = _robot_defaults(runtime.model.key, gripper=gripper, ft_sensor=ft_sensor)
     obj_xy = defaults["obj_xy"]
     finger_z_offset = float(defaults["tool_tip_offset_z_m"])
     pad_below_fc = float(defaults["finger_pad_below_center_m"])
@@ -334,7 +365,7 @@ def dry_heights(robot_key: str, *, gripper: str | None = None) -> DryHeights:
 def build_scene(
     *,
     robot_key: str = "xarm6",
-    rate: float = 250.0,
+    rate: float | None = None,
     show_viewer: bool = False,
     substeps: int = 2,
     constraint_solver: str = DEFAULT_CONSTRAINT_SOLVER,
@@ -394,12 +425,17 @@ def build_scene(
     resolved_gripper = runtime.gripper
     if resolved_gripper is None and gripper != "bare":
         raise ValueError(f"{profile.key} has no supported gripper for the trajectory scene")
-    defaults = _robot_defaults(profile.key, gripper=gripper)
+    defaults = _robot_defaults(profile.key, gripper=gripper, ft_sensor=ft_sensor)
     gripper_spec = resolved_gripper
     gripper_family = gripper_spec.family if gripper_spec is not None else None
     # Keep local name ``gripper`` bound cleanly below.
 
-    dt = 1.0 / float(rate)
+    resolved_rate = (
+        resolve_firmware_control_rate_hz(has_ft_sensor=ft_sensor is not None) if rate is None else float(rate)
+    )
+    if not math.isfinite(resolved_rate) or resolved_rate <= 0.0:
+        raise ValueError(f"rate must be finite and positive, got {resolved_rate}")
+    dt = 1.0 / resolved_rate
     if gripper_family == "g2":
         validate_g2_contact_substeps(dt=dt, substeps=substeps)
     elif gripper_family in {"robotiq_2f_85", "robotiq_2f_140"}:
@@ -725,7 +761,7 @@ def build_scene(
 
     grasp_link6_z = table_clearance + close_descent + pad_below_fc + finger_z_offset + grasp_extra
     if is_calibrated_adaptive and gripper_spec is not None:
-        grasp_link6_z = dry_heights(profile.key, gripper=gripper_spec.family).grasp_link6_z
+        grasp_link6_z = dry_heights(profile.key, gripper=gripper_spec.family, ft_sensor=ft_sensor).grasp_link6_z
     pre_grasp_link6_z = grasp_link6_z + 0.10
     lift_link6_z = lift_z
     home_qpos_np = init_qpos[0].detach().cpu().numpy().astype(np.float64).copy()
@@ -755,17 +791,7 @@ def build_scene(
                 rebound_enabled=bool(collision_rebound),
             ),
         )
-    arm_torque_adapter: ArmJointTorqueAdapter | None = None
-    if (
-        servo_controller is not None
-        and getattr(servo_controller, "dynamics", None) is not None
-        and not bool(getattr(servo_controller, "has_hardware_arm", False))
-        and all(
-            callable(getattr(robot, name, None))
-            for name in ("get_dofs_position", "get_dofs_velocity", "get_dofs_control_force")
-        )
-    ):
-        arm_torque_adapter = ArmJointTorqueAdapter(robot, arm_dof_idx, servo_controller)
+    arm_torque_adapter = build_arm_torque_adapter(robot, arm_dof_idx, servo_controller)
     arm_servo = JointServoDrive.from_runtime_profile(
         runtime,
         enable_delay=bool(arm_servo_delay),
@@ -813,8 +839,8 @@ def build_scene(
         g2_settings=g2_settings,
         robotiq_settings=robotiq_settings,
         simulation_parameters={
-            "rate_hz": rate,
-            "sim_rate_hz": float(rate),
+            "rate_hz": resolved_rate,
+            "sim_rate_hz": resolved_rate,
             "substeps": substeps,
             "constraint_time_constant_s": constraint_timeconst,
             "constraint_solver": constraint_solver,
@@ -824,7 +850,7 @@ def build_scene(
             "contact_resolution": contact_resolution,
             "use_gjk_collision": use_gjk_collision,
         },
-        sim_rate_hz=float(rate),
+        sim_rate_hz=resolved_rate,
         arm_controller=servo_controller,
         arm_servo=arm_servo,
         arm_feedforward=bool(arm_feedforward),

@@ -51,7 +51,13 @@ def create_safety_gate(
     path = (
         Path(urdf_path)
         if urdf_path is not None
-        else resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+        else resolve_robot_urdf(
+            config.robot.key,
+            config.robot.urdf,
+            assets_dir=config.robot.assets_dir,
+            store=store,
+            ft_sensor=getattr(config.robot, "ft_sensor", None),
+        )
     )
     lower, upper = load_joint_position_limits(path, config.robot.joint_names)
     return SafetyGate(

@@ -55,6 +55,7 @@ from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
     GenesisRuntimeManager,
     JointServoDrive,
+    build_arm_torque_adapter,
     reset_arm_servo,
     step_arm_servo,
 )
@@ -95,6 +96,7 @@ class ShowcaseRobotCtx:
     arm_servo: object | None = None
     arm_feedforward: bool = False
     arm_collision_monitor: object | None = None
+    arm_torque_adapter: object | None = None
     left_contact_sensor: object | None = None
     right_contact_sensor: object | None = None
 
@@ -389,6 +391,7 @@ def init_showcase_robot(
                 rebound_enabled=bool(collision_rebound),
             ),
         )
+    arm_torque_adapter = build_arm_torque_adapter(robot, arm_dof_idx, arm_controller)
     return ShowcaseRobotCtx(
         ik_link=ik_link,
         left_finger=left_finger,
@@ -414,6 +417,7 @@ def init_showcase_robot(
         arm_servo=arm_servo,
         arm_feedforward=bool(arm_feedforward),
         arm_collision_monitor=arm_collision_monitor,
+        arm_torque_adapter=arm_torque_adapter,
         left_contact_sensor=left_contact_sensor,
         right_contact_sensor=right_contact_sensor,
     )
@@ -514,6 +518,9 @@ def prepare_packaging_cycle(
     arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
     if arm_collision_monitor is not None:
         arm_collision_monitor.reset()
+    arm_torque_adapter = getattr(ctx, "arm_torque_adapter", None)
+    if arm_torque_adapter is not None:
+        arm_torque_adapter.reset()
     release_only_dof_idx = [idx for idx in ctx.all_gripper_dof_idx if idx not in ctx.gripper_dof_idx]
     robot.control_dofs_force(
         torch.zeros((1, len(release_only_dof_idx)), device=gs.device, dtype=gs.tc_float),
@@ -618,6 +625,10 @@ def trajectory_context(
     right = ctx.right_finger.get_pos()[0]
     finger_span = max(abs(float(left[0] - right[0])), abs(float(left[1] - right[1])))
     home_pos_base = list(task_layout.home_position_m)
+    arm_controller = getattr(ctx, "arm_controller", None)
+    arm_torque_adapter = getattr(ctx, "arm_torque_adapter", None)
+    if arm_torque_adapter is None and arm_controller is not None:
+        arm_torque_adapter = build_arm_torque_adapter(robot, ctx.arm_dof_idx, arm_controller)
     return TrajSceneContext(
         scene=scene,
         robot=robot,
@@ -672,10 +683,11 @@ def trajectory_context(
             "use_gjk_collision": config.simulation.use_gjk_collision,
         },
         sim_rate_hz=float(config.simulation.rate_hz),
-        arm_controller=getattr(ctx, "arm_controller", None),
+        arm_controller=arm_controller,
         arm_servo=getattr(ctx, "arm_servo", None),
         arm_feedforward=bool(getattr(ctx, "arm_feedforward", False)),
         arm_collision_monitor=getattr(ctx, "arm_collision_monitor", None),
+        arm_torque_adapter=arm_torque_adapter,
         left_contact_sensor=getattr(ctx, "left_contact_sensor", None),
         right_contact_sensor=getattr(ctx, "right_contact_sensor", None),
     )

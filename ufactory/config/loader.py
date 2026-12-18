@@ -691,7 +691,16 @@ def load_runtime_config(
     resolved = _build_resolved(data, tuple(sources), asset_root=store.root)
     if resolved.robot.key != canonical:
         raise ConfigError(f"requested robot {canonical}, but configuration identifies {resolved.robot.key}")
-    validate_robot_urdf(resolved.robot.key, resolved.robot.urdf, assets_dir=resolved.robot.assets_dir, store=store)
+    try:
+        validate_robot_urdf(
+            resolved.robot.key,
+            resolved.robot.urdf,
+            assets_dir=resolved.robot.assets_dir,
+            store=store,
+            ft_sensor=resolved.robot.ft_sensor,
+        )
+    except AssemblyError as exc:
+        raise ConfigError(str(exc)) from exc
     return resolved
 
 

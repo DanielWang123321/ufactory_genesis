@@ -340,3 +340,100 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
             scene.step()
         assert sensor_ent.n_links >= 1
         assert arm_ent.n_links >= 7
+
+
+def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
+    from ufactory.config import ConfigError, discover_asset_store, load_runtime_config
+    from ufactory.manipulation.commands import model_and_hashes
+    from ufactory.training.tasks import build_reach_task_configs
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    store = discover_asset_store()
+    profile = get_robot_profile("xarm6_1305")
+
+    assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT)
+
+    stl_resolved = resolve_robot_urdf(
+        profile.key,
+        profile.default_urdf,
+        assets_dir=assets_rel,
+        store=store,
+        ft_sensor="ft_sensor_ai1500",
+    )
+    assert str(stl_resolved) == compose_robot_urdf(profile.key, None, visual="stl", ft_sensor="ft_sensor_ai1500")
+    assert robot_urdf(profile.key, profile.default_urdf, ft_sensor="ft_sensor_ai1500") == str(stl_resolved)
+    assert robot_urdf(profile.key, profile.visual_glb_urdf, ft_sensor="ft_sensor_ai1500") == compose_robot_urdf(
+        profile.key, None, visual="glb", ft_sensor="ft_sensor_ai1500"
+    )
+    assert "ft_sensor_ai1500_output" in {
+        link.attrib["name"] for link in ET.parse(stl_resolved).getroot().findall("link")
+    }
+
+    validate_robot_urdf(
+        profile.key,
+        profile.default_urdf,
+        assets_dir=assets_rel,
+        store=store,
+        ft_sensor="ft_sensor_ai1500",
+    )
+    with pytest.raises(AssemblyError, match="conflicts with assembly urdf"):
+        resolve_robot_urdf(profile.key, "assembly:gripper_g2", store=store, ft_sensor="ft_sensor_ai1500")
+    with pytest.raises(AssemblyError, match="conflicts with assembly urdf"):
+        robot_urdf(profile.key, "assembly:gripper_g2", ft_sensor="ft_sensor_ai1500")
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        robot_urdf(profile.key, "custom_static.urdf", ft_sensor="ft_sensor_ai1500")
+
+    custom_file = tmp_path / "custom_static.urdf"
+    custom_file.write_text("<robot name='custom'/>\n", encoding="utf-8")
+
+    class _TmpStore:
+        root = tmp_path
+
+        def require(self, rel: str | Path) -> Path:
+            return tmp_path / rel
+
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        validate_robot_urdf(
+            profile.key,
+            "custom_static.urdf",
+            assets_dir=Path("."),
+            store=_TmpStore(),
+            ft_sensor="ft_sensor_ai1500",
+        )
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        resolve_robot_urdf(
+            profile.key,
+            "custom_static.urdf",
+            assets_dir=Path("."),
+            store=_TmpStore(),
+            ft_sensor="ft_sensor_ai1500",
+        )
+    with pytest.raises(ConfigError, match="ft_sensor_ai1500"):
+        load_runtime_config("lite6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
+
+    cfg = load_runtime_config("xarm6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
+    recipe_path = PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml"
+    ft_yaml = tmp_path / "reach_ft.yaml"
+    ft_yaml.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    _env_cfg, _reward_cfg, robot_cfg = build_reach_task_configs(
+        "xarm6",
+        recipe_path=recipe_path,
+        runtime_config_path=ft_yaml,
+    )
+    assert "ft_sensor_ai1500_output" in {
+        link.attrib["name"] for link in ET.parse(robot_cfg["urdf_path"]).getroot().findall("link")
+    }
+    assert robot_cfg["urdf_path"] == str(stl_resolved)
+    from ufactory.safety.gate import sha256_file
+
+    cmd_urdf, urdf_sha, _cal_sha = model_and_hashes(cfg, None, None)
+    assert cmd_urdf == stl_resolved
+    gate = create_safety_gate(
+        cfg,
+        kinematics=None,
+        collision=None,
+        calibration_sha256="0" * 64,
+        scene_sha256="0" * 64,
+    )
+    assert gate is not None
+    assert urdf_sha == sha256_file(stl_resolved)

@@ -754,7 +754,10 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
         urdf = Path(ik_ctx.robot_urdf_path)
         sha256_file(urdf)
         kinematics, collision = _backends(config, urdf, calibrated_g2=True)
-        ik_ctx.arm_controller = kinematics
+        if callable(getattr(ik_ctx, "rebind_arm_controller", None)):
+            ik_ctx.rebind_arm_controller(kinematics)
+        else:
+            ik_ctx.arm_controller = kinematics
         if collision_sensitivity > 0:
             from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig
 

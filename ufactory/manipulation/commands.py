@@ -256,7 +256,13 @@ def print_sdk_sim_failures(evidence: Any, evidence_path: Path | None) -> None:
 
 def model_and_hashes(config: Any, calibration_path: Path | None, serial_number: str | None) -> tuple[Path, str, str]:
     store = discover_asset_store()
-    base = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+    base = resolve_robot_urdf(
+        config.robot.key,
+        config.robot.urdf,
+        assets_dir=config.robot.assets_dir,
+        store=store,
+        ft_sensor=getattr(config.robot, "ft_sensor", None),
+    )
     if calibration_path is None:
         calibration_hash = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
         return base, sha256_file(base), calibration_hash

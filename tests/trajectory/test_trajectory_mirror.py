@@ -114,7 +114,7 @@ _PRISTINE_OBJ_STATE: dict[str, torch.Tensor] = {}
 def shared_ctx():
     config = load_runtime_config("xarm6")
     with GenesisRuntimeManager(config.simulation):
-        ctx = build_scene(rate=50.0, show_viewer=False)
+        ctx = build_scene(rate=config.simulation.rate_hz, substeps=config.simulation.substeps, show_viewer=False)
         _PRISTINE_OBJ_STATE["pos"] = ctx.obj.get_pos().clone()
         _PRISTINE_OBJ_STATE["quat"] = ctx.obj.get_quat().clone()
         yield ctx

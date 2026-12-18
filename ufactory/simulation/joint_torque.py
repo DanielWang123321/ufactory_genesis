@@ -440,3 +440,24 @@ class ArmJointTorqueAdapter:
 
         reading = self.observe_step(dt_s=dt_s)
         return (ERROR_NONE, [float(v) for v in reading.reported_torque_nm])
+
+
+def build_arm_torque_adapter(
+    robot: Any,
+    arm_dof_idx: Sequence[int],
+    arm_controller: Any | None,
+    config: ArmJointTorqueConfig | None = None,
+) -> ArmJointTorqueAdapter | None:
+    """Create a simulation ``ArmJointTorqueAdapter`` when the robot and controller support it."""
+    if (
+        arm_controller is None
+        or getattr(arm_controller, "dynamics", None) is None
+        or bool(getattr(arm_controller, "has_hardware_arm", False))
+        or getattr(arm_controller, "_hardware_arm", None) is not None
+        or not all(
+            callable(getattr(robot, name, None))
+            for name in ("get_dofs_position", "get_dofs_velocity", "get_dofs_control_force")
+        )
+    ):
+        return None
+    return ArmJointTorqueAdapter(robot, arm_dof_idx, arm_controller, config=config)

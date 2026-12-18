@@ -833,7 +833,7 @@ def build_reach_task_configs(
     joint_dyn = config.arm.resolve_joint_dynamics()
     robot_cfg: dict[str, Any] = {
         "robot_key": config.robot.key,
-        "urdf_path": robot_urdf(config.robot.key, config.robot.urdf),
+        "urdf_path": robot_urdf(config.robot.key, config.robot.urdf, ft_sensor=config.robot.ft_sensor),
         "base_pos": [0.0, 0.0, 0.0],
         "ee_link_name": config.robot.ee_link,
         "joint_names": list(config.robot.joint_names),

@@ -17,6 +17,7 @@ from ufactory.simulation import (
     ArmJointTorqueConfig,
     JointTorqueReading,
     JointTorqueRegime,
+    build_arm_torque_adapter,
     compute_sim_friction_model_nm,
     compute_sim_net_joint_torque_nm,
     compute_sim_net_joint_torque_torch,
@@ -756,3 +757,114 @@ def test_genesis_torque_adapter_obstacle_contact_disturbed_hold() -> None:
         code, rpc_torques = adapter.get_joints_torque(dt_s=dt_s)
         assert code == ERROR_NONE
         assert abs(float(rpc_torques[0] - reading.model_gravity_nm[0])) > float(adapter.static_band_nm[0])
+
+
+def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -> None:
+    import torch
+
+    from ufactory.config import load_runtime_config
+    from ufactory.manipulation.packaging import simulation as pkg_sim
+    from ufactory.manipulation.packaging.scene import make_layout
+    from ufactory.trajectory.scene import TrajSceneContext
+
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
+    rebound_ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
+    assert ctrl.dynamics is not None and rebound_ctrl.dynamics is not None
+    q = np.array([0.0, -0.4, -0.3, 0.0, 0.5, 0.0], dtype=np.float64)
+    robot = _FakeRobotEntity(6, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)
+    robot.q[:] = q
+    robot.tau[:] = ctrl.compute_gravity(q) + 0.1
+
+    assert build_arm_torque_adapter(robot, list(range(6)), None) is None
+    assert build_arm_torque_adapter(robot, list(range(6)), SimpleNamespace(dynamics=None)) is None
+    assert build_arm_torque_adapter(SimpleNamespace(), list(range(6)), ctrl) is None
+    built = build_arm_torque_adapter(robot, list(range(6)), ctrl)
+    assert isinstance(built, ArmJointTorqueAdapter)
+
+    ctx = TrajSceneContext(
+        scene=SimpleNamespace(),
+        robot=robot,
+        obj=None,
+        target_marker=None,
+        ik_link=SimpleNamespace(),
+        left_finger=None,
+        right_finger=None,
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[],
+        all_gripper_dof_idx=[],
+        down_quat=np.array([1.0, 0.0, 0.0, 0.0]),
+        home_qpos=q.copy(),
+        base_pos_world=(0.0, 0.0, 0.0),
+        visual_model="glb",
+        finger_z_offset=0.0,
+        finger_y_gap=0.0,
+        grasp_link6_z=0.0,
+        pre_grasp_link6_z=0.0,
+        lift_link6_z=0.0,
+        arm_controller=ctrl,
+        arm_torque_adapter=built,
+    )
+    ctx.rebind_arm_controller(rebound_ctrl)
+    assert ctx.arm_controller is rebound_ctrl
+    assert ctx.arm_torque_adapter is not None
+    assert ctx.arm_torque_adapter.arm_controller is rebound_ctrl
+    rebound_ctrl.set_report_tau_or_i(1)
+    assert ctx.arm_torque_adapter.observe_step(dt_s=0.004).report_tau_or_i == 1
+
+    # Packaging wiring: trajectory_context exposes arm_torque_adapter and prepare_packaging_cycle resets it.
+    class _FakeFinger:
+        def get_pos(self):
+            return torch.zeros((1, 3), dtype=torch.float32)
+
+    class _FakeGripperRobot(_FakeRobotEntity):
+        def control_dofs_position(self, *_args, **_kwargs) -> None:
+            return None
+
+        def control_dofs_force(self, *_args, **_kwargs) -> None:
+            return None
+
+    class _FakeScene:
+        def step(self) -> None:
+            return None
+
+    class _FakeBlock:
+        def set_pos(self, *_args, **_kwargs) -> None:
+            return None
+
+        def set_quat(self, *_args, **_kwargs) -> None:
+            return None
+
+    cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    layout = make_layout(runtime_config=cfg)
+    pkg_robot = _FakeGripperRobot(
+        7, damping=np.r_[ctrl.dynamics.damping, 0.0], frictionloss=np.r_[ctrl.dynamics.frictionloss, 0.0]
+    )
+    pkg_robot.q[:6] = q
+    pkg_robot.tau[:6] = ctrl.compute_gravity(q) + np.array([15.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    pkg_adapter = build_arm_torque_adapter(pkg_robot, list(range(6)), ctrl)
+    assert pkg_adapter is not None
+    pkg_adapter.observe_step(dt_s=0.004)
+    assert pkg_adapter.last_reading is not None
+
+    showcase_ctx = pkg_sim.ShowcaseRobotCtx(
+        ik_link=SimpleNamespace(),
+        left_finger=_FakeFinger(),
+        right_finger=_FakeFinger(),
+        arm_dof_idx=list(range(6)),
+        gripper_dof_idx=[6],
+        all_gripper_dof_idx=[6],
+        down_quat=np.array([1.0, 0.0, 0.0, 0.0]),
+        home_pos=[0.0, 0.0, 0.0],
+        home_qpos_saved=torch.zeros((1, 7), dtype=torch.float32),
+        arm_controller=ctrl,
+        arm_torque_adapter=pkg_adapter,
+    )
+    monkeypatch.setattr(pkg_sim, "gs", SimpleNamespace(device="cpu", tc_float=torch.float32))
+    monkeypatch.setattr(pkg_sim, "hold_robot_home", lambda *_args, **_kwargs: None)
+    pkg_sim.prepare_packaging_cycle(_FakeScene(), pkg_robot, _FakeBlock(), layout, showcase_ctx)
+    assert pkg_adapter.last_reading is None
+    traj_ctx = pkg_sim.trajectory_context(_FakeScene(), pkg_robot, _FakeBlock(), layout, showcase_ctx, cfg)
+    assert traj_ctx.arm_torque_adapter is pkg_adapter
+    code_pkg, pkg_torques = traj_ctx.get_joints_torque(dt_s=0.004)
+    assert code_pkg == ERROR_NONE
+    assert pkg_torques[0] != pytest.approx(ctrl.compute_gravity(np.zeros(6))[0], abs=0.5)

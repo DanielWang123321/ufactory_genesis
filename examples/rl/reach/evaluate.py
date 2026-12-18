@@ -197,7 +197,11 @@ def _load_checkpoint_bundles(args: argparse.Namespace, seeds: list[int]) -> tupl
         robot_cfg = deepcopy(artifact["robot"])
         train_cfg = deepcopy(artifact["train"])
         env_cfg["num_envs"] = int(args.num_envs)
-        robot_cfg["urdf_path"] = robot_urdf(runtime_config.robot.key, runtime_config.robot.urdf)
+        robot_cfg["urdf_path"] = robot_urdf(
+            runtime_config.robot.key,
+            runtime_config.robot.urdf,
+            ft_sensor=runtime_config.robot.ft_sensor,
+        )
         train_cfg["seed"] = int(seeds[0])
         if framework == "rsl_rl":
             train_cfg["runner"]["max_iterations"] = 0
