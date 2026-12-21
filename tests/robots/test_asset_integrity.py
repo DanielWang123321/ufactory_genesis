@@ -1088,6 +1088,15 @@ def test_robotiq_base_collides_as_two_convex_hulls_without_leak(variant: str) ->
 def test_all_public_collision_stls_are_watertight_convex_and_under_genesis_decimation_limit() -> None:
     """Every collision STL across tracked URDFs is watertight, convex, positive-volume, and under Genesis's 500-face limit."""
     trimesh = pytest.importorskip("trimesh")
+    solid_defect_fn = None
+    try:
+        import genesis.utils.mesh as gs_mesh_utils
+
+        candidate = getattr(gs_mesh_utils, "get_solid_surface_defect", None)
+        if callable(candidate):
+            solid_defect_fn = candidate
+    except Exception:
+        solid_defect_fn = None
     assert not [p.relative_to(PROJECT_ROOT) for p in _public_files() if "collision" in str(p) and p.suffix == ".obj"]
     urdfs = sorted(p for p in _URDF_ROOT.glob("**/*.urdf") if p.is_file())
     meshes = sorted({(urdf.parent / fn).resolve() for urdf in urdfs for fn in _collision_mesh_filenames(urdf)})
@@ -1109,4 +1118,11 @@ def test_all_public_collision_stls_are_watertight_convex_and_under_genesis_decim
             bad.append(f"{_rel(path)}: non-convex {conv_err:.3e}")
         if len(mesh.faces) > 480:
             bad.append(f"{_rel(path)}: {len(mesh.faces)} faces > 480 limit")
+        if solid_defect_fn is not None:
+            defect = solid_defect_fn(
+                np.asarray(mesh.vertices, dtype=np.float64),
+                np.asarray(mesh.faces, dtype=np.int32),
+            )
+            if defect is not None:
+                bad.append(f"{_rel(path)}: non-solid surface ({defect})")
     assert bad == []

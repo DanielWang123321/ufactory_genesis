@@ -4,7 +4,7 @@
 
 ## 前置条件
 
-已验证 Python 3.12/3.13/3.14、Genesis World 1.6.0（参考基线），Genesis 最低版本为 1.4.2。除 1.6.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
+已验证 Python 3.12/3.13/3.14、Genesis World 1.7.0（参考基线），Genesis 最低版本为 1.4.2。除 1.7.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
 
 `ufactory` 库、内置 URDF/网格资产与非仓库运维类命令行入口可直接从 [PyPI](https://pypi.org/project/ufactory-genesis/) 安装（先预装 `torch>=2.8`，再执行 `pip install ufactory-genesis`；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。使用 wheel 安装时存在以下限制：
 

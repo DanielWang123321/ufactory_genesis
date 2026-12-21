@@ -2,7 +2,7 @@
 
 Genesis 1.4.2 is the minimum supported version with no upper version cap;
 newer releases run and are checked fail-fast against the required runtime
-capabilities and hook signatures. Genesis 1.6.0 is the reference baseline with
+capabilities and hook signatures. Genesis 1.7.0 is the reference baseline with
 maintainer simulation checks. Other versions >= 1.4.2 still run and emit one
 warning; their contact results are not part of that verification. Default runs
 use ``precision="32"``; explicit GPU ``precision="64"`` is rejected on Genesis
@@ -21,12 +21,12 @@ import warnings
 from dataclasses import dataclass
 from importlib import metadata
 from types import ModuleType
-from typing import Any, Callable
+from typing import Any, Callable, cast
 
 from packaging.version import InvalidVersion, Version
 
 MIN_GENESIS_VERSION = Version("1.4.2")
-VALIDATED_GENESIS_VERSION = Version("1.6.0")  # reference / verified baseline alias
+VALIDATED_GENESIS_VERSION = Version("1.7.0")  # reference / verified baseline alias
 
 _WARNING_LOCK = threading.Lock()
 _WARNED_UNVALIDATED = False
@@ -82,7 +82,7 @@ def _require_callable(owner: Any, name: str, context: str) -> Callable[..., Any]
     value = getattr(owner, name, None)
     if not callable(value):
         raise GenesisCompatibilityError(f"Genesis {context} requires callable {name!r}.")
-    return value
+    return cast(Callable[..., Any], value)
 
 
 def _require_parameters(function: Callable[..., Any], required: set[str], context: str) -> None:
@@ -101,19 +101,22 @@ def require_genesis_runtime(gs_module: ModuleType | Any | None = None) -> Any:
     version = require_genesis_version()
     if gs_module is None:
         try:
-            import genesis as gs_module
+            import genesis as _gs_module
         except ImportError as exc:
             raise GenesisCompatibilityError("The genesis package cannot be imported.") from exc
+        resolved_gs: Any = _gs_module
+    else:
+        resolved_gs = gs_module
 
     for name in ("init", "destroy", "Scene"):
-        _require_callable(gs_module, name, "runtime")
+        _require_callable(resolved_gs, name, "runtime")
     for name in ("options", "morphs", "surfaces"):
-        if getattr(gs_module, name, None) is None:
+        if getattr(resolved_gs, name, None) is None:
             raise GenesisCompatibilityError(f"Genesis runtime requires module attribute {name!r}.")
     for name in ("constraint_solver", "friction_cone", "contact_resolution"):
-        if getattr(gs_module, name, None) is None:
+        if getattr(resolved_gs, name, None) is None:
             raise GenesisCompatibilityError(f"Genesis runtime requires module attribute {name!r}.")
-    rigid_options = _require_callable(gs_module.options, "RigidOptions", "rigid options")
+    rigid_options = _require_callable(resolved_gs.options, "RigidOptions", "rigid options")
     _require_parameters(
         rigid_options,
         {"constraint_solver", "friction_cone", "contact_resolution", "noslip_iterations"},
@@ -146,9 +149,9 @@ def require_genesis_runtime(gs_module: ModuleType | Any | None = None) -> Any:
         },
         "RigidEntity.inverse_kinematics",
     )
-    if getattr(gs_module, "__name__", None) == "genesis" and version < Version("1.5.0"):
-        patch_mesh_decimate(getattr(gs_module, "Mesh", None))
-    return gs_module
+    if getattr(resolved_gs, "__name__", None) == "genesis" and version < Version("1.5.0"):
+        patch_mesh_decimate(getattr(resolved_gs, "Mesh", None))
+    return resolved_gs
 
 
 _COMPAT_PATCH_LOCK = threading.Lock()
@@ -170,9 +173,10 @@ def patch_mesh_decimate(mesh_cls: Any | None = None) -> bool:
     with _COMPAT_PATCH_LOCK:
         if mesh_cls is None:
             try:
-                from genesis.engine.mesh import Mesh as mesh_cls
+                from genesis.engine.mesh import Mesh as _mesh_cls
             except ImportError:
                 return False
+            mesh_cls = _mesh_cls
         if mesh_cls is None:
             return False
         original = getattr(mesh_cls, "decimate", None)
@@ -271,9 +275,10 @@ def require_gpu_fp64_support(
         return
     if support_field is None:
         try:
-            from genesis.engine.solvers.rigid.collider import support_field
+            from genesis.engine.solvers.rigid.collider import support_field as _support_field
         except ImportError:
             return
+        support_field = _support_field
     current = getattr(support_field, "_func_direction_cell", None)
     if current is None:
         return
@@ -412,6 +417,42 @@ def load_deferred_viewer_api(gs_module: Any) -> DeferredViewerAPI:
     return DeferredViewerAPI(Viewer, aspect_ratio, height_ratio)
 
 
+def require_batched_motion_planner(entity_or_cls: Any | None = None) -> None:
+    """Validate Genesis 1.7.0+ batched motion planner and DOF velocity-limit APIs."""
+
+    require_genesis_version()
+    target = entity_or_cls
+    if target is None:
+        try:
+            from genesis.engine.entities.rigid_entity.rigid_entity import RigidEntity
+        except ImportError as exc:
+            raise GenesisCompatibilityError("Genesis RigidEntity motion planner API is unavailable.") from exc
+        target = RigidEntity
+    plan_path = _require_callable(target, "plan_path", "batched motion planner")
+    _require_callable(target, "get_dofs_vel_limit", "DOF velocity limit getter")
+    _require_callable(target, "set_dofs_vel_limit", "DOF velocity limit setter")
+    _require_parameters(
+        plan_path,
+        {
+            "qpos_goal",
+            "qpos_start",
+            "num_waypoints",
+            "max_retry",
+            "safety_margin",
+            "ignore_collision",
+            "envs_idx",
+            "goal_link",
+            "goal_pos",
+            "goal_quat",
+            "ee_link_name",
+            "with_entity",
+            "attach_held_entities",
+            "seed",
+        },
+        "RigidEntity.plan_path",
+    )
+
+
 def forward_kinematics(
     robot: Any,
     qpos: Any,
@@ -425,7 +466,7 @@ def forward_kinematics(
     if solver is None:
         solver = getattr(robot, "_solver", None)
     if solver is not None and hasattr(solver, "forward_kinematics_query"):
-        return solver.forward_kinematics_query(robot, qpos, envs_idx=envs_idx)
+        return cast(tuple[Any, Any], solver.forward_kinematics_query(robot, qpos, envs_idx=envs_idx))
     if hasattr(robot, "forward_kinematics"):
-        return robot.forward_kinematics(qpos=qpos)
+        return cast(tuple[Any, Any], robot.forward_kinematics(qpos=qpos))
     raise GenesisCompatibilityError("Robot has no solver with forward_kinematics_query; build the scene first.")

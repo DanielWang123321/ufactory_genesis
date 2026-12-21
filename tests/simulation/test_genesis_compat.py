@@ -1,4 +1,4 @@
-"""Version and private-hook contract tests for the Genesis 1.6.0 baseline."""
+"""Version and private-hook contract tests for the Genesis 1.7.0 baseline."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def test_version_below_minimum_is_rejected(monkeypatch):
 
 
 def test_validated_version_is_accepted_without_warning(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -54,14 +54,16 @@ def test_older_version_is_rejected(monkeypatch):
         "1.5.0.post1",
         "1.5.1",
         "1.5.1.post1",
+        "1.6.0",
         "1.6.0.post1",
+        "1.7.0.post1",
         "2.0.0",
     ],
 )
 def test_unvalidated_supported_version_warns_only_once(monkeypatch, version: str):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
 
-    with pytest.warns(RuntimeWarning, match="only 1.6.0 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.7.0 is the project's reference baseline") as caught:
         assert compat.require_genesis_version() == compat.Version(version)
         assert compat.require_genesis_version() == compat.Version(version)
     assert len(caught) == 1
@@ -90,7 +92,7 @@ def test_unvalidated_version_with_complete_capabilities_passes_and_warns(monkeyp
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.4.7")
     gs = pytest.importorskip("genesis")
 
-    with pytest.warns(RuntimeWarning, match="only 1.6.0 is the project's reference baseline") as caught:
+    with pytest.warns(RuntimeWarning, match="only 1.7.0 is the project's reference baseline") as caught:
         assert compat.require_genesis_capabilities(gs, pbr=True, deferred_viewer=True) is gs
     assert len(caught) == 1
 
@@ -316,7 +318,9 @@ def test_mesh_decimate_patch_skips_simplify_when_process_drops_faces_below_targe
     assert m2.visuals_cleared is True
 
 
-@pytest.mark.parametrize(("version", "expected_patch"), [("1.4.7", True), ("1.5.0", False), ("1.6.0", False)])
+@pytest.mark.parametrize(
+    ("version", "expected_patch"), [("1.4.7", True), ("1.5.0", False), ("1.6.0", False), ("1.7.0", False)]
+)
 def test_require_genesis_runtime_gates_mesh_decimate_patch_by_version(monkeypatch, version: str, expected_patch: bool):
     pytest.importorskip("genesis")
     called: list[object] = []
@@ -371,7 +375,7 @@ def test_pbr_hook_contract_accepts_required_signatures(monkeypatch):
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
     mesh = SimpleNamespace(surface_uvs_to_trimesh_visual=_surface_uvs_to_trimesh_visual)
 
-    with pytest.warns(RuntimeWarning, match="only 1.6.0"):
+    with pytest.warns(RuntimeWarning, match="only 1.7.0"):
         compat.require_pbr_hooks(gs, gltf, mesh)
 
 
@@ -380,12 +384,12 @@ def test_pbr_hook_contract_requires_surface_visual_below_1_5_1(monkeypatch):
     gs = SimpleNamespace(Mesh=_CompatibleMesh)
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
 
-    with pytest.warns(RuntimeWarning, match="only 1.6.0"):
+    with pytest.warns(RuntimeWarning, match="only 1.7.0"):
         with pytest.raises(compat.GenesisCompatibilityError, match="surface_uvs_to_trimesh_visual"):
             compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
 
 
-@pytest.mark.parametrize(("version", "expects_warning"), [("1.5.1", True), ("1.6.0", False)])
+@pytest.mark.parametrize(("version", "expects_warning"), [("1.5.1", True), ("1.6.0", True), ("1.7.0", False)])
 def test_pbr_hook_contract_skips_surface_visual_hook_on_genesis_1_5_1_plus(
     monkeypatch, version: str, expects_warning: bool
 ):
@@ -394,7 +398,7 @@ def test_pbr_hook_contract_skips_surface_visual_hook_on_genesis_1_5_1_plus(
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
 
     if expects_warning:
-        with pytest.warns(RuntimeWarning, match="only 1.6.0"):
+        with pytest.warns(RuntimeWarning, match="only 1.7.0"):
             compat.require_pbr_hooks(gs, gltf, SimpleNamespace())
     else:
         with warnings.catch_warnings(record=True) as caught:
@@ -416,7 +420,7 @@ def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
 
 @pytest.mark.parametrize("style", ["legacy", "v1_5_1"])
 def test_present_hold_hook_contract_accepts_required_methods(monkeypatch, style: str):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _ViewerLegacy:
         def _render(self, camera_node=None, renderer=None, normal=False):
@@ -462,7 +466,7 @@ def test_present_hold_hook_contract_accepts_required_methods(monkeypatch, style:
 
 
 def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _Viewer:
         def _render(self, bogus=None):
@@ -492,7 +496,7 @@ def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch
 
 
 def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _Viewer:
         def _render(self, renderer, request=None):
@@ -519,7 +523,7 @@ def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
 
 
 def test_viewer_contract_rejects_missing_private_registry(monkeypatch):
-    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.6.0")
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     with pytest.raises(compat.GenesisCompatibilityError, match="_scene_registry"):
         compat.load_deferred_viewer_api(SimpleNamespace())
@@ -888,3 +892,388 @@ def test_partial_reset_isolation_with_device_index_on_genesis_1_6_0():
         pos_after = box.get_pos()
         assert torch.allclose(pos_after[[1, 2]], expected_untouched, atol=1e-6)
         assert float(pos_after[0, 2]) > float(expected_untouched[1, 2]) + 0.03
+
+
+def test_require_batched_motion_planner_contract(monkeypatch):
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
+
+    class _PlannerEntity17:
+        def get_dofs_vel_limit(self, dofs_idx_local=None, envs_idx=None):
+            return None
+
+        def set_dofs_vel_limit(self, vel_limit, dofs_idx_local=None, envs_idx=None):
+            return None
+
+        def plan_path(
+            self,
+            qpos_goal=None,
+            qpos_start=None,
+            num_waypoints=None,
+            max_retry=4,
+            safety_margin=0.0,
+            ignore_collision=False,
+            envs_idx=None,
+            *,
+            goal_link=None,
+            goal_pos=None,
+            goal_quat=None,
+            ee_link_name=None,
+            with_entity=None,
+            attach_held_entities=True,
+            seed=None,
+        ):
+            return None
+
+    class _LegacyEntity16:
+        def plan_path(self, qpos_goal, max_nodes=2000, planner="RRTConnect", return_valid_mask=False):
+            return None
+
+    compat.require_batched_motion_planner(_PlannerEntity17)
+    with pytest.raises(compat.GenesisCompatibilityError, match="get_dofs_vel_limit"):
+        compat.require_batched_motion_planner(_LegacyEntity16)
+
+    class _EntityMissingPlannerParams:
+        def get_dofs_vel_limit(self, dofs_idx_local=None, envs_idx=None):
+            return None
+
+        def set_dofs_vel_limit(self, vel_limit, dofs_idx_local=None, envs_idx=None):
+            return None
+
+        def plan_path(self, qpos_goal=None):
+            return None
+
+    with pytest.raises(compat.GenesisCompatibilityError, match="missing parameters"):
+        compat.require_batched_motion_planner(_EntityMissingPlannerParams)
+
+
+def test_plan_entity_path_converts_quat_validates_and_restores_vel_limit(monkeypatch):
+    import numpy as np
+
+    from ufactory.simulation import plan_entity_path
+
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
+
+    class _FakeRobot:
+        def __init__(self, initial_limit: np.ndarray, *, fail_plan: bool = False) -> None:
+            self.vel_limit = initial_limit.copy()
+            self.set_calls: list[tuple[np.ndarray, object]] = []
+            self.plan_calls: list[dict[str, object]] = []
+            self.fail_plan = fail_plan
+
+        def get_dofs_vel_limit(self, dofs_idx_local=None, envs_idx=None):
+            del envs_idx
+            if dofs_idx_local is None:
+                return self.vel_limit.copy()
+            return self.vel_limit[..., list(dofs_idx_local)].copy()
+
+        def set_dofs_vel_limit(self, vel_limit, dofs_idx_local=None, envs_idx=None):
+            del envs_idx
+            arr = np.asarray(vel_limit, dtype=np.float32)
+            self.set_calls.append((arr.copy(), dofs_idx_local))
+            if dofs_idx_local is None:
+                self.vel_limit = arr.copy()
+            else:
+                self.vel_limit[..., list(dofs_idx_local)] = arr
+
+        def plan_path(
+            self,
+            qpos_goal=None,
+            qpos_start=None,
+            num_waypoints=None,
+            max_retry=4,
+            safety_margin=0.0,
+            ignore_collision=False,
+            envs_idx=None,
+            *,
+            goal_link=None,
+            goal_pos=None,
+            goal_quat=None,
+            ee_link_name=None,
+            with_entity=None,
+            attach_held_entities=True,
+            seed=None,
+        ):
+            self.plan_calls.append(
+                {
+                    "qpos_goal": qpos_goal,
+                    "qpos_start": qpos_start,
+                    "num_waypoints": num_waypoints,
+                    "max_retry": max_retry,
+                    "safety_margin": safety_margin,
+                    "ignore_collision": ignore_collision,
+                    "envs_idx": envs_idx,
+                    "goal_link": goal_link,
+                    "goal_pos": goal_pos,
+                    "goal_quat": goal_quat,
+                    "ee_link_name": ee_link_name,
+                    "with_entity": with_entity,
+                    "attach_held_entities": attach_held_entities,
+                    "seed": seed,
+                }
+            )
+            if self.fail_plan:
+                raise RuntimeError("planner boom")
+            return "planned_ok"
+
+    init_1d = np.array([3.14, 3.14, 3.14, 2.6], dtype=np.float32)
+    robot = _FakeRobot(init_1d)
+    result = plan_entity_path(
+        robot,
+        goal_link="link6",
+        goal_pos=[0.3, 0.0, 0.25],
+        goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0],
+        vel_limit_rad_s=1.0,
+        vel_limit_dofs_idx_local=[0, 1],
+        seed=7,
+    )
+    assert result == "planned_ok"
+    np.testing.assert_allclose(robot.plan_calls[-1]["goal_quat"], np.array([0.0, 1.0, 0.0, 0.0]))
+    assert robot.plan_calls[-1]["safety_margin"] == 0.005
+    assert len(robot.set_calls) == 2
+    np.testing.assert_allclose(robot.set_calls[0][0], np.array([1.0, 1.0], dtype=np.float32))
+    assert robot.set_calls[0][1] == [0, 1]
+    np.testing.assert_allclose(robot.vel_limit, init_1d)
+
+    # 2D batch velocity limit + vector override + restore on exception.
+    init_2d = np.array([[3.14, 2.5, 1.5], [3.14, 2.5, 1.5]], dtype=np.float32)
+    robot_2d = _FakeRobot(init_2d, fail_plan=True)
+    with pytest.raises(RuntimeError, match="planner boom"):
+        plan_entity_path(
+            robot_2d,
+            goal_link="link6",
+            goal_pos=[[0.3, 0.0, 0.25], [0.35, 0.1, 0.25]],
+            goal_quat_xyzw=[[0.0, 0.0, 1.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+            vel_limit_rad_s=[0.5, 0.8, 1.2],
+        )
+    np.testing.assert_allclose(
+        robot_2d.plan_calls[-1]["goal_quat"],
+        np.array([[0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0]]),
+    )
+    np.testing.assert_allclose(robot_2d.set_calls[0][0], np.array([[0.5, 0.8, 1.2], [0.5, 0.8, 1.2]], dtype=np.float32))
+    np.testing.assert_allclose(robot_2d.vel_limit, init_2d)
+
+    # Torch quaternion preservation when torch is installed.
+    try:
+        import torch
+    except ImportError:
+        torch = None
+    if torch is not None:
+        q_xyzw_t = torch.tensor([[1.0, 2.0, 3.0, 4.0]], dtype=torch.float32)
+        robot_t = _FakeRobot(init_1d)
+        plan_entity_path(robot_t, goal_link="link6", goal_quat_xyzw=q_xyzw_t)
+        q_out = robot_t.plan_calls[-1]["goal_quat"]
+        assert isinstance(q_out, torch.Tensor)
+        torch.testing.assert_close(q_out, torch.tensor([[4.0, 1.0, 2.0, 3.0]], dtype=torch.float32))
+
+    # Validation checks.
+    with pytest.raises(ValueError, match="at most one"):
+        plan_entity_path(
+            robot,
+            goal_link="link6",
+            goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0],
+            goal_quat_wxyz=[0.0, 1.0, 0.0, 0.0],
+        )
+    with pytest.raises(ValueError, match="exactly one"):
+        plan_entity_path(robot)
+    with pytest.raises(ValueError, match="exactly one"):
+        plan_entity_path(robot, qpos_goal=[0.0], goal_link="link6", goal_pos=[0.3, 0.0, 0.2])
+    with pytest.raises(ValueError, match="goal_link"):
+        plan_entity_path(robot, goal_pos=[0.3, 0.0, 0.2])
+    with pytest.raises(ValueError, match="ee_link_name"):
+        plan_entity_path(robot, qpos_goal=[0.0], ee_link_name="link6")
+    with pytest.raises(ValueError, match="non-zero norm"):
+        plan_entity_path(robot, goal_link="link6", goal_quat_xyzw=[0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="finite"):
+        plan_entity_path(robot, goal_link="link6", goal_quat_xyzw=[float("nan"), 0.0, 0.0, 1.0])
+    with pytest.raises(ValueError, match="safety_margin"):
+        plan_entity_path(robot, qpos_goal=[0.0], safety_margin=-0.01)
+    with pytest.raises(ValueError, match="max_retry"):
+        plan_entity_path(robot, qpos_goal=[0.0], max_retry=True)
+    with pytest.raises(ValueError, match="num_waypoints"):
+        plan_entity_path(robot, qpos_goal=[0.0], num_waypoints=1)
+    with pytest.raises(ValueError, match="positive"):
+        plan_entity_path(robot, qpos_goal=[0.0], vel_limit_rad_s=-1.0)
+    with pytest.raises(ValueError, match="length 4"):
+        plan_entity_path(robot, qpos_goal=[0.0], vel_limit_rad_s=[1.0, 2.0])
+
+
+@pytest.mark.gpu
+def test_sensor_read_sensors_and_checkpoint_persistence_on_genesis_1_7_0():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.7.0"):
+        pytest.skip(f"Genesis>=1.7.0 required for structured read_sensors/checkpoint; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager, add_contact_force_sensor, add_contact_sensor
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene = gs.Scene(sim_options=gs.options.SimOptions(dt=0.01, substeps=2), show_viewer=False)
+        plane = scene.add_entity(gs.morphs.Plane())
+        cube = scene.add_entity(gs.morphs.Box(size=(0.04, 0.04, 0.04), pos=(0.0, 0.0, 0.02)))
+        s_force = add_contact_force_sensor(scene, cube.links[0], keep_entities=(plane,), gs_module=gs, random_walk=0.05)
+        s_contact = add_contact_sensor(scene, plane.links[0], keep_entities=(cube,), gs_module=gs)
+        scene.build(n_envs=2)
+
+        for _ in range(3):
+            scene.step()
+
+        measured = scene.read_sensors(is_ground_truth=False)
+        gt = scene.read_sensors(is_ground_truth=True)
+        assert torch.equal(measured[gs.sensors.types.ContactForce][:, 0], s_force.read())
+        assert torch.equal(gt[gs.sensors.types.ContactForce][:, 0], s_force.read_ground_truth())
+        assert torch.equal(measured[gs.sensors.types.Contact][:, 0], s_contact.read())
+
+        snap_force = s_force.read().clone()
+        snap_contact = s_contact.read().clone()
+        ckpt = scene.__getstate__()
+        assert "ContactForceSensor" in ckpt.sim.solvers
+        assert "ContactSensor" in ckpt.sim.solvers
+
+        for _ in range(5):
+            scene.step()
+        assert not torch.equal(s_force.read(), snap_force)
+
+        scene.__setstate__(ckpt)
+        torch.testing.assert_close(s_force.read(), snap_force)
+        torch.testing.assert_close(s_contact.read(), snap_contact)
+
+
+@pytest.mark.gpu
+def test_batched_detect_collision_force_update_and_zero_friction_on_genesis_1_7_0():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.7.0"):
+        pytest.skip(f"Genesis>=1.7.0 required for batched detect_collision and friction=0.0; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene = gs.Scene(sim_options=gs.options.SimOptions(dt=0.01, substeps=2), show_viewer=False)
+        scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.0))
+        obs = scene.add_entity(gs.morphs.Box(size=(0.08, 0.08, 0.08), pos=(0.30, 0.0, 0.04), fixed=True))
+        box = scene.add_entity(gs.morphs.Box(size=(0.06, 0.06, 0.06), pos=(0.30, 0.25, 0.04)))
+        scene.build(n_envs=2)
+
+        # Move env 0 into overlap with obs and keep env 1 separated without calling scene.step().
+        box.set_pos(torch.tensor([[0.30, 0.0, 0.04]], device=gs.device), envs_idx=[0], zero_velocity=True)
+        pairs = box.detect_collision(envs_idx=[0, 1], with_entity=obs, exclude_self_contact=True, is_padded=True)
+        assert pairs.dtype == torch.int32
+        assert pairs.device.type == "cuda"
+        assert pairs.ndim == 3 and pairs.shape[0] == 2 and pairs.shape[2] == 2
+        assert bool((pairs[0] >= 0).all(dim=-1).any().item()) is True
+        assert bool((pairs[1] < 0).all().item()) is True
+
+        contacts = box.get_contacts(with_entity=obs, envs_idx=[0, 1], force_update=True)
+        assert contacts is not None
+        assert contacts["valid_mask"].any(dim=-1).tolist() == [True, False]
+        assert contacts["force_a"] is None
+
+        # Zero sliding friction step runs cleanly without errors or NaNs.
+        scene.step()
+        assert bool(torch.isfinite(box.get_pos()).all().item())
+
+
+@pytest.mark.gpu
+def test_nonconvex_closed_solid_collision_and_defect_rejection_on_genesis_1_7_0(tmp_path):
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    trimesh = pytest.importorskip("trimesh")
+    pytest.importorskip("manifold3d")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.7.0"):
+        pytest.skip(f"Genesis>=1.7.0 required for closed-solid non-convex collision checks; found {version}")
+
+    from ufactory.simulation import GenesisRuntimeManager
+
+    b1 = trimesh.creation.box(extents=(0.20, 0.20, 0.02))
+    b2 = trimesh.creation.box(extents=(0.02, 0.20, 0.10))
+    b2.apply_translation((-0.09, 0.0, 0.06))
+    l_mesh = trimesh.boolean.union([b1, b2], engine="manifold")
+    closed_path = tmp_path / "l_closed.stl"
+    l_mesh.export(closed_path)
+
+    open_box = trimesh.creation.box(extents=(0.1, 0.1, 0.1))
+    open_box.faces = open_box.faces[:-2]
+    open_path = tmp_path / "open.stl"
+    open_box.export(open_path)
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene = gs.Scene(sim_options=gs.options.SimOptions(dt=0.01, substeps=2), show_viewer=False)
+        scene.add_entity(
+            gs.morphs.Mesh(file=str(closed_path), pos=(0, 0, 0.01), fixed=True, convexify=False, watertighten=0)
+        )
+        ball = scene.add_entity(gs.morphs.Sphere(radius=0.02, pos=(0.03, 0.0, 0.08)))
+        scene.build()
+        for _ in range(40):
+            scene.step()
+        z = float(ball.get_pos()[2])
+        assert 0.038 < z < 0.042
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        bad_scene = gs.Scene(show_viewer=False)
+        bad_scene.add_entity(gs.morphs.Mesh(file=str(open_path), convexify=False, watertighten=0))
+        try:
+            with pytest.raises(Exception, match="not the surface of solids"):
+                bad_scene.build()
+        finally:
+            del bad_scene
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_dofs_vel_limit_and_plan_entity_path_on_genesis_1_7_0():
+    gs = pytest.importorskip("genesis")
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA unavailable")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version < compat.Version("1.7.0"):
+        pytest.skip(f"Genesis>=1.7.0 required for batched motion planner; found {version}")
+
+    from ufactory.robots.paths import robot_urdf
+    from ufactory.simulation import GenesisRuntimeManager, plan_entity_path
+
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene = gs.Scene(sim_options=gs.options.SimOptions(dt=0.01, substeps=2), show_viewer=False)
+        scene.add_entity(gs.morphs.Plane())
+        scene.add_entity(gs.morphs.Box(size=(0.08, 0.08, 0.20), pos=(0.35, 0.0, 0.10), fixed=True))
+        robot = scene.add_entity(gs.morphs.URDF(file=robot_urdf("xarm6", "assembly:gripper_g2:stl"), fixed=True))
+        scene.build(n_envs=2)
+
+        orig_vel = robot.get_dofs_vel_limit().clone()
+        assert torch.allclose(orig_vel[:6], torch.full((6,), 3.14, device=gs.device), atol=1e-3)
+        assert torch.allclose(orig_vel[6:], torch.full((6,), 2.608, device=gs.device), atol=1e-2)
+
+        ee = robot.get_link("link6")
+        arm_idx = list(range(6))
+        path = plan_entity_path(
+            robot,
+            goal_link=ee,
+            goal_pos=[[0.30, 0.15, 0.25], [0.35, 0.18, 0.28]],
+            goal_quat_xyzw=[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+            vel_limit_rad_s=1.0,
+            vel_limit_dofs_idx_local=arm_idx,
+            safety_margin=0.005,
+            seed=7,
+        )
+        assert bool(path.is_valid.all().item()) is True
+        assert int(path.qpos.shape[-1]) == int(robot.n_qs)
+        grip_delta = float((path.qpos[:, :, 6:] - path.qpos[:1, :, 6:]).abs().max().item())
+        assert grip_delta < 1e-5
+        torch.testing.assert_close(robot.get_dofs_vel_limit(), orig_vel)

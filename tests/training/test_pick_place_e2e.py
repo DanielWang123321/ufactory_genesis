@@ -802,6 +802,7 @@ def test_pick_place_direct_table_contact_sensor_criteria_gpu() -> None:
 
         from examples.rl.pick_place.env import XArm6PickPlaceEnv
         from examples.rl.pick_place.runtime import DEFAULT_RECIPE, configure_runtime
+        from ufactory.simulation import contact_sensor_filter_link_ids
         from ufactory.simulation.compat import require_genesis_runtime
         from ufactory.training import build_pick_place_task_configs
 
@@ -820,7 +821,7 @@ def test_pick_place_direct_table_contact_sensor_criteria_gpu() -> None:
             ("contact", env.table_robot_contact_sensor),
             ("force", env.table_robot_force_sensor),
         ):
-            filtered = {int(i) for i in sensor._shared_metadata.filter_links_idx[sensor._idx].tolist() if i >= 0}
+            filtered = set(contact_sensor_filter_link_ids(sensor))
             unfiltered[name] = [
                 lk.idx for ent in env.scene.entities for lk in ent.links if lk.idx not in filtered
             ]

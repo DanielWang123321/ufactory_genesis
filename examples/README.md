@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-Validated with Python 3.12/3.13/3.14 and Genesis World 1.6.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.6.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
+Validated with Python 3.12/3.13/3.14 and Genesis World 1.7.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.7.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
 The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install ufactory-genesis` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
 

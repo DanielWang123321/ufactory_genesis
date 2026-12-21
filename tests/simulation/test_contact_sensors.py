@@ -10,6 +10,7 @@ from ufactory.simulation.compat import GenesisCompatibilityError
 from ufactory.simulation.contact_sensors import (
     add_contact_force_sensor,
     add_contact_sensor,
+    contact_sensor_filter_link_ids,
     reset_scene_sensors,
 )
 
@@ -180,6 +181,53 @@ def test_add_contact_sensors_falls_back_to_scene_api_without_link_add_sensor() -
             },
         ),
     ]
+
+
+def test_contact_sensor_filter_link_ids_supports_v17_and_legacy() -> None:
+    import numpy as np
+
+    # Genesis >= 1.7.0 Quadrants-style table exposing to_numpy().
+    class _FakeQdTable:
+        def __init__(self, data: np.ndarray) -> None:
+            self._data = data
+
+        def to_numpy(self) -> np.ndarray:
+            return self._data
+
+    table_v17 = _FakeQdTable(np.array([[0, 3, -1, 5], [-1, -1, -1, -1], [2, -1, 4, -1]], dtype=np.int32))
+    sensor_v17_0 = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=table_v17)), _idx_local=0
+    )
+    sensor_v17_1 = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=table_v17)), _idx_local=1
+    )
+    assert contact_sensor_filter_link_ids(sensor_v17_0) == (0, 3, 5)
+    assert contact_sensor_filter_link_ids(sensor_v17_1) == ()
+
+    # Genesis >= 1.7.0 plain Python list/ndarray table.
+    sensor_v17_list = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=[[1, -1, 2]])),
+        _idx_local=0,
+    )
+    assert contact_sensor_filter_link_ids(sensor_v17_list) == (1, 2)
+
+    # Genesis >= 1.7.0 missing _idx_local fails fast.
+    sensor_v17_missing_idx = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=table_v17))
+    )
+    with pytest.raises(GenesisCompatibilityError, match="_idx_local"):
+        contact_sensor_filter_link_ids(sensor_v17_missing_idx)
+
+    # Legacy Genesis 1.4.2-1.6.0 _shared_metadata fallback.
+    legacy_sensor = SimpleNamespace(
+        _shared_metadata=SimpleNamespace(filter_links_idx=np.array([[9, -1], [4, 7]], dtype=np.int32)),
+        _idx=1,
+    )
+    assert contact_sensor_filter_link_ids(legacy_sensor) == (4, 7)
+
+    # Neither structure available fails fast.
+    with pytest.raises(GenesisCompatibilityError, match="filter_links_idx"):
+        contact_sensor_filter_link_ids(SimpleNamespace())
 
 
 def test_reset_scene_sensors_calls_manager_or_fails_fast() -> None:
@@ -675,7 +723,7 @@ def test_bio_g2_mixed_filter_excludes_link_base_only_gpu() -> None:
         )
         scene.build()
 
-        filtered = set(int(i) for i in sensor._shared_metadata.filter_links_idx[0].tolist() if i >= 0)
+        filtered = set(contact_sensor_filter_link_ids(sensor))
         unfiltered = [
             link.idx
             for entity in (scene.entities[0], table, nest, robot)

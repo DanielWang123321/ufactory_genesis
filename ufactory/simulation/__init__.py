@@ -13,6 +13,7 @@ from ufactory.simulation.bio_g2_model import (
 )
 from ufactory.simulation.compat import (
     forward_kinematics,
+    require_batched_motion_planner,
 )
 from ufactory.simulation.g2_model import (
     G2_MAX_RIGID_SUBSTEP_DT_S,
@@ -99,6 +100,8 @@ _LAZY_EXPORTS = {
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
     "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
     "add_contact_sensor": "ufactory.simulation.contact_sensors",
+    "contact_sensor_filter_link_ids": "ufactory.simulation.contact_sensors",
+    "plan_entity_path": "ufactory.simulation.motion_planner",
     "reset_scene_sensors": "ufactory.simulation.contact_sensors",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.robotiq_adapter",
     "RobotiqContactCollisionBackend": "ufactory.simulation.linkage_collision",
@@ -127,6 +130,7 @@ if TYPE_CHECKING:
     from ufactory.simulation.contact_sensors import (
         add_contact_force_sensor,
         add_contact_sensor,
+        contact_sensor_filter_link_ids,
         reset_scene_sensors,
     )
     from ufactory.simulation.firmware_stepper import (
@@ -171,6 +175,7 @@ if TYPE_CHECKING:
         compute_sim_net_joint_torque_torch,
     )
     from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
+    from ufactory.simulation.motion_planner import plan_entity_path
     from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
@@ -256,6 +261,7 @@ __all__ = [
     "GenesisRuntimeManager",
     "add_contact_force_sensor",
     "add_contact_sensor",
+    "contact_sensor_filter_link_ids",
     "bio_g2_physics_summary",
     "configure_bio_g2_drive",
     "configure_bio_g2_mimic_constraints",
@@ -268,6 +274,8 @@ __all__ = [
     "make_rigid_options",
     "make_rigid_vis_options",
     "override_simulation_backend",
+    "plan_entity_path",
+    "require_batched_motion_planner",
     "reset_scene_sensors",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS",

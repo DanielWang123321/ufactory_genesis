@@ -113,12 +113,53 @@ def add_contact_sensor(
     )
 
 
+def contact_sensor_filter_link_ids(sensor: Any) -> tuple[int, ...]:
+    """Return non-negative counterpart link indices excluded by a Contact/ContactForce sensor.
+
+    Supports both Genesis >= 1.7.0 (``_array.filter_info.filter_links_idx`` indexed by
+    ``_idx_local``) and Genesis 1.4.2-1.6.0 (``_shared_metadata.filter_links_idx`` indexed
+    by ``_idx``).
+    """
+
+    array = getattr(sensor, "_array", None)
+    filter_info = getattr(array, "filter_info", None)
+    table = getattr(filter_info, "filter_links_idx", None)
+    if table is not None:
+        idx_local = getattr(sensor, "_idx_local", None)
+        if idx_local is None:
+            raise GenesisCompatibilityError(
+                "Genesis 1.7.0+ contact sensor exposes _array.filter_info.filter_links_idx but lacks _idx_local."
+            )
+        to_numpy = getattr(table, "to_numpy", None)
+        raw = to_numpy() if callable(to_numpy) else table
+        row = raw[int(idx_local)]
+        values = row.tolist() if hasattr(row, "tolist") else list(row)
+        return tuple(int(v) for v in values if int(v) >= 0)
+
+    metadata = getattr(sensor, "_shared_metadata", None)
+    legacy_table = getattr(metadata, "filter_links_idx", None)
+    if legacy_table is not None:
+        idx = int(getattr(sensor, "_idx", 0))
+        to_numpy = getattr(legacy_table, "to_numpy", None)
+        raw = to_numpy() if callable(to_numpy) else legacy_table
+        row = raw[idx]
+        values = row.tolist() if hasattr(row, "tolist") else list(row)
+        return tuple(int(v) for v in values if int(v) >= 0)
+
+    raise GenesisCompatibilityError(
+        "Contact sensor exposes neither Genesis 1.7.0+ _array.filter_info.filter_links_idx "
+        "nor legacy _shared_metadata.filter_links_idx."
+    )
+
+
 def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
     """Work around Genesis SimpleSensor.reset fancy-indexing copy bug on ``_cur_random_walk``.
 
-    Confirmed still present in Genesis 1.6.0 (``base_sensor.py`` writes to a copy via
-    ``_cur_random_walk[envs_idx, ...].fill_(0.0)``). Use device-side indexing to avoid
-    CUDA host-scalar synchronization on partial resets.
+    Effective on Genesis 1.4.2-1.6.0 (``base_sensor.py`` writes to a copy via
+    ``_cur_random_walk[envs_idx, ...].fill_(0.0)``). Genesis >= 1.7.0 fixed this natively
+    in ``SimpleSensorArray.reset()`` and removed ``_sensors_metadata``, so this helper is
+    a safe no-op on 1.7.0+. Use device-side indexing to avoid CUDA host-scalar
+    synchronization on partial resets.
     """
 
     metadata_map = getattr(manager, "_sensors_metadata", None)
@@ -165,7 +206,11 @@ def _is_bool_scalar(value: Any) -> bool:
 
 
 def _normalize_envs_idx(envs_idx: Any) -> Any:
-    """Convert non-empty Python boolean sequences into ``torch.bool`` masks for Genesis."""
+    """Convert non-empty Python boolean sequences into ``torch.bool`` masks for Genesis.
+
+    Still required on Genesis 1.7.0: native ``SensorManager.reset(envs_idx=[True, False])``
+    coerces Python bool sequences into integer indices instead of boolean masks.
+    """
 
     if (
         isinstance(envs_idx, (list, tuple))
@@ -199,5 +244,6 @@ def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
 __all__ = [
     "add_contact_force_sensor",
     "add_contact_sensor",
+    "contact_sensor_filter_link_ids",
     "reset_scene_sensors",
 ]
