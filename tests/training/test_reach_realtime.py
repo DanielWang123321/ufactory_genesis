@@ -413,6 +413,7 @@ def test_train_rejects_silent_gpu_fallback_and_destroys_genesis(tmp_path, monkey
 
 
 def test_warmup_on_cpu_never_touches_cuda_rng(env, monkeypatch):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     monkeypatch.setattr(
         torch.cuda,
         "get_rng_state_all",

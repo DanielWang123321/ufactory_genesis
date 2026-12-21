@@ -252,19 +252,19 @@ def _setup_genesis_arm(
 @pytest.mark.parametrize("dynamics_profile", ["compensated", "raw"])
 def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: str) -> None:
     gs = pytest.importorskip("genesis")
-    dt_s = 0.02
+    dt_s = 0.004
     q0 = np.array([0.0, -0.5, -0.3, 0.0, 0.8, 0.0], dtype=np.float64)
     q1 = np.array([0.45, -0.2, -0.55, 0.25, 0.55, -0.3], dtype=np.float64)
     q_traj, qd_traj, _qdd_traj, n_steps, _dur = joint_lspb_trajectory(q0, q1, rate=1.0 / dt_s, v_max=0.6, a_max=3.0)
 
-    with GenesisRuntimeManager.for_backend("gpu"):
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         scene, robot, dof_idx, servo, ctrl = _setup_genesis_arm(
             gs,
             urdf_path=robot_urdf("xarm6"),
             dynamics_profile=dynamics_profile,
             q_init=q0,
             dt_s=dt_s,
-            substeps=8,
+            substeps=2,
         )
         monitor = ArmCollisionMonitor(
             robot,
@@ -286,9 +286,9 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
             res = monitor.observe_step(dt_s=dt_s)
             assert not res.triggered, f"unexpected C31 at step {k} ({dynamics_profile}): {res.message}"
 
-        # Settle hold after motion
+        # Settle hold after motion (0.5 s = 125 steps at 250 Hz)
         zero_qd = np.zeros(6, dtype=np.float64)
-        for _ in range(25):
+        for _ in range(125):
             step_arm_servo(robot, dof_idx, q1, dt_s=dt_s, arm_servo=servo, target_qd=zero_qd, arm_controller=ctrl)
             scene.step()
             res = monitor.observe_step(dt_s=dt_s)
@@ -300,7 +300,7 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
 @pytest.mark.gpu
 def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivity_zero() -> None:
     gs = pytest.importorskip("genesis")
-    dt_s = 0.02
+    dt_s = 0.004
     # Sweep joint1 from 0.0 -> +0.85 rad with extended arm; link6 sweeps across y > 0.14 m.
     q_start = np.array([0.0, 0.35, -0.55, 0.0, 0.2, 0.0], dtype=np.float64)
     ctrl_probe = ArmController.from_robot("xarm6_1305", urdf_path=robot_urdf("xarm6"))
@@ -318,7 +318,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         q_start, q_target, rate=1.0 / dt_s, v_max=0.6, a_max=4.0
     )
 
-    with GenesisRuntimeManager.for_backend("gpu"):
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         # 1. Normal speed into sliding heavy obstacle at sensitivity=3 -> triggers C31 on joint0 & rebound unloads contact
         scene, robot, dof_idx, servo, ctrl = _setup_genesis_arm(
             gs,
@@ -326,7 +326,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
             dynamics_profile="raw",
             q_init=q_start,
             dt_s=dt_s,
-            substeps=8,
+            substeps=2,
             obstacle_pos=sliding_pos,
             obstacle_size=sliding_size,
             obstacle_fixed=False,
@@ -385,7 +385,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
             dynamics_profile="raw",
             q_init=q_start,
             dt_s=dt_s,
-            substeps=8,
+            substeps=2,
             obstacle_pos=sliding_pos,
             obstacle_size=sliding_size,
             obstacle_fixed=False,
@@ -416,7 +416,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
             dynamics_profile="raw",
             q_init=q_start,
             dt_s=dt_s,
-            substeps=8,
+            substeps=2,
             obstacle_pos=obstacle_pos,
             obstacle_size=(0.12, 0.08, 0.25),
             obstacle_fixed=True,
@@ -444,7 +444,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         robot_fix.set_dofs_position(q_near.astype(np.float32), dof_idx_fix)
         robot_fix.set_dofs_velocity(np.zeros(6, dtype=np.float32), dof_idx_fix)
         reset_arm_servo(servo_fix, q_near, arm_controller=ctrl_fix, seed_gravity_integral=True)
-        for _ in range(5):
+        for _ in range(25):
             step_arm_servo(
                 robot_fix,
                 dof_idx_fix,
@@ -461,7 +461,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         press_qd = np.array([press_speed, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
         q_cmd = q_near.copy()
         max_tau_diff_j0 = 0.0
-        for _ in range(160):
+        for _ in range(800):
             q_cmd[0] += press_speed * dt_s
             step_arm_servo(
                 robot_fix,
@@ -484,22 +484,43 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
 @pytest.mark.gpu
 def test_genesis_unmodeled_payload_mismatch_triggers_c31(tmp_path: Path) -> None:
     gs = pytest.importorskip("genesis")
-    dt_s = 0.02
+    dt_s = 0.004
     urdf_heavy = _build_xarm6_unmodeled_payload_urdf(tmp_path, mass_kg=4.0)
-    q0 = np.array([0.0, 0.7, -0.7, 0.0, 0.0, 0.0], dtype=np.float64)
-    q1 = np.array([0.0, 1.0, -0.7, 0.0, 0.0, 0.0], dtype=np.float64)
+    q0 = np.array([0.0, 0.15, -0.50, 0.0, 0.35, 0.0], dtype=np.float64)
+    q1 = np.array([0.0, 0.45, -0.50, 0.0, 0.35, 0.0], dtype=np.float64)
     q_traj, qd_traj, _qdd_traj, n_steps, _dur = joint_lspb_trajectory(q0, q1, rate=1.0 / dt_s, v_max=0.5, a_max=3.0)
 
-    with GenesisRuntimeManager.for_backend("gpu"):
-        scene, robot, dof_idx, servo, _ctrl_full = _setup_genesis_arm(
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
+        scene, robot, dof_idx, servo, ctrl_modeled = _setup_genesis_arm(
             gs,
             urdf_path=urdf_heavy,
             dynamics_profile="raw",
             q_init=q0,
             dt_s=dt_s,
-            substeps=8,
+            substeps=2,
         )
-        # Controller assumes bare arm (0 kg payload) while Genesis arm carries unmodeled 4 kg payload
+        # Negative control: when the 4 kg payload IS modeled in ctrl_modeled, no false C31 trigger occurs.
+        monitor_modeled = ArmCollisionMonitor(robot, dof_idx, ctrl_modeled, ArmCollisionMonitorConfig(sensitivity=3))
+        for k in range(n_steps):
+            step_arm_servo(
+                robot,
+                dof_idx,
+                q_traj[k],
+                dt_s=dt_s,
+                arm_servo=servo,
+                target_qd=qd_traj[k],
+                arm_controller=ctrl_modeled,
+            )
+            scene.step()
+            contacts = robot.get_contacts()
+            assert int(contacts["valid_mask"].sum().item()) == 0
+            res_ok = monitor_modeled.observe_step(dt_s=dt_s)
+            assert not res_ok.triggered, f"false C31 on modeled 4kg payload at step {k}: {res_ok.message}"
+        assert ctrl_modeled.error_code == ERROR_NONE
+
+        # Reset arm and switch to controller assuming bare arm (0 kg payload) while Genesis carries unmodeled 4 kg.
+        robot.set_dofs_position(q0.astype(np.float32), dof_idx)
+        robot.set_dofs_velocity(np.zeros(6, dtype=np.float32), dof_idx)
         ctrl_unmodeled = ArmController.from_robot(
             "xarm6_1305",
             urdf_path=robot_urdf("xarm6"),
@@ -520,6 +541,8 @@ def test_genesis_unmodeled_payload_mismatch_triggers_c31(tmp_path: Path) -> None
                 arm_controller=ctrl_unmodeled,
             )
             scene.step()
+            contacts = robot.get_contacts()
+            assert int(contacts["valid_mask"].sum().item()) == 0
             res = monitor.observe_step(dt_s=dt_s)
             if res.triggered:
                 triggered = True
@@ -958,12 +981,11 @@ def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -
     from ufactory.cli.pick_place import _arm_q_from_scene, _backends, _build_ik_scene, _model_and_hashes
     from ufactory.config import load_runtime_config
     from ufactory.manipulation.commands import build_arm_controller
-    from ufactory.simulation import ArmCollisionMonitorConfig
 
     cfg = load_runtime_config("xarm7", overrides={"motion.rate_hz": 100.0, "motion.allow_approx_motion": True})
     urdf_init, _, _ = _model_and_hashes(cfg, None, None)
 
-    with GenesisRuntimeManager(cfg.simulation):
+    with GenesisRuntimeManager(cfg.simulation, require_gpu_device=True):
         ctrl0 = build_arm_controller(cfg, urdf_init)
         ctx0 = _build_ik_scene(cfg, calibration=None, calibrated_g2=True, arm_controller=ctrl0, collision_sensitivity=0)
         kin0, _ = _backends(cfg, Path(ctx0.robot_urdf_path), calibrated_g2=True)
@@ -971,15 +993,11 @@ def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -
         q0 = _arm_q_from_scene(ctx0)
 
         ctrl3 = build_arm_controller(cfg, urdf_init)
-        ctx3 = _build_ik_scene(cfg, calibration=None, calibrated_g2=True, arm_controller=ctrl3, collision_sensitivity=0)
+        ctx3 = _build_ik_scene(cfg, calibration=None, calibrated_g2=True, arm_controller=ctrl3, collision_sensitivity=3)
         kin3, _ = _backends(cfg, Path(ctx3.robot_urdf_path), calibrated_g2=True)
         ctx3.arm_controller = kin3
-        ctx3.arm_collision_monitor = ArmCollisionMonitor(
-            ctx3.robot,
-            ctx3.arm_dof_idx,
-            kin3,
-            ArmCollisionMonitorConfig(sensitivity=3, rebound_enabled=False),
-        )
+        assert ctx3.arm_collision_monitor is not None
+        assert ctx3.arm_collision_monitor.config.sensitivity == 3
         q3 = _arm_q_from_scene(ctx3)
 
         np.testing.assert_allclose(q0, q3, atol=1e-12)
@@ -987,8 +1005,44 @@ def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -
         assert ctx3.arm_controller.servo_rate_hz == pytest.approx(100.0)
         assert ctx0.arm_controller.is_approx_motion is True
         assert ctx3.arm_controller.is_approx_motion is True
+        assert ctx0.arm_controller.dynamics is not None
+        assert ctx0.arm_controller.dynamics.dynamics_profile == cfg.arm.dynamics_profile
         assert ctx3.arm_controller.dynamics is not None
         assert ctx3.arm_controller.dynamics.dynamics_profile == cfg.arm.dynamics_profile
+
+        # Step both scenes along a short free-space MoveJ segment and verify parity with zero false C31 triggers.
+        q_target = q0.copy()
+        q_target[0] += 0.15
+        dt_s = 1.0 / float(cfg.simulation.rate_hz)
+        q_traj, qd_traj, _qdd, n_steps, _dur = joint_lspb_trajectory(
+            q0, q_target, rate=1.0 / dt_s, v_max=0.5, a_max=3.0
+        )
+        for k in range(min(n_steps, 40)):
+            step_arm_servo(
+                ctx0.robot,
+                ctx0.arm_dof_idx,
+                q_traj[k],
+                dt_s=dt_s,
+                arm_servo=ctx0.arm_servo,
+                target_qd=qd_traj[k],
+                arm_controller=kin0,
+            )
+            ctx0.scene.step()
+            step_arm_servo(
+                ctx3.robot,
+                ctx3.arm_dof_idx,
+                q_traj[k],
+                dt_s=dt_s,
+                arm_servo=ctx3.arm_servo,
+                target_qd=qd_traj[k],
+                arm_controller=kin3,
+            )
+            ctx3.scene.step()
+            res3 = ctx3.arm_collision_monitor.observe_step(dt_s=dt_s)
+            assert not res3.triggered, f"unexpected C31 on xarm7 free-space step {k}: {res3.message}"
+        q0_end = _arm_q_from_scene(ctx0)
+        q3_end = _arm_q_from_scene(ctx3)
+        np.testing.assert_allclose(q0_end, q3_end, atol=1e-6)
 
 
 def test_clean_error_invalidates_rebound_and_respects_rebound_switch() -> None:

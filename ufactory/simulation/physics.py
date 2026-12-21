@@ -129,10 +129,10 @@ def make_rigid_options(
     impratio = float(impratio)
     if iterations <= 0:
         raise ValueError("iterations must be positive")
-    if constraint_timeconst <= 0.0:
-        raise ValueError("constraint_timeconst must be positive")
-    if impratio <= 0.0:
-        raise ValueError("impratio must be positive")
+    if not math.isfinite(constraint_timeconst) or constraint_timeconst <= 0.0:
+        raise ValueError("constraint_timeconst must be finite and positive")
+    if not math.isfinite(impratio) or impratio <= 0.0:
+        raise ValueError("impratio must be finite and positive")
     validate_rigid_physics(
         constraint_solver=constraint_solver,
         friction_cone=friction_cone,

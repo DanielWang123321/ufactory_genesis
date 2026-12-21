@@ -84,18 +84,22 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
 
 
 def test_core_dependencies_include_simulation_and_no_pinocchio_or_coal() -> None:
+    from packaging.requirements import Requirement
+
     pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     project = pyproject["project"]
-    core_deps = " ".join(project["dependencies"]).lower()
+    core_names = {Requirement(spec).name.lower() for spec in project["dependencies"]}
     for required in ("genesis-world", "mujoco", "trimesh"):
-        assert required in core_deps
+        assert required in core_names
     extras = project["optional-dependencies"]
     assert set(extras) == {"dev", "real", "rl"}
-    all_specs = " ".join([*project["dependencies"], *(dep for group in extras.values() for dep in group)]).lower()
-    assert "pin==" not in all_specs
-    assert "coal==" not in all_specs
-    assert "xarm-python-sdk" in " ".join(extras["real"]).lower()
-    assert "matplotlib" in " ".join(extras["real"]).lower()
+    all_names = {
+        Requirement(spec).name.lower() for spec in [*project["dependencies"], *(d for g in extras.values() for d in g)]
+    }
+    assert {"pin", "pinocchio", "coal", "hpp-fcl"}.isdisjoint(all_names)
+    real_names = {Requirement(spec).name.lower() for spec in extras["real"]}
+    assert "xarm-python-sdk" in real_names
+    assert "matplotlib" in real_names
 
 
 def test_public_runtime_has_no_development_imports():

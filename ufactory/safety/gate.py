@@ -932,6 +932,13 @@ class SafetyGate:
         except Exception as exc:
             return _violation(ViolationType.BACKEND_UNAVAILABLE, stage, f"runtime safety check failed: {exc}")
         for result in results:
+            if not math.isfinite(result.min_distance_m):
+                return _violation(
+                    ViolationType.INVALID_INPUT,
+                    stage,
+                    f"runtime collision backend returned non-finite distance {result.link_a}/{result.link_b}",
+                    link=f"{result.link_a}/{result.link_b}",
+                )
             unsafe = result.colliding or result.min_distance_m < self.config.safety.min_collision_distance_m
             if unsafe and not self.collision_allowed(result, stage):
                 return _violation(

@@ -117,7 +117,11 @@ def test_make_rigid_vis_options_rejects_missing_class_and_invalid_scales() -> No
     [
         ({"iterations": 0}, "iterations"),
         ({"constraint_timeconst": 0.0}, "constraint_timeconst"),
+        ({"constraint_timeconst": float("nan")}, "constraint_timeconst"),
+        ({"constraint_timeconst": float("inf")}, "constraint_timeconst"),
         ({"impratio": 0.0}, "impratio"),
+        ({"impratio": float("nan")}, "impratio"),
+        ({"impratio": float("inf")}, "impratio"),
     ],
 )
 def test_make_rigid_options_rejects_invalid_numeric_defaults(kwargs: dict, match: str) -> None:

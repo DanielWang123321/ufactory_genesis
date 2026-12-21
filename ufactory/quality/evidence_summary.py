@@ -9,11 +9,13 @@ from typing import Any
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _SERIALISH_RE = re.compile(r"\b(?:SN|serial)[=:\s]+[A-Za-z0-9_-]+\b", re.IGNORECASE)
+_BARE_SERIAL_RE = re.compile(r"\b(?:[A-Z]{2}(?:1305|1304|1204|1006)|AI1500|UF\d{4})[A-Z0-9]{4,}\b")
 
 
 def scrub_text(text: str) -> str:
     text = _IP_RE.sub("<redacted-ip>", text)
-    return _SERIALISH_RE.sub("<redacted-id>", text)
+    text = _SERIALISH_RE.sub("<redacted-id>", text)
+    return _BARE_SERIAL_RE.sub("<redacted-id>", text)
 
 
 def summarize_check(check: dict[str, Any]) -> dict[str, Any]:
@@ -58,6 +60,7 @@ def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
             "total": len(checks),
             "pass": sum(1 for item in checks if isinstance(item, dict) and item.get("status") == "PASS"),
             "fail": sum(1 for item in checks if isinstance(item, dict) and item.get("status") == "FAIL"),
+            "incomplete": sum(1 for item in checks if isinstance(item, dict) and item.get("status") == "INCOMPLETE"),
         },
     }
 
@@ -72,7 +75,7 @@ def build_evidence_document(report_paths: list[Path]) -> dict[str, Any]:
     return {
         "schema_version": 1,
         "kind": "ufactory_genesis_release_evidence_summary",
-        "all_passed": all(item.get("passed") is True for item in summaries),
+        "all_passed": bool(summaries) and all(item.get("passed") is True for item in summaries),
         "reports": summaries,
     }
 

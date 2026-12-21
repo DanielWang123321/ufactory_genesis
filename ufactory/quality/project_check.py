@@ -53,10 +53,14 @@ EVIDENCE_CARRY_PATH_PREFIXES = (
     "CODE_OF_CONDUCT.md",
     "LICENSE",
     "docs/",
-    "examples/README",
-    "examples/simulation/README",
-    "examples/simulation/pick_place/README",
-    "examples/simulation/packaging/README",
+    "examples/README.md",
+    "examples/README_zh.md",
+    "examples/simulation/README.md",
+    "examples/simulation/README_zh.md",
+    "examples/simulation/pick_place/README.md",
+    "examples/simulation/pick_place/README_zh.md",
+    "examples/simulation/packaging/README.md",
+    "examples/simulation/packaging/README_zh.md",
 )
 
 FAST_CHECK_NAMES = (
@@ -133,7 +137,10 @@ def package_version(root: Path) -> str:
 def _path_allowed_for_evidence_carry(path: str) -> bool:
     normalized = path.replace("\\", "/")
     for prefix in EVIDENCE_CARRY_PATH_PREFIXES:
-        if normalized == prefix.rstrip("/") or normalized.startswith(prefix):
+        if prefix.endswith("/"):
+            if normalized.startswith(prefix):
+                return True
+        elif normalized == prefix:
             return True
     return False
 
@@ -933,7 +940,7 @@ class ProjectCheck:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="project-check")
+    parser = argparse.ArgumentParser(prog="project-check", allow_abbrev=False)
     parser.add_argument("mode", choices=CLI_MODES)
     parser.add_argument(
         "reports",

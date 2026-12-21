@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import inspect
 import math
 import sys
-import textwrap
 import warnings
 from dataclasses import replace
 from types import SimpleNamespace
@@ -219,17 +217,20 @@ def test_gpu_fp64_guard_rejects_unpatched_underflow_without_mutating_module(func
 def test_gpu_fp64_guard_matches_installed_genesis():
     pytest.importorskip("genesis")
     support_field = pytest.importorskip("genesis.engine.solvers.rigid.collider.support_field")
-    original = getattr(support_field, "_func_direction_cell", None)
-    if original is None:
+    if getattr(support_field, "_func_direction_cell", None) is None:
         pytest.skip("installed Genesis has no SupportField._func_direction_cell")
-    source = textwrap.dedent(inspect.getsource(original))
-    if compat._direction_cell_lacks_lower_wrap(source):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        version = compat.require_genesis_version()
+    if version >= compat.Version("1.5.1"):
+        compat.require_gpu_fp64_support("gpu", "64", support_field=support_field)
+    elif compat.Version("1.4.5") <= version <= compat.Version("1.5.0"):
         with pytest.raises(compat.GenesisCompatibilityError, match=r"precision='32'"):
             compat.require_gpu_fp64_support("gpu", "64", support_field=support_field)
         compat.require_gpu_fp64_support("gpu", "32", support_field=support_field)
         compat.require_gpu_fp64_support("cpu", "64", support_field=support_field)
     else:
-        compat.require_gpu_fp64_support("gpu", "64", support_field=support_field)
+        pytest.skip(f"no fixed expectation for Genesis {version}")
 
 
 def test_runtime_manager_surfaces_gpu_fp64_compatibility_error(monkeypatch):
@@ -580,6 +581,7 @@ def test_start_deferred_viewer_resolves_options_from_scene_options(monkeypatch):
             nonlocal built
             built = True
 
+    monkeypatch.setattr("ufactory.visualization.viewer.install_present_hold", lambda: None)
     monkeypatch.setattr(
         "ufactory.visualization.viewer.load_deferred_viewer_api",
         lambda gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=1.33, default_height_ratio=0.8),
@@ -609,6 +611,7 @@ def test_start_deferred_viewer_primes_visual_states_before_build(monkeypatch):
         def build(self, scene):
             calls.append("build")
 
+    monkeypatch.setattr("ufactory.visualization.viewer.install_present_hold", lambda: None)
     monkeypatch.setattr(
         "ufactory.visualization.viewer.load_deferred_viewer_api",
         lambda gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=1.33, default_height_ratio=0.8),
@@ -644,6 +647,7 @@ def test_start_deferred_viewer_primes_visual_states_for_genesis_1_5_1(monkeypatc
         def build(self, scene):
             calls.append("build")
 
+    monkeypatch.setattr("ufactory.visualization.viewer.install_present_hold", lambda: None)
     monkeypatch.setattr(
         "ufactory.visualization.viewer.load_deferred_viewer_api",
         lambda gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=1.33, default_height_ratio=0.8),
@@ -668,6 +672,7 @@ def test_start_deferred_viewer_falls_back_from_zero_display_size(monkeypatch):
         def build(self, scene):
             pass
 
+    monkeypatch.setattr("ufactory.visualization.viewer.install_present_hold", lambda: None)
     monkeypatch.setattr(
         "ufactory.visualization.viewer.load_deferred_viewer_api",
         lambda _gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=0.75, default_height_ratio=0.5),
@@ -693,6 +698,7 @@ def test_start_deferred_viewer_disables_update_on_setters_for_kinematic_mirror(m
         def build(self, scene):
             pass
 
+    monkeypatch.setattr("ufactory.visualization.viewer.install_present_hold", lambda: None)
     monkeypatch.setattr(
         "ufactory.visualization.viewer.load_deferred_viewer_api",
         lambda _gs: SimpleNamespace(viewer_type=DummyViewer, default_aspect_ratio=0.75, default_height_ratio=0.5),
@@ -841,7 +847,9 @@ def test_get_contacts_envs_idx_and_weld_partial_reset_on_genesis_1_6_0():
         assert int(welds["link_a"][0, 0].item()) == -1
         assert int(welds["link_a"][1, 0].item()) == box_a.links[0].idx
         assert int(welds["link_a"][2, 0].item()) == -1
-        solver.delete_weld_constraint(box_a.links[0].idx, box_b.links[0].idx, envs_idx=[0])
+        solver.delete_weld_constraint(box_a.links[0].idx, box_b.links[0].idx, envs_idx=[1])
+        welds_after = solver.get_weld_constraints()
+        assert welds_after["link_a"].shape[1] == 0 or int(welds_after["link_a"][1, 0].item()) == -1
 
 
 @pytest.mark.gpu

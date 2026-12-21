@@ -37,49 +37,67 @@ def test_bio_g2_controller_validation_matrix() -> None:
 
 
 @pytest.mark.parametrize(
-    "argv",
+    ("argv", "expected_err"),
     [
-        [
-            "--robot",
-            "xarm6",
-            "--gripper",
-            "bio_gripper_g2",
-            "--mode",
-            "sdk-sim",
-            "--executor",
-            "servo_j",
+        (
+            [
+                "--robot",
+                "xarm6",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sdk-sim",
+                "--executor",
+                "servo_j",
+                "--visual",
+            ],
             "--visual",
-        ],
-        [
-            "--robot",
-            "xarm5",
-            "--gripper",
-            "bio_gripper_g2",
-            "--mode",
-            "sdk-sim",
-            "--executor",
-            "servo_cartesian",
-        ],
-        [
-            "--robot",
-            "xarm7",
-            "--gripper",
-            "bio_gripper_g2",
-            "--mode",
-            "real",
-            "--executor",
-            "servo_cartesian",
-        ],
+        ),
+        (
+            [
+                "--robot",
+                "xarm5",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "sdk-sim",
+                "--executor",
+                "servo_cartesian",
+            ],
+            "pick_place on xarm6",
+        ),
+        (
+            [
+                "--robot",
+                "xarm7",
+                "--gripper",
+                "bio_gripper_g2",
+                "--mode",
+                "real",
+                "--executor",
+                "servo_cartesian",
+                "--confirm-real",
+            ],
+            "pick_place on xarm6",
+        ),
     ],
 )
-def test_bio_g2_non_sim_gates_reject_unsupported_combinations(argv: list[str]) -> None:
+def test_bio_g2_non_sim_gates_reject_unsupported_combinations(
+    argv: list[str],
+    expected_err: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     module = _pick_place_module()
     with pytest.raises(SystemExit) as exc:
         module.main(argv)
     assert exc.value.code == 2
+    assert expected_err in capsys.readouterr().err
 
 
-def test_pick_place_defaults_mode_sim_and_executor_by_gripper(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_pick_place_defaults_mode_sim_and_executor_by_gripper(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     module = _pick_place_module()
     monkeypatch.setenv("XARM_IP", "")
     args_bio = module.build_parser().parse_args(["--gripper", "bio_gripper_g2"])
@@ -99,6 +117,7 @@ def test_pick_place_defaults_mode_sim_and_executor_by_gripper(monkeypatch: pytes
     with pytest.raises(SystemExit) as exc:
         module.main(["--robot", "xarm6_1305", "--gripper", "bio_gripper_g2", "--mode", "real", "--confirm-real"])
     assert exc.value.code == 2
+    assert "--ip or XARM_IP" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
@@ -167,6 +186,9 @@ def test_bio_g2_servo_j_compile_and_dry_run_pass(tmp_path: Path) -> None:
     )
     assert rc == 0
     assert report.is_file()
+    import json
+
+    assert json.loads(report.read_text(encoding="utf-8"))["passed"] is True
 
 
 def test_bio_g2_build_program_applies_flange_xy_offset_and_closed_gap() -> None:
@@ -209,3 +231,6 @@ def test_bio_g2_xarm6_dry_run_servo_cartesian_passes(tmp_path: Path) -> None:
     )
     assert rc == 0
     assert report.is_file()
+    import json
+
+    assert json.loads(report.read_text(encoding="utf-8"))["passed"] is True

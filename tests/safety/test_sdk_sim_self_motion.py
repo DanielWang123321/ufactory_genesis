@@ -38,7 +38,15 @@ class Clear:
         return (self.check(q, stage=stage),)
 
 
-def _validate(firmware_offset, *, dof=7, kinematics=None, limits=(-3.0, 3.0)):
+def _validate(
+    firmware_offset,
+    *,
+    dof=7,
+    kinematics=None,
+    limits=(-3.0, 3.0),
+    collision=None,
+    allowed_collision=None,
+):
     config = load_runtime_config("xarm7" if dof == 7 else "xarm6")
     shadow = np.zeros((3, dof))
     firmware = shadow + np.asarray(firmware_offset, dtype=np.float64)
@@ -52,7 +60,8 @@ def _validate(firmware_offset, *, dof=7, kinematics=None, limits=(-3.0, 3.0)):
         stages=("a", "b", "c"),
         policy=config.safety,
         kinematics=kinematics or SelfMotionKin(),
-        collision=Clear(),
+        collision=collision or Clear(),
+        allowed_collision=allowed_collision,
         joint_lower_rad=None if limits is None else np.full(dof, limits[0]),
         joint_upper_rad=None if limits is None else np.full(dof, limits[1]),
     )
@@ -116,3 +125,33 @@ def test_quaternion_angle_is_the_rotation_angle():
     assert _quaternion_angle(identity, q) == pytest.approx(angle)
     assert _quaternion_angle(identity, -q) == pytest.approx(angle)
     assert _quaternion_angle(q, q) == pytest.approx(0.0, abs=1e-15)
+
+
+class _FixedCollision:
+    def __init__(self, result: CollisionResult):
+        self.result = result
+
+    def check(self, q, *, stage, gripper_drive=None):
+        return self.result
+
+    def check_all(self, q, *, stage, gripper_drive=None):
+        return (self.result,)
+
+
+def test_redundant_arm_self_motion_fails_closed_on_collision_and_nan_distance():
+    hit = CollisionResult(True, -0.002, "link3", "table", environment=True)
+    failed = _validate(ELBOW, collision=_FixedCollision(hit))
+    assert not failed.passed
+    assert any("unsafe" in failure for failure in failed.failures)
+
+    allowed = _validate(
+        ELBOW,
+        collision=_FixedCollision(hit),
+        allowed_collision=lambda result, stage: result.link_a == "link3" and stage in {"a", "b", "c"},
+    )
+    assert allowed.passed, allowed.failures
+
+    nan_result = CollisionResult(False, float("nan"), "link3", "table", environment=True)
+    nan_failed = _validate(ELBOW, collision=_FixedCollision(nan_result))
+    assert not nan_failed.passed
+    assert any("non-finite distance" in failure for failure in nan_failed.failures)

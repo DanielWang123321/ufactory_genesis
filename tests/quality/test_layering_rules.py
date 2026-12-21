@@ -132,8 +132,14 @@ class _ImportVisitor(ast.NodeVisitor):
                 for name in imported_names
                 if name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
             ]
-            if private_names:
-                self.private_imports.append((self.rel_file, lineno, target_mod, private_names))
+            target_parts = target_mod.split(".")
+            private_parts = [
+                part
+                for part in target_parts[1:]
+                if part.startswith("_") and not (part.startswith("__") and part.endswith("__"))
+            ]
+            if private_names or private_parts:
+                self.private_imports.append((self.rel_file, lineno, target_mod, private_names or private_parts))
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -141,7 +147,16 @@ class _ImportVisitor(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         target = _resolve_import_from(self.src_file, node.module, node.level)
-        self._record(target, node.lineno, [alias.name for alias in node.names])
+        if target == "ufactory":
+            for alias in node.names:
+                if alias.name in LAYER_RANK:
+                    self._record(f"ufactory.{alias.name}", node.lineno, [])
+                else:
+                    if self.src_pkg != "__root__":
+                        self.violations.add((self.rel_file, self.src_pkg, "__root__", f"ufactory.{alias.name}"))
+                    self._record(target, node.lineno, [alias.name])
+        else:
+            self._record(target, node.lineno, [alias.name for alias in node.names])
 
 
 @functools.cache
@@ -236,7 +251,19 @@ def test_flagship_layers_have_no_upward_or_cli_incoming_edges() -> None:
     assert scan["cli_incoming"] == []
     violations = scan["violations"]
     assert isinstance(violations, set)
-    clean_layers = {"config", "control", "hardware", "visualization", "manipulation", "training", "quality", "cli"}
+    clean_layers = {
+        "types",
+        "config",
+        "grippers",
+        "control",
+        "hardware",
+        "simulation",
+        "visualization",
+        "manipulation",
+        "training",
+        "quality",
+        "cli",
+    }
     dirty = sorted(item for item in violations if item[1] in clean_layers)
     assert dirty == []
 
@@ -265,3 +292,20 @@ def test_argparse_restricted_to_cli_and_quality() -> None:
         if not (path.startswith("ufactory/cli/") or path == "ufactory/quality/project_check.py")
     ]
     assert disallowed == []
+
+
+def test_import_visitor_catches_root_reexport_and_private_submodule_bypasses() -> None:
+    src = UFACTORY_ROOT / "robots" / "dummy.py"
+    code = (
+        "from ufactory import cli\n"
+        "from .. import simulation\n"
+        "from ufactory import ArmController\n"
+        "import ufactory.config._secret\n"
+    )
+    visitor = _ImportVisitor(src)
+    visitor.visit(ast.parse(code, filename=str(src)))
+    assert ("ufactory/robots/dummy.py", 1, "ufactory.cli") in visitor.cli_incoming
+    assert ("ufactory/robots/dummy.py", "robots", "cli", "ufactory.cli") in visitor.violations
+    assert ("ufactory/robots/dummy.py", "robots", "simulation", "ufactory.simulation") in visitor.violations
+    assert ("ufactory/robots/dummy.py", "robots", "__root__", "ufactory.ArmController") in visitor.violations
+    assert ("ufactory/robots/dummy.py", 4, "ufactory.config._secret", ["_secret"]) in visitor.private_imports

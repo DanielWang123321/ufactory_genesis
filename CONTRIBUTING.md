@@ -108,7 +108,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py` |
 | `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_strict_calibration.py` |
 | `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_validation.py`, `test_dynamics_sim_regression.py` |
-| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_real_robot_session.py`, `test_real_robot.py` (`hardware` marker) |
+| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_real_robot_session.py` |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
 | `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_public_rl_example.py`, `test_recipe.py`, `test_pick_place_e2e.py`, `test_runner.py` |
 | `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py` |

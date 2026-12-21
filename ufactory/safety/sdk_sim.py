@@ -149,12 +149,19 @@ def validate_sdk_simulation(
                 else (collision.check(firmware_q, stage=stage),)
             )
             for result in results:
-                distances.append(float(result.min_distance_m))
-                unsafe = result.colliding or result.min_distance_m < policy.min_collision_distance_m
+                distance_m = float(result.min_distance_m)
+                if not math.isfinite(distance_m):
+                    failures.append(
+                        f"firmware stream collision backend returned non-finite distance at sample {index}: "
+                        f"{result.link_a}/{result.link_b}"
+                    )
+                    continue
+                distances.append(distance_m)
+                unsafe = result.colliding or distance_m < policy.min_collision_distance_m
                 if unsafe and not (allowed_collision and allowed_collision(result, stage)):
                     failures.append(
                         f"firmware stream unsafe at sample {index}: "
-                        f"{result.link_a}/{result.link_b} distance={result.min_distance_m:.6g} m"
+                        f"{result.link_a}/{result.link_b} distance={distance_m:.6g} m"
                     )
         max_ee_error = max(ee_errors, default=math.inf)
         min_distance = min(distances, default=math.inf)

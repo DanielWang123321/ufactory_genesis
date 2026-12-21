@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -50,6 +51,8 @@ def test_package_version_rejects_missing(tmp_path: Path) -> None:
         ("examples/simulation/README.md", True),
         ("examples/simulation/pick_place/README_zh.md", True),
         ("examples/simulation/packaging/README.md", True),
+        ("examples/README_exploit.py", False),
+        ("examples/simulation/README_exploit.py", False),
         ("examples/simulation/pick_place/run.py", False),
         ("ufactory/quality/project_check.py", False),
         ("tests/foo.py", False),
@@ -345,7 +348,7 @@ def test_sim_reuses_clean_fast_report_and_uses_orthogonal_markers(
     assert sim_check.results[0].name == "fast"
     assert sim_check.results[0].data["reused_from"] == str(clean_fast)
     assert recorded_cmds == [
-        ("pytest-sim", tuple([recorded_cmds[0][1][0], "-m", "pytest", "-q", "-m", SIM_PYTEST_MARKER, "--maxfail=1"]))
+        ("pytest-sim", (sys.executable, "-m", "pytest", "-q", "-m", SIM_PYTEST_MARKER, "--maxfail=1"))
     ]
 
     # Dirty worktree must not reuse cached fast report.
@@ -369,5 +372,57 @@ def test_sim_reuses_clean_fast_report_and_uses_orthogonal_markers(
     )
     deep_check.deep()
     assert deep_cmds == [
-        ("pytest-deep", tuple([deep_cmds[0][1][0], "-m", "pytest", "-q", "-m", DEEP_PYTEST_MARKER, "--maxfail=1"]))
+        ("pytest-deep", (sys.executable, "-m", "pytest", "-q", "-m", DEEP_PYTEST_MARKER, "--maxfail=1"))
     ]
+
+
+def test_pytest_tier_markers_partition_all_32_combinations() -> None:
+    import itertools
+
+    from ufactory.quality.project_check import FAST_PYTEST_MARKER
+
+    def _eval(expr: str, env: dict[str, bool]) -> bool:
+        return bool(eval(expr, {"__builtins__": {}}, env))
+
+    names = ("gpu", "slow", "integration", "display", "hardware")
+    for bits in itertools.product((False, True), repeat=len(names)):
+        env = dict(zip(names, bits, strict=True))
+        hits = [
+            _eval(FAST_PYTEST_MARKER, env),
+            _eval(SIM_PYTEST_MARKER, env),
+            _eval(DEEP_PYTEST_MARKER, env),
+            _eval("hardware", env),
+        ]
+        assert sum(hits) == 1, f"markers not orthogonal/complete for {env}: {hits}"
+
+
+def test_uv_export_extras_match_pyproject() -> None:
+    import tomllib
+
+    from ufactory.quality.project_check import UV_EXPORT_EXTRAS
+
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
+    assert set(UV_EXPORT_EXTRAS) == set(pyproject["project"]["optional-dependencies"])
+
+
+def test_hardware_inventory_requires_confirm_real(tmp_path: Path) -> None:
+    import yaml
+
+    from ufactory.quality.project_check import ROBOT_KEYS, ProjectCheck
+
+    inv = tmp_path / "inventory.yaml"
+    inv.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "robots": [
+                    {"robot_key": key, "serial_number": "XI130504L56A13", "hardware_commands": [["echo", "ok"]]}
+                    for key in ROBOT_KEYS
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    checker = ProjectCheck(tmp_path, "hardware")
+    checker._inventory(inv, "hardware", confirm_real=False)
+    assert any(r.name == "hardware-confirmation" and r.status == "FAIL" for r in checker.results)

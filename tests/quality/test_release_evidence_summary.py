@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ufactory.quality import project_check
-from ufactory.quality.evidence_summary import summarize_report, write_evidence_summary
+from ufactory.quality.evidence_summary import build_evidence_document, summarize_report, write_evidence_summary
 
 
 def test_summarize_report_redacts_ip_and_serial() -> None:
@@ -31,9 +31,22 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
                 "name": "hardware-xarm6",
                 "status": "PASS",
                 "duration_s": 12.0,
-                "reason": "ok at 192.168.1.65 serial=ABC123",
-                "data": {"command": ["should", "not", "appear"]},
-            }
+                "reason": ("ok at 192.168.1.65 serial=ABC123 XI130504L56A13 LI100601A00001 AI1500123456 UF0850123456"),
+                "output_tail": "raw output with XI130504L56A13",
+                "data": {"serial_number": "XI130504L56A13", "command": ["should", "not", "appear"]},
+            },
+            {
+                "name": "hardware-xarm7",
+                "status": "INCOMPLETE",
+                "duration_s": 0.0,
+                "reason": "missing inventory",
+            },
+            {
+                "name": "hardware-uf850",
+                "status": "FAIL",
+                "duration_s": 1.0,
+                "reason": "boom",
+            },
         ],
     }
     summary = summarize_report(report, source="reports/project-check/v0.2.7_hardware.json")
@@ -41,8 +54,16 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
     assert summary["passed"] is True
     assert summary["environment"]["xarm_sdk_installed"] is True
     assert summary["environment"]["mujoco_installed"] is False
-    assert "command" not in summary["checks"][0]
-    assert summary["checks"][0]["reason"] == "ok at <redacted-ip> <redacted-id>"
+    first = summary["checks"][0]
+    assert "command" not in first
+    assert "data" not in first
+    assert "serial_number" not in first
+    assert "output_tail" not in first
+    assert (
+        first["reason"] == "ok at <redacted-ip> <redacted-id> <redacted-id> <redacted-id> <redacted-id> <redacted-id>"
+    )
+    assert summary["check_counts"] == {"total": 3, "pass": 1, "fail": 1, "incomplete": 1}
+    assert build_evidence_document([])["all_passed"] is False
 
 
 def test_write_evidence_summary_roundtrip(tmp_path: Path) -> None:

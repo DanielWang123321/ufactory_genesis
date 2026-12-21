@@ -358,6 +358,9 @@ def _stub_hooks(
         def authorize_motion(self, *, mode: int = 1) -> None:
             events.append(f"transport.authorize_motion({mode})")
 
+        def stop(self) -> None:
+            events.append("transport.stop")
+
     class _Kinematics:
         if with_sync_switches:
 
@@ -590,6 +593,7 @@ def test_workflow_prepare_gripper_error_still_closes_mirror_and_disconnects() ->
         )
 
     assert "execute_real" not in events
+    assert "transport.stop" in events
     assert events[-2:] == ["mirror.close", "arm.disconnect"]
 
 
@@ -1170,6 +1174,8 @@ def test_cli_execute_real_exception_shuts_down_gripper_closes_mirror_and_disconn
     assert not fake_arm.connected
     assert mirror_probe.started == 1
     assert mirror_probe.closed == 1
+    assert "arm.set_state(4)" in events
+    assert events.index("cli.execute_real") < events.index("arm.set_state(4)")
     assert events.index("cli.execute_real") < events.index("cli.shutdown_real_gripper")
     assert events.index("cli.shutdown_real_gripper") < events.index("mirror.close")
     assert events.index("mirror.close") < events.index("arm.disconnect")
@@ -1436,7 +1442,8 @@ def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
         shutdown_real_gripper=lambda *_a, **_kw: 0,
     )
 
-    with pytest.raises(RuntimeError, match="drifted|moved after ingress"):
+    expected_match = "moved after ingress" if drift_stage == "before_approve" else "drifted"
+    with pytest.raises(RuntimeError, match=expected_match):
         run_manipulation_workflow(request, hooks)
 
     assert not fake_arm.connected

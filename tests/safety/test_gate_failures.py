@@ -226,6 +226,8 @@ def test_collision_exception_and_runtime_monitor_fail_closed():
     assert gate(kin=Kin(xyz=(2.0, 0.0, 0.3))).runtime_monitor(np.zeros(6), "run").type is ViolationType.WORKSPACE
     collision = Collision(CollisionResult(True, -0.01, "link1", "table", environment=True))
     assert gate(collision=collision).runtime_monitor(np.zeros(6), "run").type is ViolationType.ENVIRONMENT_COLLISION
+    nan_collision = Collision(CollisionResult(False, float("nan"), "link1", "table", environment=True))
+    assert gate(collision=nan_collision).runtime_monitor(np.zeros(6), "run").type is ViolationType.INVALID_INPUT
     assert gate().runtime_monitor(np.zeros(6), "run") is None
 
 
@@ -352,17 +354,6 @@ def test_lite6_has_no_link_wide_contact_exemption(simulation_model):
     assert config.gripper.excluded_geometry_pairs == (("uflite_finger1_0", "uflite_finger2_0"),)
     for stage in (*expected_stages, "start", "home->pregrasp", "descend", "retreat", "return-home", "grasp", "place"):
         assert not lite_gate.collision_allowed(finger_pair, stage)
-    wrong_hash_gate = SafetyGate(
-        config,
-        joint_lower_rad=[-3.0] * 6,
-        joint_upper_rad=[3.0] * 6,
-        kinematics=Kin(),
-        collision=Collision(),
-        urdf_sha256="0" * 64,
-        calibration_sha256="c" * 64,
-        scene_sha256="s" * 64,
-    )
-    assert not wrong_hash_gate.collision_allowed(finger_pair, "grip")
 
     finger_object = CollisionResult(True, 0.0, "uflite_finger1", "object", environment=True)
     shell_object = CollisionResult(True, 0.0, "uflite_gripper_link", "object", environment=True)
@@ -370,6 +361,44 @@ def test_lite6_has_no_link_wide_contact_exemption(simulation_model):
     assert lite_gate.collision_allowed(finger_object, "grip")
     assert not lite_gate.collision_allowed(shell_object, "grip")
     assert config.safety.min_collision_distance_m == pytest.approx(0.005)
+
+
+def test_collision_exemption_requires_exact_urdf_hash_and_stage():
+    from ufactory.config.safety_policy import CollisionExemption
+
+    base_config = load_runtime_config("xarm6")
+    exemption = CollisionExemption(
+        link_a="link1",
+        link_b="link4",
+        stage="approach",
+        reason="unit test exemption",
+        urdf_sha256="u" * 64,
+        expires_version="9.9.9",
+    )
+    exempt_config = replace(base_config, safety=replace(base_config.safety, exemptions=(exemption,)))
+    hit = Collision(CollisionResult(True, -0.001, "link1", "link4"))
+
+    ok_report = gate(collision=hit, config=exempt_config).preflight(program(label="approach"), executor="servo_j")
+    assert ok_report.passed
+    assert ok_report.exemption_ids
+
+    wrong_stage = gate(collision=hit, config=exempt_config).preflight(program(label="descend"), executor="servo_j")
+    assert not wrong_stage.passed
+    assert ViolationType.SELF_COLLISION in kinds(wrong_stage)
+
+    wrong_hash_gate = SafetyGate(
+        exempt_config,
+        joint_lower_rad=[-3.0] * 6,
+        joint_upper_rad=[3.0] * 6,
+        kinematics=Kin(),
+        collision=hit,
+        urdf_sha256="0" * 64,
+        calibration_sha256="c" * 64,
+        scene_sha256="s" * 64,
+    )
+    wrong_hash_report = wrong_hash_gate.preflight(program(label="approach"), executor="servo_j")
+    assert not wrong_hash_report.passed
+    assert ViolationType.SELF_COLLISION in kinds(wrong_hash_report)
 
 
 def test_approval_rejects_empty_serial_and_cartesian_without_current_evidence():

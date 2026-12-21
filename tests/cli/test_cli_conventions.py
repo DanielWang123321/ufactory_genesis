@@ -6,7 +6,6 @@ Runs on CI ``.[dev]`` without Torch, Genesis runtime, or xArm SDK.
 from __future__ import annotations
 
 import argparse
-import ast
 import importlib
 import re
 import shlex
@@ -127,6 +126,7 @@ def test_robot_arg_contract_and_default(name: str, build_fn) -> None:
 @pytest.mark.parametrize(("name", "build_fn"), _ALL_PARSERS)
 def test_no_legacy_vis_or_speed_flags(name: str, build_fn) -> None:
     parser = build_fn()
+    assert parser.allow_abbrev is False, name
     opts = set(parser._option_string_actions)
     assert "-v" not in opts, name
     assert "--vis" not in opts, name
@@ -182,24 +182,6 @@ def test_ft_sensor_subparsers_contract() -> None:
         assert "--ip" in subparser._option_string_actions, subcmd
         opts = set(subparser._option_string_actions)
         assert "-v" not in opts and "--vis" not in opts and "--speed" not in opts, subcmd
-
-
-def test_only_cli_and_quality_import_argparse() -> None:
-    allowed_dir = ROOT / "ufactory" / "cli"
-    allowed_file = ROOT / "ufactory" / "quality" / "project_check.py"
-    offenders: list[str] = []
-    for path in sorted((ROOT / "ufactory").rglob("*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        if path.parent == allowed_dir or path == allowed_file:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(a.name == "argparse" for a in node.names):
-                offenders.append(path.relative_to(ROOT).as_posix())
-            elif isinstance(node, ast.ImportFrom) and node.module == "argparse":
-                offenders.append(path.relative_to(ROOT).as_posix())
-    assert offenders == []
 
 
 def _extract_doc_commands() -> list[tuple[str, str, list[str]]]:

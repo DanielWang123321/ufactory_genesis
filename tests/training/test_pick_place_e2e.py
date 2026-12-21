@@ -437,8 +437,8 @@ def test_public_pick_place_policy_samples_stay_finite_and_bounded() -> None:
         version = Version(metadata.version("rsl-rl-lib"))
     except metadata.PackageNotFoundError:
         pytest.skip("rsl-rl-lib is not installed")
-    if version < Version("5.3.0"):
-        pytest.skip("requires rsl-rl-lib >= 5.3")
+    if version < Version("5.4.2"):
+        pytest.skip("requires rsl-rl-lib >= 5.4.2")
 
     from rsl_rl.models import MLPModel
 
@@ -453,13 +453,14 @@ def test_public_pick_place_policy_samples_stay_finite_and_bounded() -> None:
         output_dim=4,
         **actor_cfg,
     )
-    stochastic = actor(obs, stochastic_output=True).clamp(-1.0, 1.0)
-    deterministic = actor(obs, stochastic_output=False).clamp(-1.0, 1.0)
+    stochastic = actor(obs, stochastic_output=True)
+    deterministic = actor(obs, stochastic_output=False)
     assert stochastic.shape == (4096, 4)
+    assert deterministic.shape == (4096, 4)
     assert torch.isfinite(stochastic).all()
     assert torch.isfinite(deterministic).all()
-    assert torch.all((stochastic >= -1.0) & (stochastic <= 1.0))
-    assert torch.all((deterministic >= -1.0) & (deterministic <= 1.0))
+    assert float(stochastic.std().item()) > 0.0
+    assert not torch.allclose(stochastic, deterministic)
 
 
 def test_fixed_learning_rate_guard_checks_every_update() -> None:

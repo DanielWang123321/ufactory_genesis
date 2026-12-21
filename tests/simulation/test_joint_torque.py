@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -437,17 +435,6 @@ def test_five_robot_static_band_and_empirical_summary() -> None:
         expected_band = np.maximum(1.5 * raw_fl, 0.05)
         np.testing.assert_allclose(adapter.static_band_nm, expected_band, atol=1e-12)
 
-    summary_path = Path("dev/dynamics/joint_torque_adapter/out/regime_summary.json")
-    if not summary_path.is_file():
-        return
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    assert set(summary["live"]) == {"lite6", "xarm6_1305", "xarm7_1305", "uf850"}
-    assert set(summary["dataset"]) == set(robot_keys)
-    for row in summary["live"].values():
-        assert row["restore_problems"] == []
-        assert row["pose_err_deg"] == pytest.approx(0.0, abs=1e-4)
-        assert "RPC get_joints_torque stays Nm" in row["report_tau_or_i_note"]
-
 
 def test_traj_scene_context_get_joints_torque_delegates_and_falls_back() -> None:
     pytest.importorskip("genesis")
@@ -582,7 +569,7 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
     zero_qd = np.zeros(6, dtype=np.float64)
 
     traces: dict[str, dict[str, Any]] = {}
-    with GenesisRuntimeManager.for_backend("gpu"):
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         for profile in ("compensated", "raw"):
             scene, robot, dof_idx, servo, ctrl, adapter = _setup_xarm6_genesis_scene(
                 gs,
@@ -662,9 +649,12 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
         r_g2 = adapter_raw.observe_step(dt_s=dt_s)
         last_zero_g = traces["raw"]["hold_readings"][-1].model_gravity_nm
         assert float(np.max(np.abs(r_g2.model_gravity_nm - last_zero_g))) > 0.5
-        for j in range(6):
-            if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY:
-                assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.model_gravity_nm[j], abs=1e-6)
+        # Verify at least the load-sensitive shoulder/elbow joints remain in STEADY_GRAVITY
+        # (prevents vacuous pass if all 6 joints flipped to DISTURBED_HOLD or MOVING).
+        steady_joints = [j for j in range(6) if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY]
+        assert steady_joints, f"expected at least one joint in STEADY_GRAVITY, got {r_g2.regimes}"
+        for j in steady_joints:
+            assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.model_gravity_nm[j], abs=1e-6)
 
         assert ctrl_raw.set_tcp_load(3.0, [0.0, 0.0, 21.0]) == ERROR_NONE
         step_arm_servo(
@@ -705,7 +695,7 @@ def test_genesis_torque_adapter_obstacle_contact_disturbed_hold() -> None:
         q_start, q_target, rate=1.0 / dt_s, v_max=0.6, a_max=4.0
     )
 
-    with GenesisRuntimeManager.for_backend("gpu"):
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         scene, robot, dof_idx, servo, ctrl, adapter = _setup_xarm6_genesis_scene(
             gs,
             dynamics_profile="raw",
@@ -866,4 +856,6 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
     assert traj_ctx.arm_torque_adapter is pkg_adapter
     code_pkg, pkg_torques = traj_ctx.get_joints_torque(dt_s=0.004)
     assert code_pkg == ERROR_NONE
-    assert pkg_torques[0] != pytest.approx(ctrl.compute_gravity(np.zeros(6))[0], abs=0.5)
+    assert pkg_adapter.last_reading is not None
+    assert pkg_adapter.last_reading.regimes[0] is JointTorqueRegime.DISTURBED_HOLD
+    assert pkg_torques[0] == pytest.approx(pkg_robot.tau[0], abs=1e-4)

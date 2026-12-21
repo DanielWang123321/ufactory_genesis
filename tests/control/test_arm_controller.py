@@ -126,10 +126,38 @@ def test_mode0_250hz_movej_and_movel_and_tcp_offset() -> None:
     assert np.allclose(ik_deg, ang_deg, atol=1e-2)
 
 
-def test_mode0_and_mode1_singularity_c24_vs_approx_motion_with_calibrated_uf850() -> None:
-    cal = Path("assets/urdf/robots/uf850/kinematics/user/uf850_kinematics_F54B07.yaml")
-    if not cal.is_file():
-        pytest.skip("local UF850 calibration YAML not present")
+def test_mode0_and_mode1_singularity_c24_vs_approx_motion_with_calibrated_uf850(tmp_path: Path) -> None:
+    import yaml
+
+    from ufactory.config import load_runtime_config
+    from ufactory.kinematics.controller_fk import CALIBRATION_FIELDS, load_nominal_chain
+    from ufactory.manipulation.commands import model_and_hashes
+
+    cfg = load_runtime_config("uf850")
+    nominal_urdf, _, _ = model_and_hashes(cfg, None, None)
+    chain = load_nominal_chain(nominal_urdf, cfg.robot.joint_names)
+    deltas = {"joint4": {"y": 0.002, "roll": 0.004}}
+    joints = {
+        name: {
+            field: float(value) + float(deltas.get(name, {}).get(field, 0.0))
+            for field, value in zip(CALIBRATION_FIELDS, row, strict=True)
+        }
+        for name, row in zip(chain.joint_names, chain.origins, strict=True)
+    }
+    cal = tmp_path / "uf850_synthetic_calibration.yaml"
+    cal.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "robot_key": cfg.robot.key,
+                "serial_number": "FX851000TEST01",
+                "units": {"position": "m", "angle": "rad"},
+                "joints": joints,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
 
     pose_a = [300.0, 0.0, 288.6, math.pi, 0.0, 0.0]
     pose_b = [300.0, 0.0, 188.6, math.pi, 0.0, 0.0]

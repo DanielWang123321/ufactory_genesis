@@ -199,7 +199,7 @@ def test_backward_compatibility_without_ft_sensor() -> None:
 
 def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend, urdf_subtree_links
+    from ufactory.safety.adapters.mujoco import urdf_subtree_links
 
     def _compile_mj(urdf_path: str):
         spec = mujoco.MjSpec.from_file(urdf_path)
@@ -273,7 +273,10 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
         if expected_abs_z is not None:
             assert z_with_ft == pytest.approx(expected_abs_z, abs=1e-6)
 
-    # 4. Flange-subtree internal clearance sweep with ft_sensor_ai1500 (+ optional d435).
+    # 4. Flange-subtree internal clearance sweep with ft_sensor_ai1500 (+ optional d435)
+    #    using fusestatic=False + mj_geomDistance so static-to-static and static-to-first-link pairs are checked.
+    from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph
+
     for ee, acc in itertools.product(
         ("gripper_g2", "vacuum_gripper", "robotiq_2f_85", "robotiq_2f_140"), (None, "d435")
     ):
@@ -287,37 +290,129 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
             and j.find("mimic") is None
             and j.get("name") not in arm_joints
         ]
-        passive = {}
+        drive_name: str | None = None
         values: list[float | None] = [None]
         if drives:
+            drive_name = str(drives[0].attrib["name"])
             lim = drives[0].find("limit")
             assert lim is not None
             lo, hi = float(lim.attrib["lower"]), float(lim.attrib["upper"])
-            passive = {str(drives[0].attrib["name"]): lo}
             values = list(np.linspace(lo, hi, 11))
-        backend = MujocoCollisionBackend(urdf, joint_names=arm_joints, ee_link="link6", passive_joint_positions=passive)
+        spec = mujoco.MjSpec.from_file(str(urdf))
+        spec.compiler.fusestatic = False
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        graph = build_urdf_kinematic_graph(root_xml)
         tool = urdf_subtree_links(root_xml, "link6")
-        backend.filter_pairs(lambda pair, _tool=tool: {pair.link_a, pair.link_b} <= _tool)
-        q_arm = np.zeros(6)
+        adjacent = {
+            frozenset((str(parent.get("link")), str(child.get("link"))))
+            for joint in root_xml.findall("joint")
+            if (parent := joint.find("parent")) is not None and (child := joint.find("child")) is not None
+        }
+        ft_geoms = [
+            gid for gid in range(model.ngeom) if str(model.body(model.geom_bodyid[gid]).name) == "ft_sensor_ai1500"
+        ]
+        assert ft_geoms, f"{ee}+{acc}: missing ft_sensor_ai1500 collision geoms"
+        other_links = sorted(
+            {
+                str(model.body(model.geom_bodyid[gid]).name)
+                for gid in range(model.ngeom)
+                if str(model.body(model.geom_bodyid[gid]).name) in tool
+                and str(model.body(model.geom_bodyid[gid]).name) != "ft_sensor_ai1500"
+                and frozenset(("ft_sensor_ai1500", str(model.body(model.geom_bodyid[gid]).name))) not in adjacent
+            }
+        )
+        assert other_links, f"{ee}+{acc}: expected non-adjacent links in flange subtree vs ft_sensor_ai1500"
+        by_link = {
+            name: [gid for gid in range(model.ngeom) if str(model.body(model.geom_bodyid[gid]).name) == name]
+            for name in other_links
+        }
+        mimic_ids = []
+        for child, parent, mult, offset in graph.mimic_joints:
+            cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
+            pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
+            if cid >= 0 and pid >= 0:
+                mimic_ids.append((int(model.jnt_qposadr[cid]), int(model.jnt_qposadr[pid]), mult, offset))
+        drive_adr = (
+            int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, drive_name)) if drive_name is not None else None
+        )
+        drive_qpos_adr = int(model.jnt_qposadr[drive_adr]) if drive_adr is not None else None
+        fromto = np.zeros(6, dtype=np.float64)
+        # Mating flange pairs separated in the URDF only by the zero-geom ft_sensor_ai1500_output frame link;
+        # MuJoCo convex-hulls the sensor's concave ISO 9409-1-50 locating bore, yielding a fixed spigot seat depth.
+        expected_spigot_seat_m: dict[tuple[str, str], float] = {
+            ("gripper_g2", "xarm_gripper_base_link"): -0.005000,
+            ("robotiq_2f_85", "robotiq_mounting"): -0.005601,
+            ("robotiq_2f_140", "robotiq_mounting"): -0.005601,
+        }
         for val in values:
-            for res in backend.check_all(q_arm, stage="sweep", gripper_drive=val):
-                if res.colliding:
-                    # Only expected four-bar linkage / closed-finger pairs inside the gripper; never ft_sensor_ai1500.
-                    assert "ft_sensor_ai1500" not in (res.link_a, res.link_b)
+            data.qpos[:] = model.qpos0
+            if drive_qpos_adr is not None and val is not None:
+                data.qpos[drive_qpos_adr] = float(val)
+            for cadr, padr, mult, offset in mimic_ids:
+                data.qpos[cadr] = mult * data.qpos[padr] + offset
+            mujoco.mj_kinematics(model, data)
+            for name in other_links:
+                min_d = min(
+                    float(mujoco.mj_geomDistance(model, data, ga, gb, 1.0, fromto))
+                    for ga in ft_geoms
+                    for gb in by_link[name]
+                )
+                expected_depth = expected_spigot_seat_m.get((ee, name))
+                if expected_depth is not None:
+                    if acc is not None:
+                        expected_depth += STAND_LIFT_M
+                    assert min_d == pytest.approx(expected_depth, abs=1e-4), (
+                        f"{ee}+{acc}: ft_sensor_ai1500 spigot seat depth vs {name} drifted (dist={min_d:.6f} m)"
+                    )
+                else:
+                    assert min_d > -2e-6, f"{ee}+{acc}: ft_sensor_ai1500 overlaps {name} (dist={min_d:.6f} m)"
 
 
 @pytest.mark.gpu
 def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
     gs = pytest.importorskip("genesis")
+    mujoco = pytest.importorskip("mujoco")
     from ufactory.config import load_runtime_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
     from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 
+    def _link_in_flange_z(urdf_path: str, flange_link: str, target_link: str) -> float:
+        spec = mujoco.MjSpec.from_file(urdf_path)
+        spec.compiler.fusestatic = False
+        model = spec.compile()
+        data = mujoco.MjData(model)
+        mujoco.mj_kinematics(model, data)
+        flange_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, flange_link))
+        target_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, target_link))
+        flange_rot = np.asarray(data.xmat[flange_id], dtype=np.float64).reshape(3, 3)
+        rel = flange_rot.T @ (
+            np.asarray(data.xpos[target_id], dtype=np.float64) - np.asarray(data.xpos[flange_id], dtype=np.float64)
+        )
+        return float(rel[2])
+
     config = load_runtime_config("xarm6_1305")
-    with GenesisRuntimeManager(config.simulation):
+    arm_urdf_stl = compose_robot_urdf(
+        "xarm6_1305",
+        "gripper_g2",
+        accessory="d435",
+        ft_sensor="ft_sensor_ai1500",
+        visual="stl",
+    )
+    mj_spec = mujoco.MjSpec.from_file(str(arm_urdf_stl))
+    mj_spec.compiler.fusestatic = False
+    mj_model = mj_spec.compile()
+    mj_total_mass = float(np.sum(mj_model.body_mass))
+    arm_urdf_no_ft_stl = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="d435", visual="stl")
+    no_ft_spec = mujoco.MjSpec.from_file(str(arm_urdf_no_ft_stl))
+    no_ft_spec.compiler.fusestatic = False
+    mj_no_ft_mass = float(np.sum(no_ft_spec.compile().body_mass))
+    assert mj_total_mass - mj_no_ft_mass == pytest.approx(0.6, abs=1e-3)
+
+    with GenesisRuntimeManager(config.simulation, require_gpu_device=True):
         scene = gs.Scene(
             show_viewer=False,
-            sim_options=gs.options.SimOptions(dt=0.02, substeps=8),
+            sim_options=gs.options.SimOptions(dt=0.005, substeps=2),
             rigid_options=make_rigid_options(gs),
         )
         with glb_pbr_surfaces():
@@ -336,10 +431,26 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
                 surface=glb_view_surface(),
             )
         scene.build()
-        for _ in range(5):
+        for _ in range(10):
             scene.step()
         assert sensor_ent.n_links >= 1
-        assert arm_ent.n_links >= 7
+        assert arm_ent.n_links >= 8
+        urdf_total_mass = sum(
+            float(link.find("inertial/mass").attrib["value"])
+            for link in ET.parse(arm_urdf_stl).getroot().findall("link")
+            if link.find("inertial/mass") is not None
+        )
+        gs_total_mass = float(sum(float(link.get_mass()) for link in arm_ent.links))
+        # MuJoCo fuses fixed link_base into world; Genesis retains link_base mass.
+        gs_moving_mass = float(sum(float(link.get_mass()) for link in arm_ent.links if link.name != "link_base"))
+        assert gs_moving_mass == pytest.approx(mj_total_mass, abs=1e-3)
+        assert gs_total_mass == pytest.approx(urdf_total_mass, abs=1e-3)
+        qpos = arm_ent.get_dofs_position().detach().cpu().numpy()
+        assert np.isfinite(qpos).all()
+        z_no_ft = _link_in_flange_z(arm_urdf_no_ft_stl, "link6", "xarm_gripper_base_link")
+        z_with_ft = _link_in_flange_z(arm_urdf, "link6", "xarm_gripper_base_link")
+        assert z_with_ft - z_no_ft == pytest.approx(0.0586, abs=1e-6)
+        assert z_with_ft == pytest.approx(0.0616, abs=1e-6)
 
 
 def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
