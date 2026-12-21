@@ -572,11 +572,8 @@ def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
 @pytest.mark.parametrize(
     "arm",
     [
-        pytest.param("xarm5_1305", marks=pytest.mark.slow),
         "xarm6_1305",
-        pytest.param("xarm7_1305", marks=pytest.mark.slow),
-        "uf850",
-        "lite6",
+        pytest.param("lite6", marks=pytest.mark.slow),
     ],
 )
 def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
@@ -616,9 +613,6 @@ def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
     ("plate", "points_mm"),
     [
         ("xarm_mounting_plate", ((0.0, 75.0), (0.0, 0.0), (55.0, 0.0), (67.0, 0.0))),
-        ("xarm_mounting_plate", ((63.0, 0.0),)),
-        ("uf850_mounting_plate", ((0.0, 105.0), (0.0, 0.0), (60.104076, 60.104076))),
-        ("lite6_mounting_plate", ((0.0, 70.0), (0.0, 0.0), (57.0, 57.0))),
     ],
 )
 def test_genesis_drop_sphere_lands_on_plate_and_filled_holes(

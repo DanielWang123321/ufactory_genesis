@@ -346,3 +346,49 @@ def test_installed_present_hold_keeps_compat_hooks_valid() -> None:
     finally:
         if not was_installed:
             render_patch.uninstall_present_hold()
+
+
+def test_default_screen_falls_back_without_randr_outputs_and_keeps_primary_selection(monkeypatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    if sys.platform != "linux":
+        pytest.skip("X11 screen fallback is Linux-specific")
+    xlib = pytest.importorskip("pyglet.display.xlib")
+    fallback = object.__new__(xlib.XlibScreen)
+    primary = object.__new__(xlib.XlibScreenXrandr)
+    primary._is_primary = True
+    display = SimpleNamespace(_screens=[fallback])
+    display.get_screens = lambda: display._screens
+    monkeypatch.setattr(xlib, "_have_xrandr", True)
+    assert xlib.XlibDisplay.get_default_screen(display) is fallback
+    display._screens.append(primary)
+    assert xlib.XlibDisplay.get_default_screen(display) is primary
+
+
+def test_realtime_viewer_falls_back_from_zero_display_size(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    gs = pytest.importorskip("genesis")
+    from ufactory.visualization.viewer import resolve_default_viewer_res
+
+    monkeypatch.setattr(gs.utils, "try_get_display_size", lambda: (0, 0, 1.0), raising=False)
+    viewer_api = SimpleNamespace(default_aspect_ratio=0.75, default_height_ratio=0.5)
+    assert resolve_default_viewer_res(gs, viewer_api) == (640, 480)
+
+
+def test_set_viewer_save_directory_supports_legacy_and_1_5_1_windows(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    pytest.importorskip("torch")
+    pytest.importorskip("genesis")
+    pytest.importorskip("rsl_rl")
+    from examples.rl.reach.realtime_viewer import set_viewer_save_directory
+
+    legacy_window = SimpleNamespace(viewer_flags={})
+    set_viewer_save_directory(legacy_window, tmp_path / "legacy")
+    assert legacy_window.viewer_flags["save_directory"] == str(tmp_path / "legacy")
+
+    modern_window = SimpleNamespace(_save_directory=None)
+    set_viewer_save_directory(modern_window, tmp_path / "modern")
+    assert modern_window._save_directory == str(tmp_path / "modern")

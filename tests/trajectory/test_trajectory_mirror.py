@@ -303,54 +303,30 @@ def test_async_mirror_bridge_caps_visual_updates_without_dropping_state():
 
 
 @pytest.mark.gpu
-def test_mirror_tick_arm_targets_finite_on_default_program(shared_ctx):
+def test_mirror_tick_targets_hold_and_warmup(shared_ctx):
+    torch = pytest.importorskip("torch")
     program = _default_program()
     ctx = shared_ctx
-    _fresh_mirror(ctx, program)
+    mirror = _fresh_mirror(ctx, program)
 
     for seg in program.segments:
         samples, n = seg.samples(program.rate)
         for t in range(n):
             if seg.kind == "gripper":
-                drive = resolve_tick_grip_drive(samples, t, ctx.gripper)
-                assert np.isfinite(drive)
+                assert np.isfinite(resolve_tick_grip_drive(samples, t, ctx.gripper))
                 continue
             q = resolve_tick_arm_q(ctx, seg, samples, t)
-            assert q.shape == (6,)
-            assert np.all(np.isfinite(q))
+            assert q.shape == (6,) and np.all(np.isfinite(q))
 
     first_arm = next(seg for seg in program.segments if seg.kind in ("movej", "movel"))
     q_start = resolve_segment_start_arm_q(ctx, first_arm)
-    assert q_start.shape == (6,)
-    assert np.all(np.isfinite(q_start))
+    assert q_start.shape == (6,) and np.all(np.isfinite(q_start))
 
-
-@pytest.mark.gpu
-def test_hold_step_does_not_drift_arm_pose(shared_ctx):
-    """Regression test: hold_step must keep re-teleporting the last pose.
-
-    Before this fix, the CLI's post-replay hold loop called bare
-    ``scene.step()`` while the mirror had zeroed PD gains, so the arm sagged
-    under gravity, unbounded, tick after tick. ``hold_step`` re-teleports the
-    pose every call, so gravity only ever acts for a single physics step
-    before being undone -- the true regression signature is *no growth* over
-    many holds, not a mathematically exact position match (one step of
-    unopposed gravity on a loaded joint is a real, bounded, sub-degree
-    artifact of the teleport-then-step approach, not the bug being guarded).
-    """
-    program = _default_program()
-    ctx = shared_ctx
-    mirror = _fresh_mirror(ctx, program)
-
-    first_arm_seg = next(seg for seg in program.segments if seg.kind in ("movej", "movel"))
-    mirror.prime_to_segment_start(first_arm_seg)
-
+    mirror.prime_to_segment_start(first_arm)
     mirror.hold_step()
     q_after_one_hold = ctx.robot.get_dofs_position()[0, ctx.arm_dof_idx].detach().cpu().numpy().copy()
-
     for _ in range(200):
         mirror.hold_step()
-
     q_after_many_holds = ctx.robot.get_dofs_position()[0, ctx.arm_dof_idx].detach().cpu().numpy()
     np.testing.assert_allclose(
         q_after_many_holds,
@@ -359,21 +335,13 @@ def test_hold_step_does_not_drift_arm_pose(shared_ctx):
         err_msg="arm pose kept drifting across repeated hold_step() calls instead of staying steady",
     )
 
-
-@pytest.mark.gpu
-def test_carry_tracker_warm_up_preserves_initial_scene_state(shared_ctx):
-    torch = pytest.importorskip("torch")
-    program = _default_program()
-    ctx = shared_ctx
     mirror = _fresh_mirror(ctx, program)
     tracker = KinematicCarryTracker(mirror, grasp_gap_m=0.024)
     obj_pos = ctx.obj.get_pos().clone()
     obj_quat = ctx.obj.get_quat().clone()
     q_arm = mirror.last_q_arm.copy()
     grip_drive = mirror.grip_drive
-
     tracker.warm_up()
-
     assert not tracker.attached
     torch.testing.assert_close(ctx.obj.get_pos(), obj_pos)
     torch.testing.assert_close(ctx.obj.get_quat(), obj_quat)
@@ -381,21 +349,25 @@ def test_carry_tracker_warm_up_preserves_initial_scene_state(shared_ctx):
     assert mirror.grip_drive == pytest.approx(grip_drive)
 
 
-def _run_ticks_through_label(tracker, program, *, stop_after_label: str):
-    """Drive ``tracker.on_tick`` through segments up to and including ``stop_after_label``."""
+def _run_ticks_through_label(tracker, program, *, stop_after_label: str, start_after_label: str | None = None):
+    """Drive ``tracker.on_tick`` sequentially through segments up to and including ``stop_after_label``."""
+    started = start_after_label is None
     for seg in program.segments:
-        samples, n = seg.samples(program.rate)
+        if not started:
+            if seg.label == start_after_label:
+                started = True
+            continue
+        _samples, n = seg.samples(program.rate)
         for t in range(n):
             tracker.on_tick(seg, t)
         if seg.label == stop_after_label:
             return seg, n
-    raise AssertionError(f"segment labelled {stop_after_label!r} not found in program")
+    raise AssertionError(f"segment labelled {stop_after_label!r} not found after {start_after_label!r}")
 
 
 @pytest.mark.gpu
-def test_grip_segment_obj_xy_drift_bounded_during_close(shared_ctx):
+def test_kinematic_carry_cartesian_pick_place_and_out_of_reach(shared_ctx):
     torch = pytest.importorskip("torch")
-    """Regression: kinematic gripper close must not push the physics cube on the table."""
     program = _default_program()
     ctx = shared_ctx
     mirror = _fresh_mirror(ctx, program)
@@ -406,50 +378,40 @@ def test_grip_segment_obj_xy_drift_bounded_during_close(shared_ctx):
     for seg in program.segments:
         if seg.label == "lift":
             break
-        samples, n = seg.samples(program.rate)
+        _samples, n = seg.samples(program.rate)
         for t in range(n):
             tracker.on_tick(seg, t)
             if seg.label == "grip":
                 pos_xy = ctx.obj.get_pos()[0, :2]
-                max_xy_drift_m = max(
-                    max_xy_drift_m,
-                    float(torch.norm(pos_xy - spawn_xy).item()),
-                )
+                max_xy_drift_m = max(max_xy_drift_m, float(torch.norm(pos_xy - spawn_xy).item()))
 
     assert tracker.attached, "segment-end latch should engage after the grip close segment"
     assert max_xy_drift_m < 0.001, (
         f"grip segment pushed the object {max_xy_drift_m * 1000:.2f} mm in XY (expected < 1 mm with freeze-until-latch)"
     )
 
-
-@pytest.mark.gpu
-def test_kinematic_carry_tracker_attaches_on_grip_and_releases_on_reopen(shared_ctx):
-    program = _default_program()
-    ctx = shared_ctx
-    mirror = _fresh_mirror(ctx, program)
-    tracker = KinematicCarryTracker(mirror, grasp_gap_m=0.024)
-
-    assert not tracker.attached
-
-    _run_ticks_through_label(tracker, program, stop_after_label="grip")
-    assert tracker.attached, "segment-end latch should engage after the grip close segment"
-
     z_at_grasp = float(ctx.obj.get_pos()[0, 2].item())
-    _run_ticks_through_label(tracker, program, stop_after_label="lift")
+    _run_ticks_through_label(tracker, program, start_after_label="grip", stop_after_label="lift")
     z_after_lift = float(ctx.obj.get_pos()[0, 2].item())
     assert tracker.attached, "should remain attached through the lift segment"
     assert z_after_lift > z_at_grasp + 0.05, "carried object should rise with the gripper during lift"
 
-    _run_ticks_through_label(tracker, program, stop_after_label="transit")
-    _run_ticks_through_label(tracker, program, stop_after_label="place-descend")
+    _run_ticks_through_label(tracker, program, start_after_label="lift", stop_after_label="place-descend")
     assert tracker.attached, "should still be attached right before the release segment"
 
-    _run_ticks_through_label(tracker, program, stop_after_label="release")
+    _run_ticks_through_label(tracker, program, start_after_label="place-descend", stop_after_label="release")
     assert not tracker.attached, "reopening past release_gap_m should unlatch the carry"
+
+    # Out-of-reach object must not falsely latch on close.
+    mirror_far = _fresh_mirror(ctx, program)
+    tracker_far = KinematicCarryTracker(mirror_far, grasp_gap_m=0.024, attach_dist_m=0.08)
+    ctx.obj.set_pos(torch.tensor([[5.0, 5.0, 5.0]], device=ctx.obj.get_pos().device), zero_velocity=True)
+    _run_ticks_through_label(tracker_far, program, stop_after_label="grip")
+    assert not tracker_far.attached, "closing far from any object must not falsely latch"
 
 
 @pytest.mark.gpu
-def test_kinematic_carry_tracker_accepts_compiled_movej_arm_segments(shared_ctx):
+def test_kinematic_carry_compiled_movej(shared_ctx):
     source = _default_program()
     ctx = shared_ctx
     compiled = compile_cartesian_program_to_joint_stream(source, ctx)
@@ -460,25 +422,10 @@ def test_kinematic_carry_tracker_accepts_compiled_movej_arm_segments(shared_ctx)
 
     _run_ticks_through_label(tracker, compiled, stop_after_label="grip")
     assert tracker.attached
-    _run_ticks_through_label(tracker, compiled, stop_after_label="place-descend")
+    _run_ticks_through_label(tracker, compiled, start_after_label="grip", stop_after_label="place-descend")
     assert tracker.attached
-    _run_ticks_through_label(tracker, compiled, stop_after_label="release")
+    _run_ticks_through_label(tracker, compiled, start_after_label="place-descend", stop_after_label="release")
     assert not tracker.attached
-
-
-@pytest.mark.gpu
-def test_kinematic_carry_tracker_does_not_attach_when_object_out_of_reach(shared_ctx):
-    torch = pytest.importorskip("torch")
-    program = _default_program()
-    ctx = shared_ctx
-    mirror = _fresh_mirror(ctx, program)
-    tracker = KinematicCarryTracker(mirror, grasp_gap_m=0.024, attach_dist_m=0.08)
-
-    # Move the object far from the grasp point before the gripper closes.
-    ctx.obj.set_pos(torch.tensor([[5.0, 5.0, 5.0]], device=ctx.obj.get_pos().device), zero_velocity=True)
-
-    _run_ticks_through_label(tracker, program, stop_after_label="grip")
-    assert not tracker.attached, "closing far from any object must not falsely latch"
 
 
 @pytest.mark.display

@@ -317,3 +317,8 @@ def test_hardware_arm_init_sync_and_live_pose_passthrough() -> None:
     hw_fail.angle_code = -1
     with pytest.raises(RuntimeError, match="get_servo_angle failed during initialization"):
         ArmController.from_robot("xarm6", hardware_arm=hw_fail)
+
+
+def test_arm_controller_resolves_firmware_control_rate_from_ft_sensor() -> None:
+    assert ArmController.from_robot("xarm7", has_ft_sensor=False).control_rate_hz == pytest.approx(250.0)
+    assert ArmController.from_robot("xarm7", has_ft_sensor=True).control_rate_hz == pytest.approx(200.0)

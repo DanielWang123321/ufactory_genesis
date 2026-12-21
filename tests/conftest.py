@@ -18,7 +18,6 @@ _TORCH_OR_GENESIS_COLLECTION_MODULES = frozenset(
     {
         "test_dynamics_sim_regression.py",
         "test_reach_environment.py",
-        "test_reach_realtime.py",
     }
 )
 

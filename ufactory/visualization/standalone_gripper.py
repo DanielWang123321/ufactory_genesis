@@ -396,7 +396,13 @@ def _run_standalone_viewer_in_session(
         ):
             break
     if calibrated:
-        return {"min_gap_mm": min(gaps), "max_gap_mm": max(gaps), "final_gap_mm": gaps[-1], "ticks": len(gaps)}
+        return {
+            "min_gap_mm": min(gaps),
+            "max_gap_mm": max(gaps),
+            "final_gap_mm": gaps[-1],
+            "ticks": len(gaps),
+            "max_step_delta_mm": max((abs(b - a) for a, b in zip(gaps, gaps[1:], strict=False)), default=0.0),
+        }
     return None
 
 

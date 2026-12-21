@@ -103,20 +103,20 @@ Tests are grouped under `tests/` by `ufactory` module:
 
 | Subdirectory | Module | Examples |
 |--------------|--------|----------|
-| `tests/robots/` | `ufactory.robots`, kinematics SN, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
+| `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
 | `tests/config/` | `ufactory.config` | `test_runtime_config.py` |
 | `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py` |
-| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_strict_calibration.py` |
-| `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_validation.py`, `test_dynamics_sim_regression.py` |
-| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_real_robot_session.py` |
+| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_kinematics_sn.py`, `test_strict_calibration.py` |
+| `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_reports.py`, `test_dynamics_hardware_check.py`, `test_dynamics_sim_regression.py` |
+| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_xarm_transport.py`, `test_real_robot_session.py` |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
-| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_public_rl_example.py`, `test_recipe.py`, `test_pick_place_e2e.py`, `test_runner.py` |
-| `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py` |
+| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_pick_place_e2e.py`, `test_runner.py` |
+| `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
 | `tests/manipulation/` | `ufactory.manipulation` | `test_commands.py`, `test_packaging_drop.py` |
 
 - Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
-- `tests/robots/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
+- `tests/cli/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
 - `tests/robots/test_baseline_snapshot.py` — byte-level baseline of every runtime configuration and composed URDF (`tests/robots/fixtures/baseline_snapshot.json`). Refactors keep it unchanged; for an intended change, regenerate with `UFACTORY_UPDATE_BASELINE=1 pytest tests/robots/test_baseline_snapshot.py` and review the diff
 - `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, `ROADMAP.md` root exports
 - `tests/dynamics/test_dynamics_*.py` — dynamics validation helpers and regressions

@@ -290,3 +290,44 @@ def test_all_readme_cli_commands_parse_with_real_parsers() -> None:
                 view_tool.parse_args(argv)
         except SystemExit as exc:
             pytest.fail(f"{rel}: failed parsing {prog} {argv!r} (exit={exc.code})")
+
+
+def test_cli_print_config_accepts_allow_approx_motion_and_rejects_removed_sim_rate_flag(capsys) -> None:
+    rc1 = pick_place.main(
+        [
+            "--robot",
+            "uf850",
+            "--mode",
+            "dry-run",
+            "--executor",
+            "servo_cartesian",
+            "--allow-approx-motion",
+            "--print-config",
+        ]
+    )
+    out1 = capsys.readouterr().out
+    assert rc1 == 0
+    assert "allow_approx_motion: true" in out1
+    assert "rate_hz: 250.0" in out1
+    assert "substeps: 2" in out1
+
+    rc2 = packaging.main(
+        [
+            "--robot",
+            "lite6",
+            "--mode",
+            "sim",
+            "--allow-approx-motion",
+            "--print-config",
+        ]
+    )
+    out2 = capsys.readouterr().out
+    assert rc2 == 0
+    assert "allow_approx_motion: true" in out2
+    assert "rate_hz: 250.0" in out2
+    assert "substeps: 2" in out2
+
+    for fn in (pick_place.main, packaging.main):
+        with pytest.raises(SystemExit) as exc:
+            fn(["--robot", "uf850", "--mode", "dry-run", "--sim-rate-hz", "250"])
+        assert exc.value.code == 2

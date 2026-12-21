@@ -323,6 +323,7 @@ def test_bio_g2_demo_holds_arm_with_pd_and_drives_both_fingers_symmetrically(mon
     )
 
     assert result is not None and result["ticks"] == 2
+    assert 0.0 <= result["max_step_delta_mm"] <= 5.0
     assert len(arm_pd_calls) == 1
     assert ("kp", (6, 7), None) in robot.calls
     assert ("kv", (6, 7), None) in robot.calls

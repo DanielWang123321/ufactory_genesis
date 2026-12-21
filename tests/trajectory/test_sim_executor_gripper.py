@@ -768,3 +768,23 @@ def test_dry_heights_and_build_scene_defaults_with_ft_sensor(monkeypatch) -> Non
 
     defaults_ft = scene_mod._robot_defaults("xarm6_1305", gripper="g2", ft_sensor="ft_sensor_ai1500")
     assert defaults_ft["tcp_offset_flange_m"][2] == pytest.approx(0.1786 + 0.0586)
+
+
+def test_physics_steps_for_tick_rates() -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("genesis")
+    from ufactory.trajectory.sim_executor import physics_steps_for_tick
+
+    assert physics_steps_for_tick(50.0, 50.0) == (1, 0.0)
+    assert physics_steps_for_tick(100.0, 50.0) == (2, 0.0)
+    assert physics_steps_for_tick(250.0, 50.0) == (5, 0.0)
+    # Non-integer ratio (60 Hz physics / 50 Hz control -> 6 steps every 5 control ticks)
+    acc = 0.0
+    counts = []
+    for _ in range(5):
+        n, acc = physics_steps_for_tick(60.0, 50.0, acc)
+        counts.append(n)
+    assert sum(counts) == 6
+    assert abs(acc) < 1e-12
+    with pytest.raises(ValueError, match="sim_rate_hz"):
+        physics_steps_for_tick(0.0, 50.0)

@@ -30,9 +30,36 @@ def _run_cpu(args: list[str], *, timeout: int = 300) -> subprocess.CompletedProc
     )
 
 
+def _write_smoke_configs(tmp_path: Path, *, sb3_override: dict | None = None, name: str = "smoke") -> tuple[Path, Path]:
+    base_recipe = yaml.safe_load(
+        (PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml").read_text(encoding="utf-8")
+    )
+    recipe = yaml.safe_load(yaml.safe_dump(base_recipe, sort_keys=False))
+    recipe["train"]["num_steps_per_env"] = 4
+    recipe["train"]["save_interval"] = 1
+    recipe["train"]["algorithm"]["num_learning_epochs"] = 1
+    recipe["train"]["algorithm"]["num_mini_batches"] = 1
+    recipe["train"]["actor"]["hidden_dims"] = [32, 32]
+    recipe["train"]["critic"]["hidden_dims"] = [32, 32]
+    if sb3_override is not None:
+        recipe["train"]["sb3"] = sb3_override
+    recipe_path = tmp_path / f"{name}_recipe.yaml"
+    recipe_path.write_text(yaml.safe_dump(recipe, sort_keys=False), encoding="utf-8")
+
+    runtime_path = tmp_path / f"{name}_runtime.yaml"
+    runtime_path.write_text(
+        yaml.safe_dump({"schema_version": 1, "task": {"parameters": {"episode_length_s": 0.16}}}, sort_keys=False),
+        encoding="utf-8",
+    )
+    return recipe_path, runtime_path
+
+
 def test_reach_cpu_train_resume_evaluate_and_gpu_fallback_rejection(tmp_path: Path) -> None:
     pytest.importorskip("genesis")
     pytest.importorskip("rsl_rl")
+
+    recipe_path, runtime_path = _write_smoke_configs(tmp_path, name="rsl")
+    common = ["--recipe", str(recipe_path), "--runtime-config", str(runtime_path), "-B", "2"]
 
     train_dir = tmp_path / "train"
     train_res = _run_cpu(
@@ -45,12 +72,11 @@ def test_reach_cpu_train_resume_evaluate_and_gpu_fallback_rejection(tmp_path: Pa
             "cpu",
             "--log-dir",
             str(train_dir),
-            "-B",
-            "4",
             "--max-iterations",
             "2",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert train_res.returncode == 0, train_res.stdout[-3000:] + train_res.stderr[-3000:]
@@ -76,12 +102,11 @@ def test_reach_cpu_train_resume_evaluate_and_gpu_fallback_rejection(tmp_path: Pa
             "cpu",
             "--log-dir",
             str(resume_dir),
-            "-B",
-            "4",
             "--max-iterations",
             "1",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert resume_res.returncode == 0, resume_res.stdout[-3000:] + resume_res.stderr[-3000:]
@@ -96,22 +121,21 @@ def test_reach_cpu_train_resume_evaluate_and_gpu_fallback_rejection(tmp_path: Pa
             str(resume_dir / "model_2.pt"),
             "--backend",
             "cpu",
-            "-B",
-            "4",
             "--episodes",
-            "4",
+            "2",
             "--seed",
             "17002",
             "--quiet-episodes",
             "--summary-json",
             str(eval_json),
+            *common,
         ]
     )
     assert eval_res.returncode == 0, eval_res.stdout[-3000:] + eval_res.stderr[-3000:]
     eval_payload = json.loads(eval_json.read_text(encoding="utf-8"))
     assert eval_payload["backend"] == "cpu"
     assert eval_payload["device"] == "cpu"
-    assert eval_payload["summary"]["episodes"] == 4
+    assert eval_payload["summary"]["episodes"] == 2
 
     fallback_res = _run_cpu(
         [
@@ -121,12 +145,11 @@ def test_reach_cpu_train_resume_evaluate_and_gpu_fallback_rejection(tmp_path: Pa
             "xarm6",
             "--log-dir",
             str(tmp_path / "gpu_fail"),
-            "-B",
-            "4",
             "--max-iterations",
             "1",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert fallback_res.returncode != 0
@@ -137,6 +160,9 @@ def test_reach_cpu_train_resume_evaluate_and_gpu_fallback_rejection(tmp_path: Pa
 def test_reach_sb3_cpu_train_resume_evaluate(tmp_path: Path) -> None:
     pytest.importorskip("genesis")
     pytest.importorskip("stable_baselines3")
+
+    recipe_path, runtime_path = _write_smoke_configs(tmp_path, name="sb3_ppo")
+    common = ["--recipe", str(recipe_path), "--runtime-config", str(runtime_path), "-B", "2"]
 
     train_dir = tmp_path / "sb3_train"
     train_res = _run_cpu(
@@ -151,12 +177,11 @@ def test_reach_sb3_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             "cpu",
             "--log-dir",
             str(train_dir),
-            "-B",
-            "4",
             "--max-iterations",
             "2",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert train_res.returncode == 0, train_res.stdout[-3000:] + train_res.stderr[-3000:]
@@ -181,12 +206,11 @@ def test_reach_sb3_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             "cpu",
             "--log-dir",
             str(resume_dir),
-            "-B",
-            "4",
             "--max-iterations",
             "1",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert resume_res.returncode == 0, resume_res.stdout[-3000:] + resume_res.stderr[-3000:]
@@ -202,22 +226,21 @@ def test_reach_sb3_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             str(resume_dir / "model_2.zip"),
             "--backend",
             "cpu",
-            "-B",
-            "4",
             "--episodes",
-            "4",
+            "2",
             "--seed",
             "17002",
             "--quiet-episodes",
             "--summary-json",
             str(eval_json),
+            *common,
         ]
     )
     assert eval_res.returncode == 0, eval_res.stdout[-3000:] + eval_res.stderr[-3000:]
     eval_payload = json.loads(eval_json.read_text(encoding="utf-8"))
     assert eval_payload["framework"] == "sb3"
     assert eval_payload["backend"] == "cpu"
-    assert eval_payload["summary"]["episodes"] == 4
+    assert eval_payload["summary"]["episodes"] == 2
 
 
 def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
@@ -226,25 +249,16 @@ def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
     pytest.importorskip("genesis")
     pytest.importorskip("stable_baselines3")
 
-    base_recipe = yaml.safe_load(
-        (PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml").read_text(encoding="utf-8")
-    )
-    sac_recipe = yaml.safe_load(yaml.safe_dump(base_recipe, sort_keys=False))
-    sac_recipe["train"]["sb3"] = {
-        "algorithm": "SAC",
-        "sac": {
-            "buffer_size": 2048,
-            "learning_starts": 8,
-            "batch_size": 16,
+    sac_recipe_path, runtime_path = _write_smoke_configs(
+        tmp_path,
+        name="sb3_sac",
+        sb3_override={
+            "algorithm": "SAC",
+            "sac": {"buffer_size": 128, "learning_starts": 4, "batch_size": 4},
         },
-    }
-    sac_recipe_path = tmp_path / "sac_recipe.yaml"
-    sac_recipe_path.write_text(yaml.safe_dump(sac_recipe, sort_keys=False), encoding="utf-8")
-
-    td3_recipe = yaml.safe_load(yaml.safe_dump(base_recipe, sort_keys=False))
-    td3_recipe["train"]["sb3"] = {"algorithm": "TD3"}
-    td3_recipe_path = tmp_path / "td3_recipe.yaml"
-    td3_recipe_path.write_text(yaml.safe_dump(td3_recipe, sort_keys=False), encoding="utf-8")
+    )
+    td3_recipe_path, _ = _write_smoke_configs(tmp_path, name="sb3_td3", sb3_override={"algorithm": "TD3"})
+    common = ["--recipe", str(sac_recipe_path), "--runtime-config", str(runtime_path), "-B", "2"]
 
     td3_res = _run_cpu(
         [
@@ -256,12 +270,14 @@ def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             "sb3",
             "--recipe",
             str(td3_recipe_path),
+            "--runtime-config",
+            str(runtime_path),
             "--backend",
             "cpu",
             "--log-dir",
             str(tmp_path / "td3_fail"),
             "-B",
-            "4",
+            "2",
             "--max-iterations",
             "1",
             "--seed",
@@ -281,18 +297,15 @@ def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             "xarm6",
             "--framework",
             "sb3",
-            "--recipe",
-            str(sac_recipe_path),
             "--backend",
             "cpu",
             "--log-dir",
             str(train_dir),
-            "-B",
-            "4",
             "--max-iterations",
             "2",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert train_res.returncode == 0, train_res.stdout[-3000:] + train_res.stderr[-3000:]
@@ -335,12 +348,14 @@ def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             "examples.rl.reach.train",
             "--resume",
             str(train_dir / "model_1.zip"),
+            "--runtime-config",
+            str(runtime_path),
             "--backend",
             "cpu",
             "--log-dir",
             str(tmp_path / "sb3_sac_mismatch_resume"),
             "-B",
-            "4",
+            "2",
             "--max-iterations",
             "1",
             "--seed",
@@ -357,18 +372,15 @@ def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             "examples.rl.reach.train",
             "--resume",
             str(train_dir / "model_1.zip"),
-            "--recipe",
-            str(sac_recipe_path),
             "--backend",
             "cpu",
             "--log-dir",
             str(resume_dir),
-            "-B",
-            "4",
             "--max-iterations",
             "1",
             "--seed",
             "7",
+            *common,
         ]
     )
     assert resume_res.returncode == 0, resume_res.stdout[-3000:] + resume_res.stderr[-3000:]
@@ -386,19 +398,18 @@ def test_reach_sb3_sac_cpu_train_resume_evaluate(tmp_path: Path) -> None:
             str(resume_dir / "model_2.zip"),
             "--backend",
             "cpu",
-            "-B",
-            "4",
             "--episodes",
-            "4",
+            "2",
             "--seed",
             "17002",
             "--quiet-episodes",
             "--summary-json",
             str(eval_json),
+            *common,
         ]
     )
     assert eval_res.returncode == 0, eval_res.stdout[-3000:] + eval_res.stderr[-3000:]
     eval_payload = json.loads(eval_json.read_text(encoding="utf-8"))
     assert eval_payload["framework"] == "sb3"
     assert eval_payload["backend"] == "cpu"
-    assert eval_payload["summary"]["episodes"] == 4
+    assert eval_payload["summary"]["episodes"] == 2

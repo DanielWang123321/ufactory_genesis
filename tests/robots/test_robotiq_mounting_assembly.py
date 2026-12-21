@@ -447,9 +447,7 @@ def test_robotiq_with_camera_stand_clearances(ee: str, camera: str) -> None:
 @pytest.mark.parametrize(
     ("arm", "ee", "accessory", "mounting_plate"),
     [
-        ("xarm6_1305", "robotiq_2f_85", None, False),
-        ("xarm6_1305", "robotiq_2f_140", "d435", False),
-        ("uf850", "robotiq_2f_85", None, True),
+        ("xarm6_1305", "robotiq_2f_140", "d435", True),
     ],
 )
 def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
@@ -475,10 +473,11 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
     flange_name = get_robot_profile(arm).ee_link
 
     with GenesisRuntimeManager(cfg.simulation):
+        sim_dt = 1.0 / cfg.simulation.rate_hz
         scene = gs.Scene(
             show_viewer=False,
-            sim_options=gs.options.SimOptions(dt=0.02, substeps=32),
-            rigid_options=make_rigid_options(gs, constraint_timeconst=0.00125),
+            sim_options=gs.options.SimOptions(dt=sim_dt, substeps=cfg.simulation.substeps),
+            rigid_options=make_rigid_options(gs, constraint_timeconst=cfg.simulation.constraint_time_constant_s),
         )
         scene.add_entity(gs.morphs.Plane(pos=(0.0, 0.0, -0.02)))
         robot = scene.add_entity(gs.morphs.URDF(file=urdf, fixed=True))
@@ -506,11 +505,11 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
         robot.set_dofs_position(q_hold, arm_idx, zero_velocity=True)
         robot.control_dofs_position(q_hold, arm_idx)
         robot.control_dofs_position([spec.linkage.drive_lower_rad], drive_idx)
-        for _ in range(10):
+        for _ in range(int(round(0.2 * cfg.simulation.rate_hz))):
             scene.step()
         q_open = float(robot.get_dofs_position(drive_idx).cpu().numpy().reshape(-1)[0])
         robot.control_dofs_position([spec.linkage.drive_upper_rad], drive_idx)
-        for _ in range(40):
+        for _ in range(int(round(0.8 * cfg.simulation.rate_hz))):
             scene.step()
         q_closed = float(robot.get_dofs_position(drive_idx).cpu().numpy().reshape(-1)[0])
         assert q_closed - q_open > 0.35

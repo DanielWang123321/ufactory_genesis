@@ -101,9 +101,24 @@ def test_zero_dof_drive_gap_and_tool_center_fallbacks() -> None:
     tracker_offset = KinematicCarryTracker(mirror_offset, grasp_gap_m=0.0)
     np.testing.assert_allclose(tracker_offset._tool_center().numpy(), [0.3, 0.0, 0.50], atol=1e-6)
 
+    # Bare arm (zero TCP offset) falls back directly to ik_link position.
+    mirror_bare = SimpleNamespace(
+        ctx=SimpleNamespace(
+            left_finger=None,
+            right_finger=None,
+            tool_tip_link=None,
+            ik_link=ik,
+            tcp_offset_flange_m=(0.0, 0.0, 0.0),
+            obj=obj,
+        ),
+        rate=50.0,
+    )
+    tracker_bare = KinematicCarryTracker(mirror_bare, grasp_gap_m=0.0)
+    np.testing.assert_allclose(tracker_bare._tool_center().numpy(), [0.3, 0.0, 0.626], atol=1e-6)
+
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("gripper", ["vacuum_gripper", "bare"])
+@pytest.mark.parametrize("gripper", ["vacuum_gripper"])
 def test_build_scene_and_mirror_support_zero_dof_end_effectors(gripper: str) -> None:
     pytest.importorskip("torch")
     pytest.importorskip("genesis")

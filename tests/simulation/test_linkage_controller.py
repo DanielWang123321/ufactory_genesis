@@ -1,3 +1,7 @@
+"""Unit tests for the batched Torch G2 and Robotiq 2F-85/2F-140 controllers."""
+
+from __future__ import annotations
+
 import json
 import math
 from pathlib import Path
@@ -6,9 +10,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive, gripper_g2_sim_drive_to_gap_m
-from ufactory.simulation.g2_controller import G2Controller
-from ufactory.simulation.g2_model import REFERENCE_GAP_MM, G2Model
+from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive, gripper_g2_sim_drive_to_gap_m  # noqa: E402
+from ufactory.simulation.g2_controller import G2Controller  # noqa: E402
+from ufactory.simulation.g2_model import REFERENCE_GAP_MM, G2Model  # noqa: E402
+from ufactory.simulation.robotiq_controller import RobotiqController  # noqa: E402
+from ufactory.simulation.robotiq_model import RobotiqModel  # noqa: E402
 
 # Trajectories recorded from the v0.3.1 scalar controller before it was merged
 # into the Torch implementation (inputs: joint state and measured gap).
@@ -146,12 +152,8 @@ def test_independent_torque_limits_and_atomic_invalid_batch_command(model):
 
 
 def test_num_envs_is_keyword_only(model):
-    # A positional second argument used to be the initial position.
     with pytest.raises(TypeError):
         G2Controller(model, 50)
-
-
-# Servo behaviour on one environment (float64), moved from test_g2_calibrated.py.
 
 
 def _value(tensor) -> float:
@@ -213,8 +215,6 @@ def test_paused_force_change_updates_saturated_holding_effort(model):
     after = c.update(q, 0)
     assert _value(after.torque_limit_nm) > _value(before.torque_limit_nm)
     assert _value(after.integral_torque_nm) == pytest.approx(_value(after.torque_limit_nm))
-    # More compression changes the joint posture. The old position reference
-    # must not unwind the new holding effort while feed is paused.
     compressed_q = q + 0.005
     for _ in range(500):
         held = c.update(compressed_q, 0)
@@ -290,3 +290,37 @@ def test_invalid_command_is_atomic(model, command):
             assert torch.equal(value, before[key]), key
         else:
             assert value == before[key], key
+
+
+@pytest.mark.parametrize(("variant", "open_mm"), [("robotiq_2f_85", 85.0), ("robotiq_2f_140", 140.0)])
+def test_robotiq_controller_stroke_reversal_and_pause_preload(variant: str, open_mm: float) -> None:
+    model_rq = RobotiqModel.load(variant)
+    ctrl = RobotiqController(model_rq, num_envs=2)
+    q_open = float(ctrl.drive_for_gap_mm(torch.tensor(open_mm)))
+    ctrl.command([20.0, open_mm], speed_percent=[100.0, 50.0], force_percent=[50.0, 80.0])
+    out = ctrl.update([q_open, q_open], [0.0, 0.0], dt=0.02)
+    assert out.reference_gap_mm[0].item() < open_mm
+    assert out.reference_gap_mm[1].item() == pytest.approx(open_mm)
+    assert out.torque_limit_nm[1].item() > out.torque_limit_nm[0].item()
+
+    q_hold = float(ctrl.drive_for_gap_mm(torch.tensor(30.0)))
+    ctrl.reset(envs_idx=[0], position_mm=25.0, target_mm=15.0, prime=True)
+    ctrl.command([15.0, open_mm], speed_percent=[50.0, 50.0], force_percent=[40.0, 50.0])
+    ctrl.update([q_hold, q_open], [0.0, 0.0], dt=0.02)
+    ctrl.command([15.0, open_mm], speed_percent=[0.0, 50.0], force_percent=[90.0, 50.0])
+    paused = ctrl.update([q_hold, q_open], [0.0, 0.0], dt=0.02)
+    assert paused.velocity_rad_s[0].item() == pytest.approx(0.0)
+    assert paused.integral_torque_nm[0].abs().item() == pytest.approx(paused.torque_limit_nm[0].item())
+
+    ctrl.command([open_mm, open_mm], speed_percent=[50.0, 50.0], force_percent=[50.0, 50.0])
+    reversed_out = ctrl.update([q_hold, q_open], [0.0, 0.0], dt=0.02)
+    assert reversed_out.reference_gap_mm[0].item() >= 30.0
+
+
+def test_robotiq_controller_bounds() -> None:
+    model85 = RobotiqModel.load("robotiq_2f_85")
+    ctrl85 = RobotiqController(model85, num_envs=1)
+    with pytest.raises(ValueError):
+        ctrl85.command(100.0)
+    with pytest.raises(ValueError):
+        ctrl85.command(20.0, force_percent=0.0)

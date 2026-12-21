@@ -1,30 +1,38 @@
+"""Unit tests for G2 and Robotiq 2F-85/2F-140 state confirmation, deadlines, and acceptance summary."""
+
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from ufactory.config.models import G2SimulationConfig
+from ufactory.config import load_runtime_config
+from ufactory.config.models import G2SimulationConfig, RobotiqSimulationConfig
 from ufactory.simulation.g2_model import G2Model
 from ufactory.trajectory.g2_confirmation import (
     GripForceGate,
+    ReleaseGate,
     force_at_target,
     grip_timeout_s,
     is_adjacent_control_tick,
     prepare_g2_program,
+    prepare_robotiq_program,
+    release_at_target,
+    release_timeout_s,
+    robotiq_grip_timeout_s,
+    robotiq_release_timeout_s,
     summarize,
 )
+from ufactory.trajectory.segments import Program, Segment
 
 
 def build_program(config, speed_percent=50, position_mm=0):
     from ufactory.cli.pick_place import _build_program
 
     return prepare_g2_program(_build_program(config), G2SimulationConfig(position_mm, speed_percent, 50))
-
-
-from ufactory.config import load_runtime_config
-from ufactory.trajectory.g2_confirmation import ReleaseGate, release_at_target, release_timeout_s
 
 
 @pytest.fixture(scope="module")
@@ -360,12 +368,10 @@ def test_metrics_reject_retreat_without_release_confirmation(config, key, value)
 @pytest.mark.parametrize("fault", [None, "grip", "release"])
 def test_confirmation_controls_next_tick_and_timeout_saves_failure(fault, monkeypatch, tmp_path):
     import json
-    from types import SimpleNamespace
 
     torch = pytest.importorskip("torch")
     import ufactory.trajectory.g2_replay as replay
     from ufactory.trajectory.g2_replay import replay_g2
-    from ufactory.trajectory.segments import Program, Segment
 
     state = SimpleNamespace(command=84, phase_ticks={})
     position = torch.zeros(1, 3)
@@ -458,25 +464,19 @@ def test_confirmation_controls_next_tick_and_timeout_saves_failure(fault, monkey
 
 
 def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
     torch = pytest.importorskip("torch")
     import ufactory.trajectory.g2_replay as replay
     from ufactory.trajectory.g2_replay import replay_g2
-    from ufactory.trajectory.segments import Program, Segment
 
-    # Discrete step helper: 100/250 Hz accepts 8/10/12 ms only; rejects 4 ms and missed-frame 16/20/24 ms
     for valid_dt in (0.008, 0.010, 0.012):
         assert is_adjacent_control_tick(valid_dt, 100.0, sim_rate_hz=250.0) is True
     for invalid_dt in (0.0, -0.01, 0.004, 0.016, 0.020, 0.024):
         assert is_adjacent_control_tick(invalid_dt, 100.0, sim_rate_hz=250.0) is False
-    # Integer ratio (50/250) and unspecified sim_rate_hz stay strictly at 1/rate_hz
     assert is_adjacent_control_tick(0.020, 50.0, sim_rate_hz=250.0) is True
     assert is_adjacent_control_tick(0.016, 50.0, sim_rate_hz=250.0) is False
     assert is_adjacent_control_tick(0.024, 50.0, sim_rate_hz=250.0) is False
     assert is_adjacent_control_tick(0.008, 100.0, sim_rate_hz=None) is False
 
-    # Alternating 8/12 ms confirms GripForceGate & ReleaseGate on frame 2 and resets on missed frames
     fgate = GripForceGate(100.0, sim_rate_hz=250.0)
     assert not fgate.observe(
         {"time_s": 0.008, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
@@ -503,7 +503,6 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
     assert rgate.observe({"time_s": 0.048, "gap_mm": 84.0, "left_normal_n": 0.0, "right_normal_n": 0.0})
     assert rgate.confirmed_time_s == pytest.approx(0.048)
 
-    # Full replay_g2 at 100 Hz control + 250 Hz sim completes grip and release in 2 ticks instead of 24-frame timeout
     state = SimpleNamespace(command=84.0, phase_ticks={})
     position = torch.zeros(1, 3)
     robot = SimpleNamespace(
@@ -542,7 +541,7 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
         gap = 30.0 if closed else 84.0
         force = 10.0 if (phase in {"grip", "lift", "transit"} and closed) else 0.0
         z_mm = 115.0 if phase in {"lift", "transit"} else 15.0
-        row = {
+        return {
             "time_s": time_s,
             "phase": phase,
             "gap_mm": gap,
@@ -565,7 +564,6 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
             "object_in_tool_y_mm": 0.0,
             "object_in_tool_z_mm": 0.0,
         }
-        return row
 
     monkeypatch.setattr(replay, "_record", _record)
     monkeypatch.setattr("ufactory.trajectory.sim_executor.assert_finite_replay_state", lambda *_a, **_kw: None)
@@ -588,10 +586,8 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
     assert report.timeout_phase is None
     assert state.phase_ticks["grip"] == 2
     assert state.phase_ticks["release"] == 2
-    # grip confirms at 0.020 s (12 ms after tick 0 at 0.008 s); lift follows 8 ms later (0.028 s)
     assert report.confirmations["grip"]["confirmed_time_s"] == pytest.approx(0.020)
     assert report.confirmations["grip"]["next_action_delay_s"] == pytest.approx(0.008)
-    # release confirms at 0.052 s; retreat follows 8 ms later (or 12 ms depending on subtick phase)
     assert report.confirmations["release"]["next_action_delay_s"] in {0.008, 0.012}
     assert report.acceptance["timing_passed"] is True
     assert report.acceptance["timing_checks"]["grip_force_confirmed"] is True
@@ -599,3 +595,97 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
     assert report.acceptance["timing_checks"]["release_confirmed"] is True
     assert report.acceptance["timing_checks"]["retreat_next_control_tick"] is True
     assert report.timing_passed is True
+
+
+@pytest.mark.parametrize(("variant", "open_mm"), [("robotiq_2f_85", 85.0), ("robotiq_2f_140", 140.0)])
+def test_prepare_robotiq_program_and_deadlines(variant: str, open_mm: float) -> None:
+    program = Program(
+        rate=50.0,
+        segments=[
+            Segment("gripper", 1.0, 0.0, 0.0, gap_start=open_mm / 1000.0, gap_end=0.022, label="grip"),
+            Segment("gripper", 0.5, 0.0, 0.0, gap_start=0.022, gap_end=0.022, label="grip-settle"),
+            Segment("gripper", 0.2, 0.0, 0.0, gap_start=0.022, gap_end=0.029, label="pre-release-relax"),
+            Segment("gripper", 0.5, 0.0, 0.0, gap_start=0.022, gap_end=0.022, label="pre-release-settle"),
+            Segment("gripper", 1.0, 0.0, 0.0, gap_start=0.022, gap_end=open_mm / 1000.0, label="release"),
+        ],
+    )
+    settings = RobotiqSimulationConfig(position_mm=18.0, speed_percent=40.0, force_percent=60.0)
+    prepared = prepare_robotiq_program(program, settings, variant)
+    labels = [s.label for s in prepared.segments]
+    assert labels == ["grip", "pre-release-settle", "release"]
+    assert prepared.segments[0].gap_start == pytest.approx(open_mm / 1000.0)
+    assert prepared.segments[0].gap_end == pytest.approx(0.018)
+    assert prepared.segments[0].duration == pytest.approx(robotiq_grip_timeout_s(variant, open_mm, 18.0, 40.0))
+    assert prepared.segments[2].duration == pytest.approx(robotiq_release_timeout_s(variant, 18.0, 40.0))
+
+    with pytest.raises(ValueError, match="speed_percent > 0"):
+        prepare_robotiq_program(program, replace(settings, speed_percent=0.0), variant)
+
+
+@pytest.mark.parametrize(("variant", "open_mm"), [("robotiq_2f_85", 85.0), ("robotiq_2f_140", 140.0)])
+def test_release_gate_and_summarize_accepts_variant_open_gap(variant: str, open_mm: float) -> None:
+    del variant
+    gate = ReleaseGate(50.0, open_position_mm=open_mm)
+    assert not gate.observe({"time_s": 0.02, "gap_mm": open_mm - 0.3, "left_normal_n": 0.0, "right_normal_n": 0.0})
+    assert gate.observe({"time_s": 0.04, "gap_mm": open_mm, "left_normal_n": 0.0, "right_normal_n": 0.0})
+
+    force_gate = GripForceGate(50.0)
+    assert not force_gate.observe(
+        {"time_s": 0.02, "left_normal_n": 100.0, "right_normal_n": 100.0, "expected_static_force_n": 100.0}
+    )
+    assert force_gate.observe(
+        {"time_s": 0.04, "left_normal_n": 100.0, "right_normal_n": 100.0, "expected_static_force_n": 100.0}
+    )
+
+    def _row(t: float, phase: str, *, gap: float, left: float, right: float, z: float, obj_xy: tuple[float, float]):
+        return {
+            "time_s": t,
+            "phase": phase,
+            "gap_mm": gap,
+            "left_normal_n": left,
+            "right_normal_n": right,
+            "expected_static_force_n": 100.0,
+            "drive_torque_nm": 2.0,
+            "torque_limit_nm": 5.0,
+            "motor_torque_estimate_nm": 0.4,
+            "sensor_force_n": (left + right) / 2.0,
+            "object_base_x_mm": obj_xy[0],
+            "object_base_y_mm": obj_xy[1],
+            "object_base_z_mm": z,
+            "object_in_pad_x_mm": 0.0,
+            "object_in_pad_y_mm": 0.0,
+            "object_in_pad_z_mm": 0.0,
+            "object_in_tool_x_mm": 0.0,
+            "object_in_tool_y_mm": 0.0,
+            "object_in_tool_z_mm": 150.0,
+            "object_speed_mm_s": 0.0,
+            "home_error_mm": 0.5,
+        }
+
+    rows = [
+        _row(0.02, "grip", gap=30.0, left=100.0, right=100.0, z=15.0, obj_xy=(300.0, 0.0)),
+        _row(0.04, "grip", gap=30.0, left=100.0, right=100.0, z=15.0, obj_xy=(300.0, 0.0)),
+        _row(0.06, "lift", gap=30.0, left=100.0, right=100.0, z=80.0, obj_xy=(300.0, 0.0)),
+        _row(0.08, "transit", gap=30.0, left=100.0, right=100.0, z=80.0, obj_xy=(300.0, 300.0)),
+        _row(0.10, "release", gap=open_mm, left=0.0, right=0.0, z=15.0, obj_xy=(300.0, 300.0)),
+        _row(0.12, "release", gap=open_mm, left=0.0, right=0.0, z=15.0, obj_xy=(300.0, 300.0)),
+        _row(0.14, "retreat", gap=open_mm, left=0.0, right=0.0, z=15.0, obj_xy=(300.0, 300.0)),
+        *[
+            _row(0.16 + 0.02 * i, "return-home", gap=open_mm, left=0.0, right=0.0, z=15.0, obj_xy=(300.0, 300.0))
+            for i in range(10)
+        ],
+    ]
+    cfg = SimpleNamespace(
+        motion=SimpleNamespace(rate_hz=50.0),
+        task=SimpleNamespace(
+            parameters={
+                "fixed_object_position_m": (0.3, 0.0, 0.015),
+                "fixed_target_position_m": (0.3, 0.3, 0.015),
+                "object_size_m": (0.03, 0.03, 0.03),
+            }
+        ),
+    )
+    summary = summarize(rows, cfg, open_position_mm=open_mm)
+    assert summary["passed"] is True, summary["failed_checks"]
+    assert summary["timing_passed"] is True
+    assert summary["transport_passed"] is True

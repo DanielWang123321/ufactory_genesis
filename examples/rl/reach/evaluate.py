@@ -44,19 +44,13 @@ from ufactory.training.reach_evaluation import evaluate_fixed_targets, sample_re
 
 from .env import ReachEnv
 
-OnPolicyRunner: Any = None
-
 
 def _build_rsl_policy(env: Any, train_cfg: dict[str, Any], loaded_state: dict[str, Any], *, device: Any) -> Any:
-    if OnPolicyRunner is not None:
-        runner = OnPolicyRunner(env, train_cfg, log_dir=None, device=device)
-        runner.alg.load(loaded_state, None, strict=True)
-        return runner.get_inference_policy(device=device)
-    from rsl_rl.runners import OnPolicyRunner as _Runner
+    from rsl_rl.runners import OnPolicyRunner
 
     from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
 
-    runner = _Runner(RslRlVecEnvWrapper(env), train_cfg, log_dir=None, device=device)
+    runner = OnPolicyRunner(RslRlVecEnvWrapper(env), train_cfg, log_dir=None, device=device)
     runner.alg.load(loaded_state, None, strict=True)
     return rsl_rl_inference_policy(runner.get_inference_policy(device=device))
 

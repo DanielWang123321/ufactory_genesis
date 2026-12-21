@@ -1146,3 +1146,45 @@ def test_stationary_seed_projection_early_returns():
     timeline_fail, violations_fail = gate(kin=FailFirstInverseKin())._build_timeline(_stationary_seed_program(q0))
     assert not violations_fail and timeline_fail is not None
     assert np.allclose(timeline_fail.q_rad[:3], q0, atol=0.0)
+
+
+@pytest.mark.parametrize(("variant", "open_m"), [("robotiq_2f_85", 0.085), ("robotiq_2f_140", 0.140)])
+def test_safety_gate_maps_robotiq_gap_segments_to_drive_rad(variant: str, open_m: float) -> None:
+    from pathlib import Path
+
+    from ufactory.grippers.robotiq import robotiq_gap_m_to_sim_drive
+    from ufactory.robots.assembly import compose_robot_urdf
+
+    class _RecordingCollision:
+        def __init__(self) -> None:
+            self.drives: list[float] = []
+
+        def check(self, q_rad: np.ndarray, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
+            del q_rad, stage
+            if gripper_drive is not None:
+                self.drives.append(float(gripper_drive))
+            return CollisionResult(colliding=False, min_distance_m=0.05)
+
+    config = load_runtime_config("xarm6", gripper=variant)
+    collision = _RecordingCollision()
+    urdf_path = Path(compose_robot_urdf("xarm6", variant))
+    robotiq_gate = create_safety_gate(
+        config,
+        kinematics=Kin(xyz=(0.30, 0.00, 0.25)),
+        collision=collision,
+        calibration_sha256="b" * 64,
+        scene_sha256="c" * 64,
+        urdf_path=urdf_path,
+    )
+    home = np.asarray(config.arm.default_qpos_rad, dtype=np.float64)
+    prog = Program(
+        rate=50.0,
+        segments=[
+            Segment("movej", 0.1, 0.5, 1.0, q_start=home, q_end=home, label="start"),
+            Segment("gripper", 0.1, 0.0, 0.0, gap_start=open_m, gap_end=0.022, label="grip"),
+        ],
+    )
+    report = robotiq_gate.preflight(prog, executor="servo_j")
+    assert report.passed, report.violations
+    expected_close = robotiq_gap_m_to_sim_drive(variant, 0.022)
+    assert collision.drives[-1] == pytest.approx(expected_close, abs=1e-6)

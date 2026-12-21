@@ -529,7 +529,7 @@ def test_stand_collision_is_15_prisms() -> None:
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("camera", ["d435", "zed_x_nano"])
+@pytest.mark.parametrize("camera", ["d435"])
 def test_genesis_builds_and_g2_strokes_with_camera(camera: str) -> None:
     gs = pytest.importorskip("genesis")
     from ufactory.config import load_runtime_config

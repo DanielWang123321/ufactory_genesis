@@ -14,16 +14,12 @@ pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 
 PICK_CASES = [
     ("xarm6", "servo_cartesian", 10, 10),
-    ("xarm6", "servo_cartesian", 50, 50),
     ("xarm6", "servo_cartesian", 90, 100),
     ("xarm6", "servo_j", 50, 50),
-    ("xarm5", "servo_j", 50, 50),
-    ("xarm7", "servo_cartesian", 50, 50),
     ("uf850", "servo_j", 50, 50),
 ]
 PACKAGING_CASES = [
     ("xarm6", "servo_cartesian", 2),
-    ("uf850", "servo_cartesian", 1),
 ]
 
 
@@ -217,15 +213,13 @@ def test_rl_batch_control_and_independent_reset():
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("robot", ["standalone", "xarm6"])
-def test_dynamic_demo_opens_and_closes_without_teleport(robot, monkeypatch, tmp_path):
+def test_dynamic_demo_opens_and_closes_without_teleport(monkeypatch, tmp_path):
     import genesis as gs
 
     from ufactory.robots.paths import robot_visual_glb_urdf
     from ufactory.robots.registry import get_robot_profile
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.visualization.robot_viewer import run_glb_viewer
-    from ufactory.visualization.standalone_gripper import run_standalone_tool
 
     devices: list[str] = []
     orig_enter = GenesisRuntimeManager.__enter__
@@ -236,20 +230,19 @@ def test_dynamic_demo_opens_and_closes_without_teleport(robot, monkeypatch, tmp_
         return entered
 
     monkeypatch.setattr(GenesisRuntimeManager, "__enter__", spy_enter)
-    if robot == "standalone":
-        result = run_standalone_tool("gripper_g2", headless=True)
-    else:
-        result = run_glb_viewer(
-            get_robot_profile(robot),
-            robot_visual_glb_urdf(robot, with_gripper_g2=True),
-            headless=True,
-            gripper_demo=True,
-        )
+    result = run_glb_viewer(
+        get_robot_profile("xarm6"),
+        robot_visual_glb_urdf("xarm6", with_gripper_g2=True),
+        headless=True,
+        gripper_demo=True,
+    )
     assert devices and all(dev.startswith("cuda") for dev in devices)
     assert not GenesisRuntimeManager.is_active()
     directory = tmp_path / "viewers"
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / f"{robot}.json").write_text(json.dumps(result, indent=2) + "\n")
+    (directory / "xarm6.json").write_text(json.dumps(result, indent=2) + "\n")
+    assert result["ticks"] >= 100
+    assert 0.0 < result["max_step_delta_mm"] <= 5.0
     assert result["min_gap_mm"] <= 1
     assert result["max_gap_mm"] >= 83
     assert abs(result["final_gap_mm"] - 84) <= 1

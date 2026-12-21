@@ -242,3 +242,47 @@ def test_arm_ik_context_and_solve_arm_home_q_pure_numpy():
     assert compiled.segments[0].kind == "movej"
     assert compiled.metadata["ik_kinematics_suffix"] == "L56A01"
     np.testing.assert_allclose(compiled.segments[0].q_start, q_flange, atol=1e-4)
+
+
+def test_mirror_and_ik_compile_use_injected_arm_controller() -> None:
+    import pytest
+
+    pytest.importorskip("torch")
+    pytest.importorskip("genesis")
+    from ufactory.control import ArmController
+    from ufactory.trajectory.mirror_executor import resolve_segment_start_arm_q, resolve_tick_arm_q
+    from ufactory.trajectory.segments import make_movel
+
+    ctrl = ArmController.from_robot("uf850", allow_approx_motion=True)
+    _, q_a_list = ctrl.get_inverse_kinematics(
+        [300.0, 0.0, 288.6, np.pi, 0.0, 0.0], input_is_radian=True, return_is_radian=True
+    )
+    q_a = np.asarray(q_a_list, dtype=np.float64)
+    ctx = SimpleNamespace(
+        robot_key="uf850",
+        arm_controller=ctrl,
+        arm_dof_idx=list(range(6)),
+        home_qpos=q_a.copy(),
+        robot_urdf_path="",
+        kinematics_yaml_path=None,
+        kinematics_suffix=None,
+    )
+    limits = JointLimits(1.0, 12.0, 0.15, 0.8)
+    seg = make_movel(
+        np.array([0.300, 0.0, 0.2886]),
+        np.array([0.300, 0.0, 0.1886]),
+        rate=50.0,
+        limits=limits,
+        label="descend",
+    )
+    q_start = resolve_segment_start_arm_q(ctx, seg, init_qpos=q_a)
+    np.testing.assert_allclose(q_start, q_a, atol=1e-4)
+
+    samples, _ = seg.samples(50.0)
+    q_tick0 = resolve_tick_arm_q(ctx, seg, samples, 0, init_qpos=q_a, dt_s=0.02)
+    assert q_tick0.shape == (6,)
+
+    prog = Program([seg], rate=50.0, limits=limits, robot_key="uf850")
+    compiled = compile_cartesian_program_to_joint_stream(prog, ctx)
+    assert compiled.segments[0].kind == "movej"
+    assert compiled.segments[0].q_samples.shape[1] == 6
