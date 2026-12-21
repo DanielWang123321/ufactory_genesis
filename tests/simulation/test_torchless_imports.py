@@ -15,6 +15,8 @@ import sys
 sys.modules["torch"] = None
 sys.modules["genesis"] = None
 import ufactory.simulation
+import ufactory.cameras
+import ufactory.hardware.cameras
 import ufactory.visualization
 import ufactory.cli.args
 import ufactory.cli.pick_place

@@ -50,10 +50,29 @@
     <child link="d435_hole_1" />
     <origin xyz="0.0225 0 -0.025" rpy="3.141592654 0 0" />
   </joint>
+  <!-- Primary optical frame (OpenCV: +X right, +Y down, +Z forward) at the Color sensor origin. -->
   <link name="d435_optical_frame" />
   <joint name="d435_optical_frame_joint" type="fixed">
     <parent link="d435_body" />
     <child link="d435_optical_frame" />
-    <origin xyz="0 0 0" rpy="0 0 3.141592654" />
+    <origin xyz="0.0325 0 -0.0043" rpy="0 0 3.141592654" />
+  </joint>
+  <link name="d435_color_optical_frame" />
+  <joint name="d435_color_optical_frame_joint" type="fixed">
+    <parent link="d435_body" />
+    <child link="d435_color_optical_frame" />
+    <origin xyz="0.0325 0 -0.0043" rpy="0 0 3.141592654" />
+  </joint>
+  <link name="d435_depth_optical_frame" />
+  <joint name="d435_depth_optical_frame_joint" type="fixed">
+    <parent link="d435_body" />
+    <child link="d435_depth_optical_frame" />
+    <origin xyz="0.0175 0 -0.0043" rpy="0 0 3.141592654" />
+  </joint>
+  <link name="d435_infra2_optical_frame" />
+  <joint name="d435_infra2_optical_frame_joint" type="fixed">
+    <parent link="d435_body" />
+    <child link="d435_infra2_optical_frame" />
+    <origin xyz="-0.0325 0 -0.0043" rpy="0 0 3.141592654" />
   </joint>
 </robot>

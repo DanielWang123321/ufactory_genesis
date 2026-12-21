@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pure-CPU camera optical model and alignment package `ufactory.cameras` (`specs`, `intrinsics`, `extrinsics`, `alignment`): authoritative multi-stream specifications for `d435` (incl. `d435i`), `d405`, `gemini_305`, and `zed_x_nano`; OpenCV ↔ OpenGL `0.5 px` principal-point mapping; pure-NumPy projection/deprojection covering `pinhole`, 4/5/8-coeff rational `brown_conrady`, RealSense `inverse_brown_conrady`, and `kannala_brandt`; canonical `cv2.remap` LUT rectification (bilinear RGB, `INTER_NEAREST` depth); stereo `MinZ` / left-edge blind-zone masking; stdlib XML fixed-joint URDF chain traversal (no Pinocchio/MuJoCo dependency); schema-v1 `CameraCalibration` YAML I/O with direct import support for `camera_tool` `eye_in_hand*.yaml`; and alignment metrics/overlay visualization helpers. Registered as rank-3 clean/acyclic layer in `tests/quality/test_layering_rules.py`.
+- Lazy-exported Genesis wrist-camera adapter `ufactory.simulation.cameras` (`WristCameraMount`, `resolve_wrist_camera_mount`, `attach_wrist_camera`, `bind_wrist_camera`, `sync_wrist_camera`, `create_wrist_rasterizer_sensor_options`, `create_wrist_depth_sensor_options` with housing-clearing `ray_start_offset_m`, `read_wrist_depth_m`, `apply_stereo_depth_model`).
+- Lazy-SDK real camera hardware adapter `ufactory.hardware.cameras` (`RealCameraFrame`, `RealSenseCamera`, `OrbbecCamera`, `ZedCamera`, `rs_extrinsics_to_matrix` with column-major rotation handling, `rs_intrinsics_to_model`).
+
+### Changed
+
+- **Breaking (Camera Optical Frames):** Relocated `<cam>_optical_frame` in all four camera URDFs from the front-face geometric center (`Y_flange = 0`) to each camera's nominal **primary optical sensor origin** (`d435`: Color sensor at `(67.50, -32.50, 23.755) mm` in `link6` flange; `d405`: Left sensor at `(67.50, -9.00, 22.20) mm`; `gemini_305`: Left sensor at `(67.496, -8.997, 22.020) mm`; `zed_x_nano`: Left sensor at `(67.487, -9.00, 31.052) mm`), eliminating 9–32.5 mm static lateral offsets and 3.8–5.8 mm nodal recess errors. Added explicit per-stream optical frames (`d435_{color,depth,infra2}_optical_frame`, `{d405,gemini_305,zed_x_nano}_{left,right}_optical_frame`), updated `assets/urdf/cameras/*/README.md`, `tests/robots/test_camera_assembly.py`, and refreshed `tests/robots/fixtures/baseline_snapshot.json` (camera entries only).
+
 ## [0.4.0] — 2026-12-18
 
 ### Added

@@ -355,13 +355,42 @@ def test_camera_sits_on_the_stand_holes_and_looks_along_flange_z(arm: str, camer
         assert float(np.linalg.norm(offset - n_stand * MOUNT_GAP_M[camera])) < 6e-5, (camera, i)
     assert not _has_body(model, f"{camera}_hole_{len(STAND_HOLES[camera])}")
 
+    # Expected primary sensor optical frame in link6 flange frame (x, y, z) in m.
+    expected_primary_mm = {
+        "d435": (67.5, -32.5, 23.755),
+        "d405": (67.5, -9.0, 22.2),
+        "gemini_305": (67.496, -8.997, 22.02),
+        "zed_x_nano": (67.487, -9.0, 31.052),
+    }
     opt = _frame(model, data, f"{camera}_optical_frame")
     optical_rot = flange.rotation.T @ opt.rotation
     optical_pos = flange.rotation.T @ (opt.translation - flange.translation)
     np.testing.assert_allclose(optical_rot[:, 2], [0.0, 0.0, 1.0], atol=1e-9)  # looks along flange +Z
     np.testing.assert_allclose(optical_rot[:, 1], [-1.0, 0.0, 0.0], atol=1e-9)  # image top towards flange +X
-    assert optical_pos[0] == pytest.approx(0.0675, abs=1e-4)
-    assert optical_pos[1] == pytest.approx(0.0, abs=1e-5)
+    np.testing.assert_allclose(optical_pos * 1000.0, expected_primary_mm[camera], atol=0.05)
+
+    # Verify explicit per-stream optical frames and stereo / depth-to-color baselines.
+    def _opt_in_flange(frame_name: str) -> tuple[np.ndarray, np.ndarray]:
+        fr = _frame(model, data, frame_name)
+        return flange.rotation.T @ (fr.translation - flange.translation), flange.rotation.T @ fr.rotation
+
+    if camera == "d435":
+        p_col, r_col = _opt_in_flange("d435_color_optical_frame")
+        p_dep, r_dep = _opt_in_flange("d435_depth_optical_frame")
+        p_ir2, r_ir2 = _opt_in_flange("d435_infra2_optical_frame")
+        np.testing.assert_allclose(p_col, optical_pos, atol=1e-9)
+        np.testing.assert_allclose(r_col, optical_rot, atol=1e-9)
+        np.testing.assert_allclose(r_dep, optical_rot, atol=1e-9)
+        np.testing.assert_allclose(r_ir2, optical_rot, atol=1e-9)
+        assert float(np.linalg.norm(p_col - p_dep)) == pytest.approx(0.015, abs=1e-6)
+        assert float(np.linalg.norm(p_ir2 - p_dep)) == pytest.approx(0.050, abs=1e-6)
+    else:
+        p_left, r_left = _opt_in_flange(f"{camera}_left_optical_frame")
+        p_right, r_right = _opt_in_flange(f"{camera}_right_optical_frame")
+        np.testing.assert_allclose(p_left, optical_pos, atol=1e-9)
+        np.testing.assert_allclose(r_left, optical_rot, atol=1e-9)
+        np.testing.assert_allclose(r_right, optical_rot, atol=1e-9)
+        assert float(np.linalg.norm(p_right - p_left)) == pytest.approx(0.018, abs=1e-6)
 
 
 def test_stand_frames_match_the_drawing() -> None:

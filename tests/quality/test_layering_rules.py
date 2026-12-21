@@ -22,6 +22,7 @@ LAYER_RANK: dict[str, int] = {
     "grippers": 3,
     "kinematics": 3,
     "dynamics": 3,
+    "cameras": 3,
     "control": 4,
     "safety": 5,
     "hardware": 6,
@@ -255,6 +256,7 @@ def test_flagship_layers_have_no_upward_or_cli_incoming_edges() -> None:
         "types",
         "config",
         "grippers",
+        "cameras",
         "control",
         "hardware",
         "simulation",
@@ -272,7 +274,7 @@ def test_flagship_layers_have_no_upward_or_cli_incoming_edges() -> None:
     assert isinstance(top_edges, set)
     assert isinstance(discovered, set)
     sccs = _strong_components(discovered, top_edges)
-    acyclic_layers = {"cli", "grippers", "hardware", "manipulation", "quality", "training", "types"}
+    acyclic_layers = {"cli", "cameras", "grippers", "hardware", "manipulation", "quality", "training", "types"}
     for layer in sorted(acyclic_layers):
         assert all(layer not in comp for comp in sccs), f"{layer} fell back into top-level SCC: {sccs}"
 

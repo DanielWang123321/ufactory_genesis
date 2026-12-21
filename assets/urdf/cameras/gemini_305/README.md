@@ -10,8 +10,11 @@ Frame: `gemini_305_body`, the CAD frame. The camera faces −Y; the rear mountin
 - Extents 42 × 23 × 42 mm. Collision: one box, 42.03 × 23 × 42.03 mm.
 - Inertia: uniform box.
 - Mount: rear 2 × M3 at 20 mm (`gemini_305_hole_{0,1}`), on `stand_hole_20_{0,1}`.
-- Optical frame: `gemini_305_optical_frame` (OpenCV: +X right, +Y down, +Z forward) at the front-face centre. It is a geometric estimate, not a calibration.
-- On the stand the camera looks along flange +Z with its top towards flange +X. The optical frame sits 67.5 mm off the flange axis and 26 mm above the flange face.
+- Optical frames (OpenCV: `+X` right, `+Y` down, `+Z` forward; nominal 2D drawing V1.1 / STEP sensor origins, not per-unit hand-eye calibration):
+  - `gemini_305_optical_frame` / `gemini_305_left_optical_frame` (primary = Left sensor, default 3D Depth + Left RGB origin): `(27.346, 4.057, -17.181) mm` in `gemini_305_body`, `(67.496, -8.997, 22.020) mm` in `link6` flange (`3.98 mm` nodal recess behind front glass plane).
+  - `gemini_305_right_optical_frame` (Right sensor): `(9.346, 4.057, -17.181) mm` in `gemini_305_body`, `(67.496, +9.003, 22.020) mm` in `link6` flange (`18.0 mm` stereo baseline).
+- On the stand the camera looks along flange `+Z` with its top towards flange `+X`.
+- Nominal FOV: `94.1° × 68.2°` (Color 16:10), `88° × 65°` (D2C @ 20 cm); ideal working range `0.07–0.50 m` (operating `0.04–1.0 m+`). Real units carry noticeable 8-coefficient rational Brown-Conrady distortion; rectify to canonical pinhole before sim-to-real comparison.
 
 ## Files
 
