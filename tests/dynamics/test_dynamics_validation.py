@@ -1119,8 +1119,14 @@ def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeyp
 
 
 def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[RealRobotSession, MagicMock]:
+    clock = [0.0]
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
     monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.kinematics.tcp_offset.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        "ufactory.kinematics.tcp_offset.time.sleep",
+        lambda s: clock.__setitem__(0, clock[0] + float(s)),
+    )
     arm = MagicMock()
     arm.connected = True
     arm.axis = 6

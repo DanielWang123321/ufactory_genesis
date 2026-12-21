@@ -18,7 +18,6 @@ from ufactory.trajectory.g2_confirmation import (
 
 
 def build_program(config, speed_percent=50, position_mm=0):
-    pytest.importorskip("genesis")
     from ufactory.cli.pick_place import _build_program
 
     return prepare_g2_program(_build_program(config), G2SimulationConfig(position_mm, speed_percent, 50))
@@ -34,7 +33,6 @@ def config():
 
 
 def test_arm_path_matches_source_example(config):
-    pytest.importorskip("genesis")
     from ufactory.cli.pick_place import _build_program
 
     source = _build_program(config)
@@ -224,7 +222,6 @@ def test_force_band_is_relative_five_percent(ratio, expected):
 
 @pytest.mark.parametrize("speed,force,gap", [(10, 10, 10), (50, 50, 30), (90, 100, 70)])
 def test_confirmation_uses_speed_force_and_actual_gap_model(speed, force, gap):
-    pytest.importorskip("trimesh")
     pytest.importorskip("torch")
     from ufactory.simulation.g2_controller import G2Controller
 

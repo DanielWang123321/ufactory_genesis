@@ -8,15 +8,35 @@ matching the pick-place demo.
 
 from __future__ import annotations
 
-import genesis as gs
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
-import torch
 
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
+
+if TYPE_CHECKING:
+    import torch
+
+
+def __getattr__(name: str) -> Any:
+    if name == "gs":
+        import genesis as gs_mod
+
+        globals()["gs"] = gs_mod
+        return gs_mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _genesis() -> Any:
+    existing = globals().get("gs")
+    return existing if existing is not None else __getattr__("gs")
 
 
 # Gripper-down orientation quaternion (roll=180deg), reused across MoveL ticks.
 def down_quat(device=None, dtype=None) -> torch.Tensor:
+    import torch
+
+    gs = _genesis()
     dev = device or gs.device
     dt = dtype or gs.tc_float
     x, y, z, w = GRIPPER_DOWN_QUAT_XYZW
@@ -82,8 +102,10 @@ def solve_home_ik(
             max_pos_err_m=HOME_IK_MAX_POS_ERR_M,
             max_rot_err_rad=HOME_IK_MAX_ROT_ERR_RAD,
         )
-        device = pos.device if hasattr(pos, "device") else gs.device
-        dtype = pos.dtype if hasattr(pos, "dtype") else gs.tc_float
+        device = pos.device if hasattr(pos, "device") else _genesis().device
+        dtype = pos.dtype if hasattr(pos, "dtype") else _genesis().tc_float
+        import torch
+
         n_dofs = int(getattr(robot, "n_dofs", getattr(robot, "n_qs", max(arm_dof_idx) + 1)))
         refined = torch.zeros((1, n_dofs), device=device, dtype=dtype)
         for i, idx in enumerate(arm_dof_idx):
@@ -148,6 +170,9 @@ def solve_link6_ik(
         raise TypeError("solve_link6_ik() got both 'pos_world' and legacy 'pos_base'")
     if quat is None:
         quat = down_quat()
+    import torch
+
+    gs = _genesis()
     target_xyz = np.asarray(list(pos_world), dtype=np.float64).reshape(3)
     pos_t = torch.as_tensor([target_xyz.tolist()], device=gs.device, dtype=gs.tc_float)
     if init_qpos is not None:
@@ -199,6 +224,9 @@ def _eval_ik_link_pos(robot, qpos, ik_link) -> np.ndarray | None:
 
 def normalize_init_qpos(robot, init_qpos, arm_dof_idx) -> torch.Tensor:
     """Accept either full-robot qpos or arm-only qpos as an IK seed."""
+    import torch
+
+    gs = _genesis()
     q = torch.as_tensor(init_qpos, device=gs.device, dtype=gs.tc_float)
     if q.ndim == 2 and q.shape[0] == 1:
         q = q.reshape(-1)

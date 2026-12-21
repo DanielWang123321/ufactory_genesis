@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-
-import genesis as gs
-import torch
+from typing import Any
 
 from ufactory.config import load_runtime_config
 from ufactory.manipulation.packaging.core import packaging_layout
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.simulation import (
-    add_contact_force_sensor,
-    configure_g2_mimic_constraints,
-    configure_robotiq_mimic_constraints,
     make_rigid_options,
     validate_g2_contact_substeps,
     validate_robotiq_contact_substeps,
@@ -21,6 +16,21 @@ from ufactory.simulation import (
 from ufactory.simulation.collision import apply_collision_geometry_filters
 from ufactory.trajectory.scene import FINGER_FRICTION, OBJ_FRICTION
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+
+
+def __getattr__(name: str) -> Any:
+    if name == "gs":
+        import genesis as gs_mod
+
+        globals()["gs"] = gs_mod
+        return gs_mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _genesis() -> Any:
+    existing = globals().get("gs")
+    return existing if existing is not None else __getattr__("gs")
+
 
 # Layout (meters, world frame). Table X=1.2 m (long), Y=0.8 m (short).
 DEFAULT_TABLE_TOP_Z = 0.75
@@ -99,7 +109,8 @@ class PackagingSceneLayout:
     gripper_adapter: str
 
 
-def color_rough(color: tuple[float, float, float]) -> gs.surfaces.Rough:
+def color_rough(color: tuple[float, float, float]) -> Any:
+    gs = _genesis()
     return gs.surfaces.Rough(diffuse_texture=gs.textures.ColorTexture(color=color))
 
 
@@ -141,7 +152,8 @@ def make_layout(table_top_z: float = DEFAULT_TABLE_TOP_Z, runtime_config=None) -
     )
 
 
-def add_table(scene: gs.Scene, layout: PackagingSceneLayout) -> None:
+def add_table(scene: Any, layout: PackagingSceneLayout) -> None:
+    gs = _genesis()
     top_z = layout.table_top_z
     top_sx, top_sy, top_sz = layout.table_top_size
     leg_h = top_z - top_sz
@@ -171,7 +183,8 @@ def add_table(scene: gs.Scene, layout: PackagingSceneLayout) -> None:
         )
 
 
-def add_cardboard_box(scene: gs.Scene, layout: PackagingSceneLayout) -> None:
+def add_cardboard_box(scene: Any, layout: PackagingSceneLayout) -> None:
+    gs = _genesis()
     cx, cy = layout.box_center_xy
     ox, oy, oz = layout.box_outer
     t = layout.box_wall
@@ -194,7 +207,8 @@ def add_cardboard_box(scene: gs.Scene, layout: PackagingSceneLayout) -> None:
         )
 
 
-def _add_packaging_robot(scene: gs.Scene, layout: PackagingSceneLayout, urdf_path: str):
+def _add_packaging_robot(scene: Any, layout: PackagingSceneLayout, urdf_path: str):
+    gs = _genesis()
     robot_morph = gs.morphs.URDF(
         file=urdf_path,
         pos=(layout.robot_xy[0], layout.robot_xy[1], layout.table_top_z),
@@ -232,6 +246,13 @@ def build_packaging_scene(
     elif config.gripper.adapter in {"robotiq_2f_85", "robotiq_2f_140"}:
         validate_robotiq_contact_substeps(dt=resolved_sim_dt, substeps=substeps, variant=config.gripper.adapter)
     cam_pos, cam_lookat = packaging_camera(layout)
+    from ufactory.simulation import (
+        add_contact_force_sensor,
+        configure_g2_mimic_constraints,
+        configure_robotiq_mimic_constraints,
+    )
+
+    gs = _genesis()
     scene_kwargs: dict = {}
     if renderer is not None:
         scene_kwargs["renderer"] = renderer
@@ -315,6 +336,9 @@ def build_packaging_scene(
 
 def finalize_packaging_block(block, layout: PackagingSceneLayout) -> None:
     """Apply post-build contact and inertial values for deferred scene builds."""
+    import torch
+
+    gs = _genesis()
     block.set_friction(float(OBJ_FRICTION_MU))
     if hasattr(block, "set_links_mass"):
         block.set_links_mass(torch.tensor([layout.obj_mass_kg], device=gs.device, dtype=gs.tc_float))

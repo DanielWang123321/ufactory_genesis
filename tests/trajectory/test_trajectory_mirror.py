@@ -14,7 +14,6 @@ from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
-import torch
 
 from ufactory.config import load_runtime_config
 from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
@@ -107,7 +106,7 @@ def _default_program():
 # Genesis only supports one gs.init() per process, so every test that needs a
 # real scene must share a single module-scoped build_scene() call rather than
 # building its own.
-_PRISTINE_OBJ_STATE: dict[str, torch.Tensor] = {}
+_PRISTINE_OBJ_STATE: dict[str, object] = {}
 
 
 @pytest.fixture(scope="module")
@@ -363,6 +362,7 @@ def test_hold_step_does_not_drift_arm_pose(shared_ctx):
 
 @pytest.mark.gpu
 def test_carry_tracker_warm_up_preserves_initial_scene_state(shared_ctx):
+    torch = pytest.importorskip("torch")
     program = _default_program()
     ctx = shared_ctx
     mirror = _fresh_mirror(ctx, program)
@@ -394,6 +394,7 @@ def _run_ticks_through_label(tracker, program, *, stop_after_label: str):
 
 @pytest.mark.gpu
 def test_grip_segment_obj_xy_drift_bounded_during_close(shared_ctx):
+    torch = pytest.importorskip("torch")
     """Regression: kinematic gripper close must not push the physics cube on the table."""
     program = _default_program()
     ctx = shared_ctx
@@ -467,6 +468,7 @@ def test_kinematic_carry_tracker_accepts_compiled_movej_arm_segments(shared_ctx)
 
 @pytest.mark.gpu
 def test_kinematic_carry_tracker_does_not_attach_when_object_out_of_reach(shared_ctx):
+    torch = pytest.importorskip("torch")
     program = _default_program()
     ctx = shared_ctx
     mirror = _fresh_mirror(ctx, program)

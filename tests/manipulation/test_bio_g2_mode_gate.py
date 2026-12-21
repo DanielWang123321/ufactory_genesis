@@ -18,8 +18,6 @@ from ufactory.robots.assembly import compose_robot_urdf
 
 
 def _pick_place_module():
-    pytest.importorskip("torch")
-    pytest.importorskip("genesis")
     return importlib.import_module("ufactory.cli.pick_place")
 
 
@@ -127,6 +125,7 @@ def test_bio_g2_real_visual_passes_gate_and_reaches_ip_check(
     executor: str,
 ) -> None:
     module = _pick_place_module()
+    monkeypatch.setattr(module, "require_genesis_capabilities", lambda **_kw: None)
     monkeypatch.delenv("XARM_IP", raising=False)
     with pytest.raises(SystemExit) as exc:
         module.main(

@@ -27,15 +27,7 @@ FIXTURE = Path(__file__).with_name("fixtures") / "baseline_snapshot.json"
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 GRIPPERS = ("default", "g2", "bio_gripper_g2", "lite6", "robotiq_2f_85", "robotiq_2f_140", "vacuum_gripper")
 TASKS = ("pick_place", "packaging_showcase", "reach")
-END_EFFECTORS = (
-    "bio_gripper_g2",
-    "gripper_g2",
-    "robotiq_2f_85",
-    "robotiq_2f_140",
-    "vacuum_gripper",
-    "lite6_gripper",
-    "lite6_vacuum_gripper",
-)
+END_EFFECTORS = tuple(sorted(assembly.end_effectors()))
 UNSUPPORTED = "unsupported"
 
 
@@ -108,24 +100,9 @@ def _differences(expected: dict[str, object], current: dict[str, object]) -> lis
     return lines
 
 
-def test_configs_and_composed_urdfs_match_the_baseline():
-    current = build_snapshot()
-    if os.environ.get("UFACTORY_UPDATE_BASELINE") == "1":
-        FIXTURE.parent.mkdir(parents=True, exist_ok=True)
-        FIXTURE.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-    expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
-    differences = _differences(expected, current)
-    shown = "\n".join(differences[:40])
-    more = f"\n... {len(differences) - 40} more" if len(differences) > 40 else ""
-    assert not differences, (
-        f"{len(differences)} baseline difference(s); regenerate with UFACTORY_UPDATE_BASELINE=1 only for an intended "
-        f"change:\n{shown}{more}"
-    )
-
-
-def test_baseline_covers_every_combination():
-    snapshot = json.loads(FIXTURE.read_text(encoding="utf-8"))
+def _validate_snapshot(snapshot: dict[str, object]) -> None:
     configs, urdfs = snapshot["runtime_configs"], snapshot["view_robot_urdfs"]
+    assert isinstance(configs, dict) and isinstance(urdfs, dict)
     assert len(configs) == len(ROBOTS) * len(GRIPPERS) * len(TASKS)
     assert (
         len(urdfs)
@@ -138,3 +115,41 @@ def test_baseline_covers_every_combination():
     supported = [value for value in urdfs.values() if value != UNSUPPORTED]
     assert len(set(supported)) == len(supported)  # every supported assembly composes distinct bytes
     assert all(configs[f"{robot} default pick_place"] != UNSUPPORTED for robot in ROBOTS)
+
+
+def test_configs_and_composed_urdfs_match_the_baseline():
+    current = build_snapshot()
+    if os.environ.get("UFACTORY_UPDATE_BASELINE") == "1":
+        _validate_snapshot(current)
+        FIXTURE.parent.mkdir(parents=True, exist_ok=True)
+        FIXTURE.write_text(json.dumps(current, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+        return
+    expected = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    differences = _differences(expected, current)
+    shown = "\n".join(differences[:40])
+    more = f"\n... {len(differences) - 40} more" if len(differences) > 40 else ""
+    assert not differences, (
+        f"{len(differences)} baseline difference(s); regenerate with UFACTORY_UPDATE_BASELINE=1 only for an intended "
+        f"change:\n{shown}{more}"
+    )
+
+
+def test_baseline_covers_every_combination():
+    snapshot = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    _validate_snapshot(snapshot)
+
+
+def test_stl_and_ft_sensor_urdfs_are_deterministic():
+    cases = (
+        ("xarm6", "gripper_g2", None, "ft_sensor_ai1500", "stl"),
+        ("xarm6", "robotiq_2f_85", "d435", "ft_sensor_ai1500", "stl"),
+        ("uf850", "bio_gripper_g2", None, "ft_sensor_ai1500", "stl"),
+        ("lite6", "lite6_gripper", "d405", None, "stl"),
+    )
+    hashes = []
+    for robot, ee, acc, ft, visual in cases:
+        first = _sha256(assembly.compose_robot_urdf(robot, ee, accessory=acc, ft_sensor=ft, visual=visual))
+        second = _sha256(assembly.compose_robot_urdf(robot, ee, accessory=acc, ft_sensor=ft, visual=visual))
+        assert first == second
+        hashes.append(first)
+    assert len(set(hashes)) == len(hashes)

@@ -9,6 +9,12 @@ from functools import lru_cache
 from ufactory.grippers.robotiq import RobotiqLinkageGeometry, RobotiqSpec, get_robotiq_spec
 from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf
 from ufactory.simulation.g2_model import checked
+from ufactory.simulation.physics import (
+    LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
+    validate_linkage_contact_substeps,
+)
+
+ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S = LINKAGE_MAX_RIGID_SUBSTEP_DT_S
 
 ROBOTIQ_KP, ROBOTIQ_KV, ROBOTIQ_KI = 120.0, 10.0, 160.0
 ROBOTIQ_ARMATURE = 0.02
@@ -97,6 +103,24 @@ class RobotiqModel:
         if peak_nm <= 0.0 or not math.isfinite(peak_nm):
             return float(drive_torque_nm)
         return float(drive_torque_nm) / peak_nm
+
+
+def _robotiq_profile_name(variant: str) -> str:
+    from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
+
+    spec = get_robotiq_spec(variant)
+    return ROBOTIQ_2F_85_PHYSICS_PROFILE if spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_PROFILE
+
+
+def validate_robotiq_contact_substeps(*, dt: float, substeps: int, variant: str = "robotiq_2f_85") -> float:
+    """Enforce the conservative rigid substep ceiling for Robotiq mimic constraints."""
+    return validate_linkage_contact_substeps(
+        dt=dt,
+        substeps=substeps,
+        profile_name=_robotiq_profile_name(variant),
+        label="Robotiq",
+        max_substep_dt_s=ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
+    )
 
 
 def robotiq_physics_summary(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -212,6 +213,7 @@ _G2_PART = _URDF_ROOT / "end_effectors" / "gripper_g2" / "gripper_g2_movable_vis
 _G2_BASE_GEOMETRY = ("visual/visual_glb/base.glb", "visual/base_link.stl", "collision hulls")
 
 
+@functools.lru_cache(maxsize=None)
 def _triangles(mesh_path: Path) -> np.ndarray:
     """Triangle corners (m) of a binary STL or a Draco GLB without node transforms, in the file frame."""
     if mesh_path.suffix.lower() == ".glb":
@@ -289,6 +291,7 @@ def test_gripper_g2_base_collides_as_ten_convex_hulls() -> None:
     np.testing.assert_allclose(np.max([m.bounds[1] for m in hulls], axis=0), visual.max(axis=0), atol=1e-5)
 
 
+@functools.lru_cache(maxsize=None)
 def _glb_material_triangles(path: Path) -> list[tuple[object, np.ndarray]]:
     """(pbrMetallicRoughness, triangle corners in mm) per Draco primitive of a GLB without node transforms."""
     DracoPy = pytest.importorskip("DracoPy")

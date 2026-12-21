@@ -11,12 +11,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-import genesis as gs
 import numpy as np
-import torch
-from genesis.utils.geom import xyz_to_quat
 
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
 from ufactory.config.models import resolve_firmware_control_rate_hz
@@ -33,22 +30,31 @@ from ufactory.simulation import (
     DEFAULT_FRICTION_CONE,
     DEFAULT_NOSLIP_ITERATIONS,
     DEFAULT_SOLVER_ITERATIONS,
-    ArmCollisionMonitor,
-    ArmCollisionMonitorConfig,
     GenesisRuntimeManager,
-    JointServoDrive,
-    add_contact_force_sensor,
-    build_arm_torque_adapter,
-    configure_g2_mimic_constraints,
-    configure_robotiq_mimic_constraints,
     make_rigid_options,
-    reset_arm_servo,
-    step_arm_servo,
     validate_g2_contact_substeps,
     validate_robotiq_contact_substeps,
 )
 from ufactory.simulation.collision import apply_collision_geometry_filters
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
+
+if TYPE_CHECKING:
+    import torch
+
+
+def __getattr__(name: str) -> Any:
+    if name == "gs":
+        import genesis as gs_mod
+
+        globals()["gs"] = gs_mod
+        return gs_mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _genesis() -> Any:
+    existing = globals().get("gs")
+    return existing if existing is not None else __getattr__("gs")
+
 
 TABLE_HEIGHT = 0.4  # meters; robot base sits on the table surface
 DEFAULT_ROBOT_BASE_POS = (0.30, 0.00, TABLE_HEIGHT)
@@ -169,6 +175,8 @@ class TrajSceneContext:
 
     def rebind_arm_controller(self, arm_controller: object | None) -> None:
         """Replace ``arm_controller`` and keep ``arm_torque_adapter`` bound to the same controller."""
+        from ufactory.simulation import build_arm_torque_adapter
+
         self.arm_controller = arm_controller
         self.arm_torque_adapter = build_arm_torque_adapter(self.robot, self.arm_dof_idx, arm_controller)
 
@@ -504,6 +512,22 @@ def build_scene(
     constraint_timeconst = max(float(constraint_timeconst), 2.0 * substep_dt)
     camera_lookat = _base_to_world(robot_base, (0.30, 0.15, 0.10))
     camera_pos = (camera_lookat[0] + 0.90, camera_lookat[1] - 1.35, camera_lookat[2] + 0.60)
+    import torch
+    from genesis.utils.geom import xyz_to_quat
+
+    from ufactory.simulation import (
+        ArmCollisionMonitor,
+        ArmCollisionMonitorConfig,
+        JointServoDrive,
+        add_contact_force_sensor,
+        build_arm_torque_adapter,
+        configure_g2_mimic_constraints,
+        configure_robotiq_mimic_constraints,
+        reset_arm_servo,
+        step_arm_servo,
+    )
+
+    gs = _genesis()
     scene = gs.Scene(
         sim_options=gs.options.SimOptions(dt=dt, substeps=substeps),
         rigid_options=make_rigid_options(

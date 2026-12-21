@@ -106,7 +106,7 @@ def test_backend_from_arguments_and_cpu_run_skips_nvidia_smi(tmp_path, monkeypat
     code = experiments.run(
         tmp_path,
         "cpu-step",
-        ["-c", "import time; time.sleep(0.2)", "--backend", "cpu"],
+        ["-c", "import time; time.sleep(0.05)", "--backend", "cpu"],
     )
     assert code == 0
     rows = [json.loads(line) for line in (tmp_path / "cpu-step-performance.jsonl").read_text().splitlines() if line]
@@ -363,7 +363,7 @@ def test_interrupt_reaps_child_and_terminates_grandchild(tmp_path):
     try:
         deadline = time.monotonic() + 15
         while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
-            time.sleep(0.05)
+            time.sleep(0.01)
         assert marker.exists(), "subprocess tree did not start"
         pids = json.loads(marker.read_text())
         os.kill(process.pid, signal.SIGINT)

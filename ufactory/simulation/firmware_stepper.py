@@ -19,7 +19,6 @@ from ufactory.control import ERROR_NONE, STATE_READY
 if TYPE_CHECKING:
     import torch
 
-    from ufactory.simulation.collision_monitor import CollisionMonitorError
     from ufactory.simulation.joint_servo import JointServoDrive
 
 
@@ -65,11 +64,6 @@ def step_single_arm_firmware_subticks(
         from ufactory.simulation.joint_servo import step_arm_servo
 
         step_arm_servo_fn = step_arm_servo
-    collision_monitor_error_cls: type[CollisionMonitorError] | None = None
-    if arm_collision_monitor is not None:
-        from ufactory.simulation.collision_monitor import CollisionMonitorError as _CollisionMonitorError
-
-        collision_monitor_error_cls = _CollisionMonitorError
 
     for sub_idx in range(1, steps + 1):
         if effective_ctrl is not None:
@@ -128,7 +122,6 @@ def step_single_arm_firmware_subticks(
         if post_step is not None:
             post_step(step_dt)
         if arm_collision_monitor is not None:
-            assert collision_monitor_error_cls is not None
             observe_kwargs: dict[str, Any] = {
                 "dt_s": step_dt,
                 "arm_servo": arm_servo,
@@ -156,14 +149,19 @@ def step_single_arm_firmware_subticks(
                     scene,
                     **observe_kwargs,
                 )
-            except collision_monitor_error_cls as exc:
-                if exc.substep is None:
-                    exc.substep = sub_idx
-                if exc.substeps_per_tick is None:
-                    exc.substeps_per_tick = steps
-                if exc.substep_dt_s is None:
-                    exc.substep_dt_s = step_dt
-                exc.last_actuator_output = last_actuator_output
+            except Exception as exc:
+                try:
+                    from ufactory.simulation.collision_monitor import CollisionMonitorError as _CollisionMonitorError
+                except ImportError:
+                    raise exc from None
+                if isinstance(exc, _CollisionMonitorError):
+                    if exc.substep is None:
+                        exc.substep = sub_idx
+                    if exc.substeps_per_tick is None:
+                        exc.substeps_per_tick = steps
+                    if exc.substep_dt_s is None:
+                        exc.substep_dt_s = step_dt
+                    exc.last_actuator_output = last_actuator_output
                 raise
     return last_actuator_output
 

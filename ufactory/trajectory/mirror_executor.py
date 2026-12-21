@@ -11,10 +11,9 @@ import inspect
 import threading
 import time
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
 
 from ufactory.grippers.lite6 import snap_object_to_lite6_glb_grasp
 from ufactory.kinematics.genesis import solve_link6_ik
@@ -23,6 +22,9 @@ from ufactory.trajectory.ik import ik_damping_for_context
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.visualization.viewer import sync_rasterizer_context
+
+if TYPE_CHECKING:
+    import torch
 
 
 def gap_m_from_drive(drive: float, gripper) -> float:
@@ -629,6 +631,8 @@ class KinematicCarryTracker:
         vec = flange_pos.new_tensor(tuple(float(v) for v in offset_m))
         quat_getter = getattr(self.ctx.ik_link, "get_quat", None)
         if callable(quat_getter):
+            import torch
+
             q = quat_getter()[0]  # Genesis WXYZ
             qw, qv = q[0], q[1:4]
             t = 2.0 * torch.linalg.cross(qv, vec)
@@ -694,6 +698,8 @@ class KinematicCarryTracker:
         if self._spawn_freeze_pos is None:
             return False
         obj_pos = self.ctx.obj.get_pos()[0]
+        import torch
+
         return float(torch.norm(obj_pos - self._spawn_freeze_pos)) <= self.attach_dist_m
 
     def _capture_grip_freeze_pose(self) -> None:
@@ -723,6 +729,8 @@ class KinematicCarryTracker:
             return
         obj = self.ctx.obj
         obj_pos = obj.get_pos()[0]
+        import torch
+
         if float(torch.norm(obj_pos - fc)) > self.attach_dist_m:
             return
         self._latch_carry(fc)
@@ -775,6 +783,8 @@ class KinematicCarryTracker:
         elif is_grasp_close and not self._attached:
             self._restore_grip_frozen_obj()
             if tick_idx == n - 1:
+                import torch
+
                 obj_pos = self.ctx.obj.get_pos()[0]
                 if float(torch.norm(obj_pos - fc)) <= self.attach_dist_m:
                     self._latch_carry(fc)

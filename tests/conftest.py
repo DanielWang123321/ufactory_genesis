@@ -16,16 +16,9 @@ if str(PROJECT_ROOT) not in sys.path:
 # machines with Torch / Genesis installed still collect and run them under the usual markers.
 _TORCH_OR_GENESIS_COLLECTION_MODULES = frozenset(
     {
-        "test_genesis_home_ik.py",
-        "test_arm_controller_pose_ik.py",
         "test_dynamics_sim_regression.py",
-        "test_packaging_drop.py",
-        "test_reach.py",
         "test_reach_environment.py",
         "test_reach_realtime.py",
-        "test_packaging_showcase.py",
-        "test_sim_executor_gripper.py",
-        "test_trajectory_mirror.py",
     }
 )
 

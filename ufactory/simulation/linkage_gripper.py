@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from numbers import Integral
 from typing import Any
 
 import numpy as np
@@ -22,8 +20,13 @@ from ufactory.simulation.gripper_protocol import (
 from ufactory.simulation.linkage_collision import (
     LinkageContactCollisionBackend as LinkageContactCollisionBackend,
 )
+from ufactory.simulation.physics import (
+    LINKAGE_MAX_RIGID_SUBSTEP_DT_S as LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
+)
+from ufactory.simulation.physics import (
+    validate_linkage_contact_substeps as validate_linkage_contact_substeps,
+)
 
-LINKAGE_MAX_RIGID_SUBSTEP_DT_S = 0.0025
 # Genesis solver tuple:
 # (timeconst, dampratio, dmin, dmax, width, midpoint, power).
 LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS = (0.02, 1.0, 0.9, 0.95, 0.001, 0.5, 2.0)
@@ -261,34 +264,6 @@ class LinkageServoController(ABC):
             self.integral_torque_nm.clone(),
             limit,
         )
-
-
-def validate_linkage_contact_substeps(
-    *,
-    dt: float,
-    substeps: int,
-    profile_name: str,
-    label: str,
-    max_substep_dt_s: float = LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
-) -> float:
-    """Enforce the conservative rigid substep ceiling for linkage mimic constraints."""
-    dt = float(dt)
-    if not math.isfinite(dt) or dt <= 0.0:
-        raise ValueError(f"{label} contact scene dt must be finite and positive")
-    if isinstance(substeps, bool) or not isinstance(substeps, Integral):
-        raise ValueError(f"{label} contact scene substeps must be a positive integer")
-    normalized_substeps = int(substeps)
-    if normalized_substeps < 1:
-        raise ValueError(f"{label} contact scene substeps must be a positive integer")
-    substep_dt = dt / normalized_substeps
-    if substep_dt > max_substep_dt_s + 1e-15:
-        required_substeps = math.ceil(dt / max_substep_dt_s)
-        raise ValueError(
-            f"The {profile_name} project policy requires a rigid substep no longer than "
-            f"{max_substep_dt_s * 1000.0:g} ms; dt={dt:g}s with substeps={normalized_substeps} "
-            f"gives {substep_dt * 1000.0:g} ms. Use at least {required_substeps} substeps."
-        )
-    return substep_dt
 
 
 def configure_linkage_mimic_constraints(

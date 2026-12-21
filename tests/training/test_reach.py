@@ -7,7 +7,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-import torch
 
 from ufactory.config import ConfigError, load_runtime_config
 from ufactory.robots import robot_urdf
@@ -24,18 +23,14 @@ from ufactory.training.artifacts import (
     validate_checkpoint_artifacts,
     write_checkpoint_manifest,
 )
-from ufactory.training.logic import (
-    action_penalty,
-    effective_max_joint_delta_rad,
-    reach_action_delta_torch,
-    reach_observation,
-    reward_reach_position,
-)
 
 RECIPE = Path(__file__).resolve().parents[2] / "examples" / "rl" / "reach" / "recipe.yaml"
 
 
 def test_joint_delta_respects_servo_speed_cap() -> None:
+    torch = pytest.importorskip("torch")
+    from ufactory.training.logic import effective_max_joint_delta_rad, reach_action_delta_torch
+
     limit = effective_max_joint_delta_rad(
         action_scale=0.05,
         action_clip=1.0,
@@ -53,6 +48,9 @@ def test_joint_delta_respects_servo_speed_cap() -> None:
 
 
 def test_reach_observation_and_position_reward() -> None:
+    torch = pytest.importorskip("torch")
+    from ufactory.training.logic import action_penalty, reach_observation, reward_reach_position
+
     joint_pos = torch.zeros(2, 6)
     joint_vel = torch.ones(2, 6)
     ee_pos = torch.tensor([[0.2, 0.0, 0.3], [0.2, 0.0, 0.3]])
@@ -217,6 +215,7 @@ def test_reach_rejects_non_5mm_success_distance(tmp_path: Path, distance: float)
 
 
 def test_legacy_reach_checkpoint_requests_retraining(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
     env, reward, robot = build_reach_task_configs("xarm6", recipe_path=RECIPE)
     legacy = dict(env, num_obs=18)
     legacy.pop("env_version")
@@ -236,6 +235,7 @@ def test_legacy_reach_checkpoint_requests_retraining(tmp_path: Path) -> None:
 
 
 def test_reach_checkpoint_rejects_non_5mm_success_distance(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
     env, reward, robot = build_reach_task_configs("xarm6", recipe_path=RECIPE)
     env["success_distance_m"] = 0.01
     config = tmp_path / "config.yaml"
@@ -254,6 +254,7 @@ def test_reach_checkpoint_rejects_non_5mm_success_distance(tmp_path: Path) -> No
 
 
 def test_native_beta_distribution_bounds_and_finite_likelihood() -> None:
+    torch = pytest.importorskip("torch")
     distribution_module = pytest.importorskip("rsl_rl.modules.distribution")
     distribution = distribution_module.BetaDistribution(output_dim=6, action_range=(-1.0, 1.0))
     parameters = torch.zeros(4096, 2, 6)
@@ -283,6 +284,7 @@ def test_invalid_reach_parameters_are_rejected(tmp_path: Path, text: str, match:
 
 
 def test_reach_checkpoint_is_decoupled_from_gripper_and_global_runtime_hash(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
     base_reach = load_runtime_config("xarm6", task="reach")
     overridden_reach = load_runtime_config(
         "xarm6",
@@ -318,6 +320,7 @@ def test_reach_checkpoint_is_decoupled_from_gripper_and_global_runtime_hash(tmp_
 
 
 def test_legacy_32_substep_reach_checkpoint_requires_explicit_override(tmp_path: Path) -> None:
+    torch = pytest.importorskip("torch")
     default_env, reward, robot = build_reach_task_configs("xarm6", recipe_path=RECIPE)
     assert default_env["substeps"] == 2
     assert default_env["sim_rate_hz"] == pytest.approx(250.0)

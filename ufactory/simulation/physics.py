@@ -10,6 +10,7 @@ from __future__ import annotations
 import inspect
 import math
 from collections.abc import Mapping
+from numbers import Integral
 from typing import Any
 
 from ufactory.config.models import (
@@ -27,6 +28,36 @@ DEFAULT_SOLVER_ITERATIONS = 100
 DEFAULT_NOSLIP_ITERATIONS = 0
 DEFAULT_CONSTRAINT_TIMECONST = 0.005
 DEFAULT_IMPRATIO = 100.0
+LINKAGE_MAX_RIGID_SUBSTEP_DT_S = 0.0025
+
+
+def validate_linkage_contact_substeps(
+    *,
+    dt: float,
+    substeps: int,
+    profile_name: str,
+    label: str,
+    max_substep_dt_s: float = LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
+) -> float:
+    """Enforce the conservative rigid substep ceiling for linkage mimic constraints."""
+    dt = float(dt)
+    if not math.isfinite(dt) or dt <= 0.0:
+        raise ValueError(f"{label} contact scene dt must be finite and positive")
+    if isinstance(substeps, bool) or not isinstance(substeps, Integral):
+        raise ValueError(f"{label} contact scene substeps must be a positive integer")
+    normalized_substeps = int(substeps)
+    if normalized_substeps < 1:
+        raise ValueError(f"{label} contact scene substeps must be a positive integer")
+    substep_dt = dt / normalized_substeps
+    if substep_dt > max_substep_dt_s + 1e-15:
+        required_substeps = math.ceil(dt / max_substep_dt_s)
+        raise ValueError(
+            f"The {profile_name} project policy requires a rigid substep no longer than "
+            f"{max_substep_dt_s * 1000.0:g} ms; dt={dt:g}s with substeps={normalized_substeps} "
+            f"gives {substep_dt * 1000.0:g} ms. Use at least {required_substeps} substeps."
+        )
+    return substep_dt
+
 
 _RIGID_VIS_DEFAULTS: dict[str, Any] = {
     "link_frames": False,
@@ -171,7 +202,9 @@ __all__ = [
     "DEFAULT_NOSLIP_ITERATIONS",
     "DEFAULT_SOLVER_ITERATIONS",
     "FRICTION_CONES",
+    "LINKAGE_MAX_RIGID_SUBSTEP_DT_S",
     "make_rigid_options",
     "make_rigid_vis_options",
+    "validate_linkage_contact_substeps",
     "validate_rigid_physics",
 ]

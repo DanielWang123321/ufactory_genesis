@@ -64,7 +64,9 @@ def test_read_tcp_offset_returns_nonzero_once_report_arrives(monkeypatch):
 
 def test_read_tcp_offset_accepts_persistent_zero(monkeypatch):
     arm = SimpleNamespace(tcp_offset=[0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + float(s)))
     offset = read_tcp_offset(arm, timeout_s=0.05, poll_s=0.01)
     assert offset == pytest.approx(np.zeros(6))
 

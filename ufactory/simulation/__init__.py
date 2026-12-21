@@ -14,7 +14,12 @@ from ufactory.simulation.bio_g2_model import (
 from ufactory.simulation.compat import (
     forward_kinematics,
 )
-from ufactory.simulation.g2_model import G2Model, g2_physics_summary
+from ufactory.simulation.g2_model import (
+    G2_MAX_RIGID_SUBSTEP_DT_S,
+    G2Model,
+    g2_physics_summary,
+    validate_g2_contact_substeps,
+)
 from ufactory.simulation.physics import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -26,7 +31,13 @@ from ufactory.simulation.physics import (
     make_rigid_vis_options,
     validate_rigid_physics,
 )
-from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
+from ufactory.simulation.robotiq_model import (
+    ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
+    ROBOTIQ_RATE_HZ,
+    RobotiqModel,
+    robotiq_physics_summary,
+    validate_robotiq_contact_substeps,
+)
 from ufactory.simulation.runtime import (
     BACKEND_INIT_HINT,
     SIMULATION_CACHE_ENV_VARS,
@@ -72,7 +83,6 @@ _LAZY_EXPORTS = {
     "configure_bio_g2_mimic_constraints": "ufactory.simulation.bio_g2_adapter",
     "ControlOutput": "ufactory.simulation.g2_controller",
     "G2Controller": "ufactory.simulation.g2_controller",
-    "G2_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.g2_adapter",
     "G2_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.g2_adapter",
     "G2_MIMIC_EQUALITY_NAMES": "ufactory.simulation.g2_adapter",
     "JOINT_SERVO_LAG_PRESETS": "ufactory.simulation.joint_servo",
@@ -90,8 +100,6 @@ _LAZY_EXPORTS = {
     "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
     "add_contact_sensor": "ufactory.simulation.contact_sensors",
     "reset_scene_sensors": "ufactory.simulation.contact_sensors",
-    "validate_g2_contact_substeps": "ufactory.simulation.g2_adapter",
-    "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.robotiq_adapter",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.robotiq_adapter",
     "RobotiqContactCollisionBackend": "ufactory.simulation.linkage_collision",
     "RobotiqController": "ufactory.simulation.robotiq_controller",
@@ -100,7 +108,6 @@ _LAZY_EXPORTS = {
     "configure_robotiq_drive": "ufactory.simulation.robotiq_adapter",
     "configure_robotiq_mimic_constraints": "ufactory.simulation.robotiq_adapter",
     "robotiq_mimic_equality_names": "ufactory.simulation.robotiq_adapter",
-    "validate_robotiq_contact_substeps": "ufactory.simulation.robotiq_adapter",
 }
 
 if TYPE_CHECKING:
@@ -127,11 +134,9 @@ if TYPE_CHECKING:
         step_single_arm_firmware_subticks,
     )
     from ufactory.simulation.g2_adapter import (
-        G2_MAX_RIGID_SUBSTEP_DT_S,
         G2_MIMIC_CONSTRAINT_SOL_PARAMS,
         G2_MIMIC_EQUALITY_NAMES,
         configure_g2_mimic_constraints,
-        validate_g2_contact_substeps,
     )
     from ufactory.simulation.g2_controller import ControlOutput, G2Controller
     from ufactory.simulation.gripper_protocol import (
@@ -168,14 +173,12 @@ if TYPE_CHECKING:
     from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
     from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
-        ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
         RobotiqGenesisController,
         apply_robotiq_batch_control,
         configure_robotiq_drive,
         configure_robotiq_mimic_constraints,
         robotiq_mimic_equality_names,
-        validate_robotiq_contact_substeps,
     )
     from ufactory.simulation.robotiq_controller import RobotiqController
 

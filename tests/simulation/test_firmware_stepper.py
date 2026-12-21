@@ -9,9 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-
-from ufactory.simulation.firmware_stepper import (  # noqa: E402
+from ufactory.simulation.firmware_stepper import (
     step_batched_arm_firmware_subticks,
     step_single_arm_firmware_subticks,
 )
@@ -113,6 +111,7 @@ def test_single_arm_firmware_subticks_linear_interpolation_and_decoupled_hooks()
 
 
 def test_batched_arm_firmware_subticks_lerp_and_visualizer_scheduling() -> None:
+    torch = pytest.importorskip("torch")
     pd_targets: list[torch.Tensor] = []
     step_calls: list[bool] = []
     actuator_dts: list[float] = []
@@ -186,6 +185,7 @@ def test_batched_arm_firmware_subticks_lerp_and_visualizer_scheduling() -> None:
 
 
 def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.control import ERROR_COLLISION, STATE_READY, STATE_STOP, ArmController
     from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
 
@@ -308,6 +308,7 @@ def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() 
 
 
 def test_single_arm_firmware_subticks_on_collision_trigger_fires_before_rebound() -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.control import ArmController
     from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
 

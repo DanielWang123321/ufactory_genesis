@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import torch
 
 from ufactory.config import load_runtime_config, resolve_manipulation_object_spec
 from ufactory.manipulation.packaging import (
@@ -144,7 +143,9 @@ def test_packaging_robot_import_preserves_glb_pbr_materials(monkeypatch: pytest.
 
     monkeypatch.setattr(packaging_scene, "glb_pbr_surfaces", _PbrScope)
     monkeypatch.setattr(packaging_scene, "glb_view_surface", lambda: fallback_surface)
-    monkeypatch.setattr(packaging_scene.gs.morphs, "URDF", lambda **kwargs: kwargs)
+    monkeypatch.setitem(
+        packaging_scene.__dict__, "gs", SimpleNamespace(morphs=SimpleNamespace(URDF=lambda **kwargs: kwargs))
+    )
     layout = SimpleNamespace(robot_xy=(0.65, -0.337), table_top_z=0.75)
 
     result = packaging_scene._add_packaging_robot(_Scene(), layout, "calibrated-xarm6.urdf")
@@ -162,8 +163,14 @@ def test_cardboard_box_uses_five_solid_box_primitives(monkeypatch: pytest.Monkey
         def add_entity(self, morph, *, material, surface) -> None:
             recorded.append((morph, material, surface))
 
-    monkeypatch.setattr(packaging_scene.gs.morphs, "Box", lambda **kwargs: kwargs)
-    monkeypatch.setattr(packaging_scene.gs.materials, "Rigid", lambda **kwargs: kwargs)
+    monkeypatch.setitem(
+        packaging_scene.__dict__,
+        "gs",
+        SimpleNamespace(
+            morphs=SimpleNamespace(Box=lambda **kwargs: kwargs),
+            materials=SimpleNamespace(Rigid=lambda **kwargs: kwargs),
+        ),
+    )
     monkeypatch.setattr(packaging_scene, "color_rough", lambda color: color)
 
     layout = packaging_scene.make_layout()
@@ -357,10 +364,10 @@ def test_packaging_showcase_resolves_default_and_explicit_repetition() -> None:
 
 
 def test_packaging_cycle_reset_restores_position_orientation_and_velocity(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging import simulation as showcase
 
-    monkeypatch.setattr(showcase.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(showcase.gs, "tc_float", torch.float32, raising=False)
+    monkeypatch.setitem(showcase.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
 
     class _Block:
         def __init__(self) -> None:
@@ -389,10 +396,10 @@ def test_packaging_cycle_reset_restores_position_orientation_and_velocity(monkey
 def test_packaging_cycle_preparation_clears_release_control_and_restores_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging import simulation as showcase
 
-    monkeypatch.setattr(showcase.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(showcase.gs, "tc_float", torch.float32, raising=False)
+    monkeypatch.setitem(showcase.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
     held: dict[str, object] = {}
 
     class _Robot:
@@ -535,6 +542,7 @@ def test_packaging_g2_cycle_requires_transport_acceptance(transport_passed: bool
 @pytest.mark.slow
 @pytest.mark.integration
 def test_packaging_physics_grasp_and_drop_regression() -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
         init_showcase_robot,

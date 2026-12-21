@@ -8,8 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 
-torch = pytest.importorskip("torch")
-
 from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.training import (
     ArtifactError,
@@ -22,6 +20,7 @@ from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT
 
 
 def controller(monkeypatch):
+    torch = pytest.importorskip("torch")
     from examples.rl.pick_place.runtime import configure_runtime
 
     configure_runtime()
@@ -49,6 +48,7 @@ def controller(monkeypatch):
 
 
 def test_all_four_channels_work_at_pickup_and_placement(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     old = env.ee_setpoint.clone()
     gap = env.gap_cmd.clone()
@@ -62,6 +62,7 @@ def test_all_four_channels_work_at_pickup_and_placement(monkeypatch):
 
 
 def test_zero_actions_hold_commands_despite_measured_drift(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     old = env.ee_setpoint.clone()
     gap, q = env.gap_cmd.clone(), env.q_target.clone()
@@ -73,6 +74,7 @@ def test_zero_actions_hold_commands_despite_measured_drift(monkeypatch):
 
 
 def test_approach_potential_prefers_open_gap_until_grasp_alignment(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     from examples.rl.pick_place import env as module
 
@@ -154,6 +156,7 @@ def test_approach_potential_prefers_open_gap_until_grasp_alignment(monkeypatch):
 
 
 def test_distant_spawn_lift_has_no_negative_transit_potential_jump(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     from examples.rl.pick_place import env as module
 
@@ -241,6 +244,7 @@ def test_distant_spawn_lift_has_no_negative_transit_potential_jump(monkeypatch):
 
 
 def test_make_spawns_is_deterministic_and_within_configured_bounds():
+    pytest.importorskip("genesis")
     import numpy as np
 
     from examples.rl.pick_place.evaluate import make_spawns
@@ -258,6 +262,7 @@ def test_make_spawns_is_deterministic_and_within_configured_bounds():
 
 
 def test_rejected_ik_keeps_command_and_gap_remains_active(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     old = env.ee_setpoint.clone()
     env._solve_ik = lambda target: (env.q_target, torch.ones(2, dtype=torch.bool))
@@ -267,6 +272,7 @@ def test_rejected_ik_keeps_command_and_gap_remains_active(monkeypatch):
 
 
 def test_identical_clipped_actions_have_a_gradient_out_of_saturation(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     env.action_clip, env.reward_scales = 1.0, {}
     raw = torch.tensor([[-1.7, -0.6, -1.0, -2.5], [-1.0, -0.6, -1.0, -1.0]])
@@ -279,6 +285,7 @@ def test_identical_clipped_actions_have_a_gradient_out_of_saturation(monkeypatch
 
 
 def test_get_observations_uses_obs_forces_without_polluting_ground_truth(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     from examples.rl.pick_place import env as module
 
@@ -331,6 +338,7 @@ def test_get_observations_uses_obs_forces_without_polluting_ground_truth(monkeyp
 
 
 def artifact(tmp_path: Path, env: dict, contract: str):
+    torch = pytest.importorskip("torch")
     config = tmp_path / "config.yaml"
     write_training_config(config, task="pick_place", robot_key="xarm6_1305", env=env, reward={}, robot={}, train={})
     checkpoint = tmp_path / "model_0.pt"
@@ -425,6 +433,7 @@ def test_v3_checkpoint_loads_when_contract_matches(tmp_path):
 
 
 def test_public_pick_place_policy_samples_stay_finite_and_bounded() -> None:
+    torch = pytest.importorskip("torch")
     from importlib import metadata
 
     from packaging.version import Version
@@ -464,6 +473,7 @@ def test_public_pick_place_policy_samples_stay_finite_and_bounded() -> None:
 
 
 def test_fixed_learning_rate_guard_checks_every_update() -> None:
+    torch = pytest.importorskip("torch")
     from examples.rl.pick_place.train import _install_fixed_learning_rate_guard
 
     parameter = torch.nn.Parameter(torch.tensor([0.0]))
@@ -489,6 +499,7 @@ def test_fixed_learning_rate_guard_checks_every_update() -> None:
 
 
 def test_checkpoint_ranking_and_acceptance_use_pressing():
+    pytest.importorskip("genesis")
     from examples.rl.pick_place.evaluate import acceptance_passed, checkpoint_score
 
     def summary(success, press, error, touchdown=1.0, high_release=0.0):
@@ -555,6 +566,7 @@ def test_three_seed_runner_preserves_failed_evaluation_and_still_records(monkeyp
 
 
 def test_outer_margin_linear_spring_relaxes_without_dead_zone(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     env.obj = SimpleNamespace(
         get_pos=lambda: torch.tensor([[0.30, 0.00, 0.080], [0.30, 0.00, 0.080]]),
@@ -584,6 +596,7 @@ def test_outer_margin_linear_spring_relaxes_without_dead_zone(monkeypatch):
 
 
 def test_unclamping_ratchet_blocks_negative_jitter_only_after_unclamp_starts(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     env.obj = SimpleNamespace(
         get_pos=lambda: torch.tensor([[0.30, 0.30, 0.016], [0.30, 0.30, 0.016]]),
@@ -612,6 +625,7 @@ def test_unclamping_ratchet_blocks_negative_jitter_only_after_unclamp_starts(mon
 
 
 def test_c10_lift_drive_gives_positive_gradient_at_negative_az_and_no_drop_at_lift(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     from examples.rl.pick_place import env as module
 
@@ -656,6 +670,7 @@ def test_c10_lift_drive_gives_positive_gradient_at_negative_az_and_no_drop_at_li
 
 
 def test_c10_lift_off_xy_damping_active_only_below_15mm(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     # Env 0 cube at 4 mm clearance (< 15 mm) -> damped by 0.35; Env 1 at 25 mm (>= 15 mm) -> full 1.0 XY control.
     env.obj = SimpleNamespace(
@@ -685,6 +700,7 @@ def test_c10_lift_off_xy_damping_active_only_below_15mm(monkeypatch):
 
 
 def test_c10_lift_only_potential_zero_at_rest_and_positive_when_lifted(monkeypatch):
+    torch = pytest.importorskip("torch")
     env = controller(monkeypatch)
     # Env 0 rests on table (0 mm), Env 1 lifted cleanly to 25 mm.
     env.obj = SimpleNamespace(
@@ -907,6 +923,7 @@ def test_pick_place_direct_table_contact_sensor_criteria_gpu() -> None:
 
 
 def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypatch):
+    torch = pytest.importorskip("torch")
     from ufactory.robots.runtime import get_robot_runtime_profile
     from ufactory.simulation import JointServoDrive
 

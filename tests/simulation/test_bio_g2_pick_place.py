@@ -599,6 +599,21 @@ def test_substeps_default_and_config_override(monkeypatch, tmp_path):
     with pytest.raises(SystemExit):
         pick_place_cli.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "16"])
     pytest.importorskip("mujoco")
+    from ufactory.safety.interfaces import CollisionResult
+    from ufactory.simulation import bio_g2_collision
+
+    class _StubBioCollision:
+        def __init__(self, _frames=None) -> None:
+            pass
+
+        def check(self, _q_rad, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
+            del stage, gripper_drive
+            return CollisionResult(colliding=False, min_distance_m=0.08)
+
+        def check_all(self, q_rad, *, stage: str, gripper_drive: float | None = None):
+            return (self.check(q_rad, stage=stage, gripper_drive=gripper_drive),)
+
+    monkeypatch.setattr(bio_g2_collision, "BioG2WorkstationCollisionBackend", _StubBioCollision)
 
     seen = []
     monkeypatch.setattr(

@@ -288,7 +288,10 @@ def test_bio_g2_tcp_in_flange_constant_matches_composed_urdf_fk():
 
 
 @pytest.mark.parametrize(("variant", "open_m"), [("robotiq_2f_85", 0.085), ("robotiq_2f_140", 0.140)])
-def test_robotiq_adapter_mapping_and_sdk_safety_contract(variant: str, open_m: float) -> None:
+def test_robotiq_adapter_mapping_and_sdk_safety_contract(
+    variant: str, open_m: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("ufactory.grippers.adapters.time.sleep", lambda _s: None)
     config = load_runtime_config("xarm6", gripper=variant)
     assert config.gripper is not None
     adapter = create_gripper_adapter(config.gripper)

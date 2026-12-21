@@ -4,14 +4,26 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-
-import genesis as gs
-import torch
+from typing import Any
 
 from ufactory.config import ResolvedRuntimeConfig
 from ufactory.manipulation.packaging.core import packaging_layout
 from ufactory.manipulation.packaging.scene import build_packaging_scene
 from ufactory.simulation import GenesisRuntimeManager
+
+
+def __getattr__(name: str) -> Any:
+    if name == "gs":
+        import genesis as gs_mod
+
+        globals()["gs"] = gs_mod
+        return gs_mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _genesis() -> Any:
+    existing = globals().get("gs")
+    return existing if existing is not None else __getattr__("gs")
 
 
 @dataclass(frozen=True)
@@ -66,6 +78,9 @@ def measure_natural_drop(
         resolved_settle_samples = int(settle_samples)
 
     task = packaging_layout(config)
+    import torch
+
+    gs = _genesis()
     dt = 1.0 / rate_hz
     with GenesisRuntimeManager(config.simulation):
         scene, _robot, block, display = build_packaging_scene(

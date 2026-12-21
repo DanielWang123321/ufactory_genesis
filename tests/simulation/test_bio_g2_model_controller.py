@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -120,6 +121,7 @@ def test_mass_inertia_and_mimic():
 FINGER_JOINT_XYZ = np.array([0.059, 0.0, 0.027])
 
 
+@functools.lru_cache(maxsize=None)
 def _link_meshes(link_name):
     """G2 visual (GLB + visual origin) and collision hulls of one link, in the link frame."""
     trimesh = pytest.importorskip("trimesh")

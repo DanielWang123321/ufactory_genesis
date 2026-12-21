@@ -788,12 +788,27 @@ def _fmt(values: tuple[float, float, float]) -> str:
 
 def _rebase_meshes(elem: ET.Element, src_dir: Path, out_dir: Path | None = None) -> None:
     del out_dir
+    src_dir_str = str(src_dir)
     for mesh in elem.iter("mesh"):
         name = mesh.get("filename")
         if not name or name.startswith(("package://", "file://")):
             continue
-        target = Path(name) if os.path.isabs(name) else src_dir / name
-        mesh.set("filename", target.resolve().as_posix())
+        mesh.set("filename", _resolve_mesh_posix(src_dir_str, name))
+
+
+@lru_cache(maxsize=4096)
+def _resolve_mesh_posix(src_dir_str: str, filename: str) -> str:
+    target = Path(filename) if os.path.isabs(filename) else Path(src_dir_str) / filename
+    return target.resolve().as_posix()
+
+
+@lru_cache(maxsize=4096)
+def _canonical_mesh_rel(urdf_dir_str: str, filename: str, asset_root_str: str) -> str | None:
+    target = (Path(urdf_dir_str) / filename).resolve()
+    asset_root = Path(asset_root_str)
+    if target.is_relative_to(asset_root):
+        return target.relative_to(asset_root).as_posix()
+    return None
 
 
 def _link_ref(joint: ET.Element, tag: str) -> str | None:
@@ -1047,7 +1062,8 @@ def serialize_assembly(robot: ET.Element) -> bytes:
 def canonical_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes:
     """Serialize a URDF with mesh paths normalized relative to ``root`` for portable hashing."""
     urdf_path = Path(urdf).resolve()
-    asset_root = (root or PROJECT_ROOT).resolve()
+    urdf_dir_str = str(urdf_path.parent)
+    asset_root_str = str((root or PROJECT_ROOT).resolve())
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     tree = ET.parse(urdf_path, parser=parser)
     el = tree.getroot()
@@ -1055,9 +1071,9 @@ def canonical_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes
         filename = mesh.get("filename")
         if not filename or filename.startswith(("package://", "file://")):
             continue
-        target = (urdf_path.parent / filename).resolve()
-        if target.is_relative_to(asset_root):
-            mesh.set("filename", target.relative_to(asset_root).as_posix())
+        rel = _canonical_mesh_rel(urdf_dir_str, filename, asset_root_str)
+        if rel is not None:
+            mesh.set("filename", rel)
     return serialize_assembly(el)
 
 

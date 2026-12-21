@@ -6,7 +6,6 @@ import math
 from types import SimpleNamespace
 
 import pytest
-import torch
 
 from ufactory.config import load_runtime_config
 from ufactory.manipulation.packaging import drop as drop_mod
@@ -41,6 +40,7 @@ def test_natural_drop_uses_simulation_rate_and_scales_windows(
     expected_max_steps: int,
     expected_settle_samples: int,
 ) -> None:
+    torch = pytest.importorskip("torch")
     config = load_runtime_config("xarm6", task="packaging_showcase", overrides=overrides)
     recorded_sim_dt: list[float] = []
 

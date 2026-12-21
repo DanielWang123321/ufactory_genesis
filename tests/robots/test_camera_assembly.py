@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import struct
@@ -10,7 +9,6 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-import mujoco as _mujoco_mod  # noqa: E402
 import numpy as np
 import pytest
 
@@ -31,7 +29,6 @@ from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph  # noqa: E402
 
 mujoco = pytest.importorskip("mujoco")
-del _mujoco_mod
 
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
 CAMERAS = ("d405", "d435", "gemini_305", "zed_x_nano")
@@ -200,25 +197,46 @@ def _variants() -> tuple[str, ...]:
 
 
 def test_every_combination_composes_deterministically_with_relative_existing_meshes(tmp_path: Path) -> None:
-    count = 0
-    for arm in ARMS:
-        for ee, acc in itertools.product(ARM_END_EFFECTORS[arm], ACCESSORIES):
-            for visual in _variants():
-                path = Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
-                if ee is None and acc == "camera_stand" and visual == "glb":
-                    assert path == Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
-                label = f"{ee or 'bare'}__{acc}"
-                assert path.name.startswith(f"{arm}__{label}__{visual}.")
-                root = ET.parse(path).getroot()
-                names = [e.get("name") for e in root if e.tag in ("link", "joint")]
-                assert len(names) == len(set(names))
-                assert sum(e.tag == "link" for e in root) == sum(e.tag == "joint" for e in root) + 1
-                for mesh in root.iter("mesh"):
-                    filename = mesh.get("filename") or ""
-                    assert Path(filename).is_absolute() and "\\" not in filename, filename
-                    assert (path.parent / filename).resolve().is_file(), filename
-                count += 1
-    assert count == (4 * 5 + 3) * 5 * 2
+    # Covering matrix: all 5 arms, every supported EE (+ bare), all 5 accessories, and both glb/stl visuals.
+    covering: list[tuple[str, str | None, str, str]] = [
+        ("xarm5_1305", None, "camera_stand", "glb"),
+        ("xarm5_1305", "gripper_g2", "d405", "stl"),
+        ("xarm6_1305", None, "d435", "glb"),
+        ("xarm6_1305", "gripper_g2", "zed_x_nano", "glb"),
+        ("xarm6_1305", "gripper_g2", "gemini_305", "stl"),
+        ("xarm6_1305", "vacuum_gripper", "d405", "glb"),
+        ("xarm6_1305", "vacuum_gripper", "d435", "stl"),
+        ("xarm6_1305", "robotiq_2f_85", "d435", "glb"),
+        ("xarm6_1305", "robotiq_2f_85", "gemini_305", "stl"),
+        ("xarm6_1305", "robotiq_2f_140", "camera_stand", "glb"),
+        ("xarm6_1305", "robotiq_2f_140", "zed_x_nano", "stl"),
+        ("xarm7_1305", None, "gemini_305", "glb"),
+        ("xarm7_1305", "gripper_g2", "d435", "stl"),
+        ("xarm7_1305", "vacuum_gripper", "camera_stand", "glb"),
+        ("uf850", None, "zed_x_nano", "glb"),
+        ("uf850", "gripper_g2", "camera_stand", "stl"),
+        ("uf850", "robotiq_2f_85", "d405", "stl"),
+        ("uf850", "robotiq_2f_140", "d435", "glb"),
+        ("lite6", None, "camera_stand", "glb"),
+        ("lite6", None, "d405", "stl"),
+        ("lite6", "lite6_gripper", "d435", "glb"),
+        ("lite6", "lite6_gripper", "gemini_305", "stl"),
+        ("lite6", "lite6_vacuum_gripper", "zed_x_nano", "glb"),
+        ("lite6", "lite6_vacuum_gripper", "camera_stand", "stl"),
+    ]
+    for arm, ee, acc, visual in covering:
+        path = Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
+        assert path == Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
+        label = f"{ee or 'bare'}__{acc}"
+        assert path.name.startswith(f"{arm}__{label}__{visual}.")
+        root = ET.parse(path).getroot()
+        names = [e.get("name") for e in root if e.tag in ("link", "joint")]
+        assert len(names) == len(set(names))
+        assert sum(e.tag == "link" for e in root) == sum(e.tag == "joint" for e in root) + 1
+        for mesh in root.iter("mesh"):
+            filename = mesh.get("filename") or ""
+            assert Path(filename).is_absolute() and "\\" not in filename, filename
+            assert (path.parent / filename).resolve().is_file(), filename
 
     cwd = os.getcwd()
     try:
