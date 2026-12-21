@@ -347,6 +347,112 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
     assert calls.index("execute_sim") < calls.index("hold_viewer:True")
 
 
+@pytest.mark.parametrize("has_rebind", [True, False])
+def test_run_sim_rebinds_arm_controller_on_ik_ctx(monkeypatch, has_rebind):
+    sentinel_kinematics = object()
+    rebound_calls: list[object] = []
+
+    if has_rebind:
+
+        class _Ctx:
+            def __init__(self):
+                self.scene = SimpleNamespace(step=lambda: None)
+                self.robot_urdf_path = "/tmp/urdf"
+                self.home_qpos = np.zeros(1)
+                self.arm_dof_idx = [0]
+                self.arm_controller = None
+
+            def rebind_arm_controller(self, ctrl):
+                rebound_calls.append(ctrl)
+                self.arm_controller = ctrl
+
+        ctx = _Ctx()
+    else:
+        ctx = SimpleNamespace(
+            scene=SimpleNamespace(step=lambda: None),
+            robot_urdf_path="/tmp/urdf",
+            home_qpos=np.zeros(1),
+            arm_dof_idx=[0],
+            arm_controller=None,
+        )
+
+    monkeypatch.setattr(pick_place, "require_genesis_capabilities", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        pick_place,
+        "load_runtime_config",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            robot=SimpleNamespace(key="lite6"),
+            gripper=SimpleNamespace(adapter="lite6"),
+            motion=SimpleNamespace(rate_hz=50.0),
+            simulation=SimpleNamespace(
+                show_viewer=False, backend="gpu", precision="32", seed=1, g2=SimpleNamespace(speed_percent=50)
+            ),
+            task=SimpleNamespace(parameters={}, allowed_contacts={}),
+        ),
+    )
+    monkeypatch.setattr(pick_place, "_print_summary", lambda _config: None)
+    monkeypatch.setattr(pick_place, "_model_and_hashes", lambda *_args, **_kwargs: (Path("/tmp/urdf"), "u", "c"))
+    monkeypatch.setattr(pick_place, "sha256_file", lambda *_args: "u")
+    monkeypatch.setattr(pick_place, "_backends", lambda *_args, **_kwargs: (sentinel_kinematics, object()))
+    monkeypatch.setattr(pick_place, "_build_program", lambda *_args, **_kwargs: SimpleNamespace(segments=()))
+    monkeypatch.setattr(pick_place, "_json_sha256", lambda _value: "scene")
+    monkeypatch.setattr(
+        pick_place,
+        "create_safety_gate",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            preflight=lambda _program, executor: SimpleNamespace(
+                passed=True,
+                violations=(),
+                program_sha256="p",
+                to_dict=lambda: {},
+            ),
+            approve_simulation=lambda program, preflight: program,
+        ),
+    )
+
+    class _Runtime:
+        def __init__(self, _config):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr(pick_place, "GenesisRuntimeManager", _Runtime)
+    monkeypatch.setattr(pick_place, "_build_ik_scene", lambda *_args, **_kwargs: ctx)
+    monkeypatch.setattr(pick_place, "_open_sim_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        pick_place,
+        "execute_sim",
+        lambda _approved, _runner: SimpleNamespace(
+            place_error_mm=1.0,
+            home_drift_mm=1.0,
+            metric_settle_ticks=1,
+            completed=True,
+            timing_passed=True,
+            transport_passed=True,
+            failure_reason=None,
+        ),
+    )
+    monkeypatch.setattr(pick_place, "_hold_viewer", lambda *_args, **_kwargs: None)
+    monkeypatch.setitem(
+        sys.modules,
+        "ufactory.trajectory.sim_executor",
+        SimpleNamespace(replay_sim=lambda *_args, **_kwargs: None),
+    )
+    monkeypatch.setattr(pick_place, "_write_json", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pick_place, "_print_preflight_start", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pick_place, "_print_preflight_complete", lambda *_args, **_kwargs: None)
+
+    rc = pick_place.main(["--robot", "lite6", "--mode", "sim", "--executor", "servo_cartesian"])
+    assert rc == 0
+    if has_rebind:
+        assert rebound_calls == [sentinel_kinematics]
+    assert ctx.arm_controller is sentinel_kinematics
+
+
 def test_hold_viewer_runs_until_window_closes_and_paces_mirror(monkeypatch, capsys):
     alive_checks = 0
     step_calls = 0

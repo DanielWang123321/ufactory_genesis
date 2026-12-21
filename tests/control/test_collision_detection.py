@@ -982,3 +982,49 @@ def test_hardware_tcp_offset_freeze_guard_and_dynamics_sync_with_settle_window(
     hw.gravity_direction = [0.0, 0.0, 0.0]
     assert ctrl.get_gravity_direction() == (ERROR_NONE, [1.0, 0.0, 0.0])
     np.testing.assert_allclose(ctrl.dynamics.gravity_direction, [1.0, 0.0, 0.0])
+
+
+def test_mark_latched_collision_rebounded_idempotency_and_reset() -> None:
+    from dataclasses import replace
+
+    from ufactory.control.collision_detection import CollisionCheckResult
+
+    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, dynamics_profile="raw")
+    assert ctrl.latched_collision_rebounded is False
+    assert ctrl.mark_latched_collision_rebounded() is False
+
+    q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
+    qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
+    ctrl.reset_state(q, qd)
+    assert ctrl.dynamics is not None
+    tau_bad = ctrl.dynamics.inverse_dynamics(q, qd, np.zeros(6))
+    tau_bad[0] += 25.0
+
+    def _trip() -> CollisionCheckResult:
+        for _ in range(45):
+            res = ctrl.check_collision_feedback(q, qd, tau_measured_nm=tau_bad, dt_s=0.004)
+            if res.triggered:
+                return res
+        pytest.fail("expected C31 collision trigger")
+
+    tripped = _trip()
+    assert ctrl.latched_collision is tripped
+    assert ctrl.latched_collision_rebounded is False
+
+    other = replace(tripped)
+    assert other is not tripped
+    assert ctrl.mark_latched_collision_rebounded(other) is False
+    assert ctrl.latched_collision_rebounded is False
+
+    assert ctrl.mark_latched_collision_rebounded(tripped) is True
+    assert ctrl.latched_collision_rebounded is True
+    assert ctrl.mark_latched_collision_rebounded() is False
+
+    assert ctrl.clean_error() == ERROR_NONE
+    assert ctrl.latched_collision_rebounded is False
+
+    tripped_again = _trip()
+    assert tripped_again is not tripped
+    assert ctrl.latched_collision_rebounded is False
+    assert ctrl.mark_latched_collision_rebounded(tripped_again) is True
+    assert ctrl.latched_collision_rebounded is True

@@ -129,6 +129,12 @@ def test_supported_combinations_parse(view_robot: types.ModuleType, argv: str) -
         ("--robot xarm6 --gripper bio_gripper_g2 --gripper-demo --speed-mm-s 400", "speed_mm_s must be finite"),
         ("--robot xarm6 --gripper gripper_g2 --gripper-demo --speed-percent 101", "speed_percent must be finite"),
         ("--robot xarm6 --gripper gripper_g2 --gripper-demo --force-percent 0", "force_percent must be finite"),
+        ("--robot lite6 --gripper gripper_g2", "lite6 does not support"),
+        ("--robot lite6 --ft-sensor", "--ft-sensor ft_sensor_ai1500 is not supported on lite6"),
+        (
+            "--robot xarm6 --gripper bio_gripper_g2 --camera d435",
+            "--camera d435 does not fit xarm6 with bio_gripper_g2",
+        ),
     ],
 )
 def test_unsupported_combinations_exit_with_usage_error(
@@ -159,8 +165,11 @@ def test_demo_defaults_reach_the_viewer(view_robot: types.ModuleType, viewer_cal
     assert kwargs["floor_z"] == 0.0
 
 
-def test_bare_arm_with_mounting_plate(view_robot: types.ModuleType, viewer_calls: dict[str, tuple]) -> None:
-    assert view_robot.main("--robot xarm6 --headless --mounting-plate".split()) == 0
+@pytest.mark.parametrize(("robot", "expected_floor_z"), [("xarm6", -0.008), ("uf850", -0.010), ("lite6", -0.005)])
+def test_bare_arm_with_mounting_plate(
+    view_robot: types.ModuleType, viewer_calls: dict[str, tuple], robot: str, expected_floor_z: float
+) -> None:
+    assert view_robot.main(f"--robot {robot} --headless --mounting-plate".split()) == 0
     urdf_path, kwargs = viewer_calls["viewer"]
-    assert urdf_path == robot_visual_glb_urdf("xarm6", mounting_plate=True)
-    assert kwargs["floor_z"] < 0.0
+    assert urdf_path == robot_visual_glb_urdf(robot, mounting_plate=True)
+    assert kwargs["floor_z"] == pytest.approx(expected_floor_z)

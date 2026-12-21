@@ -104,3 +104,61 @@ def test_dryrun_real_urdf_mass_matrix_is_physically_plausible(reference):
     assert np.allclose(mass, mass.T, atol=1e-6)
     eig = np.linalg.eigvalsh(mass)
     assert (eig > 0).all()
+
+
+def test_armature_aligned_mass_subtracts_nonzero_armature(reference):
+    q = np.asarray(dynamics_default_configs("xarm6")[1][1], dtype=np.float64)
+    pin_g = np.asarray(reference.gravity(q), dtype=np.float64)
+    m_ref = np.asarray(reference.mass_matrix(q), dtype=np.float64)
+    armature = np.array([0.05, 0.08, 0.06, 0.02, 0.02, 0.01], dtype=np.float64)
+    m_gen = m_ref + np.diag(armature)
+    pose = SafePose("armature_test", q, ee_z_mm=200.0)
+
+    aligned = build_dynamics_sample(
+        pose,
+        GenesisDynamicsSample(
+            q_actual=q,
+            qvel=np.zeros_like(q),
+            pd_hold_tau=pin_g,
+            actual_dof_force=np.zeros_like(q),
+            mass_matrix=m_gen,
+            settled=True,
+            saturated=False,
+            pos_err=0.0,
+            vel_mag=0.0,
+            armature=armature,
+        ),
+        runtime_profile=_RUNTIME,
+        reference=reference,
+        tau_real=pin_g,
+    )
+    unaligned = build_dynamics_sample(
+        pose,
+        GenesisDynamicsSample(
+            q_actual=q,
+            qvel=np.zeros_like(q),
+            pd_hold_tau=pin_g,
+            actual_dof_force=np.zeros_like(q),
+            mass_matrix=m_gen,
+            settled=True,
+            saturated=False,
+            pos_err=0.0,
+            vel_mag=0.0,
+            armature=None,
+        ),
+        runtime_profile=_RUNTIME,
+        reference=reference,
+        tau_real=pin_g,
+    )
+    assert aligned.l3a_mass_rel_fro is not None and aligned.l3a_mass_rel_fro < 1e-12
+    assert unaligned.l3a_mass_rel_fro is not None and unaligned.l3a_mass_rel_fro > 0.05
+
+
+def test_load_reference_backend_optional_fallback_and_required_error(monkeypatch):
+    def _missing(*_args, **_kwargs):
+        raise ImportError("no mujoco")
+
+    monkeypatch.setattr("ufactory.dynamics.reference.MujocoReference", _missing)
+    assert load_reference_backend(_URDF, required=False) is None
+    with pytest.raises(ImportError, match="no mujoco"):
+        load_reference_backend(_URDF, required=True)

@@ -144,11 +144,13 @@ def _training_config(
 
 
 def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
+    import json
+
     pytest.importorskip("rsl_rl")
     from rsl_rl.env import VecEnv as RslVecEnv
-    from rsl_rl.runners import OnPolicyRunner
 
     from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
+    from ufactory.training.runner import ArtifactOnPolicyRunner
 
     env = _SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3, max_steps=2, privileged_obs=True)
     assert isinstance(env, BatchedEnvProtocol)
@@ -219,8 +221,43 @@ def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
             "run_name": "",
         },
     }
-    runner = OnPolicyRunner(wrapped, train_cfg, log_dir=str(tmp_path / "rsl_run"), device="cpu")
+    rsl_dir = tmp_path / "rsl_run"
+    rsl_cfg_path = tmp_path / "config_rsl.yaml"
+    write_training_config(
+        rsl_cfg_path,
+        task="reach",
+        robot_key="xarm6_1305",
+        env={
+            "task_name": "reach",
+            "env_version": 3,
+            "num_obs": 6,
+            "num_actions": 3,
+            "success_distance_m": 0.005,
+        },
+        reward={},
+        robot={"joint_names": ["joint1", "joint2", "joint3"]},
+        train={"framework": "rsl_rl", "algorithm": {"class_name": "PPO"}, "seed": 1},
+    )
+    rsl_training_cfg = load_training_config(rsl_cfg_path)
+    runner = ArtifactOnPolicyRunner(
+        wrapped,
+        train_cfg,
+        log_dir=str(rsl_dir),
+        device="cpu",
+        executor_action_contract="normalized_joint_position_delta",
+    )
+    runner.checkpoint_training_config = rsl_training_cfg
+    runner.checkpoint_env = env
     runner.learn(num_learning_iterations=2, init_at_random_ep_len=True)
+    metrics_lines = (rsl_dir / "training_metrics.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(metrics_lines) == 2
+    for line in metrics_lines:
+        row = json.loads(line)
+        assert {"iteration", "action_std", "loss", "episode"} <= set(row)
+    assert (rsl_dir / "model_1.pt").is_file()
+    assert (rsl_dir / "model_1.checkpoint_manifest.json").is_file()
+    saved, _loaded_cfg, _manifest = validate_and_load_rsl_checkpoint(rsl_dir / "model_1.pt", rsl_cfg_path)
+    assert "episode_length_buf" in saved["infos"]["ufactory_env_state"]
     actor = rsl_rl_inference_policy(runner.get_inference_policy(device="cpu"))
     act = actor(env.get_observations())
     assert act.shape == (4, 3)
@@ -236,9 +273,12 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
         ArtifactCheckpointCallback,
         Sb3VecEnvWrapper,
         apply_vec_normalize_stats,
+        build_sb3_model,
+        build_sb3_ppo_kwargs,
         load_vec_normalize_stats,
         save_sb3_checkpoint,
         sb3_inference_policy,
+        sb3_train_gamma,
         validate_and_load_sb3_checkpoint,
     )
 
@@ -275,20 +315,34 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     keyed_sb3 = Sb3VecEnvWrapper(dict_env, obs_key="policy")
     assert isinstance(keyed_sb3.observation_space, spaces.Box)
 
-    # Real SB3 PPO + VecNormalize + VecMonitor + ArtifactCheckpointCallback + JSON stats
+    # Real SB3 PPO (via build_sb3_model) + VecNormalize + VecMonitor + ArtifactCheckpointCallback + JSON stats
     training_cfg = _training_config(tmp_path)
+    ppo_train_cfg = {
+        "framework": "sb3",
+        "algorithm": "PPO",
+        "seed": 1,
+        "n_steps": 4,
+        "batch_size": 8,
+        "num_mini_batches": 2,
+        "policy_kwargs": {"activation": "elu", "net_arch": [16]},
+        "ppo": {
+            "learning_rate": 3e-4,
+            "n_epochs": 1,
+            "gamma": 0.99,
+            "gae_lambda": 0.95,
+            "clip_range": 0.2,
+            "ent_coef": 0.0,
+            "vf_coef": 0.5,
+            "max_grad_norm": 1.0,
+            "target_kl": None,
+        },
+    }
+    assert sb3_train_gamma(ppo_train_cfg) == pytest.approx(0.99)
+    bad_batch_kwargs = build_sb3_ppo_kwargs({**ppo_train_cfg, "batch_size": 7}, num_envs=4, device="cpu")
+    assert (4 * 4) % bad_batch_kwargs["batch_size"] == 0
     vec_norm = VecNormalize(VecMonitor(sb3_env), norm_obs=True, norm_reward=False, clip_obs=10.0)
-    model = PPO(
-        "MlpPolicy",
-        vec_norm,
-        n_steps=4,
-        batch_size=8,
-        n_epochs=1,
-        policy_kwargs={"net_arch": [16]},
-        device="cpu",
-        seed=1,
-        verbose=0,
-    )
+    model = build_sb3_model(ppo_train_cfg, env=vec_norm, num_envs=4, device="cpu")
+    assert isinstance(model, PPO)
     run_dir = tmp_path / "sb3_ppo"
     cb = ArtifactCheckpointCallback(
         log_dir=run_dir,
@@ -334,9 +388,26 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     )
     assert manifest.framework == "sb3"
     assert restored_stats is not None
-    apply_vec_normalize_stats(restored_env, restored_stats)
+    # validate_and_load_sb3_checkpoint must automatically restore stats onto restored_env
     assert float(restored_env.obs_rms.count) == pytest.approx(count_before)
     assert restored_model.predict(np.zeros((4, 6), dtype=np.float32), deterministic=True)[0].shape == (4, 3)
+
+    # Explicit apply_vec_normalize_stats contract (valid restore + shape mismatch rejection)
+    fresh_norm = VecNormalize(
+        Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3)), norm_obs=True, norm_reward=False
+    )
+    apply_vec_normalize_stats(fresh_norm, restored_stats)
+    assert float(fresh_norm.obs_rms.count) == pytest.approx(count_before)
+    mismatch_norm = VecNormalize(
+        Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=4, obs_dim=4, action_dim=3)), norm_obs=True, norm_reward=False
+    )
+    with pytest.raises(ArtifactError, match="shape mismatch"):
+        apply_vec_normalize_stats(mismatch_norm, restored_stats)
+
+    # sb3_inference_policy with dict vec_stats matches live VecNormalize output
+    dict_policy = sb3_inference_policy(restored_model, device="cpu", vec_normalize=restored_stats, deterministic=True)
+    dict_action = dict_policy(env.get_observations())
+    torch.testing.assert_close(dict_action, action, atol=1e-6, rtol=1e-5)
 
     # Tamper checks: PPO.load must never be called on unverified zip/vec_normalize
     def _forbidden_load(*_args: Any, **_kwargs: Any) -> Any:
@@ -359,6 +430,13 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     sac_base = Sb3VecEnvWrapper(
         _SyntheticBatchedEnv(num_envs=2, obs_dim=6, action_dim=3, max_steps=3, finite_horizon_timeout=True)
     )
+    sac_base.reset()
+    for step_idx in range(3):
+        _obs_s, _rew_s, dones_s, infos_s = sac_base.step(np.zeros((2, 3), dtype=np.float32))
+        if step_idx == 2:
+            assert dones_s.tolist() == [True, True]
+            assert infos_s[0]["TimeLimit.truncated"] is False
+            assert infos_s[1]["TimeLimit.truncated"] is False
     sac_model = SAC(
         "MlpPolicy",
         sac_base,

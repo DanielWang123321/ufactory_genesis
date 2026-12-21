@@ -638,3 +638,69 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         half_y = display_layout.box_outer[1] / 2.0 - display_layout.box_wall
         assert abs(final[0] - display_layout.box_center_xy[0]) < half_x
         assert abs(final[1] - display_layout.box_center_xy[1]) < half_y
+
+
+def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ufactory.manipulation.packaging import simulation as pkg_sim
+    from ufactory.manipulation.packaging.scene import make_layout
+
+    layout = make_layout()
+    for bad_sens in (True, -1, 6):
+        with pytest.raises(ValueError, match="collision_sensitivity"):
+            pkg_sim.init_showcase_robot(object(), layout, object(), collision_sensitivity=bad_sens)
+    with pytest.raises(TypeError, match="collision_rebound"):
+        pkg_sim.init_showcase_robot(object(), layout, object(), collision_rebound=1)  # type: ignore[arg-type]
+
+    torch = pytest.importorskip("torch")
+    from ufactory.robots.paths import robot_urdf
+    from ufactory.simulation import ArmJointTorqueAdapter, JointServoDrive
+
+    cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    urdf_path = str(robot_urdf("xarm6"))
+
+    class _FakeRobot:
+        _ufactory_model_path = urdf_path
+
+        def get_dofs_position(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+        def get_dofs_velocity(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+        def get_dofs_control_force(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+    class _FakeLink:
+        def get_pos(self):
+            return torch.zeros((1, 3), dtype=torch.float32)
+
+    monkeypatch.setitem(pkg_sim.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
+    monkeypatch.setattr(
+        pkg_sim,
+        "_setup_robot",
+        lambda *_a, **_kw: (
+            _FakeLink(),
+            _FakeLink(),
+            _FakeLink(),
+            list(range(6)),
+            [6],
+            [6],
+            torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
+        ),
+    )
+    monkeypatch.setattr(pkg_sim, "_init_home_qpos", lambda *_a, **_kw: torch.zeros((1, 7), dtype=torch.float32))
+    monkeypatch.setattr(pkg_sim, "_measure_finger_offset", lambda *_a, **_kw: 0.17)
+    monkeypatch.setattr(JointServoDrive, "from_runtime_profile", lambda *_a, **_kw: object())
+    monkeypatch.setattr("ufactory.simulation.reset_arm_servo", lambda *_a, **_kw: None)
+
+    ctx = pkg_sim.init_showcase_robot(
+        _FakeRobot(),
+        layout,
+        SimpleNamespace(step=lambda: None),
+        runtime_config=cfg,
+        calibrated_g2=False,
+    )
+    assert isinstance(ctx.arm_torque_adapter, ArmJointTorqueAdapter)
+    assert ctx.arm_torque_adapter.arm_controller is ctx.arm_controller

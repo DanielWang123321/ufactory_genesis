@@ -979,3 +979,355 @@ def test_pick_place_apply_action_routes_arm_servo_without_droop_offset(monkeypat
     assert step_calls == [False, False, False, False, True]
     # Without legacy +0.0036 m hack, target_z relaxes strictly to table_ee_z=0.185 (not 0.1886).
     assert env.ee_setpoint[0, 2].item() == pytest.approx(0.185, abs=1e-6)
+
+
+def test_step_separates_ground_truth_and_noisy_obs_forces(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from examples.rl.pick_place import env as module
+
+    env = controller(monkeypatch)
+    env.device = torch.device("cpu")
+    env.action_clip = 1.0
+    env.episode_length_buf = torch.zeros(2, dtype=torch.long)
+    env.max_episode_length = 100
+    env.total_env_steps = 0
+    env.num_obs = 70
+    env.reward_gamma = 0.99
+    env.reward_scales = {}
+    env.env_cfg = {}
+    env.object_mass_kg = 0.05
+    env.table_overload_margin_n = 2.0
+    env.near_table_m = 0.02
+    env.max_near_table_descent_m_s = 0.05
+    env.contact_rewarded = torch.zeros(2, dtype=torch.bool)
+    env.touchdown_rewarded = torch.zeros(2, dtype=torch.bool)
+    env.place_rewarded = torch.zeros(2, dtype=torch.bool)
+    env.ep_return = torch.zeros(2)
+    env.prev_raw_table_force = torch.zeros(2)
+    env.table_force = torch.zeros(2)
+    env.robot_table_force = torch.zeros(2)
+    env.robot_table_contact = torch.zeros(2, dtype=torch.bool)
+    env.pre_lift_grip_steps = torch.zeros(2, dtype=torch.long)
+    env.ik_rejects = torch.zeros(2)
+    env.episode_id = torch.zeros(2, dtype=torch.long)
+    env.scenario_id = torch.zeros(2, dtype=torch.long)
+    env.target_xy = torch.tensor([[0.3, 0.3]])
+    obj_pos = torch.tensor([[0.3, 0.0, 0.015]]).repeat(2, 1)
+    pads = obj_pos.clone()
+    env.obj = SimpleNamespace(
+        get_pos=lambda: obj_pos,
+        get_quat=lambda: torch.tensor([[1.0, 0.0, 0.0, 0.0]]).repeat(2, 1),
+        get_vel=lambda: torch.zeros(2, 3),
+        get_ang=lambda: torch.zeros(2, 3),
+    )
+    env.robot = SimpleNamespace(
+        get_dofs_position=lambda _idx: torch.zeros(2, 6),
+        get_dofs_velocity=lambda _idx: torch.zeros(2, 6),
+    )
+    env.ee_link = SimpleNamespace(get_pos=lambda: env.ee_setpoint.clone(), get_vel=lambda: torch.zeros(2, 3))
+    env.g2_model, env.left_finger_link, env.right_finger_link = None, None, None
+    monkeypatch.setattr(module, "pad_centers", lambda *args: (pads, pads))
+    env.measured_gap = lambda: torch.full((2,), 0.03)
+    env._step_physics = lambda _q: None
+    env._potential = lambda: torch.zeros(2)
+    env._lift_only_potential = lambda: torch.zeros(2)
+    env.reset_idx = lambda _idx: None
+
+    gt_f = torch.tensor([[0.0, 0.0, 10.0], [0.0, 0.0, 12.0]])
+    obs_f = torch.tensor([[0.0, 0.0, 3.0], [0.0, 0.0, 4.0]])
+    sensor = SimpleNamespace(read_ground_truth=lambda: gt_f, read=lambda: obs_f)
+    env.left_contact_sensor = sensor
+    env.right_contact_sensor = sensor
+    env.table_obj_contact_sensor = SimpleNamespace(read=lambda: torch.zeros(2, 3))
+    env.table_robot_force_sensor = SimpleNamespace(read=lambda: torch.zeros(2, 3))
+    env.table_robot_contact_sensor = SimpleNamespace(read=lambda: torch.zeros(2, dtype=torch.bool))
+
+    seen_forces: list[torch.Tensor] = []
+
+    def _update(_obj, _quat, forces, *_args, **_kw):
+        seen_forces.append(forces.clone())
+        z_bool = torch.zeros(2, dtype=torch.bool)
+        return {
+            "success": z_bool,
+            "drag_failed": z_bool,
+            "tilt_failed": z_bool,
+            "dropped": z_bool,
+            "press_failed": z_bool,
+            "high_release": z_bool,
+            "collision_failed": z_bool,
+            "stable_contact": z_bool,
+            "quality_ok": z_bool,
+            "first_release": z_bool,
+            "in_target_xy": z_bool,
+            "first_carry": z_bool,
+            "first_lift_clear": z_bool,
+            "first_touchdown": z_bool,
+            "any_contact": z_bool,
+            "press_increment": torch.zeros(2),
+            "recontact": z_bool,
+        }
+
+    env.metrics = SimpleNamespace(
+        update=_update,
+        high_release=torch.zeros(2, dtype=torch.bool),
+        ever_lifted_clear=torch.zeros(2, dtype=torch.bool),
+        touchdown_seen=torch.zeros(2, dtype=torch.bool),
+        release_confirmed=torch.zeros(2, dtype=torch.bool),
+        target_error=torch.zeros(2),
+        clearance=torch.zeros(2),
+        max_press=torch.zeros(2),
+        max_drag=torch.zeros(2),
+        max_tilt_deg=torch.zeros(2),
+        release_height=torch.zeros(2),
+        ever_carried=torch.zeros(2, dtype=torch.bool),
+        max_table_force=torch.zeros(2),
+        max_place_table_force=torch.zeros(2),
+        max_held_table_force=torch.zeros(2),
+        max_robot_table_force=torch.zeros(2),
+        touchdown_ee_z=torch.zeros(2),
+        min_ee_z=torch.zeros(2),
+        hold_steps=torch.zeros(2, dtype=torch.long),
+        required_hold_steps=10,
+        release_max_height=0.003,
+        place_clearance=0.002,
+        spawn_xy=torch.zeros(2, 2),
+        max_held_z=torch.full((2,), 0.015),
+        finger_contact=torch.zeros(2, 2, dtype=torch.bool),
+    )
+
+    env._finger_sensor_imperfect = True
+    obs, *_ = env.step(torch.zeros(2, 4))
+    torch.testing.assert_close(env.forces, torch.tensor([[10.0, 10.0], [12.0, 12.0]]))
+    torch.testing.assert_close(seen_forces[-1], env.forces)
+    torch.testing.assert_close(env.obs_forces, torch.tensor([[3.0, 3.0], [4.0, 4.0]]))
+    torch.testing.assert_close(obs[:, 45:47], (env.obs_forces / 20.0).clamp(0, 1))
+
+    env._finger_sensor_imperfect = False
+    obs_clean, *_ = env.step(torch.zeros(2, 4))
+    assert env.forces is env.obs_forces
+    torch.testing.assert_close(env.forces, torch.tensor([[3.0, 3.0], [4.0, 4.0]]))
+    torch.testing.assert_close(obs_clean[:, 45:47], (env.obs_forces / 20.0).clamp(0, 1))
+
+
+def test_reset_idx_calls_reset_scene_sensors_when_imperfect(monkeypatch):
+    torch = pytest.importorskip("torch")
+    from examples.rl.pick_place import env as module
+
+    env = controller(monkeypatch)
+    monkeypatch.setattr(module, "gs", SimpleNamespace(tc_float=torch.float32))
+    env.device = torch.device("cpu")
+    env.home_q = torch.zeros(1, 6)
+    env.all_gripper_dof_idx = [6]
+    env.pre_grasp_gap_m = 0.05
+    env.fixed_spawns = None
+    env.spawn_xy_lower = torch.tensor([0.30, -0.20])
+    env.spawn_xy_upper = torch.tensor([0.50, 0.20])
+    env.scenario_id = torch.zeros(2, dtype=torch.long)
+    env.episode_length_buf = torch.ones(2, dtype=torch.long)
+    env.ep_return = torch.ones(2)
+    env.contact_rewarded = torch.ones(2, dtype=torch.bool)
+    env.touchdown_rewarded = torch.ones(2, dtype=torch.bool)
+    env.place_rewarded = torch.ones(2, dtype=torch.bool)
+    env.pre_lift_grip_steps = torch.ones(2, dtype=torch.long)
+    env.ik_rejects = torch.ones(2)
+    env.episode_id = torch.zeros(2, dtype=torch.long)
+    env.gap_cmd = torch.zeros(2)
+    env.forces = torch.ones(2, 2)
+    env.obs_forces = torch.ones(2, 2)
+    env.table_force = torch.ones(2)
+    env.prev_raw_table_force = torch.ones(2)
+    env.robot_table_force = torch.ones(2)
+    env.robot_table_contact = torch.ones(2, dtype=torch.bool)
+    env.last_actions = torch.ones(2, 4)
+    env.scene = object()
+    robot_calls: list[str] = []
+    env.robot = SimpleNamespace(
+        set_dofs_position=lambda *_a, **_kw: robot_calls.append("set"),
+        control_dofs_position=lambda *_a, **_kw: robot_calls.append("ctrl"),
+    )
+    env.obj = SimpleNamespace(set_pos=lambda *_a, **_kw: None, set_quat=lambda *_a, **_kw: None)
+    env.metrics = SimpleNamespace(reset=lambda *_a, **_kw: None)
+    env.g2_model = SimpleNamespace(linkage=SimpleNamespace(drive_for_gap_m=lambda _g: 0.2))
+    env.g2_controller = SimpleNamespace(reset=lambda *_a, **_kw: None)
+
+    sensor_resets: list[tuple[object, list[int]]] = []
+    monkeypatch.setattr(module, "reset_scene_sensors", lambda scene, idx: sensor_resets.append((scene, idx.tolist())))
+
+    # Empty idx returns early without touching robot or sensors
+    env._finger_sensor_needs_reset = True
+    env.reset_idx(torch.tensor([], dtype=torch.long))
+    assert robot_calls == []
+    assert sensor_resets == []
+
+    # Imperfect sensor triggers reset_scene_sensors for requested env only
+    env.reset_idx(torch.tensor([1]))
+    assert sensor_resets == [(env.scene, [1])]
+    assert env.forces[1].tolist() == [0.0, 0.0]
+    assert env.obs_forces[1].tolist() == [0.0, 0.0]
+    assert env.forces[0].tolist() == [1.0, 1.0]
+
+    # Non-imperfect sensor skips reset_scene_sensors
+    sensor_resets.clear()
+    env._finger_sensor_needs_reset = False
+    env.reset_idx(torch.tensor([0]))
+    assert sensor_resets == []
+
+
+def test_fixed_learning_rate_guard_clamps_std_range():
+    import math
+
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("genesis")
+    from examples.rl.pick_place.train import _install_fixed_learning_rate_guard
+
+    cfg = {"algorithm": {"schedule": "fixed", "learning_rate": 3e-5}}
+    cases = [
+        ("dist_std", torch.tensor([0.05, 0.30, 0.90]), torch.tensor([0.16, 0.30, 0.65])),
+        (
+            "dist_log_std",
+            torch.tensor([math.log(0.05), math.log(0.90)]),
+            torch.tensor([math.log(0.16), math.log(0.65)]),
+        ),
+        ("actor_std", torch.tensor([0.01, 0.40, 2.0]), torch.tensor([0.16, 0.40, 0.65])),
+        (
+            "actor_log_std",
+            torch.tensor([math.log(0.01), math.log(2.0)]),
+            torch.tensor([math.log(0.16), math.log(0.65)]),
+        ),
+    ]
+    for kind, initial, expected in cases:
+        param = torch.nn.Parameter(torch.tensor([0.0]))
+        optimizer = torch.optim.Adam([param], lr=3e-5)
+        tensor = initial.clone()
+        if kind == "dist_std":
+            actor = SimpleNamespace(distribution=SimpleNamespace(std_param=tensor))
+        elif kind == "dist_log_std":
+            actor = SimpleNamespace(distribution=SimpleNamespace(log_std_param=tensor))
+        elif kind == "actor_std":
+            actor = SimpleNamespace(std=tensor)
+        else:
+            actor = SimpleNamespace(log_std=tensor)
+        runner = SimpleNamespace(
+            alg=SimpleNamespace(learning_rate=3e-5, optimizer=optimizer, actor=actor, update=lambda: None)
+        )
+        _install_fixed_learning_rate_guard(runner, cfg)
+        runner.alg.update()
+        torch.testing.assert_close(tensor, expected, atol=1e-6, rtol=1e-5)
+
+
+def test_pick_place_sb3_config_checkpoint_and_inference(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("stable_baselines3")
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.vec_env import VecNormalize
+
+    from ufactory.training import (
+        TERMINAL_OBS_ENV_IDS_KEY,
+        TERMINAL_OBSERVATIONS_KEY,
+        build_pick_place_task_configs,
+        build_sb3_train_config,
+        detect_checkpoint_framework,
+    )
+    from ufactory.training.sb3 import (
+        Sb3VecEnvWrapper,
+        build_sb3_model,
+        save_sb3_checkpoint,
+        sb3_inference_policy,
+        validate_and_load_sb3_checkpoint,
+    )
+
+    class _MiniPickPlaceEnv:
+        num_envs = 2
+        num_obs = 70
+        num_actions = 4
+        max_episode_length = 4
+        device = torch.device("cpu")
+        action_bounds = (-1.0, 1.0)
+        cfg = {"num_envs": 2}
+
+        def __init__(self) -> None:
+            self.episode_length_buf = torch.zeros(2, dtype=torch.int64)
+
+        def get_observations(self):
+            return torch.zeros(2, 70, dtype=torch.float32)
+
+        def reset(self):
+            self.episode_length_buf.zero_()
+            return self.get_observations(), {}
+
+        def step(self, _actions):
+            self.episode_length_buf += 1
+            done = self.episode_length_buf >= self.max_episode_length
+            extras: dict = {}
+            if done.any():
+                idx = done.nonzero(as_tuple=False).flatten()
+                extras[TERMINAL_OBSERVATIONS_KEY] = self.get_observations()[idx]
+                extras[TERMINAL_OBS_ENV_IDS_KEY] = idx
+                self.episode_length_buf[idx] = 0
+            return self.get_observations(), torch.zeros(2), done, torch.zeros_like(done), extras
+
+    recipe = Path(__file__).resolve().parents[2] / "examples/rl/pick_place/recipe.yaml"
+    expected_env, reward_cfg, robot_cfg = build_pick_place_task_configs("xarm6", recipe_path=recipe)
+    train_cfg = build_sb3_train_config(
+        recipe,
+        experiment_name="pp_sb3_test",
+        max_iterations=1,
+        num_envs=2,
+        seed=7,
+    )
+    assert train_cfg["framework"] == "sb3"
+    assert train_cfg["algorithm"] == "PPO"
+    assert train_cfg["vec_normalize"]["norm_obs"] is False
+
+    vec_norm = VecNormalize(Sb3VecEnvWrapper(_MiniPickPlaceEnv()), norm_obs=True, norm_reward=False, clip_obs=10.0)
+    model = build_sb3_model(train_cfg, env=vec_norm, num_envs=2, device="cpu")
+    config_path = tmp_path / "config.yaml"
+    write_training_config(
+        config_path,
+        task="pick_place",
+        robot_key="xarm6_1305",
+        env=expected_env,
+        reward=reward_cfg,
+        robot=robot_cfg,
+        train=train_cfg,
+    )
+    loaded_cfg = load_training_config(config_path)
+    ckpt = save_sb3_checkpoint(
+        model,
+        tmp_path / "model_0.zip",
+        training_config=loaded_cfg,
+        executor_action_contract=PICK_PLACE_ACTION_CONTRACT,
+        vec_normalize=vec_norm,
+        algorithm="PPO",
+    )
+    assert detect_checkpoint_framework(ckpt, config_path) == "sb3"
+    restored_model, vec_stats, _cfg, manifest = validate_and_load_sb3_checkpoint(
+        ckpt,
+        config_path,
+        expected_task="pick_place",
+        expected_robot_key="xarm6_1305",
+        expected_runtime_config_sha256=expected_env["runtime_config_sha256"],
+        expected_runtime_env=expected_env,
+    )
+    assert manifest.framework == "sb3"
+    policy = sb3_inference_policy(restored_model, device="cpu", vec_normalize=vec_stats, deterministic=True)
+    act = policy(torch.zeros(2, 70))
+    assert act.shape == (2, 4)
+    assert torch.isfinite(act).all()
+
+    monkeypatch.setattr(
+        PPO,
+        "load",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("PPO.load called before env check")),
+    )
+    tampered_env = deepcopy(expected_env)
+    tampered_env["action_scale"] = 0.02
+    with pytest.raises(ArtifactError, match="runtime config body"):
+        validate_and_load_sb3_checkpoint(
+            ckpt,
+            config_path,
+            expected_task="pick_place",
+            expected_robot_key="xarm6_1305",
+            expected_runtime_config_sha256=expected_env["runtime_config_sha256"],
+            expected_runtime_env=tampered_env,
+        )

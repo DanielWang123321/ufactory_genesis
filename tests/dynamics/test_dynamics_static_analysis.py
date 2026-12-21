@@ -314,3 +314,98 @@ def test_build_dynamics_sample_evaluates_current_friction_band():
     )
     assert sample_bad.tau_current_band_status == "fail"
     assert any("Kt*I friction band" in w for w in sample_bad.static_warnings)
+
+
+def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
+    from ufactory.dynamics.analysis import (
+        evaluate_pd_hold_gate,
+        genesis_sample_for_torque_compare,
+    )
+
+    runtime = get_robot_runtime_profile("xarm5")
+    limits = np.asarray(runtime.arm.effort_limits, dtype=np.float64)
+    target_q = np.zeros(5, dtype=np.float64)
+
+    # Settled & unsaturated -> ok
+    ok_sample = GenesisDynamicsSample(
+        q_actual=target_q,
+        qvel=np.zeros(5),
+        pd_hold_tau=np.zeros(5),
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+    )
+    ok_gate = evaluate_pd_hold_gate(ok_sample, target_q, runtime_profile=runtime, reference=None)
+    assert ok_gate.block_hardware is False
+    assert ok_gate.reason == "ok"
+
+    # Case 1: unsettled, no joint saturated
+    unsettled = GenesisDynamicsSample(
+        q_actual=target_q + 0.01,
+        qvel=np.zeros(5),
+        pd_hold_tau=np.zeros(5),
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=False,
+        saturated=False,
+        pos_err=0.01,
+        vel_mag=0.0,
+    )
+    g1 = evaluate_pd_hold_gate(unsettled, target_q, runtime_profile=runtime, reference=None)
+    assert g1.block_hardware is True and g1.reason == "not_settled"
+
+    # Case 2: saturated, reference=None
+    sat_tau = np.zeros(5, dtype=np.float64)
+    sat_tau[3] = limits[3]
+    q_err = np.zeros(5, dtype=np.float64)
+    q_err[3] = 0.08
+    saturated = GenesisDynamicsSample(
+        q_actual=q_err,
+        qvel=np.zeros(5),
+        pd_hold_tau=sat_tau,
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=True,
+        saturated=True,
+        pos_err=0.08,
+        vel_mag=0.0,
+    )
+    g2 = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=None)
+    assert g2.block_hardware is True and g2.reason == "saturated"
+
+    # Case 3: saturated, reference.gravity raises
+    bad_ref = MagicMock()
+    bad_ref.gravity.side_effect = RuntimeError("ref unavailable")
+    g3 = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=bad_ref)
+    assert g3.block_hardware is True and g3.reason == "saturated"
+
+    # Case 4a: saturated joint has high true gravity (|pin_G| >= limits * 0.25)
+    high_g_ref = MagicMock()
+    high_g = np.zeros(5, dtype=np.float64)
+    high_g[3] = limits[3] * 0.5
+    high_g_ref.gravity.return_value = high_g
+    g4a = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=high_g_ref)
+    assert g4a.block_hardware is True and g4a.reason == "saturated"
+    assert genesis_sample_for_torque_compare(saturated, g4a) is saturated
+
+    # Case 4b: saturated joint is tracking-limited, but another non-saturated joint has larger error
+    other_err = q_err.copy()
+    other_err[1] = 0.20
+    saturated_other_worst = GenesisDynamicsSample(
+        q_actual=other_err,
+        qvel=np.zeros(5),
+        pd_hold_tau=sat_tau,
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=True,
+        saturated=True,
+        pos_err=0.20,
+        vel_mag=0.0,
+    )
+    low_g_ref = MagicMock()
+    low_g_ref.gravity.return_value = np.zeros(5, dtype=np.float64)
+    g4b = evaluate_pd_hold_gate(saturated_other_worst, target_q, runtime_profile=runtime, reference=low_g_ref)
+    assert g4b.block_hardware is True and g4b.reason == "saturated"

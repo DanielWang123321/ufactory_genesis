@@ -841,7 +841,13 @@ class SafetyGate:
                     },
                 )
             )
-        digest = program_sha256(program)
+        try:
+            digest = program_sha256(program)
+        except (AssertionError, TypeError, ValueError) as exc:
+            violations.append(_violation(ViolationType.INVALID_INPUT, "program", f"cannot hash program: {exc}"))
+            digest = hashlib.sha256(
+                f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:{exc}".encode()
+            ).hexdigest()
         checks.append(
             PreflightCheck(
                 "total",

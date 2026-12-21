@@ -30,6 +30,9 @@ CANONICAL_ROBOTS = ("lite6", "xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850")
 
 def test_presets_and_config_validation() -> None:
     assert set(JOINT_SERVO_LAG_PRESETS.keys()) == set(CANONICAL_ROBOTS)
+    assert JOINT_SERVO_LAG_PRESETS["lite6"].delay_ms == (32.0, 36.0, 36.0, 20.0, 36.0, 20.0)
+    assert JOINT_SERVO_LAG_PRESETS["xarm6_1305"].lpf_tau_ms == (54.0, 56.0, 56.0, 62.0, 62.0, 62.0)
+    assert JOINT_SERVO_LAG_PRESETS["uf850"].delay_ms[:3] == (20.0, 20.0, 20.0)
     for rkey in CANONICAL_ROBOTS:
         rt = get_robot_runtime_profile(rkey)
         spec = JOINT_SERVO_LAG_PRESETS[rkey]
@@ -300,9 +303,19 @@ def test_resolved_runtime_config_and_shared_helpers() -> None:
         def control_dofs_position_velocity(self, pos, vel, _idx):
             recorded["servo_cmd"] = (pos.clone(), vel.clone())
 
+    from ufactory.dynamics.calibration import resolve_arm_joint_dynamics
+
     entity = _FakeEntity()
     JointServoDrive.configure_entity(entity, list(range(6)), runtime_profile=cfg)
+    _profile_name, dyn_values = resolve_arm_joint_dynamics(cfg)
+    assert dyn_values is not None
     np.testing.assert_allclose(recorded["kp"], np.asarray(cfg.arm.kp), rtol=1e-5)
+    np.testing.assert_allclose(recorded["kv"], np.asarray(cfg.arm.kv), rtol=1e-5)
+    np.testing.assert_allclose(recorded["lo"], np.asarray(cfg.arm.force_lower_nm), rtol=1e-5)
+    np.testing.assert_allclose(recorded["hi"], np.asarray(cfg.arm.force_upper_nm), rtol=1e-5)
+    np.testing.assert_allclose(recorded["armature"], np.asarray(dyn_values.armature), rtol=1e-5)
+    np.testing.assert_allclose(recorded["damping"], np.asarray(dyn_values.damping), rtol=1e-5)
+    np.testing.assert_allclose(recorded["frictionloss"], np.asarray(dyn_values.frictionloss), rtol=1e-5)
 
     ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
     q0 = np.array([0.0, -0.4, -0.5, 0.0, 0.3, 0.0], dtype=np.float64)
@@ -376,6 +389,53 @@ def test_joint_servo_partial_reset_reseed_flags_without_sync() -> None:
     torch.testing.assert_close(drv._delay_q_buf[1], q_cmd[1].unsqueeze(0).expand_as(drv._delay_q_buf[1]))
 
 
+def test_velocity_clamp_heterogeneous_delay_wraparound_target_qd_and_dynamic_dt() -> None:
+    # 1. Velocity clamp caps v_ref before Velocity-PI integration
+    cfg_clamp = JointServoConfig(
+        kp=(100.0,),
+        kv=(10.0,),
+        effort_limits=(100.0,),
+        integral_time_s=0.1,
+        velocity_limit_rad_s=(1.0,),
+    )
+    drv_clamp = JointServoDrive(cfg_clamp, dtype=torch.float64)
+    drv_clamp.reset(initial_q=[0.0])
+    out_clamp = drv_clamp.step([2.0], [0.0], [0.0], dt_s=0.01)
+    assert out_clamp.integral_torque_nm.item() == pytest.approx((10.0 / 0.1) * 1.0 * 0.01, abs=1e-12)
+
+    # 2. Heterogeneous pure delay + ring-buffer wrap-around + delayed target_qd
+    cfg_het = JointServoConfig(
+        kp=(100.0, 100.0),
+        kv=(10.0, 10.0),
+        effort_limits=(100.0, 100.0),
+        integral_time_s=None,
+        delay_ms=(4.0, 12.0),
+        lpf_tau_ms=(0.0, 0.0),
+    )
+    drv_het = JointServoDrive(cfg_het, dtype=torch.float64)
+    drv_het.reset(initial_q=[0.0, 0.0])
+    zeros = torch.zeros((1, 2), dtype=torch.float64)
+    q_hist: list[list[float]] = []
+    qd_hist: list[list[float]] = []
+    for k in range(12):
+        q_k = [0.1 * k, -0.2 * k]
+        qd_k = [1.0 + k, -2.0 - k]
+        q_hist.append(q_k)
+        qd_hist.append(qd_k)
+        out = drv_het.step(q_k, zeros, zeros, dt_s=0.004, target_qd=qd_k)
+        if k >= 4:
+            assert out.filtered_target_q_rad[0, 0].item() == pytest.approx(q_hist[k - 1][0], abs=1e-12)
+            assert out.filtered_target_q_rad[0, 1].item() == pytest.approx(q_hist[k - 3][1], abs=1e-12)
+            assert out.filtered_target_qd_rad_s[0, 0].item() == pytest.approx(qd_hist[k - 1][0], abs=1e-12)
+            assert out.filtered_target_qd_rad_s[0, 1].item() == pytest.approx(qd_hist[k - 3][1], abs=1e-12)
+
+    # 3. Dynamic dt_s change rebuilds ring buffer cleanly with fractional interpolation
+    out_dyn = drv_het.step([1.0, 1.0], zeros, zeros, dt_s=0.005, target_qd=[0.0, 0.0])
+    assert drv_het._buf_dt_s == pytest.approx(0.005)
+    assert torch.isfinite(out_dyn.filtered_target_q_rad).all()
+    assert torch.isfinite(out_dyn.filtered_target_qd_rad_s).all()
+
+
 def _build_xarm6_with_3kg_payload_urdf(tmp_path: Path) -> Path:
     src = Path(robot_urdf("xarm6")).resolve()
     root = ET.parse(src).getroot()
@@ -437,10 +497,9 @@ def test_xarm6_3kg_extended_hold_without_droop(tmp_path: Path) -> None:
     ee_target_m = ctrl.chain.forward_matrix(q_target, include_tcp=False)[:3, 3]
 
     def run_mode(mode: str) -> tuple[float, float]:
-        if getattr(gs, "_initialized", False):
-            gs.destroy()
-        gs.init(backend=gs.gpu, logging_level="warning")
-        try:
+        from ufactory.simulation import GenesisRuntimeManager
+
+        with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
             scene = gs.Scene(
                 sim_options=gs.options.SimOptions(dt=0.02, substeps=8),
                 rigid_options=make_rigid_options(gs),
@@ -515,9 +574,6 @@ def test_xarm6_3kg_extended_hold_without_droop(tmp_path: Path) -> None:
                 ee_errors_mm.append(float(np.linalg.norm(ee_pos - ee_target_m) * 1000.0))
 
             return ee_errors_mm[-1], max(ee_errors_mm)
-        finally:
-            if getattr(gs, "_initialized", False):
-                gs.destroy()
 
     final_pd, _ = run_mode("pure_pd")
     final_ppi, max_dip_ppi = run_mode("servo_ppi")

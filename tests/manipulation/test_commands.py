@@ -16,6 +16,12 @@ from ufactory.manipulation.commands import (
     ensure_program_start as _ensure_program_start,
 )
 from ufactory.manipulation.commands import (
+    plan_ingress_program as _plan_ingress_program,
+)
+from ufactory.manipulation.commands import (
+    prepare_real_gripper_sender as _prepare_real_gripper_sender,
+)
+from ufactory.manipulation.commands import (
     sdk_sim_feedback as _sdk_sim_feedback,
 )
 from ufactory.manipulation.commands import (
@@ -528,3 +534,226 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_ingress():
             max_drift_rad=0.01,
         )
     assert not any(call[0] == "set_position" for call in arm_c.calls)
+
+
+def test_plan_ingress_program_servo_j_and_cartesian():
+    from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
+
+    cfg = load_runtime_config("xarm6")
+    q_home = np.asarray([0.0, -0.5, 0.0, 0.0, 0.5, 0.0], dtype=np.float64)
+    dummy_prog = Program([], rate=50.0, robot_key=cfg.robot.key)
+    home_xyz = np.asarray([0.30, 0.00, 0.30], dtype=np.float64)
+
+    # servo_j within tolerance
+    t_at_home = XArmTransport(_FakeArm(q_home + 0.005), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    plan_ok = _plan_ingress_program(
+        t_at_home,
+        config=cfg,
+        kinematics=None,
+        main_program=dummy_prog,
+        executor="servo_j",
+        q_home=q_home,
+        home_xyz_m=home_xyz,
+    )
+    assert plan_ok.required is False
+    assert plan_ok.program is None
+    np.testing.assert_allclose(plan_ok.target_q, q_home)
+
+    # servo_j missing q_home
+    with pytest.raises(RuntimeError, match="requires q_home"):
+        _plan_ingress_program(
+            t_at_home,
+            config=cfg,
+            kinematics=None,
+            main_program=dummy_prog,
+            executor="servo_j",
+            q_home=None,
+            home_xyz_m=home_xyz,
+        )
+
+    # servo_j far from q_home
+    q_far = q_home + np.asarray([0.2, -0.1, 0.05, 0.0, 0.0, 0.0], dtype=np.float64)
+    t_far = XArmTransport(_FakeArm(q_far), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    plan_j = _plan_ingress_program(
+        t_far,
+        config=cfg,
+        kinematics=None,
+        main_program=dummy_prog,
+        executor="servo_j",
+        q_home=q_home,
+        home_xyz_m=home_xyz,
+    )
+    assert plan_j.required is True
+    assert plan_j.program is not None
+    assert [seg.label for seg in plan_j.program.segments] == ["preposition"]
+    np.testing.assert_allclose(plan_j.program.segments[0].q_start, q_far)
+    np.testing.assert_allclose(plan_j.program.segments[0].q_end, q_home)
+
+    # servo_cartesian already at home
+    arm_cart_home = _FakeArm(q_home, xyz_mm=home_xyz * 1000.0)
+    t_cart_home = XArmTransport(arm_cart_home, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    plan_c_ok = _plan_ingress_program(
+        t_cart_home,
+        config=cfg,
+        kinematics=SimpleNamespace(forward=lambda _q: np.asarray([*home_xyz, *GRIPPER_DOWN_QUAT_XYZW])),
+        main_program=dummy_prog,
+        executor="servo_cartesian",
+        q_home=q_home,
+        home_xyz_m=home_xyz,
+    )
+    assert plan_c_ok.required is False
+    assert plan_c_ok.program is None
+
+    # servo_cartesian far in xyz and tilted orientation
+    angle = 0.4
+    tilted_quat = np.asarray([np.cos(angle / 2), np.sin(angle / 2), 0.0, 0.0], dtype=np.float64)
+    arm_cart_far = _FakeArm(q_far, xyz_mm=np.asarray([100.0, 50.0, 120.0]))
+    t_cart_far = XArmTransport(arm_cart_far, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    plan_c = _plan_ingress_program(
+        t_cart_far,
+        config=cfg,
+        kinematics=SimpleNamespace(forward=lambda _q: np.asarray([0.10, 0.05, 0.12, *tilted_quat])),
+        main_program=dummy_prog,
+        executor="servo_cartesian",
+        q_home=q_home,
+        home_xyz_m=home_xyz,
+    )
+    assert plan_c.required is True
+    assert plan_c.program is not None
+    assert [seg.label for seg in plan_c.program.segments] == ["preposition_seed", "preposition"]
+    poses = plan_c.program.segments[1].pose_samples
+    assert poses is not None and poses.ndim == 2 and poses.shape[1] == 7
+    np.testing.assert_allclose(np.linalg.norm(poses[:, 3:7], axis=1), 1.0, atol=1e-9)
+    for idx in range(1, len(poses)):
+        assert float(np.dot(poses[idx, 3:7], poses[idx - 1, 3:7])) >= 0.0
+    np.testing.assert_allclose(poses[-1, :3], home_xyz, atol=1e-9)
+    dot_end = abs(float(np.dot(poses[-1, 3:7], np.asarray(GRIPPER_DOWN_QUAT_XYZW))))
+    assert dot_end == pytest.approx(1.0, abs=1e-9)
+
+
+def test_prepare_real_gripper_sender_stops_transport_on_failure_and_tracks_drive(monkeypatch):
+    gripper_cfg = SimpleNamespace(open_drive=0.8)
+    stops: list[str] = []
+    sent: list[float] = []
+
+    class _Transport:
+        def __init__(self, *, fail_stop: bool = False):
+            self.fail_stop = fail_stop
+
+        def stop(self) -> int:
+            stops.append("stop")
+            if self.fail_stop:
+                raise OSError("stop failed")
+            return 0
+
+    def _adapter(*, prepare_result: int | Exception = 0):
+        def _prepare(_arm):
+            if isinstance(prepare_result, Exception):
+                raise prepare_result
+            return prepare_result
+
+        return SimpleNamespace(
+            capabilities=SimpleNamespace(real_command=True),
+            prepare_real=_prepare,
+            gap_to_drive=lambda gap: float(gap) * 10.0,
+            send_real_gap=lambda _arm, gap: sent.append(float(gap)) or 0,
+        )
+
+    # Non-zero return stops transport and raises RuntimeError
+    monkeypatch.setattr(
+        "ufactory.manipulation.commands.create_gripper_adapter", lambda *_a, **_kw: _adapter(prepare_result=7)
+    )
+    with pytest.raises(RuntimeError, match="controller stopped"):
+        _prepare_real_gripper_sender(object(), _Transport(), gripper_cfg)
+    assert stops == ["stop"]
+
+    # Exception during prepare_real stops transport (even if stop raises) and preserves original exception
+    stops.clear()
+    monkeypatch.setattr(
+        "ufactory.manipulation.commands.create_gripper_adapter",
+        lambda *_a, **_kw: _adapter(prepare_result=TimeoutError("gripper timeout")),
+    )
+    with pytest.raises(TimeoutError, match="gripper timeout"):
+        _prepare_real_gripper_sender(object(), _Transport(fail_stop=True), gripper_cfg)
+    assert stops == ["stop"]
+
+    # Successful prepare returns drive tracker and sender callback
+    monkeypatch.setattr(
+        "ufactory.manipulation.commands.create_gripper_adapter", lambda *_a, **_kw: _adapter(prepare_result=0)
+    )
+    drive, sender = _prepare_real_gripper_sender(object(), _Transport(), gripper_cfg)
+    assert drive == [0.8]
+    assert sender is not None
+    assert sender(0.03) == 0
+    assert drive == [pytest.approx(0.3)]
+    assert sent == [pytest.approx(0.03)]
+
+
+def test_sdk_sim_feedback_restores_approx_motion_and_reports_cleanup_failures(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr("ufactory.manipulation.commands.time.monotonic", lambda: clock[0])
+
+    def _fake_sleep(_s: float) -> None:
+        clock[0] += 0.5
+
+    monkeypatch.setattr("ufactory.manipulation.commands.time.sleep", _fake_sleep)
+    monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", _fake_sleep)
+
+    start = np.zeros(6, dtype=np.float64)
+    segment = Segment(
+        kind="movej",
+        duration=0.02,
+        v_max=1.0,
+        a_max=2.0,
+        label="move",
+        q_start=start,
+        q_end=start,
+        q_samples=start[None, :],
+        samples_count=1,
+    )
+    prog = Program([segment], rate=50.0, robot_key="xarm6_1305")
+    cfg = load_runtime_config("xarm6")
+
+    # 1. Missing get/set_allow_approx_motion with allow_approx_motion=True fails closed
+    with pytest.raises(RuntimeError, match="allow_approx_motion"):
+        _sdk_sim_feedback(_FakeSdkSimArm(start), prog, cfg, start, allow_approx_motion=True)
+
+    # 2. Restores original allow_approx_motion=False in finally
+    class _ApproxSdkSimArm(_FakeSdkSimArm):
+        def __init__(self, q):
+            super().__init__(q)
+            self.approx = False
+
+        def get_allow_approx_motion(self):
+            return 0, int(self.approx)
+
+        def set_allow_approx_motion(self, on_off):
+            self.approx = bool(on_off)
+            self.calls.append(("set_allow_approx_motion", self.approx))
+            return 0
+
+    approx_arm = _ApproxSdkSimArm(start)
+    _sdk_sim_feedback(approx_arm, prog, cfg, start, allow_approx_motion=True)
+    assert ("set_allow_approx_motion", True) in approx_arm.calls
+    assert ("set_allow_approx_motion", False) in approx_arm.calls
+    assert approx_arm.approx is False
+
+    # 3. Cleanup failures aggregate pause failure, disable failure, and stuck simulation flag
+    class _BrokenCleanupArm(_FakeSdkSimArm):
+        def set_state(self, state):
+            if int(state) == 3:
+                return 11
+            return super().set_state(state)
+
+        def set_simulation_robot(self, enabled):
+            if not enabled:
+                return 12
+            return super().set_simulation_robot(enabled)
+
+    broken_arm = _BrokenCleanupArm(start)
+    with pytest.raises(RuntimeError, match="SDK simulation cleanup failed") as exc_info:
+        _sdk_sim_feedback(broken_arm, prog, cfg, start)
+    msg = str(exc_info.value)
+    assert "pause failed with code 11" in msg
+    assert "disable mode failed with code 12" in msg
+    assert "simulation mode is active" in msg

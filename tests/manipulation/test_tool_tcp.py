@@ -96,3 +96,43 @@ def test_check_controller_tcp_offset_tolerates_minor_diff_and_fails_closed_on_re
     edge_ctrl = (157.64, 0.0, 59.5 + DEFAULT_REAL_TCP_POS_TOL_MM + 0.1, 0.0, 0.0, 0.0)
     with pytest.raises(RuntimeError, match="real motion refused"):
         check_controller_tcp_offset(edge_ctrl, bio_yaml, mode="real")
+
+
+@pytest.mark.parametrize(
+    ("robot", "gripper"),
+    [
+        ("xarm6", "gripper_g2"),
+        ("xarm6", "bio_gripper_g2"),
+        ("xarm7", None),
+    ],
+)
+def test_resolve_tool_tcp_spec_includes_ft_sensor_tool_lift(robot: str, gripper: str | None) -> None:
+    from dataclasses import replace
+
+    from ufactory.robots.assembly import ft_sensors
+
+    lift_m = ft_sensors()["ft_sensor_ai1500"].tool_lift_m
+    base_cfg = load_runtime_config(robot, gripper=gripper)
+    base = resolve_tool_tcp_spec(base_cfg)
+    with_ft = resolve_tool_tcp_spec(
+        replace(
+            base_cfg,
+            robot=replace(base_cfg.robot, ft_sensor="ft_sensor_ai1500"),
+            simulation=replace(base_cfg.simulation, rate_hz=200.0),
+        )
+    )
+    assert with_ft.tcp_offset_mm_deg[2] == pytest.approx(base.tcp_offset_mm_deg[2] + lift_m * 1000.0, abs=1e-9)
+    assert with_ft.tcp_offset_mm_deg[:2] == base.tcp_offset_mm_deg[:2]
+    assert with_ft.tcp_offset_mm_deg[3:] == base.tcp_offset_mm_deg[3:]
+    assert with_ft.tool_tip_link == base.tool_tip_link
+    assert with_ft.grasp_table_clearance_m == base.grasp_table_clearance_m
+    assert with_ft.grasp_height_extra_m == base.grasp_height_extra_m
+    assert with_ft.tcp_to_flange_xyz([0.3, 0.0, 0.05])[2] == pytest.approx(
+        base.tcp_to_flange_xyz([0.3, 0.0, 0.05])[2] + lift_m,
+        abs=1e-9,
+    )
+
+
+def test_resolve_tool_tcp_spec_rejects_bad_type() -> None:
+    with pytest.raises(TypeError, match="unsupported object"):
+        resolve_tool_tcp_spec(object())

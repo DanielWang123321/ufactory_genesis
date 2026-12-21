@@ -156,3 +156,62 @@ def test_glb_pbr_surfaces_skips_surface_visual_patch_on_genesis_1_5_1(monkeypatc
     assert gltf_utils.parse_mesh_glb is original_parse
     assert gs.Mesh.__dict__["from_trimesh"] is original_from_trimesh
     assert mesh_utils.surface_uvs_to_trimesh_visual is original_surface_visual
+
+
+def test_glb_pbr_surfaces_parse_and_from_trimesh_queue_on_genesis_1_6(monkeypatch):
+    from types import SimpleNamespace
+
+    from packaging.version import Version
+
+    gs = pytest.importorskip("genesis")
+    gltf_utils = pytest.importorskip("genesis.utils.gltf")
+    mesh_utils = pytest.importorskip("genesis.utils.mesh")
+
+    class _FakeSurface:
+        def __init__(self, name: str, double_sided: bool | None):
+            self.name = name
+            self.double_sided = double_sided
+
+        def model_copy(self, *, deep: bool = False):
+            assert deep is True
+            return _FakeSurface(self.name, self.double_sided)
+
+    fake_meshes = [
+        SimpleNamespace(surface=_FakeSurface("part_a", None)),
+        SimpleNamespace(surface=_FakeSurface("part_b", False)),
+    ]
+    received: list[tuple[object, object]] = []
+
+    def _fake_parse(*_args):
+        return fake_meshes
+
+    @classmethod  # type: ignore[misc]
+    def _fake_from_trimesh(cls, mesh, *, metadata=None, surface=None, **_kwargs):
+        del cls, mesh
+        received.append((metadata, surface))
+        return surface
+
+    original_surface_visual = mesh_utils.surface_uvs_to_trimesh_visual
+    monkeypatch.setattr(gltf_utils, "parse_mesh_glb", _fake_parse)
+    monkeypatch.setattr(gs.Mesh, "from_trimesh", _fake_from_trimesh)
+    monkeypatch.setattr(glb, "require_genesis_version", lambda: Version("1.6.0"))
+    monkeypatch.setattr(glb, "require_pbr_hooks", lambda *_args: None)
+
+    with glb.glb_pbr_surfaces():
+        assert mesh_utils.surface_uvs_to_trimesh_visual is original_surface_visual
+        gltf_utils.parse_mesh_glb("a.glb", True, 1.0, True, None)
+        assert len(glb._queue()) == 2
+        assert glb._queue()[0].double_sided is True
+        assert glb._queue()[1].double_sided is False
+
+        s0 = gs.Mesh.from_trimesh(object(), metadata={"mesh_path": "part.glb"}, surface="fallback")
+        assert s0.name == "part_a" and s0.double_sided is True
+        s_stl = gs.Mesh.from_trimesh(object(), metadata={"mesh_path": "part.stl"}, surface="fallback")
+        assert s_stl == "fallback" and len(glb._queue()) == 1
+        s1 = gs.Mesh.from_trimesh(object(), metadata={"mesh_path": "part.gltf"}, surface="fallback")
+        assert s1.name == "part_b" and s1.double_sided is False
+        assert len(glb._queue()) == 0
+
+    assert gltf_utils.parse_mesh_glb is _fake_parse
+    assert mesh_utils.surface_uvs_to_trimesh_visual is original_surface_visual
+    assert len(received) == 3

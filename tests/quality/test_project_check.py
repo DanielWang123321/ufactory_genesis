@@ -426,3 +426,140 @@ def test_hardware_inventory_requires_confirm_real(tmp_path: Path) -> None:
     checker = ProjectCheck(tmp_path, "hardware")
     checker._inventory(inv, "hardware", confirm_real=False)
     assert any(r.name == "hardware-confirmation" and r.status == "FAIL" for r in checker.results)
+
+
+def test_release_rejects_version_mismatch_and_dirty_worktree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from ufactory.quality.project_check import ProjectCheck
+
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\nversion = "1.2.3"\n', encoding="utf-8")
+    dirty_check = ProjectCheck(tmp_path, "release")
+    dirty_check.commit, dirty_check.dirty = "abc123", True
+    monkeypatch.setattr(
+        dirty_check,
+        "snapshot_fast",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not run on dirty worktree")),
+    )
+    monkeypatch.setattr(
+        dirty_check,
+        "_export_and_audit",
+        lambda: (_ for _ in ()).throw(AssertionError("must not run on dirty worktree")),
+    )
+    monkeypatch.setattr(
+        dirty_check,
+        "_check_packaging",
+        lambda: (_ for _ in ()).throw(AssertionError("must not run on dirty worktree")),
+    )
+
+    dirty_check.release("9.9.9")
+    dirty_status = {result.name: result.status for result in dirty_check.results}
+    assert dirty_status["release-version"] == "FAIL"
+    assert dirty_status["clean-worktree"] == "FAIL"
+    assert dirty_check.report()["passed"] is False
+
+    clean_check = ProjectCheck(tmp_path, "release")
+    clean_check.commit, clean_check.dirty = "abc123", False
+    monkeypatch.setattr(clean_check, "snapshot_fast", lambda record=False: [])
+    monkeypatch.setattr(clean_check, "_export_and_audit", lambda: [])
+    monkeypatch.setattr(clean_check, "_check_packaging", lambda: [])
+    monkeypatch.setattr(clean_check, "_collect_evidence", lambda _req: ["ok.json"])
+    clean_check.release("9.9.9")
+    clean_status = {result.name: result.status for result in clean_check.results}
+    assert clean_status["release-version"] == "FAIL"
+    assert clean_status["clean-worktree"] == "PASS"
+    assert clean_check.report()["passed"] is False
+
+
+def test_commits_differ_only_by_docs_real_git_and_fail_closed(tmp_path: Path) -> None:
+    import subprocess
+
+    from ufactory.quality.project_check import commits_differ_only_by_docs
+
+    def _git(*args: str) -> str:
+        return subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+
+    _git("init")
+    _git("config", "user.name", "test")
+    _git("config", "user.email", "test@example.com")
+    (tmp_path / "ufactory").mkdir()
+    (tmp_path / "README.md").write_text("v1\n", encoding="utf-8")
+    (tmp_path / "ufactory" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git("add", ".")
+    _git("commit", "-m", "c1")
+    c1 = _git("rev-parse", "HEAD")
+
+    (tmp_path / "README.md").write_text("v2\n", encoding="utf-8")
+    _git("add", "README.md")
+    _git("commit", "-m", "c2")
+    c2 = _git("rev-parse", "HEAD")
+
+    (tmp_path / "ufactory" / "a.py").write_text("x = 2\n", encoding="utf-8")
+    _git("add", "ufactory/a.py")
+    _git("commit", "-m", "c3")
+    c3 = _git("rev-parse", "HEAD")
+
+    assert commits_differ_only_by_docs(tmp_path, c1, c1) is True
+    assert commits_differ_only_by_docs(tmp_path, c1, c2) is True
+    assert commits_differ_only_by_docs(tmp_path, c1, c3) is False
+    assert commits_differ_only_by_docs(tmp_path, c1, "deadbeef1234") is False
+
+
+def test_packaging_orchestration_missing_tools_dirty_source_and_clean_flow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ufactory.quality.project_check import CheckResult, ProjectCheck
+
+    # 1. Missing twine fails closed
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.importlib.util.find_spec",
+        lambda name: None if name == "twine" else object(),
+    )
+    missing = ProjectCheck(tmp_path, "packaging")
+    missing.packaging()
+    assert missing.results[0].name == "packaging-tools"
+    assert missing.results[0].status == "FAIL"
+
+    # 2. Build creating ufactory/_bundled fails packaging-source-clean
+    monkeypatch.setattr("ufactory.quality.project_check.importlib.util.find_spec", lambda _name: object())
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.load_project_metadata",
+        lambda _root: {"name": "demo", "version": "1.0.0", "license": "MIT"},
+    )
+    dirty = ProjectCheck(tmp_path, "packaging")
+
+    def _dirty_build(name, _cmd, **_kw):
+        assert name == "packaging-build"
+        (tmp_path / "ufactory" / "_bundled").mkdir(parents=True, exist_ok=True)
+        return CheckResult(name, "PASS", 0.0)
+
+    monkeypatch.setattr(dirty, "command", _dirty_build)
+    dirty.packaging()
+    assert any(r.name == "packaging-source-clean" and r.status == "FAIL" for r in dirty.results)
+
+    # 3. Clean dist_dir flow passes all 5 PACKAGING_CHECK_NAMES
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    sdist = dist_dir / "demo-1.0.0.tar.gz"
+    wheel = dist_dir / "demo-1.0.0-py3-none-any.whl"
+    sdist.write_bytes(b"sdist")
+    wheel.write_bytes(b"wheel")
+    monkeypatch.setattr(
+        "ufactory.quality.project_check.find_built_artifacts",
+        lambda _d, **_kw: (sdist, wheel),
+    )
+    monkeypatch.setattr("ufactory.quality.project_check.inspect_wheel", lambda *_a, **_kw: {"ok": True})
+    monkeypatch.setattr("ufactory.quality.project_check.inspect_sdist", lambda *_a, **_kw: {"ok": True})
+    monkeypatch.setattr("ufactory.quality.project_check.run_clean_venv_smoke", lambda *_a, **_kw: {"ok": True})
+
+    clean = ProjectCheck(tmp_path, "packaging")
+
+    def _clean_cmd(name, _cmd, **kw):
+        res = CheckResult(name, "PASS", 0.0)
+        if kw.get("record", True):
+            clean.results.append(res)
+        return res
+
+    monkeypatch.setattr(clean, "command", _clean_cmd)
+    clean.packaging(dist_dir=dist_dir)
+    assert [r.name for r in clean.results] == list(PACKAGING_CHECK_NAMES)
+    assert all(r.status == "PASS" for r in clean.results)
+    assert clean.report()["passed"] is True
