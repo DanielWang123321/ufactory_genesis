@@ -9,7 +9,7 @@ from typing import Any
 
 _IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _SERIALISH_RE = re.compile(r"\b(?:SN|serial)[=:\s]+[A-Za-z0-9_-]+\b", re.IGNORECASE)
-_BARE_SERIAL_RE = re.compile(r"\b(?:[A-Z]{2}(?:1305|1304|1204|1006)|AI1500|UF\d{4})[A-Z0-9]{4,}\b")
+_BARE_SERIAL_RE = re.compile(r"\b(?:(?:X[A-Z]|LI|FX|UF|AI)\d{4})[A-Z0-9]{4,}\b")
 
 
 def scrub_text(text: str) -> str:

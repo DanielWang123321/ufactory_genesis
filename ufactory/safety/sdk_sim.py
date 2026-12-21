@@ -27,8 +27,18 @@ TASK_SPACE_DOF = 6
 def _quaternion_angle(a: FloatArray, b: FloatArray) -> float:
     """Rotation angle (rad) between two xyzw quaternions, robust for small angles."""
 
-    qa = np.asarray(a, dtype=np.float64) / np.linalg.norm(a)
-    qb = np.asarray(b, dtype=np.float64) / np.linalg.norm(b)
+    qa_raw = np.asarray(a, dtype=np.float64).reshape(-1)
+    qb_raw = np.asarray(b, dtype=np.float64).reshape(-1)
+    if qa_raw.shape != (4,) or qb_raw.shape != (4,):
+        raise ValueError("quaternions must be finite with nonzero norm")
+    if not np.all(np.isfinite(qa_raw)) or not np.all(np.isfinite(qb_raw)):
+        raise ValueError("quaternions must be finite with nonzero norm")
+    norm_a = float(np.linalg.norm(qa_raw))
+    norm_b = float(np.linalg.norm(qb_raw))
+    if not (math.isfinite(norm_a) and norm_a >= 1e-12 and math.isfinite(norm_b) and norm_b >= 1e-12):
+        raise ValueError("quaternions must be finite with nonzero norm")
+    qa = qa_raw / norm_a
+    qb = qb_raw / norm_b
     if float(qa @ qb) < 0.0:
         qb = -qb
     # |qa - qb| = 2 sin(phi/2), |qa + qb| = 2 cos(phi/2) with cos(phi) = qa.qb; the rotation angle is 2 phi.
@@ -95,7 +105,7 @@ def validate_sdk_simulation(
     shadow = np.asarray(shadow_joint_stream_rad, dtype=np.float64)
     firmware = np.asarray(firmware_joint_stream_rad, dtype=np.float64)
     failures: list[str] = []
-    if shadow.ndim != 2 or firmware.shape != shadow.shape or len(stages) != len(shadow):
+    if shadow.ndim != 2 or shadow.shape[0] < 1 or firmware.shape != shadow.shape or len(stages) != len(shadow):
         failures.append("shadow, firmware, and stage timelines must have identical dimensions")
     if not np.all(np.isfinite(shadow)) or not np.all(np.isfinite(firmware)):
         failures.append("SDK simulation streams contain NaN or infinity")
@@ -132,16 +142,37 @@ def validate_sdk_simulation(
         orientation_missing = False
         distances: list[float] = []
         for index, (host_q, firmware_q, stage) in enumerate(zip(shadow, firmware, stages, strict=True)):
-            host_pose = np.asarray(kinematics.forward(host_q), dtype=np.float64).reshape(-1)
-            firmware_pose = np.asarray(kinematics.forward(firmware_q), dtype=np.float64).reshape(-1)
-            if host_pose.size < 3 or firmware_pose.size < 3:
-                failures.append(f"FK returned an invalid pose at sample {index}")
-                continue
-            ee_errors.append(float(np.linalg.norm(host_pose[:3] - firmware_pose[:3])))
-            if host_pose.size >= 7 and firmware_pose.size >= 7:
-                rotation_errors.append(_quaternion_angle(host_pose[3:7], firmware_pose[3:7]))
-            else:
-                orientation_missing = True
+            fk_ok = True
+            try:
+                host_pose = np.asarray(kinematics.forward(host_q), dtype=np.float64).reshape(-1)
+                firmware_pose = np.asarray(kinematics.forward(firmware_q), dtype=np.float64).reshape(-1)
+            except Exception as exc:
+                failures.append(f"FK failed at sample {index}: {exc}")
+                fk_ok = False
+            if fk_ok:
+                if host_pose.size < 3 or firmware_pose.size < 3:
+                    failures.append(f"FK returned an invalid pose at sample {index}")
+                else:
+                    if not np.all(np.isfinite(host_pose[:3])) or not np.all(np.isfinite(firmware_pose[:3])):
+                        failures.append(f"FK returned non-finite position at sample {index}")
+                    else:
+                        ee_errors.append(float(np.linalg.norm(host_pose[:3] - firmware_pose[:3])))
+                    if host_pose.size >= 7 and firmware_pose.size >= 7:
+                        host_quat = host_pose[3:7]
+                        fw_quat = firmware_pose[3:7]
+                        host_norm = float(np.linalg.norm(host_quat)) if np.all(np.isfinite(host_quat)) else math.nan
+                        fw_norm = float(np.linalg.norm(fw_quat)) if np.all(np.isfinite(fw_quat)) else math.nan
+                        if not (
+                            math.isfinite(host_norm)
+                            and host_norm >= 1e-12
+                            and math.isfinite(fw_norm)
+                            and fw_norm >= 1e-12
+                        ):
+                            failures.append(f"FK returned invalid orientation quaternion at sample {index}")
+                        else:
+                            rotation_errors.append(_quaternion_angle(host_quat, fw_quat))
+                    else:
+                        orientation_missing = True
             check_all = getattr(collision, "check_all", None)
             results = (
                 tuple(check_all(firmware_q, stage=stage))
@@ -165,7 +196,7 @@ def validate_sdk_simulation(
                     )
         max_ee_error = max(ee_errors, default=math.inf)
         min_distance = min(distances, default=math.inf)
-        if max_ee_error > policy.max_shadow_ee_error_m:
+        if ee_errors and (not math.isfinite(max_ee_error) or max_ee_error > policy.max_shadow_ee_error_m):
             failures.append(
                 f"firmware/shadow FK error {max_ee_error:.6g} m exceeds {policy.max_shadow_ee_error_m:.6g} m"
             )
@@ -174,7 +205,9 @@ def validate_sdk_simulation(
                 failures.append("FK must return xyz+quaternion to compare a redundant arm by end-effector pose")
         else:
             max_ee_rotation_error = max(rotation_errors, default=math.inf)
-            if max_ee_rotation_error > policy.max_shadow_joint_error_rad:
+            if rotation_errors and (
+                not math.isfinite(max_ee_rotation_error) or max_ee_rotation_error > policy.max_shadow_joint_error_rad
+            ):
                 failures.append(
                     f"firmware/shadow FK rotation error {max_ee_rotation_error:.6g} rad exceeds "
                     f"{policy.max_shadow_joint_error_rad:.6g} rad"

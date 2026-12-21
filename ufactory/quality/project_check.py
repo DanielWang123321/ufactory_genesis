@@ -149,10 +149,16 @@ def commits_differ_only_by_docs(root: Path, base: str, head: str) -> bool:
     if base == head:
         return True
     try:
-        diff = _git(("diff", "--name-only", f"{base}..{head}"), root)
+        diff = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
     except (OSError, subprocess.CalledProcessError):
         return False
-    paths = [line.strip() for line in diff.splitlines() if line.strip()]
+    paths = [item for item in diff.split("\x00") if item]
     if not paths:
         return True
     return all(_path_allowed_for_evidence_carry(path) for path in paths)

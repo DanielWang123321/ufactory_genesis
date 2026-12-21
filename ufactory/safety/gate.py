@@ -66,10 +66,13 @@ def sha256_file(path: str | Path) -> str:
 def program_sha256(program: Program) -> str:
     """Hash exact samples and metadata, independent of NumPy formatting."""
 
+    rate = float(program.rate)
+    if not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError("program rate must be finite and positive")
     digest = hashlib.sha256()
     header = {
         "schema_version": 1,
-        "rate_hz": float(program.rate),
+        "rate_hz": rate,
         "robot_key": program.robot_key,
         "metadata": program.metadata,
     }
@@ -221,6 +224,10 @@ class SafetyGate:
 
     def _build_timeline(self, program: Program) -> tuple[_Timeline | None, list[SafetyViolation]]:
         violations: list[SafetyViolation] = []
+        rate = float(program.rate)
+        if not math.isfinite(rate) or rate <= 0.0:
+            violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
+            return None, violations
         if self.kinematics is None and self.config.safety.require_kinematics:
             violations.append(
                 _violation(ViolationType.BACKEND_UNAVAILABLE, "preflight", "kinematics backend is required")
@@ -270,7 +277,7 @@ class SafetyGate:
             stage = segment.label or segment.kind
             try:
                 samples, _ = segment.samples(program.rate)
-            except (AssertionError, TypeError, ValueError) as exc:
+            except (AssertionError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
                 violations.append(_violation(ViolationType.INVALID_INPUT, stage, str(exc)))
                 continue
             if samples.ndim != 2 or samples.shape[0] < 1 or not np.all(np.isfinite(samples)):
@@ -564,15 +571,52 @@ class SafetyGate:
                     f"program robot {program.robot_key} does not match {self.config.robot.key}",
                 )
             )
-        if not math.isfinite(float(program.rate)) or float(program.rate) <= 0.0:
+        rate = float(program.rate)
+        if not math.isfinite(rate) or rate <= 0.0:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
-        elif not math.isclose(float(program.rate), self.config.motion.rate_hz, rel_tol=0.0, abs_tol=1e-9):
+            checks.append(
+                PreflightCheck(
+                    "timeline",
+                    False,
+                    0,
+                    0.0,
+                    {
+                        "allow_approx_motion": bool(self.config.motion.allow_approx_motion),
+                        "approx_steps": 0,
+                        "max_approx_position_error_m": 0.0,
+                        "max_approx_orientation_error_rad": 0.0,
+                    },
+                )
+            )
+            digest = hashlib.sha256(
+                f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:invalid rate".encode()
+            ).hexdigest()
+            checks.append(PreflightCheck("total", False, 0, (time.perf_counter_ns() - started) / 1e6))
+            return PreflightReport(
+                schema_version=1,
+                passed=False,
+                program_sha256=digest,
+                robot_key=self.config.robot.key,
+                executor=executor,
+                config_sha256=self.config.sha256,
+                urdf_sha256=self.urdf_sha256,
+                calibration_sha256=self.calibration_sha256,
+                scene_sha256=self.scene_sha256,
+                checks=tuple(checks),
+                violations=tuple(violations),
+                warnings=(),
+                exemption_ids=tuple(
+                    f"{item.link_a}/{item.link_b}:{item.stage}:{item.expires_version}"
+                    for item in self.config.safety.exemptions
+                ),
+            )
+        if not math.isclose(rate, self.config.motion.rate_hz, rel_tol=0.0, abs_tol=1e-9):
             violations.append(
                 _violation(
                     ViolationType.TIMING,
                     "program",
                     "program rate differs from approved runtime configuration",
-                    actual=float(program.rate),
+                    actual=rate,
                     limit=self.config.motion.rate_hz,
                 )
             )
@@ -843,7 +887,7 @@ class SafetyGate:
             )
         try:
             digest = program_sha256(program)
-        except (AssertionError, TypeError, ValueError) as exc:
+        except (AssertionError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", f"cannot hash program: {exc}"))
             digest = hashlib.sha256(
                 f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:{exc}".encode()

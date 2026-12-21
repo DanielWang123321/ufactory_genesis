@@ -116,7 +116,43 @@ def shared_ctx():
         ctx = build_scene(rate=config.simulation.rate_hz, substeps=config.simulation.substeps, show_viewer=False)
         _PRISTINE_OBJ_STATE["pos"] = ctx.obj.get_pos().clone()
         _PRISTINE_OBJ_STATE["quat"] = ctx.obj.get_quat().clone()
+        _PRISTINE_OBJ_STATE["robot_qpos"] = ctx.robot.get_qpos()[0].detach().cpu().numpy().astype(np.float64).copy()
         yield ctx
+
+
+@pytest.mark.gpu
+def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ctx):
+    from ufactory.cli.pick_place import _backends, _build_program, _home_xyz_m
+    from ufactory.safety.statistics import compute_motion_statistics
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    ctx = shared_ctx
+    config = load_runtime_config("xarm6")
+    arm_idx = list(ctx.arm_dof_idx)
+    q_home = np.asarray(ctx.home_qpos, dtype=np.float64)[arm_idx]
+    q_init = np.asarray(_PRISTINE_OBJ_STATE["robot_qpos"], dtype=np.float64)[arm_idx]
+    np.testing.assert_allclose(q_init, q_home, atol=5e-3)
+
+    kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
+    offset_m = np.asarray(kinematics.forward(q_home), dtype=np.float64)[:3] - _home_xyz_m(config)
+    assert np.linalg.norm(offset_m) <= 1e-5, offset_m
+
+    program = _build_program(config, q_home=q_home)
+    gate = create_safety_gate(
+        config,
+        kinematics=kinematics,
+        collision=collision,
+        urdf_path=ctx.robot_urdf_path,
+        calibration_sha256="0" * 64,
+        scene_sha256="0" * 64,
+    )
+    timeline, violations = gate._build_timeline(program)
+    assert timeline is not None and not violations, violations
+    stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
+    limit = config.motion.cartesian_acceleration_m_s2
+    assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
+    report = gate.preflight(program, executor="servo_cartesian")
+    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
 
 
 def _fresh_mirror(ctx, program) -> TrajKinematicMirror:

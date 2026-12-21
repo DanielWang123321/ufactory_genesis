@@ -155,3 +155,93 @@ def test_redundant_arm_self_motion_fails_closed_on_collision_and_nan_distance():
     nan_failed = _validate(ELBOW, collision=_FixedCollision(nan_result))
     assert not nan_failed.passed
     assert any("non-finite distance" in failure for failure in nan_failed.failures)
+
+
+@pytest.mark.parametrize(
+    "bad_quat",
+    [
+        (0.0, 0.0, 0.0, 0.0),
+        (1e-15, 0.0, 0.0, 0.0),
+        (math.nan, 0.0, 0.0, 1.0),
+        (math.inf, 0.0, 0.0, 1.0),
+        (0.0, 0.0, 1.0),
+    ],
+)
+def test_quaternion_angle_rejects_invalid_quaternions(bad_quat):
+    identity = np.asarray((0.0, 0.0, 0.0, 1.0))
+    with pytest.raises(ValueError, match="finite with nonzero norm"):
+        _quaternion_angle(identity, np.asarray(bad_quat))
+    with pytest.raises(ValueError, match="finite with nonzero norm"):
+        _quaternion_angle(np.asarray(bad_quat), identity)
+
+
+class _FaultyFK:
+    def __init__(self, *, side: str, bad_index: int, mode: str) -> None:
+        self.side = side
+        self.bad_index = bad_index
+        self.mode = mode
+        self.calls = 0
+
+    def forward(self, q):
+        del q
+        sample_index = self.calls // 2
+        current_side = "host" if self.calls % 2 == 0 else "firmware"
+        self.calls += 1
+        if current_side == self.side and sample_index == self.bad_index:
+            if self.mode == "nan_xyz":
+                return np.asarray((math.nan, 0.0, 0.3, 0.0, 0.0, 0.0, 1.0))
+            if self.mode == "inf_xyz":
+                return np.asarray((0.3, math.inf, 0.3, 0.0, 0.0, 0.0, 1.0))
+            if self.mode == "zero_quat":
+                return np.asarray((0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0))
+            if self.mode == "tiny_quat":
+                return np.asarray((0.3, 0.0, 0.3, 1e-15, 0.0, 0.0, 0.0))
+            if self.mode == "inf_quat":
+                return np.asarray((0.3, 0.0, 0.3, math.inf, 0.0, 0.0, 1.0))
+            if self.mode == "nan_quat":
+                return np.asarray((0.3, 0.0, 0.3, math.nan, 0.0, 0.0, 1.0))
+            if self.mode == "fk_raises":
+                raise RuntimeError("solver boom")
+        return np.asarray((0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 1.0))
+
+
+@pytest.mark.parametrize("side", ["firmware", "host"])
+@pytest.mark.parametrize("bad_index", [0, 1])
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("nan_xyz", "non-finite position"),
+        ("inf_xyz", "non-finite position"),
+        ("zero_quat", "invalid orientation quaternion"),
+        ("tiny_quat", "invalid orientation quaternion"),
+        ("inf_quat", "invalid orientation quaternion"),
+        ("nan_quat", "invalid orientation quaternion"),
+        ("fk_raises", "FK failed"),
+    ],
+)
+def test_validate_sdk_simulation_fails_closed_on_invalid_fk_outputs(side, bad_index, mode, expected):
+    evidence = _validate(ELBOW, kinematics=_FaultyFK(side=side, bad_index=bad_index, mode=mode))
+
+    assert not evidence.passed
+    assert any(expected in failure and f"sample {bad_index}" in failure for failure in evidence.failures)
+
+
+def test_validate_sdk_simulation_rejects_empty_streams():
+    config = load_runtime_config("xarm7")
+    evidence = validate_sdk_simulation(
+        robot_key=config.robot.key,
+        serial_number="XS130502XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config.sha256,
+        shadow_joint_stream_rad=np.empty((0, 7)),
+        firmware_joint_stream_rad=np.empty((0, 7)),
+        stages=(),
+        policy=config.safety,
+        kinematics=SelfMotionKin(),
+        collision=Clear(),
+        joint_lower_rad=np.full(7, -3.0),
+        joint_upper_rad=np.full(7, 3.0),
+    )
+
+    assert not evidence.passed
+    assert any("identical dimensions" in failure for failure in evidence.failures)

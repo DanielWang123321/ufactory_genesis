@@ -407,3 +407,35 @@ def test_compose_standalone_end_effector_urdf(tmp_path: Path) -> None:
 
     with pytest.raises(AssemblyError):
         assembly.compose_standalone_end_effector_urdf("lite6_vacuum_gripper", visual="obj", out_dir=tmp_path)
+
+
+def test_mesh_resolution_and_canonical_bytes_follow_retargeted_symlink(tmp_path: Path) -> None:
+    first = tmp_path / "first.stl"
+    second = tmp_path / "second.stl"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    link = tmp_path / "shared.stl"
+    link.symlink_to(first)
+    urdf = tmp_path / "sample.urdf"
+    urdf.write_text(
+        '<robot name="sample"><link name="base"><visual><geometry>'
+        '<mesh filename="shared.stl"/></geometry></visual></link></robot>\n',
+        encoding="utf-8",
+    )
+
+    root_first = ET.parse(urdf).getroot()
+    assembly._rebase_meshes(root_first, tmp_path)
+    mesh_first = root_first.find(".//mesh")
+    assert mesh_first is not None and Path(mesh_first.attrib["filename"]).name == "first.stl"
+    assert b"first.stl" in assembly.canonical_urdf_bytes(urdf, root=tmp_path)
+
+    link.unlink()
+    link.symlink_to(second)
+
+    root_second = ET.parse(urdf).getroot()
+    assembly._rebase_meshes(root_second, tmp_path)
+    mesh_second = root_second.find(".//mesh")
+    assert mesh_second is not None and Path(mesh_second.attrib["filename"]).name == "second.stl"
+    canonical_second = assembly.canonical_urdf_bytes(urdf, root=tmp_path)
+    assert b"second.stl" in canonical_second
+    assert b"first.stl" not in canonical_second

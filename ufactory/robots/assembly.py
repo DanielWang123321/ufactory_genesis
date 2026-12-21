@@ -786,23 +786,33 @@ def _fmt(values: tuple[float, float, float]) -> str:
     return " ".join(repr(v) if v else "0" for v in values)
 
 
-def _rebase_meshes(elem: ET.Element, src_dir: Path, out_dir: Path | None = None) -> None:
+def _rebase_meshes(
+    elem: ET.Element,
+    src_dir: Path,
+    out_dir: Path | None = None,
+    *,
+    mesh_cache: dict[tuple[str, str], str] | None = None,
+) -> None:
     del out_dir
     src_dir_str = str(src_dir)
+    cache = {} if mesh_cache is None else mesh_cache
     for mesh in elem.iter("mesh"):
         name = mesh.get("filename")
         if not name or name.startswith(("package://", "file://")):
             continue
-        mesh.set("filename", _resolve_mesh_posix(src_dir_str, name))
+        key = (src_dir_str, name)
+        resolved = cache.get(key)
+        if resolved is None:
+            resolved = _resolve_mesh_posix(src_dir_str, name)
+            cache[key] = resolved
+        mesh.set("filename", resolved)
 
 
-@lru_cache(maxsize=4096)
 def _resolve_mesh_posix(src_dir_str: str, filename: str) -> str:
     target = Path(filename) if os.path.isabs(filename) else Path(src_dir_str) / filename
     return target.resolve().as_posix()
 
 
-@lru_cache(maxsize=4096)
 def _canonical_mesh_rel(urdf_dir_str: str, filename: str, asset_root_str: str) -> str | None:
     target = (Path(urdf_dir_str) / filename).resolve()
     asset_root = Path(asset_root_str)
@@ -892,13 +902,14 @@ def _attach_part(
     out_dir: Path,
     *,
     z_offset: float = 0.0,
+    mesh_cache: dict[tuple[str, str], str] | None = None,
 ) -> None:
     """Append an adapter, F/T sensor, spacer, camera, or mounting-plate part, fixed to ``parent`` at its mount pose."""
     source = urdf_root / part.source
     elems, materials = _tool_elements(part, source)
     _apply_visual_mode(elems, part, visual, urdf_root)
     for e in elems:
-        _rebase_meshes(e, source.parent, out_dir)
+        _rebase_meshes(e, source.parent, out_dir, mesh_cache=mesh_cache)
     _merge_part_materials(robot, elems, materials)
     xyz, rpy = part.mount
     if z_offset:
@@ -998,33 +1009,36 @@ def build_assembly_tree(
             f"{' + '.join(p.relative_to(root).as_posix() for p in sources)}; do not edit. "
         )
     )
+    mesh_cache: dict[tuple[str, str], str] = {}
     for e in ET.parse(arm_file).getroot():
         e = copy.deepcopy(e)
-        _rebase_meshes(e, arm_file.parent, out_dir)
+        _rebase_meshes(e, arm_file.parent, out_dir, mesh_cache=mesh_cache)
         robot.append(e)
 
     if plate is not None:
-        _attach_part(robot, plate, "link_base", visual, urdf_root, out_dir)
+        _attach_part(robot, plate, "link_base", visual, urdf_root, out_dir, mesh_cache=mesh_cache)
 
     tool_parent = flange
     local_lift = 0.0
     total_lift = 0.0
     if ft is not None:
-        _attach_part(robot, ft, flange, visual, urdf_root, out_dir)
+        _attach_part(robot, ft, flange, visual, urdf_root, out_dir, mesh_cache=mesh_cache)
         if robot.find(f"./link[@name='{ft.output_link}']") is None:
             raise AssemblyError(f"{ft.name}: output_link {ft.output_link!r} missing from {ft.source}")
         tool_parent = ft.output_link
         total_lift += ft.tool_lift_m
 
     if spacer is not None:
-        _attach_part(robot, spacer, tool_parent, visual, urdf_root, out_dir, z_offset=local_lift)
+        _attach_part(robot, spacer, tool_parent, visual, urdf_root, out_dir, z_offset=local_lift, mesh_cache=mesh_cache)
         local_lift += spacer.tool_lift_m
         total_lift += spacer.tool_lift_m
         if camera is not None:
-            _attach_part(robot, camera, spacer.base_link, visual, urdf_root, out_dir)
+            _attach_part(robot, camera, spacer.base_link, visual, urdf_root, out_dir, mesh_cache=mesh_cache)
 
     if adapter is not None:
-        _attach_part(robot, adapter, tool_parent, visual, urdf_root, out_dir, z_offset=local_lift)
+        _attach_part(
+            robot, adapter, tool_parent, visual, urdf_root, out_dir, z_offset=local_lift, mesh_cache=mesh_cache
+        )
         local_lift += adapter.tool_lift_m
         total_lift += adapter.tool_lift_m
 
@@ -1033,7 +1047,7 @@ def build_assembly_tree(
         elems, tool_materials = _tool_elements(ee, tool_file)
         _apply_visual_mode(elems, ee, visual, urdf_root)
         for e in elems:
-            _rebase_meshes(e, tool_file.parent, out_dir)
+            _rebase_meshes(e, tool_file.parent, out_dir, mesh_cache=mesh_cache)
         _merge_part_materials(robot, elems, tool_materials)
 
         xyz, rpy = ee.mount
@@ -1067,11 +1081,16 @@ def canonical_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes
     parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
     tree = ET.parse(urdf_path, parser=parser)
     el = tree.getroot()
+    cache: dict[str, str | None] = {}
     for mesh in el.iter("mesh"):
         filename = mesh.get("filename")
         if not filename or filename.startswith(("package://", "file://")):
             continue
-        rel = _canonical_mesh_rel(urdf_dir_str, filename, asset_root_str)
+        if filename in cache:
+            rel = cache[filename]
+        else:
+            rel = _canonical_mesh_rel(urdf_dir_str, filename, asset_root_str)
+            cache[filename] = rel
         if rel is not None:
             mesh.set("filename", rel)
     return serialize_assembly(el)
@@ -1109,8 +1128,9 @@ def _build_standalone_part_tree(
 
     elems, part_materials = _tool_elements(part, part_file)
     _apply_visual_mode(elems, part, visual, urdf_root)
+    mesh_cache: dict[tuple[str, str], str] = {}
     for elem in elems:
-        _rebase_meshes(elem, part_file.parent, out_dir)
+        _rebase_meshes(elem, part_file.parent, out_dir, mesh_cache=mesh_cache)
 
     robot = ET.Element("robot", {"name": f"standalone__{part.name}__{visual}"})
     robot.append(

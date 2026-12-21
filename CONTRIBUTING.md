@@ -67,18 +67,12 @@ project-check sim
 project-check deep
 # equivalent: pytest -m "(slow or integration or display) and not hardware"
 
-# Hardware via inventory (preferred) or ad-hoc marker
-# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real  (template: assets/configs/quality/hardware_inventory.example.yaml)
-# The ad-hoc marker reads the robot model from the controller; add XARM_ROBOT=<xarm5|xarm6|xarm7|lite6|uf850>
-# only when the controller model cannot be read.
+# Hardware acceptance via inventory (template: assets/configs/quality/hardware_inventory.example.yaml):
+# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real
 #
-# Read-only controller FK/IK checks only (no motor enable or controller setting writes):
-XARM_IP=192.168.1.xx pytest -m hardware -k "test_fk_verify or test_ik_verify"
-
-# WARNING — PHYSICAL ROBOT MOTION: the full `hardware` marker also runs `test_dynamics_verify_real`,
-# which passes `--confirm-real` internally, physically moves the robot (bare flange required), and modifies
-# controller gravity direction, TCP load, and torque report mode without restoring them on disconnect.
-XARM_IP=192.168.1.xx pytest -m hardware
+# Standalone read-only controller FK/IK checks (no motor enable or controller setting writes):
+python examples/kinematics/verify_fk.py --robot xarm6 --ip 192.168.1.xx
+python examples/kinematics/verify_ik.py --robot lite6 --ip 192.168.1.xx
 ```
 
 Every real-robot entry point (`dynamics-hardware-check`, `dynamics-sim-collision-check`, `observe-hold-current`, FK/IK verification, pick-place and packaging `sdk-sim`/`real`) compares the controller-reported model with `--robot` before sending any command and refuses a mismatch.
@@ -91,7 +85,7 @@ Online real-policy deployment, random-action real modes, and the `ufactory.deplo
 
 | Marker | Meaning |
 |--------|---------|
-| `hardware` | Real UFACTORY robot + xArm SDK (`XARM_IP`); includes read-only FK/IK checks AND `test_dynamics_verify_real`, which passes `--confirm-real` internally and drives physical motion |
+| `hardware` | Reserved marker for pytest tests requiring a real UFACTORY robot or xArm SDK (`XARM_IP`); current real-robot acceptance runs via `project-check hardware --inventory ... --confirm-real`, and standalone read-only FK/IK checks use `examples/kinematics/verify_fk.py` / `verify_ik.py` |
 | `gpu` | In-process Genesis GPU simulation |
 | `integration` | Subprocess smoke tests (`examples/` public entries); xArm6 representative + cheap `--print-config` |
 | `display` | Visual subprocess dry-run (`DISPLAY` required) |

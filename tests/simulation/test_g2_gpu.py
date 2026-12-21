@@ -40,6 +40,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
 
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
     from ufactory.config import load_runtime_config
+    from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
@@ -54,11 +55,14 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         ctx = _build_ik_scene(config, calibration=None, calibrated_g2=True)
-        program = prepare_g2_program(
+        cartesian_program = prepare_g2_program(
             _build_program(config, q_home=ctx.home_qpos[ctx.arm_dof_idx]), config.simulation.g2
         )
-        if executor == "servo_j":
-            program = compile_cartesian_program_to_joint_stream(program, ctx)
+        program = (
+            compile_cartesian_program_to_joint_stream(cartesian_program, ctx)
+            if executor == "servo_j"
+            else cartesian_program
+        )
         kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
         q_home_arm = np.asarray(ctx.home_qpos, dtype=np.float64)[list(ctx.arm_dof_idx)]
         offset_m = np.asarray(kinematics.forward(q_home_arm), dtype=np.float64)[:3] - _home_xyz_m(config)
@@ -71,6 +75,10 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
             calibration_sha256="0" * 64,
             scene_sha256=hashlib.sha256(json.dumps(asdict(config.simulation), sort_keys=True).encode()).hexdigest(),
         )
+        cart_timeline, cart_violations = gate._build_timeline(cartesian_program)
+        assert cart_timeline is not None and not cart_violations, cart_violations
+        cart_stats = compute_motion_statistics(cart_timeline.q_rad, cart_timeline.xyz_m, rate_hz=cartesian_program.rate)
+        assert cart_stats.max_cartesian_acceleration_m_s2 <= config.motion.cartesian_acceleration_m_s2 * 1.001 + 1e-12
         preflight = gate.preflight(program, executor=executor)
         preflight_path.write_text(json.dumps(preflight.to_dict(), indent=2) + "\n")
         assert preflight.passed, preflight_path

@@ -12,7 +12,7 @@ import pytest
 from ufactory.config import load_runtime_config
 from ufactory.robots.paths import robot_visual_glb_urdf
 from ufactory.safety import CollisionResult, ViolationType
-from ufactory.safety.gate import SafetyGate
+from ufactory.safety.gate import SafetyGate, program_sha256
 from ufactory.safety.sdk_sim import (
     SDK_SIMULATION_EVIDENCE_MAX_AGE_S,
     load_sdk_simulation_evidence,
@@ -1014,11 +1014,50 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
     with pytest.raises(ValueError, match="cannot build shadow joint stream"):
         gate().shadow_joint_stream(bad_samples_prog)
 
-    # Non-positive / NaN rate fails closed with INVALID_INPUT
-    for bad_rate in (0.0, -50.0, math.nan):
-        bad_rate_report = gate().preflight(replace(program(), rate=bad_rate), executor="servo_j")
-        assert not bad_rate_report.passed
-        assert ViolationType.INVALID_INPUT in kinds(bad_rate_report)
+    # Non-positive / infinite / NaN rate fails closed with INVALID_INPUT without crashing,
+    # including un-sampled MoveJ/MoveL segments with displacement that resample on demand.
+    unsampled_movej = Program(
+        [Segment("movej", 0.5, 1.0, 2.0, "move", q_start=np.zeros(6), q_end=np.array([0.2, 0, 0, 0, 0, 0]))],
+        rate=50.0,
+        robot_key="xarm6_1305",
+    )
+    unsampled_movel = Program(
+        [
+            Segment(
+                "movej",
+                0.02,
+                1.0,
+                2.0,
+                "start",
+                q_start=np.zeros(6),
+                q_end=np.zeros(6),
+                q_samples=np.zeros((1, 6)),
+                samples_count=1,
+            ),
+            Segment(
+                "movel",
+                0.5,
+                0.1,
+                0.2,
+                "line",
+                pose_start=np.array([0.3, 0.0, 0.3]),
+                pose_end=np.array([0.35, 0.0, 0.3]),
+            ),
+        ],
+        rate=50.0,
+        robot_key="xarm6_1305",
+    )
+    for prog_case in (program(), unsampled_movej, unsampled_movel):
+        for bad_rate in (0.0, -50.0, math.inf, -math.inf, math.nan):
+            bad_prog = replace(prog_case, rate=bad_rate)
+            bad_rate_report = gate().preflight(bad_prog, executor="servo_j")
+            assert not bad_rate_report.passed
+            assert ViolationType.INVALID_INPUT in kinds(bad_rate_report)
+            assert any("rate must be finite and positive" in v.message for v in bad_rate_report.violations)
+            with pytest.raises(ValueError, match="rate must be finite and positive"):
+                gate().shadow_joint_stream(bad_prog)
+            with pytest.raises(ValueError, match="program rate must be finite and positive"):
+                program_sha256(bad_prog)
 
     # MoveJ+MoveL with kin=None and require_kinematics=False fails closed (no valid FK -> current_q stays None)
     cfg_no_kin = load_runtime_config("xarm6")

@@ -281,7 +281,29 @@ def test_reach_env_steps_joint_servo_and_roundtrips_integral_state() -> None:
 
 
 def test_visualize_import_does_not_force_glx() -> None:
-    assert os.environ.get("PYOPENGL_PLATFORM") != "glx"
+    import subprocess
+
+    env = os.environ.copy()
+    env.pop("PYOPENGL_PLATFORM", None)
+    env["DISPLAY"] = ":0"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import os, sys, examples.rl.reach.visualize; "
+                "assert 'examples.rl.reach.visualize' in sys.modules; "
+                "assert os.environ.get('PYOPENGL_PLATFORM') != 'glx', os.environ.get('PYOPENGL_PLATFORM')"
+            ),
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("entry", ["evaluate", "visualize"])

@@ -9,7 +9,6 @@ from typing import Any
 import numpy as np
 import pytest
 
-from tests.manipulation._workflow_fakes import _FakeControllerArm, _FastStepClock, _MirrorProbe, _StubCollision
 from ufactory.cli import packaging, pick_place
 from ufactory.config import load_runtime_config
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
@@ -24,6 +23,8 @@ from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety import SafetyViolation, ViolationType
 from ufactory.safety.gate import sha256_file
 from ufactory.safety.interfaces import CollisionResult
+
+from ._workflow_fakes import _FakeControllerArm, _FastStepClock, _MirrorProbe, _StubCollision
 
 
 @pytest.fixture(autouse=True)

@@ -355,15 +355,29 @@ def test_default_screen_falls_back_without_randr_outputs_and_keeps_primary_selec
     if sys.platform != "linux":
         pytest.skip("X11 screen fallback is Linux-specific")
     xlib = pytest.importorskip("pyglet.display.xlib")
-    fallback = object.__new__(xlib.XlibScreen)
-    primary = object.__new__(xlib.XlibScreenXrandr)
-    primary._is_primary = True
-    display = SimpleNamespace(_screens=[fallback])
-    display.get_screens = lambda: display._screens
-    monkeypatch.setattr(xlib, "_have_xrandr", True)
-    assert xlib.XlibDisplay.get_default_screen(display) is fallback
-    display._screens.append(primary)
-    assert xlib.XlibDisplay.get_default_screen(display) is primary
+    from ufactory.visualization.viewer import patch_pyglet_screen
+
+    had_is_primary = "is_primary" in xlib.XlibScreen.__dict__
+    original_is_primary = xlib.XlibScreen.__dict__.get("is_primary")
+    if had_is_primary:
+        delattr(xlib.XlibScreen, "is_primary")
+    try:
+        patch_pyglet_screen()
+        assert xlib.XlibScreen.is_primary is False
+        fallback = object.__new__(xlib.XlibScreen)
+        primary = object.__new__(xlib.XlibScreenXrandr)
+        primary._is_primary = True
+        display = SimpleNamespace(_screens=[fallback])
+        display.get_screens = lambda: display._screens
+        monkeypatch.setattr(xlib, "_have_xrandr", True)
+        assert xlib.XlibDisplay.get_default_screen(display) is fallback
+        display._screens.append(primary)
+        assert xlib.XlibDisplay.get_default_screen(display) is primary
+    finally:
+        if had_is_primary:
+            xlib.XlibScreen.is_primary = original_is_primary
+        elif "is_primary" in xlib.XlibScreen.__dict__:
+            delattr(xlib.XlibScreen, "is_primary")
 
 
 def test_realtime_viewer_falls_back_from_zero_display_size(monkeypatch) -> None:

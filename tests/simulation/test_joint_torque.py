@@ -669,13 +669,25 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
         raw_t["scene"].step()
         r_g2 = adapter_raw.observe_step(dt_s=dt_s)
         last_zero_g = traces["raw"]["hold_readings"][-1].model_gravity_nm
-        assert float(np.max(np.abs(r_g2.model_gravity_nm - last_zero_g))) > 0.5
-        # Verify at least the load-sensitive shoulder/elbow joints remain in STEADY_GRAVITY
-        # (prevents vacuous pass if all 6 joints flipped to DISTURBED_HOLD or MOVING).
-        steady_joints = [j for j in range(6) if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY]
-        assert steady_joints, f"expected at least one joint in STEADY_GRAVITY, got {r_g2.regimes}"
-        for j in steady_joints:
-            assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.model_gravity_nm[j], abs=1e-6)
+        delta_g = np.abs(r_g2.model_gravity_nm - last_zero_g)
+        load_sensitive = [j for j in range(6) if delta_g[j] > 0.5]
+        assert {1, 2} <= set(load_sensitive), (
+            f"expected shoulder/elbow joints J2/J3 to be load-sensitive, got delta_g={delta_g}"
+        )
+        steady_sensitive = [j for j in load_sensitive if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY]
+        assert steady_sensitive, (
+            f"expected at least one load-sensitive joint in {load_sensitive} to stay in STEADY_GRAVITY, "
+            f"got {r_g2.regimes}"
+        )
+        for j in load_sensitive:
+            if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY:
+                assert abs(r_g2.net_torque_nm[j] - r_g2.model_gravity_nm[j]) <= adapter_raw.static_band_nm[j] + 1e-6
+                assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.model_gravity_nm[j], abs=1e-6)
+                assert abs(r_g2.reported_torque_nm[j] - last_zero_g[j]) > 0.5
+            else:
+                assert r_g2.regimes[j] is JointTorqueRegime.DISTURBED_HOLD
+                assert abs(r_g2.net_torque_nm[j] - r_g2.model_gravity_nm[j]) > adapter_raw.static_band_nm[j] - 1e-6
+                assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.net_torque_nm[j], abs=1e-6)
 
         assert ctrl_raw.set_tcp_load(3.0, [0.0, 0.0, 21.0]) == ERROR_NONE
         step_arm_servo(

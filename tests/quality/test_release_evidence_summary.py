@@ -90,6 +90,55 @@ def test_write_evidence_summary_roundtrip(tmp_path: Path) -> None:
     assert loaded["reports"][0]["mode"] == "sim"
 
 
+def test_write_evidence_summary_redacts_repo_model_and_legacy_batch_serials(tmp_path: Path) -> None:
+    serials = (
+        "FX851005TEST01",
+        "LI100307TEST01",
+        "LI100501TEST01",
+        "LI100609TEST01",
+        "XI130312TEST01",
+        "XI130412TEST01",
+        "XI130504L56A13",
+        "XI130606XXXXXX",
+        "XF130505D43A02",
+        "XS130502F56A0C",
+        "UF0850123456",
+        "AI15000626001F",
+    )
+    report_path = tmp_path / "v0.4.0_hardware.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "hardware",
+                "passed": True,
+                "generated_at_utc": "2026-12-21T00:00:00+00:00",
+                "git": {"commit": "deadbeef1234", "dirty": False},
+                "environment": {"python": "3.13.0", "platform": "Linux", "genesis": "1.6.0"},
+                "checks": [
+                    {
+                        "name": "hardware-matrix",
+                        "status": "PASS",
+                        "duration_s": 5.0,
+                        "reason": f"v0.4.0 commit=deadbeef1234 ip=192.168.1.65 units={' '.join(serials)}",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "summary.json"
+    write_evidence_summary([report_path], output)
+    raw_json = output.read_text(encoding="utf-8")
+    for sn in serials:
+        assert sn not in raw_json, f"serial leaked into summary JSON: {sn}"
+    assert "192.168.1.65" not in raw_json
+    assert "<redacted-ip>" in raw_json
+    assert "deadbeef1234" in raw_json
+    assert "v0.4.0" in raw_json
+    assert "3.13.0" in raw_json
+
+
 def _write_report(path: Path, *, passed: bool, mode: str = "sim") -> None:
     path.write_text(
         json.dumps(

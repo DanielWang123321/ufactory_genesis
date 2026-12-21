@@ -502,6 +502,43 @@ def test_commits_differ_only_by_docs_real_git_and_fail_closed(tmp_path: Path) ->
     assert commits_differ_only_by_docs(tmp_path, c1, c3) is False
     assert commits_differ_only_by_docs(tmp_path, c1, "deadbeef1234") is False
 
+    # R100 renames crossing the docs boundary must be treated as code changes.
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "c.md").write_text("doc\n", encoding="utf-8")
+    _git("add", "docs/c.md")
+    _git("commit", "-m", "c4-doc")
+    c4 = _git("rev-parse", "HEAD")
+
+    _git("mv", "docs/c.md", "docs/d.md")
+    _git("commit", "-m", "c5-doc-rename")
+    c5 = _git("rev-parse", "HEAD")
+    assert commits_differ_only_by_docs(tmp_path, c4, c5) is True
+
+    _git("mv", "ufactory/a.py", "docs/a.py")
+    _git("commit", "-m", "c6-code-to-docs")
+    c6 = _git("rev-parse", "HEAD")
+    assert commits_differ_only_by_docs(tmp_path, c5, c6) is False
+
+    _git("mv", "docs/d.md", "ufactory/d.md")
+    _git("commit", "-m", "c7-docs-to-code")
+    c7 = _git("rev-parse", "HEAD")
+    assert commits_differ_only_by_docs(tmp_path, c6, c7) is False
+
+    # End-to-end: _collect_evidence rejects stale hardware report across code->docs rename.
+    import json
+
+    from ufactory.quality.project_check import ProjectCheck
+
+    evidence_dir = tmp_path / "reports" / "project-check"
+    evidence_dir.mkdir(parents=True)
+    (evidence_dir / "old_hardware.json").write_text(
+        json.dumps({"mode": "hardware", "passed": True, "git": {"commit": c5, "dirty": False}}),
+        encoding="utf-8",
+    )
+    release_check = ProjectCheck(tmp_path, "release")
+    release_check.commit, release_check.dirty = c6, False
+    assert release_check._collect_evidence("hardware") == []
+
 
 def test_packaging_orchestration_missing_tools_dirty_source_and_clean_flow(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
