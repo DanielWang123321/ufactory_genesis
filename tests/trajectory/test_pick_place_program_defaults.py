@@ -228,7 +228,12 @@ def test_default_pick_place_program_preflight_passes_servo_j():
 
 @pytest.mark.parametrize(
     ("robot", "gripper"),
-    [("xarm5", "robotiq_2f_85"), ("xarm7", "robotiq_2f_85"), ("lite6", "lite6_gripper")],
+    [
+        ("xarm5", "robotiq_2f_85"),
+        ("xarm5", "robotiq_2f_140"),
+        ("xarm7", "robotiq_2f_85"),
+        ("lite6", "lite6_gripper"),
+    ],
 )
 def test_home_pose_is_program_start_point_and_passes_preflight(robot: str, gripper: str) -> None:
     pytest.importorskip("mujoco")
@@ -332,7 +337,10 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
 
 @pytest.mark.gpu
 @pytest.mark.slow
-@pytest.mark.parametrize(("robot", "gripper"), [("lite6", "lite6"), ("xarm5", "robotiq_2f_85")])
+@pytest.mark.parametrize(
+    ("robot", "gripper"),
+    [("lite6", "lite6"), ("xarm5", "robotiq_2f_85"), ("xarm5", "robotiq_2f_140")],
+)
 def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gripper: str) -> None:
     from pathlib import Path
 

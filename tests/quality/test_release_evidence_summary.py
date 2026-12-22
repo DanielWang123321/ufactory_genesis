@@ -139,6 +139,44 @@ def test_write_evidence_summary_redacts_repo_model_and_legacy_batch_serials(tmp_
     assert "3.13.0" in raw_json
 
 
+def test_write_evidence_summary_redacts_underscore_delimited_serial_across_fields(tmp_path: Path) -> None:
+    serial = "XI130506TEST01"
+    ip = "192.168.1.67"
+    report_path = tmp_path / f"v0.4.1_{serial}_hardware.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "hardware",
+                "passed": True,
+                "generated_at_utc": "2026-12-22T00:00:00+00:00",
+                "git": {"commit": "deadbeef1234", "dirty": False},
+                "environment": {"python": "3.14.0", "platform": "Linux", "genesis": "1.7.0"},
+                "checks": [
+                    {
+                        "name": f"hardware_{serial}_pick_place",
+                        "status": "PASS",
+                        "duration_s": 5.0,
+                        "reason": f"calib failed on xarm6_1305_{serial}_a1b2c3d4e5f6_calib.urdf at lite6_{ip}_host",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "summary.json"
+    write_evidence_summary([report_path], output)
+    raw_json = output.read_text(encoding="utf-8")
+    assert serial not in raw_json
+    assert ip not in raw_json
+    assert "xarm6_1305_<redacted-id>_a1b2c3d4e5f6_calib.urdf" in raw_json
+    assert "lite6_<redacted-ip>_host" in raw_json
+    assert "hardware_<redacted-id>_pick_place" in raw_json
+    assert "v0.4.1_<redacted-id>_hardware.json" in raw_json
+    assert "deadbeef1234" in raw_json
+    assert "v0.4.1" in raw_json
+
+
 def _write_report(path: Path, *, passed: bool, mode: str = "sim") -> None:
     path.write_text(
         json.dumps(

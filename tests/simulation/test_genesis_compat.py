@@ -954,8 +954,10 @@ def test_plan_entity_path_converts_quat_validates_and_restores_vel_limit(monkeyp
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _FakeRobot:
-        def __init__(self, initial_limit: np.ndarray, *, fail_plan: bool = False) -> None:
+        def __init__(self, initial_limit: np.ndarray, *, fail_plan: bool = False, n_envs: int | None = None) -> None:
             self.vel_limit = initial_limit.copy()
+            self.n_qs = int(initial_limit.shape[-1])
+            self.n_envs = (0 if initial_limit.ndim == 1 else int(initial_limit.shape[0])) if n_envs is None else n_envs
             self.set_calls: list[tuple[np.ndarray, object]] = []
             self.plan_calls: list[dict[str, object]] = []
             self.fail_plan = fail_plan
@@ -1060,41 +1062,150 @@ def test_plan_entity_path_converts_quat_validates_and_restores_vel_limit(monkeyp
     if torch is not None:
         q_xyzw_t = torch.tensor([[1.0, 2.0, 3.0, 4.0]], dtype=torch.float32)
         robot_t = _FakeRobot(init_1d)
-        plan_entity_path(robot_t, goal_link="link6", goal_quat_xyzw=q_xyzw_t)
+        plan_entity_path(robot_t, goal_link="link6", goal_pos=[0.3, 0.0, 0.25], goal_quat_xyzw=q_xyzw_t)
         q_out = robot_t.plan_calls[-1]["goal_quat"]
         assert isinstance(q_out, torch.Tensor)
         torch.testing.assert_close(q_out, torch.tensor([[4.0, 1.0, 2.0, 3.0]], dtype=torch.float32))
 
     # Validation checks.
+    q4 = [0.0, 0.0, 0.0, 0.0]
     with pytest.raises(ValueError, match="at most one"):
         plan_entity_path(
             robot,
             goal_link="link6",
+            goal_pos=[0.3, 0.0, 0.25],
             goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0],
             goal_quat_wxyz=[0.0, 1.0, 0.0, 0.0],
         )
     with pytest.raises(ValueError, match="exactly one"):
         plan_entity_path(robot)
     with pytest.raises(ValueError, match="exactly one"):
-        plan_entity_path(robot, qpos_goal=[0.0], goal_link="link6", goal_pos=[0.3, 0.0, 0.2])
+        plan_entity_path(robot, qpos_goal=q4, goal_link="link6", goal_pos=[0.3, 0.0, 0.2])
+    with pytest.raises(ValueError, match="cannot be combined"):
+        plan_entity_path(robot, qpos_goal=q4, goal_link="link6")
     with pytest.raises(ValueError, match="goal_link"):
-        plan_entity_path(robot, goal_pos=[0.3, 0.0, 0.2])
+        plan_entity_path(robot, goal_pos=[0.3, 0.0, 0.2], goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0])
+    # Full 6-DoF pose required (Item #1).
+    with pytest.raises(ValueError, match="require both 'goal_pos' and orientation"):
+        plan_entity_path(robot, goal_link="link6", goal_pos=[0.3, 0.0, 0.2])
+    with pytest.raises(ValueError, match="require both 'goal_pos' and orientation"):
+        plan_entity_path(robot, goal_link="link6", goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="require both 'goal_pos' and orientation"):
+        plan_entity_path(robot, goal_link="link6", goal_quat_wxyz=[0.0, 1.0, 0.0, 0.0])
     with pytest.raises(ValueError, match="ee_link_name"):
-        plan_entity_path(robot, qpos_goal=[0.0], ee_link_name="link6")
+        plan_entity_path(robot, qpos_goal=q4, ee_link_name="link6")
     with pytest.raises(ValueError, match="non-zero norm"):
-        plan_entity_path(robot, goal_link="link6", goal_quat_xyzw=[0.0, 0.0, 0.0, 0.0])
+        plan_entity_path(robot, goal_link="link6", goal_pos=[0.3, 0.0, 0.25], goal_quat_xyzw=[0.0, 0.0, 0.0, 0.0])
     with pytest.raises(ValueError, match="finite"):
-        plan_entity_path(robot, goal_link="link6", goal_quat_xyzw=[float("nan"), 0.0, 0.0, 1.0])
+        plan_entity_path(
+            robot, goal_link="link6", goal_pos=[0.3, 0.0, 0.25], goal_quat_xyzw=[float("nan"), 0.0, 0.0, 1.0]
+        )
     with pytest.raises(ValueError, match="safety_margin"):
-        plan_entity_path(robot, qpos_goal=[0.0], safety_margin=-0.01)
+        plan_entity_path(robot, qpos_goal=q4, safety_margin=-0.01)
     with pytest.raises(ValueError, match="max_retry"):
-        plan_entity_path(robot, qpos_goal=[0.0], max_retry=True)
+        plan_entity_path(robot, qpos_goal=q4, max_retry=True)
     with pytest.raises(ValueError, match="num_waypoints"):
-        plan_entity_path(robot, qpos_goal=[0.0], num_waypoints=1)
+        plan_entity_path(robot, qpos_goal=q4, num_waypoints=1)
     with pytest.raises(ValueError, match="positive"):
-        plan_entity_path(robot, qpos_goal=[0.0], vel_limit_rad_s=-1.0)
+        plan_entity_path(robot, qpos_goal=q4, vel_limit_rad_s=-1.0)
     with pytest.raises(ValueError, match="length 4"):
-        plan_entity_path(robot, qpos_goal=[0.0], vel_limit_rad_s=[1.0, 2.0])
+        plan_entity_path(robot, qpos_goal=q4, vel_limit_rad_s=[1.0, 2.0])
+
+    # Strict boolean and seed validation (Item #3).
+    for bad_flag in ("false", "true", "", 0, 1, None):
+        with pytest.raises(ValueError, match="ignore_collision must be a bool"):
+            plan_entity_path(robot, qpos_goal=q4, ignore_collision=bad_flag)  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="attach_held_entities must be a bool"):
+            plan_entity_path(robot, qpos_goal=q4, attach_held_entities=bad_flag)  # type: ignore[arg-type]
+    for bad_seed in (True, False, "7", 1.5):
+        with pytest.raises(ValueError, match="seed must be an integer"):
+            plan_entity_path(robot, qpos_goal=q4, seed=bad_seed)  # type: ignore[arg-type]
+
+    # Joint/batch dimension, finiteness, and dtype validation (Item #2).
+    robot_batch = _FakeRobot(np.array([[3.14, 2.5, 1.5], [3.14, 2.5, 1.5]], dtype=np.float32))
+    # 1D broadcast to B_plan=2 succeeds.
+    plan_entity_path(
+        robot_batch,
+        goal_link="link6",
+        goal_pos=[0.3, 0.0, 0.25],
+        goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0],
+        qpos_start=[0.0, 0.1, 0.2],
+    )
+    plan_entity_path(robot_batch, qpos_goal=[0.1, 0.2, 0.3])
+    # Last-dim and 2D batch mismatches fail fast.
+    with pytest.raises(ValueError, match="qpos_goal must have shape"):
+        plan_entity_path(robot_batch, qpos_goal=[0.1])
+    with pytest.raises(ValueError, match="qpos_start must have shape"):
+        plan_entity_path(robot_batch, qpos_goal=[0.1, 0.2, 0.3], qpos_start=[0.1])
+    with pytest.raises(ValueError, match="goal_pos must have shape"):
+        plan_entity_path(robot_batch, goal_link="link6", goal_pos=[0.3], goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0])
+    with pytest.raises(ValueError, match="batch size 1 does not match selected environment count 2"):
+        plan_entity_path(
+            robot_batch,
+            goal_link="link6",
+            goal_pos=[[0.3, 0.0, 0.25], [0.35, 0.1, 0.25]],
+            goal_quat_xyzw=[[1.0, 0.0, 0.0, 0.0]],
+        )
+    with pytest.raises(ValueError, match="batch size 1 does not match selected environment count 2"):
+        plan_entity_path(
+            robot_batch,
+            goal_link="link6",
+            goal_pos=[[0.3, 0.0, 0.25]],
+            goal_quat_xyzw=[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+        )
+    with pytest.raises(ValueError, match="batch size 1 does not match selected environment count 2"):
+        plan_entity_path(robot_batch, qpos_goal=[[0.1, 0.2, 0.3]])
+    for bad_arr in (
+        [float("nan"), 0.0, 0.0],
+        [0.0, float("inf"), 0.0],
+        [True, False, False],
+        [[[0.0, 0.0, 0.0]]],
+    ):
+        with pytest.raises(ValueError, match="qpos_goal"):
+            plan_entity_path(robot_batch, qpos_goal=bad_arr)
+
+    # Boolean mask normalization and selected-env batch validation (Item #5).
+    robot_3 = _FakeRobot(np.zeros((3, 3), dtype=np.float32))
+    plan_entity_path(
+        robot_3,
+        envs_idx=[True, False, True],
+        qpos_goal=[[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]],
+    )
+    norm_mask = robot_3.plan_calls[-1]["envs_idx"]
+    if torch is not None:
+        assert isinstance(norm_mask, torch.Tensor) and norm_mask.dtype == torch.bool
+        assert norm_mask.tolist() == [True, False, True]
+    else:
+        assert isinstance(norm_mask, np.ndarray) and norm_mask.dtype == np.bool_
+        assert norm_mask.tolist() == [True, False, True]
+    with pytest.raises(ValueError, match="batch size 3 does not match selected environment count 2"):
+        plan_entity_path(
+            robot_3,
+            envs_idx=[True, False, True],
+            qpos_goal=[[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9]],
+        )
+    with pytest.raises(ValueError, match="batch size 1 does not match selected environment count 2"):
+        plan_entity_path(
+            robot_3,
+            envs_idx=[True, False, True],
+            goal_link="link6",
+            goal_pos=[0.3, 0.0, 0.25],
+            goal_quat_xyzw=[[1.0, 0.0, 0.0, 0.0]],
+        )
+    with pytest.raises(ValueError, match="boolean scalar"):
+        plan_entity_path(robot_3, envs_idx=True, qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="cannot mix"):
+        plan_entity_path(robot_3, envs_idx=[True, 0], qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="must have shape \\(3,\\)"):
+        plan_entity_path(robot_3, envs_idx=[True, False], qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="out of range"):
+        plan_entity_path(robot_3, envs_idx=[3], qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="at least one environment"):
+        plan_entity_path(robot_3, envs_idx=[], qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="at least one environment"):
+        plan_entity_path(robot_3, envs_idx=[False, False, False], qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="n_envs=0"):
+        plan_entity_path(robot, envs_idx=[0], qpos_goal=q4)
 
 
 @pytest.mark.gpu
@@ -1159,9 +1270,13 @@ def test_batched_detect_collision_force_update_and_zero_friction_on_genesis_1_7_
 
     with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         scene = gs.Scene(sim_options=gs.options.SimOptions(dt=0.01, substeps=2), show_viewer=False)
-        scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.0))
+        plane = scene.add_entity(gs.morphs.Plane(), material=gs.materials.Rigid(friction=0.0))
         obs = scene.add_entity(gs.morphs.Box(size=(0.08, 0.08, 0.08), pos=(0.30, 0.0, 0.04), fixed=True))
         box = scene.add_entity(gs.morphs.Box(size=(0.06, 0.06, 0.06), pos=(0.30, 0.25, 0.04)))
+        slide_box = scene.add_entity(
+            gs.morphs.Box(size=(0.06, 0.06, 0.06), pos=(0.0, 0.50, 0.03)),
+            material=gs.materials.Rigid(friction=0.0),
+        )
         scene.build(n_envs=2)
 
         # Move env 0 into overlap with obs and keep env 1 separated without calling scene.step().
@@ -1178,9 +1293,33 @@ def test_batched_detect_collision_force_update_and_zero_friction_on_genesis_1_7_
         assert contacts["valid_mask"].any(dim=-1).tolist() == [True, False]
         assert contacts["force_a"] is None
 
-        # Zero sliding friction step runs cleanly without errors or NaNs.
-        scene.step()
-        assert bool(torch.isfinite(box.get_pos()).all().item())
+        # Zero sliding friction requires friction=0.0 on BOTH contacting bodies (Genesis takes max).
+        for _ in range(5):
+            scene.step()
+        c_settle = slide_box.get_contacts(with_entity=plane)
+        assert c_settle is not None and c_settle["valid_mask"].any(dim=-1).tolist() == [True, True]
+        x0 = slide_box.get_pos()[:, 0].clone()
+        vel = slide_box.get_dofs_velocity()
+        vel[:, 0] = 0.5
+        slide_box.set_dofs_velocity(vel)
+        for _ in range(20):
+            scene.step()
+        c_after = slide_box.get_contacts(with_entity=plane)
+        assert c_after is not None and c_after["valid_mask"].any(dim=-1).tolist() == [True, True]
+        assert bool(torch.isfinite(slide_box.get_pos()).all().item())
+        assert bool(torch.isfinite(slide_box.get_dofs_velocity()).all().item())
+        torch.testing.assert_close(
+            slide_box.get_pos()[:, 0] - x0,
+            torch.full((2,), 0.10, device=gs.device, dtype=slide_box.get_pos().dtype),
+            atol=5e-3,
+            rtol=0.0,
+        )
+        torch.testing.assert_close(
+            slide_box.get_dofs_velocity()[:, 0],
+            torch.full((2,), 0.5, device=gs.device, dtype=slide_box.get_dofs_velocity().dtype),
+            atol=1e-2,
+            rtol=0.0,
+        )
 
 
 @pytest.mark.gpu
@@ -1262,18 +1401,61 @@ def test_dofs_vel_limit_and_plan_entity_path_on_genesis_1_7_0():
 
         ee = robot.get_link("link6")
         arm_idx = list(range(6))
+        goal_pos = [[0.30, 0.15, 0.25], [0.35, 0.18, 0.28]]
+        goal_quat_xyzw = [[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]]
         path = plan_entity_path(
             robot,
             goal_link=ee,
-            goal_pos=[[0.30, 0.15, 0.25], [0.35, 0.18, 0.28]],
-            goal_quat_xyzw=[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+            goal_pos=goal_pos,
+            goal_quat_xyzw=goal_quat_xyzw,
             vel_limit_rad_s=1.0,
             vel_limit_dofs_idx_local=arm_idx,
             safety_margin=0.005,
             seed=7,
         )
         assert bool(path.is_valid.all().item()) is True
+        assert path.qpos.ndim == 3
+        assert int(path.qpos.shape[0]) >= 2
+        assert int(path.qpos.shape[1]) == 2
         assert int(path.qpos.shape[-1]) == int(robot.n_qs)
+        assert bool(torch.isfinite(path.qpos).all().item())
         grip_delta = float((path.qpos[:, :, 6:] - path.qpos[:1, :, 6:]).abs().max().item())
         assert grip_delta < 1e-5
         torch.testing.assert_close(robot.get_dofs_vel_limit(), orig_vel)
+
+        # Verify actual non-trivial motion, terminal FK pose accuracy, and arm peak velocity (Item #8).
+        arm_disp = (path.qpos[-1, :, :6] - path.qpos[0, :, :6]).abs().amax(dim=-1)
+        assert float(arm_disp.min().item()) > 0.1
+        peak_vel = path.dofs_vel[:, :, :6].abs().amax(dim=(0, 2))
+        fd_vel = ((path.qpos[1:, :, :6] - path.qpos[:-1, :, :6]).abs() / path.dt[None, :, None]).amax(dim=(0, 2))
+        assert float(peak_vel.min().item()) > 0.1 and float(peak_vel.max().item()) <= 1.0 + 1e-2
+        assert float(fd_vel.min().item()) > 0.1 and float(fd_vel.max().item()) <= 1.0 + 1e-2
+
+        lpos, lquat = compat.forward_kinematics(robot, path.qpos[-1])
+        ee_pos = lpos[:, ee.idx_local, :]
+        ee_quat = lquat[:, ee.idx_local, :]
+        target_pos = torch.tensor(goal_pos, device=gs.device, dtype=ee_pos.dtype)
+        target_wxyz = torch.tensor([[0.0, 1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]], device=gs.device, dtype=ee_quat.dtype)
+        pos_err = torch.linalg.norm(ee_pos - target_pos, dim=-1)
+        dot = (ee_quat * target_wxyz).sum(dim=-1).abs().clamp(max=1.0)
+        rot_err = 2.0 * torch.acos(dot)
+        assert float(pos_err.max().item()) < 5e-3, pos_err.tolist()
+        assert float(rot_err.max().item()) < 5e-2, rot_err.tolist()
+
+        # Verify Python boolean mask subset planning targets env 0 (Item #5).
+        path_sub = plan_entity_path(
+            robot,
+            envs_idx=[True, False],
+            goal_link=ee,
+            goal_pos=[0.30, 0.15, 0.25],
+            goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0],
+            vel_limit_rad_s=1.0,
+            vel_limit_dofs_idx_local=arm_idx,
+            safety_margin=0.005,
+            seed=7,
+        )
+        assert int(path_sub.qpos.shape[1]) == 1
+        assert bool(path_sub.is_valid.all().item()) is True
+        lpos_sub, _lquat_sub = compat.forward_kinematics(robot, path_sub.qpos[-1], envs_idx=[0])
+        sub_err = float(torch.linalg.norm(lpos_sub[0, ee.idx_local, :] - target_pos[0]).item())
+        assert sub_err < 5e-3, sub_err

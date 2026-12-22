@@ -407,6 +407,19 @@ def test_reset_scene_sensors_normalizes_python_bool_sequence_mask() -> None:
     torch.testing.assert_close(rw_buf, gt_buf)
 
 
+def test_normalize_envs_idx_rejects_bool_scalars_and_mixed_sequences() -> None:
+    import numpy as np
+
+    from ufactory.simulation.compat import normalize_envs_idx
+
+    for scalar in (True, False, np.bool_(True), np.bool_(False)):
+        with pytest.raises(ValueError, match="boolean scalar"):
+            normalize_envs_idx(scalar)
+    for mixed in ([True, 0], (0, False), [np.bool_(True), 1]):
+        with pytest.raises(ValueError, match="cannot mix"):
+            normalize_envs_idx(mixed)
+
+
 @pytest.mark.gpu
 def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None:
     gs = pytest.importorskip("genesis")

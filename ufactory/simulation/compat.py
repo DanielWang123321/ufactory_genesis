@@ -453,6 +453,41 @@ def require_batched_motion_planner(entity_or_cls: Any | None = None) -> None:
     )
 
 
+def _is_bool_scalar(value: Any) -> bool:
+    return isinstance(value, bool) or (type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"})
+
+
+def normalize_envs_idx(envs_idx: Any) -> Any:
+    """Convert non-empty Python boolean sequences into boolean masks for Genesis.
+
+    Genesis 1.7.0's ``Simulator.sanitize_envs_idx`` and ``SensorManager.reset`` coerce
+    Python boolean sequences into integer indices instead of boolean masks, and treat
+    scalar booleans as integer environment indices. Reject scalar booleans and mixed
+    boolean/integer sequences, and convert pure boolean lists/tuples to ``torch.bool``
+    tensors (falling back to ``numpy.bool_`` arrays when Torch is unavailable).
+    """
+
+    if envs_idx is None:
+        return None
+    if _is_bool_scalar(envs_idx):
+        raise ValueError(
+            "envs_idx must not be a boolean scalar; pass a boolean mask sequence/tensor or integer indices"
+        )
+    if isinstance(envs_idx, (list, tuple)) and envs_idx:
+        bool_flags = [_is_bool_scalar(v) for v in envs_idx]
+        if all(bool_flags):
+            try:
+                import torch
+            except ImportError:
+                import numpy as np
+
+                return np.asarray([bool(v) for v in envs_idx], dtype=np.bool_)
+            return torch.tensor([bool(v) for v in envs_idx], dtype=torch.bool)
+        if any(bool_flags):
+            raise ValueError("envs_idx cannot mix boolean masks and integer indices")
+    return envs_idx
+
+
 def forward_kinematics(
     robot: Any,
     qpos: Any,

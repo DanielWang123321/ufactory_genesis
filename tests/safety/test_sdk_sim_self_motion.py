@@ -245,3 +245,78 @@ def test_validate_sdk_simulation_rejects_empty_streams():
 
     assert not evidence.passed
     assert any("identical dimensions" in failure for failure in evidence.failures)
+
+
+def test_validate_sdk_simulation_6dof_catches_rotation_error_despite_missing_or_bad_frame():
+    class _SwitchingFK:
+        def __init__(self, mode: str) -> None:
+            self.mode = mode
+            self.calls = 0
+
+        def forward(self, q):
+            del q
+            sample = self.calls // 2
+            side = "host" if self.calls % 2 == 0 else "firmware"
+            self.calls += 1
+            if self.mode == "switch_3_to_7":
+                if sample == 0:
+                    return np.asarray((0.3, 0.0, 0.3))
+                if sample == 1 and side == "firmware":
+                    return np.asarray((0.3, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0))
+                return np.asarray((0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 1.0))
+            if sample == 0 and side == "firmware":
+                return np.asarray((0.3, 0.0, 0.3, 1.0, 0.0, 0.0, 0.0))
+            if sample == 1:
+                if self.mode == "one_sided_xyz" and side == "firmware":
+                    return np.asarray((0.3, 0.0, 0.3))
+                if self.mode == "one_sided_len4_nan" and side == "firmware":
+                    return np.asarray((0.3, 0.0, 0.3, math.nan))
+                if self.mode == "switch_7_to_3":
+                    return np.asarray((0.3, 0.0, 0.3))
+            return np.asarray((0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 1.0))
+
+    cases = (
+        ("one_sided_xyz", "mismatched pose lengths at sample 1"),
+        ("one_sided_len4_nan", "invalid pose at sample 1"),
+        ("switch_7_to_3", "switched pose format at sample 1"),
+        ("switch_3_to_7", "switched pose format at sample 1"),
+    )
+    for mode, expected in cases:
+        evidence = _validate([0.0] * 6, dof=6, kinematics=_SwitchingFK(mode))
+        assert not evidence.passed, mode
+        assert evidence.max_ee_rotation_error_rad == pytest.approx(math.pi), mode
+        assert any("rotation error" in failure for failure in evidence.failures), (mode, evidence.failures)
+        assert any(expected in failure for failure in evidence.failures), (mode, evidence.failures)
+
+
+@pytest.mark.parametrize("bad_len", [4, 5, 6, 8])
+def test_validate_sdk_simulation_rejects_invalid_pose_lengths(bad_len: int):
+    class _BadLenFK:
+        def forward(self, q):
+            del q
+            return np.zeros(bad_len, dtype=np.float64)
+
+    evidence = _validate([0.0] * 6, dof=6, kinematics=_BadLenFK())
+    assert not evidence.passed
+    assert any("invalid pose at sample 0" in failure for failure in evidence.failures)
+
+
+@pytest.mark.parametrize("dof", [6, 7])
+def test_validate_sdk_simulation_rejects_mismatched_host_and_firmware_pose_lengths(dof: int):
+    class _MismatchedFK:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def forward(self, q):
+            del q
+            side = "host" if self.calls % 2 == 0 else "firmware"
+            self.calls += 1
+            if side == "host":
+                return np.asarray((0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 1.0))
+            return np.asarray((0.3, 0.0, 0.3))
+
+    evidence = _validate([0.0] * dof, dof=dof, kinematics=_MismatchedFK())
+    assert not evidence.passed
+    assert any("mismatched pose lengths at sample 0" in failure for failure in evidence.failures)
+    if dof == 7:
+        assert any("xyz+quaternion" in failure for failure in evidence.failures)

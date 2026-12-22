@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-_SERIALISH_RE = re.compile(r"\b(?:SN|serial)[=:\s]+[A-Za-z0-9_-]+\b", re.IGNORECASE)
-_BARE_SERIAL_RE = re.compile(r"\b(?:(?:X[A-Z]|LI|FX|UF|AI)\d{4})[A-Z0-9]{4,}\b")
+_IP_RE = re.compile(r"(?<![A-Za-z0-9])(?:\d{1,3}\.){3}\d{1,3}(?![A-Za-z0-9])")
+_SERIALISH_RE = re.compile(r"(?<![A-Za-z0-9])(?:SN|serial)[=:\s]+[A-Za-z0-9_-]+(?![A-Za-z0-9])", re.IGNORECASE)
+_BARE_SERIAL_RE = re.compile(r"(?<![A-Za-z0-9])(?:(?:X[A-Z]|LI|FX|UF|AI)\d{4})[A-Z0-9]{4,}(?![A-Za-z0-9])")
 
 
 def scrub_text(text: str) -> str:
@@ -19,11 +19,14 @@ def scrub_text(text: str) -> str:
 
 
 def summarize_check(check: dict[str, Any]) -> dict[str, Any]:
+    name = check.get("name")
+    if isinstance(name, str):
+        name = scrub_text(name)
     reason = check.get("reason")
     if isinstance(reason, str):
         reason = scrub_text(reason)
     return {
-        "name": check.get("name"),
+        "name": name,
         "status": check.get("status"),
         "duration_s": check.get("duration_s"),
         "reason": reason,
@@ -38,7 +41,7 @@ def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
     raw_git = report.get("git")
     git_map: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
     return {
-        "source_file": Path(source).name,
+        "source_file": scrub_text(Path(source).name),
         "schema_version": report.get("schema_version"),
         "mode": report.get("mode"),
         "passed": report.get("passed"),
