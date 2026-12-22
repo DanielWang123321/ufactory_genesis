@@ -1208,6 +1208,202 @@ def test_plan_entity_path_converts_quat_validates_and_restores_vel_limit(monkeyp
         plan_entity_path(robot, envs_idx=[0], qpos_goal=q4)
 
 
+def test_plan_entity_path_edge_envs_idx_duplicates_and_float_precision(monkeypatch):
+    import numpy as np
+
+    from ufactory.simulation import plan_entity_path
+
+    monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
+    try:
+        import torch
+    except ImportError:
+        torch = None
+
+    class _FakeRobot:
+        def __init__(self, initial_limit: np.ndarray, *, n_envs: int | None = None) -> None:
+            self.vel_limit = initial_limit.copy()
+            self.n_qs = int(initial_limit.shape[-1])
+            self.n_envs = (0 if initial_limit.ndim == 1 else int(initial_limit.shape[0])) if n_envs is None else n_envs
+            self.plan_calls: list[dict[str, object]] = []
+
+        def get_dofs_vel_limit(self, dofs_idx_local=None, envs_idx=None):
+            del envs_idx
+            if dofs_idx_local is None:
+                return self.vel_limit.copy()
+            return self.vel_limit[..., list(dofs_idx_local)].copy()
+
+        def set_dofs_vel_limit(self, vel_limit, dofs_idx_local=None, envs_idx=None):
+            del envs_idx
+            arr = np.asarray(vel_limit, dtype=self.vel_limit.dtype)
+            if dofs_idx_local is None:
+                self.vel_limit = arr.copy()
+            else:
+                self.vel_limit[..., list(dofs_idx_local)] = arr
+
+        def plan_path(
+            self,
+            qpos_goal=None,
+            qpos_start=None,
+            num_waypoints=None,
+            max_retry=4,
+            safety_margin=0.0,
+            ignore_collision=False,
+            envs_idx=None,
+            *,
+            goal_link=None,
+            goal_pos=None,
+            goal_quat=None,
+            ee_link_name=None,
+            with_entity=None,
+            attach_held_entities=True,
+            seed=None,
+        ):
+            self.plan_calls.append(
+                {
+                    "qpos_goal": qpos_goal,
+                    "qpos_start": qpos_start,
+                    "envs_idx": envs_idx,
+                    "goal_pos": goal_pos,
+                    "goal_quat": goal_quat,
+                    "safety_margin": safety_margin,
+                }
+            )
+            return "planned_ok"
+
+    robot_3 = _FakeRobot(np.ones((3, 3), dtype=np.float32))
+    g2 = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]]
+    g3 = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9]]
+
+    # P1-1: 0-D bool/int arrays and tensors must normalize consistently with Genesis sanitize_index.
+    bool_masks: list[object] = [[np.array(True), np.array(False), np.array(True)]]
+    if torch is not None:
+        m = torch.tensor([True, False, True])
+        bool_masks.extend([list(m), tuple(m)])
+    for mask in bool_masks:
+        plan_entity_path(robot_3, envs_idx=mask, qpos_goal=g2)
+        plan_entity_path(
+            robot_3,
+            envs_idx=mask,
+            goal_link="link6",
+            goal_pos=[[0.3, 0.0, 0.25], [0.35, 0.1, 0.25]],
+            goal_quat_xyzw=[[1.0, 0.0, 0.0, 0.0], [1.0, 0.0, 0.0, 0.0]],
+        )
+        with pytest.raises(ValueError, match="batch size 3 does not match selected environment count 2"):
+            plan_entity_path(robot_3, envs_idx=mask, qpos_goal=g3)
+        norm_idx = robot_3.plan_calls[-1]["envs_idx"]
+        assert norm_idx.tolist() == [True, False, True]
+        if torch is not None:
+            try:
+                import genesis as real_gs
+                from genesis.utils.misc import sanitize_index
+            except ImportError:
+                real_gs = None
+            if real_gs is not None:
+                monkeypatch.setattr(real_gs, "tc_int", torch.int32, raising=False)
+                monkeypatch.setattr(real_gs, "device", torch.device("cpu"), raising=False)
+                assert sanitize_index(norm_idx, -1, 3, 0, "envs_idx").tolist() == [0, 2]
+
+    plan_entity_path(robot_3, envs_idx=[np.array(0), np.array(2)], qpos_goal=g2)
+    assert robot_3.plan_calls[-1]["envs_idx"] == [0, 2]
+
+    scalar_bools: list[object] = [np.array(True)]
+    mixed_seqs: list[object] = [[np.array(True), 0]]
+    if torch is not None:
+        scalar_bools.append(torch.tensor(True))
+        mixed_seqs.extend([[torch.tensor(True), 0], [torch.tensor(True), torch.tensor(0)]])
+    for sb in scalar_bools:
+        with pytest.raises(ValueError, match="boolean scalar"):
+            plan_entity_path(robot_3, envs_idx=sb, qpos_goal=[0.1, 0.2, 0.3])
+    for ms in mixed_seqs:
+        with pytest.raises(ValueError, match="cannot mix"):
+            plan_entity_path(robot_3, envs_idx=ms, qpos_goal=[0.1, 0.2, 0.3])
+    with pytest.raises(ValueError, match="envs_idx must be integer indices"):
+        plan_entity_path(robot_3, envs_idx="01", qpos_goal=[0.1, 0.2, 0.3])
+
+    # P1-2: Duplicate environment indices after negative-index wrap must be rejected.
+    dup_cases: list[object] = [
+        [0, -3],
+        [0, 0],
+        [0, 1, 2, 0],
+        np.array([0, -3]),
+        range(-3, 2),
+        range(2, -4, -1),
+        range(-3, 1, 3),
+    ]
+    if torch is not None:
+        dup_cases.extend([torch.tensor([0, -3]), torch.tensor([0, 1, 2, 0])])
+    for dup in dup_cases:
+        with pytest.raises(ValueError, match="duplicate"):
+            plan_entity_path(robot_3, envs_idx=dup, qpos_goal=[0.1, 0.2, 0.3])
+
+    for valid_idx in ([0, -1], range(-1, 2), range(-2, 2, 2), range(-3, 0)):
+        plan_entity_path(robot_3, envs_idx=valid_idx, qpos_goal=[0.1, 0.2, 0.3])
+
+    with pytest.raises(ValueError, match="out of range"):
+        plan_entity_path(robot_3, envs_idx=range(0, 10**12), qpos_goal=[0.1, 0.2, 0.3])
+
+    robot_unknown_envs = _FakeRobot(np.ones(3, dtype=np.float32))
+    robot_unknown_envs.n_envs = None  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="duplicate"):
+        plan_entity_path(robot_unknown_envs, envs_idx=[0, 0], qpos_goal=[0.1, 0.2, 0.3])
+
+    # P2-3: Enforce finiteness in active planning precision (default float32) without RuntimeWarning.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        for sign in (1.0, -1.0):
+            big = sign * 1e40
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(robot_3, qpos_goal=[big, 0.0, 0.0])
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(robot_3, qpos_goal=[0.1, 0.2, 0.3], qpos_start=[big, 0.0, 0.0])
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(
+                    robot_3,
+                    goal_link="link6",
+                    goal_pos=[big, 0.0, 0.0],
+                    goal_quat_xyzw=[1.0, 0.0, 0.0, 0.0],
+                )
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(
+                    robot_3,
+                    goal_link="link6",
+                    goal_pos=[0.3, 0.0, 0.25],
+                    goal_quat_xyzw=[big, 0.0, 0.0, 0.0],
+                )
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(
+                    robot_3,
+                    goal_link="link6",
+                    goal_pos=[0.3, 0.0, 0.25],
+                    goal_quat_wxyz=[big, 0.0, 0.0, 0.0],
+                )
+        with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+            plan_entity_path(robot_3, qpos_goal=[0.1, 0.2, 0.3], safety_margin=1e40)
+        for bad_vel in (1e40, [1e40, 1.0, 1.0], 1e-50, [1e-50, 1.0, 1.0]):
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(robot_3, qpos_goal=[0.1, 0.2, 0.3], vel_limit_rad_s=bad_vel)
+        if torch is not None:
+            with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+                plan_entity_path(robot_3, qpos_goal=torch.tensor([1e40, 0.0, 0.0], dtype=torch.float64))
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+    # Trust float64 only while Genesis is initialized; destroyed state falls back to float32.
+    monkeypatch.setitem(
+        sys.modules,
+        "genesis",
+        SimpleNamespace(_initialized=True, tc_float="torch.float64", np_float=np.float64),
+    )
+    assert plan_entity_path(robot_3, qpos_goal=[1e40, 0.0, 0.0]) == "planned_ok"
+
+    monkeypatch.setitem(
+        sys.modules,
+        "genesis",
+        SimpleNamespace(_initialized=False, tc_float="torch.float64", np_float=np.float64),
+    )
+    with pytest.raises(ValueError, match="planning precision \\(float32\\)"):
+        plan_entity_path(robot_3, qpos_goal=[1e40, 0.0, 0.0])
+
+
 @pytest.mark.gpu
 def test_sensor_read_sensors_and_checkpoint_persistence_on_genesis_1_7_0():
     gs = pytest.importorskip("genesis")

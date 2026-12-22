@@ -3,15 +3,51 @@
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Sequence
 from numbers import Integral
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
 from ufactory.simulation.compat import normalize_envs_idx, require_batched_motion_planner
 
 _QUAT_MIN_NORM = 1e-12
+
+
+def _dtype_to_numpy_float(dtype: Any) -> np.dtype[Any] | None:
+    if dtype is None:
+        return None
+    name = str(dtype)
+    if name in {"torch.float64", "float64", "double"}:
+        return np.dtype(np.float64)
+    if name in {"torch.float32", "float32", "float"}:
+        return np.dtype(np.float32)
+    if name in {"torch.float16", "float16", "half"}:
+        return np.dtype(np.float16)
+    try:
+        np_dtype = np.dtype(dtype)
+    except TypeError:
+        return None
+    if np.issubdtype(np_dtype, np.floating):
+        return cast(np.dtype[Any], np_dtype)
+    return None
+
+
+def _resolve_planning_float_dtype() -> np.dtype[Any]:
+    """Return the active Genesis planning float dtype, defaulting to float32.
+
+    ``gs.destroy()`` clears ``gs._initialized`` without resetting ``gs.tc_float``
+    or ``gs.np_float``, so only trust those globals while Genesis is initialized.
+    """
+
+    gs_mod = sys.modules.get("genesis")
+    if gs_mod is not None and bool(getattr(gs_mod, "_initialized", False)):
+        for attr in ("tc_float", "np_float"):
+            resolved = _dtype_to_numpy_float(getattr(gs_mod, attr, None))
+            if resolved is not None:
+                return resolved
+    return np.dtype(np.float32)
 
 
 def _validate_bool(value: Any, name: str) -> bool:
@@ -60,10 +96,18 @@ def _resolve_selected_envs_count(envs_idx: Any, n_envs: int | None) -> int | Non
             return None
         count = len(range(*envs_idx.indices(n_envs)))
     elif isinstance(envs_idx, range):
-        if n_envs is not None and len(envs_idx) > 0:
-            if min(envs_idx) < -n_envs or max(envs_idx) >= n_envs:
-                raise ValueError(f"envs_idx out of range for n_envs={n_envs}")
         count = len(envs_idx)
+        if n_envs is not None and count > 0:
+            lo = envs_idx[0] if envs_idx.step > 0 else envs_idx[-1]
+            hi = envs_idx[-1] if envs_idx.step > 0 else envs_idx[0]
+            if lo < -n_envs or hi >= n_envs:
+                raise ValueError(f"envs_idx out of range for n_envs={n_envs}")
+            if count > n_envs:
+                raise ValueError("envs_idx must not contain duplicate environment indices")
+            if lo < 0 <= hi:
+                wrapped = [i + n_envs if i < 0 else i for i in envs_idx]
+                if len(set(wrapped)) != len(wrapped):
+                    raise ValueError("envs_idx must not contain duplicate environment indices")
     elif not isinstance(envs_idx, bool) and isinstance(envs_idx, Integral):
         if n_envs is not None and not (-n_envs <= int(envs_idx) < n_envs):
             raise ValueError(f"envs_idx out of range for n_envs={n_envs}")
@@ -71,10 +115,17 @@ def _resolve_selected_envs_count(envs_idx: Any, n_envs: int | None) -> int | Non
     elif isinstance(envs_idx, (list, tuple)) and len(envs_idx) == 0:
         count = 0
     else:
+        if isinstance(envs_idx, (str, bytes, bytearray, memoryview)):
+            raise ValueError("envs_idx must be integer indices, a slice/range, or a boolean mask")
         raw: Any = envs_idx
         if hasattr(raw, "detach"):
             raw = raw.detach().cpu().numpy()
-        arr = np.asarray(raw)
+        elif isinstance(raw, (list, tuple)):
+            raw = [v.detach().cpu().numpy() if hasattr(v, "detach") else v for v in raw]
+        try:
+            arr = np.asarray(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("envs_idx must be integer indices, a slice/range, or a boolean mask") from exc
         if arr.dtype == np.bool_:
             if arr.ndim != 1:
                 raise ValueError(f"boolean envs_idx mask must be 1D; got shape {arr.shape}")
@@ -85,8 +136,20 @@ def _resolve_selected_envs_count(envs_idx: Any, n_envs: int | None) -> int | Non
             if arr.ndim not in (0, 1):
                 raise ValueError(f"integer envs_idx must be 0D or 1D; got shape {arr.shape}")
             flat = arr.reshape(-1)
-            if n_envs is not None and flat.size > 0 and not np.all((flat >= -n_envs) & (flat < n_envs)):
-                raise ValueError(f"envs_idx out of range for n_envs={n_envs}")
+            if flat.size > 0:
+                if n_envs is not None:
+                    if np.issubdtype(flat.dtype, np.unsignedinteger):
+                        in_bounds = bool(np.all(flat < n_envs))
+                    else:
+                        in_bounds = bool(np.all((flat >= -n_envs) & (flat < n_envs)))
+                    if not in_bounds:
+                        raise ValueError(f"envs_idx out of range for n_envs={n_envs}")
+                    flat_i64 = flat.astype(np.int64, copy=False)
+                    resolved = np.where(flat_i64 < 0, flat_i64 + n_envs, flat_i64)
+                    if resolved.size > n_envs or np.unique(resolved).size != resolved.size:
+                        raise ValueError("envs_idx must not contain duplicate environment indices")
+                elif np.unique(flat).size != flat.size:
+                    raise ValueError("envs_idx must not contain duplicate environment indices")
             count = int(flat.size)
         else:
             raise ValueError("envs_idx must be integer indices, a slice/range, or a boolean mask")
@@ -101,9 +164,11 @@ def _validate_plan_array(
     *,
     expected_last_dim: int | None,
     expected_batch: int | None,
+    target_float_dtype: np.dtype[Any],
 ) -> tuple[Any, tuple[int, ...]]:
-    """Validate finiteness, rank (1D broadcast or 2D batch), last dimension, and batch size."""
+    """Validate finiteness, target-precision range, rank (1D broadcast or 2D batch), last dimension, and batch size."""
 
+    target_max = float(np.finfo(target_float_dtype).max)
     if hasattr(value, "isfinite"):
         dtype = getattr(value, "dtype", None)
         if dtype is not None:
@@ -121,6 +186,10 @@ def _validate_plan_array(
             raise ValueError(f"{name} batch size {shape[0]} does not match selected environment count {expected_batch}")
         if not bool(value.isfinite().all().item()):
             raise ValueError(f"{name} must contain only finite values")
+        if not bool(((value >= -target_max) & (value <= target_max)).all().item()):
+            raise ValueError(
+                f"{name} must contain only finite values in planning precision ({target_float_dtype.name})"
+            )
         return value, shape
 
     arr = np.asarray(value)
@@ -137,14 +206,24 @@ def _validate_plan_array(
     arr_f = np.asarray(arr, dtype=out_dtype)
     if not np.all(np.isfinite(arr_f)):
         raise ValueError(f"{name} must contain only finite values")
+    if not np.all((arr_f >= -target_max) & (arr_f <= target_max)):
+        raise ValueError(f"{name} must contain only finite values in planning precision ({target_float_dtype.name})")
     return np.ascontiguousarray(arr_f), shape
 
 
-def _normalize_quat_to_wxyz(quat: Any, *, input_order: str, expected_batch: int | None = None) -> Any:
-    """Validate quaternion shape/batch/finiteness/norm and convert XYZW inputs to Genesis WXYZ."""
+def _normalize_quat_to_wxyz(
+    quat: Any,
+    *,
+    input_order: str,
+    expected_batch: int | None = None,
+    target_float_dtype: np.dtype[Any] | None = None,
+) -> Any:
+    """Validate quaternion shape/batch/finiteness/precision/norm and convert XYZW inputs to Genesis WXYZ."""
 
     if input_order not in {"xyzw", "wxyz"}:
         raise ValueError(f"unsupported quaternion order: {input_order!r}")
+    target_dtype = np.dtype(np.float32) if target_float_dtype is None else target_float_dtype
+    target_max = float(np.finfo(target_dtype).max)
 
     if hasattr(quat, "isfinite"):
         dtype = getattr(quat, "dtype", None)
@@ -161,9 +240,14 @@ def _normalize_quat_to_wxyz(quat: Any, *, input_order: str, expected_batch: int 
             )
         if not bool(quat.isfinite().all().item()):
             raise ValueError("goal quaternion must contain only finite values")
-        norms = (quat * quat).sum(dim=-1).sqrt()
-        if not bool((norms > _QUAT_MIN_NORM).all().item()):
-            raise ValueError("goal quaternion must have non-zero norm")
+        if not bool(((quat >= -target_max) & (quat <= target_max)).all().item()):
+            raise ValueError(
+                f"goal quaternion must contain only finite values in planning precision ({target_dtype.name})"
+            )
+        quat_f64 = quat.double() if hasattr(quat, "double") else quat
+        norms = (quat_f64 * quat_f64).sum(dim=-1).sqrt()
+        if not bool((norms.isfinite() & (norms > _QUAT_MIN_NORM)).all().item()):
+            raise ValueError("goal quaternion must have a finite, non-zero norm")
         if input_order == "xyzw":
             return quat[..., [3, 0, 1, 2]]
         return quat
@@ -181,9 +265,11 @@ def _normalize_quat_to_wxyz(quat: Any, *, input_order: str, expected_batch: int 
     arr_f = np.asarray(arr, dtype=out_dtype)
     if not np.all(np.isfinite(arr_f)):
         raise ValueError("goal quaternion must contain only finite values")
-    norms_np = np.linalg.norm(arr_f, axis=-1)
-    if not np.all(norms_np > _QUAT_MIN_NORM):
-        raise ValueError("goal quaternion must have non-zero norm")
+    if not np.all((arr_f >= -target_max) & (arr_f <= target_max)):
+        raise ValueError(f"goal quaternion must contain only finite values in planning precision ({target_dtype.name})")
+    norms_np = np.linalg.norm(arr_f.astype(np.float64, copy=False), axis=-1)
+    if not np.all(np.isfinite(norms_np) & (norms_np > _QUAT_MIN_NORM)):
+        raise ValueError("goal quaternion must have a finite, non-zero norm")
     if input_order == "xyzw":
         return np.ascontiguousarray(arr_f[..., [3, 0, 1, 2]])
     return np.ascontiguousarray(arr_f)
@@ -193,21 +279,31 @@ def _is_real_scalar(value: Any) -> bool:
     return not isinstance(value, bool) and isinstance(value, (int, float, np.integer, np.floating))
 
 
-def _build_vel_limit_override(vel_limit_rad_s: Any, prev_limit: Any) -> Any:
+def _build_vel_limit_override(
+    vel_limit_rad_s: Any,
+    prev_limit: Any,
+    *,
+    target_float_dtype: np.dtype[Any],
+) -> Any:
     """Validate and broadcast a positive velocity-limit override to match ``prev_limit``."""
 
     prev_shape = tuple(prev_limit.shape)
     if len(prev_shape) not in (1, 2):
         raise ValueError(f"expected 1D or 2D DOF velocity limit array; got shape {prev_shape}")
     n_dofs = int(prev_shape[-1])
+    override_dtype = _dtype_to_numpy_float(getattr(prev_limit, "dtype", None)) or target_float_dtype
+    max_val = float(np.finfo(override_dtype).max)
 
     if _is_real_scalar(vel_limit_rad_s):
         scalar = float(vel_limit_rad_s)
-        if not math.isfinite(scalar) or scalar <= 0.0:
-            raise ValueError(f"vel_limit_rad_s must be finite and positive; got {vel_limit_rad_s!r}")
+        if not math.isfinite(scalar) or scalar <= 0.0 or scalar > max_val or float(override_dtype.type(scalar)) <= 0.0:
+            raise ValueError(
+                f"vel_limit_rad_s must be finite and positive in planning precision ({override_dtype.name}); "
+                f"got {vel_limit_rad_s!r}"
+            )
         if hasattr(prev_limit, "new_full"):
             return prev_limit.new_full(prev_shape, scalar)
-        return np.full(prev_shape, scalar, dtype=np.float32)
+        return np.full(prev_shape, scalar, dtype=override_dtype)
 
     raw: Any = vel_limit_rad_s
     if hasattr(raw, "detach"):
@@ -218,13 +314,19 @@ def _build_vel_limit_override(vel_limit_rad_s: Any, prev_limit: Any) -> Any:
     if arr.ndim != 1 or arr.shape[0] != n_dofs:
         raise ValueError(f"vel_limit_rad_s expected length {n_dofs}; got shape {arr.shape}")
     arr_f = np.asarray(arr, dtype=np.float64)
-    if not np.all(np.isfinite(arr_f)) or not np.all(arr_f > 0.0):
-        raise ValueError("vel_limit_rad_s entries must be finite and positive")
+    if (
+        not np.all(np.isfinite(arr_f))
+        or not np.all((arr_f > 0.0) & (arr_f <= max_val))
+        or not np.all(arr_f.astype(override_dtype) > 0.0)
+    ):
+        raise ValueError(
+            f"vel_limit_rad_s entries must be finite and positive in planning precision ({override_dtype.name})"
+        )
 
     if hasattr(prev_limit, "new_tensor"):
         vec = prev_limit.new_tensor(arr_f.tolist())
         return vec.expand(prev_shape).clone()
-    return np.broadcast_to(arr_f.astype(np.float32), prev_shape).copy()
+    return np.broadcast_to(arr_f.astype(override_dtype), prev_shape).copy()
 
 
 def _validate_non_bool_int(value: Any, name: str, *, minimum: int) -> int:
@@ -293,11 +395,15 @@ def plan_entity_path(
     if (ee_link_name is None) != (with_entity is None):
         raise ValueError("'ee_link_name' and 'with_entity' must be specified together.")
 
+    target_float_dtype = _resolve_planning_float_dtype()
+    target_max = float(np.finfo(target_float_dtype).max)
     if not _is_real_scalar(safety_margin):
         raise ValueError("safety_margin must be a finite non-negative real number")
     margin_f = float(safety_margin)
-    if not math.isfinite(margin_f) or margin_f < 0.0:
-        raise ValueError("safety_margin must be a finite non-negative real number")
+    if not math.isfinite(margin_f) or margin_f < 0.0 or margin_f > target_max:
+        raise ValueError(
+            f"safety_margin must be a finite non-negative real number in planning precision ({target_float_dtype.name})"
+        )
 
     max_retry_i = _validate_non_bool_int(max_retry, "max_retry", minimum=0)
     num_waypoints_i = (
@@ -322,14 +428,22 @@ def plan_entity_path(
     start_shape: tuple[int, ...] | None = None
     if qpos_start is not None:
         qpos_start_val, start_shape = _validate_plan_array(
-            qpos_start, "qpos_start", expected_last_dim=n_qs, expected_batch=b_plan
+            qpos_start,
+            "qpos_start",
+            expected_last_dim=n_qs,
+            expected_batch=b_plan,
+            target_float_dtype=target_float_dtype,
         )
 
     qpos_goal_val: Any | None = None
     goal_shape: tuple[int, ...] | None = None
     if qpos_goal is not None:
         qpos_goal_val, goal_shape = _validate_plan_array(
-            qpos_goal, "qpos_goal", expected_last_dim=n_qs, expected_batch=b_plan
+            qpos_goal,
+            "qpos_goal",
+            expected_last_dim=n_qs,
+            expected_batch=b_plan,
+            target_float_dtype=target_float_dtype,
         )
 
     if start_shape is not None and goal_shape is not None and n_qs is None and start_shape[-1] != goal_shape[-1]:
@@ -338,14 +452,30 @@ def plan_entity_path(
     goal_pos_val: Any | None = None
     pos_shape: tuple[int, ...] | None = None
     if goal_pos is not None:
-        goal_pos_val, pos_shape = _validate_plan_array(goal_pos, "goal_pos", expected_last_dim=3, expected_batch=b_plan)
+        goal_pos_val, pos_shape = _validate_plan_array(
+            goal_pos,
+            "goal_pos",
+            expected_last_dim=3,
+            expected_batch=b_plan,
+            target_float_dtype=target_float_dtype,
+        )
 
     goal_quat: Any | None = None
     quat_shape: tuple[int, ...] | None = None
     if goal_quat_xyzw is not None:
-        goal_quat = _normalize_quat_to_wxyz(goal_quat_xyzw, input_order="xyzw", expected_batch=b_plan)
+        goal_quat = _normalize_quat_to_wxyz(
+            goal_quat_xyzw,
+            input_order="xyzw",
+            expected_batch=b_plan,
+            target_float_dtype=target_float_dtype,
+        )
     elif goal_quat_wxyz is not None:
-        goal_quat = _normalize_quat_to_wxyz(goal_quat_wxyz, input_order="wxyz", expected_batch=b_plan)
+        goal_quat = _normalize_quat_to_wxyz(
+            goal_quat_wxyz,
+            input_order="wxyz",
+            expected_batch=b_plan,
+            target_float_dtype=target_float_dtype,
+        )
     if goal_quat is not None:
         quat_shape = tuple(int(d) for d in goal_quat.shape)
 
@@ -384,7 +514,7 @@ def plan_entity_path(
 
     prev = robot.get_dofs_vel_limit(dofs_idx_local=vel_limit_dofs_idx_local)
     prev_backup = prev.clone() if hasattr(prev, "clone") else np.array(prev, copy=True)
-    override = _build_vel_limit_override(vel_limit_rad_s, prev)
+    override = _build_vel_limit_override(vel_limit_rad_s, prev, target_float_dtype=target_float_dtype)
     try:
         robot.set_dofs_vel_limit(override, dofs_idx_local=vel_limit_dofs_idx_local)
         return robot.plan_path(**plan_kwargs)

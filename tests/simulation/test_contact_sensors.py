@@ -412,12 +412,64 @@ def test_normalize_envs_idx_rejects_bool_scalars_and_mixed_sequences() -> None:
 
     from ufactory.simulation.compat import normalize_envs_idx
 
-    for scalar in (True, False, np.bool_(True), np.bool_(False)):
+    for scalar in (True, False, np.bool_(True), np.bool_(False), np.array(True), np.array(False)):
         with pytest.raises(ValueError, match="boolean scalar"):
             normalize_envs_idx(scalar)
-    for mixed in ([True, 0], (0, False), [np.bool_(True), 1]):
+    for mixed in ([True, 0], (0, False), [np.bool_(True), 1], [np.array(True), 1]):
         with pytest.raises(ValueError, match="cannot mix"):
             normalize_envs_idx(mixed)
+
+    np_mask = normalize_envs_idx([np.array(True), np.array(False), np.array(True)])
+    assert np_mask.tolist() == [True, False, True]
+    assert str(np_mask.dtype) in {"torch.bool", "bool"}
+    assert normalize_envs_idx([np.array(0), np.array(2)]) == [0, 2]
+    assert normalize_envs_idx((np.array(0), 2)) == (0, 2)
+    plain = [0, 2]
+    assert normalize_envs_idx(plain) is plain
+
+    try:
+        import torch
+    except ImportError:
+        torch = None
+    if torch is not None:
+        m = torch.tensor([True, False, True])
+        for seq in (list(m), tuple(m)):
+            norm = normalize_envs_idx(seq)
+            assert isinstance(norm, torch.Tensor) and norm.dtype == torch.bool
+            assert norm.tolist() == [True, False, True]
+        with pytest.raises(ValueError, match="boolean scalar"):
+            normalize_envs_idx(torch.tensor(True))
+        for mixed_t in ([torch.tensor(True), 0], [torch.tensor(True), torch.tensor(0)]):
+            with pytest.raises(ValueError, match="cannot mix"):
+                normalize_envs_idx(mixed_t)
+        assert normalize_envs_idx(list(torch.tensor([0, 2]))) == [0, 2]
+
+        init_vals = torch.tensor([[0.2, -0.1], [-0.4, 0.3], [0.5, -0.6]], dtype=torch.float32)
+        gt_buf = init_vals.clone()
+        rw_buf = init_vals.clone()
+
+        def sanitize(envs_idx: object) -> torch.Tensor:
+            if isinstance(envs_idx, torch.Tensor) and envs_idx.dtype == torch.bool:
+                return torch.where(envs_idx)[0].to(dtype=torch.int32)
+            return torch.as_tensor(envs_idx, dtype=torch.int32).reshape(-1)
+
+        def manager_reset(*, envs_idx: object = None) -> None:
+            gt_buf[sanitize(envs_idx)] = 0.0
+
+        scene = SimpleNamespace(
+            _sim=SimpleNamespace(
+                sanitize_envs_idx=sanitize,
+                _sensor_manager=SimpleNamespace(
+                    reset=manager_reset,
+                    _sensors_metadata={"ContactForceSensor": SimpleNamespace(_cur_random_walk=rw_buf)},
+                ),
+            )
+        )
+        reset_scene_sensors(scene, list(torch.tensor([True, False, True])))
+        torch.testing.assert_close(gt_buf[0], torch.zeros(2))
+        torch.testing.assert_close(gt_buf[1], init_vals[1])
+        torch.testing.assert_close(gt_buf[2], torch.zeros(2))
+        torch.testing.assert_close(rw_buf, gt_buf)
 
 
 @pytest.mark.gpu

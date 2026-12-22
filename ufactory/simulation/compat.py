@@ -20,6 +20,7 @@ import threading
 import warnings
 from dataclasses import dataclass
 from importlib import metadata
+from numbers import Integral
 from types import ModuleType
 from typing import Any, Callable, cast
 
@@ -453,18 +454,63 @@ def require_batched_motion_planner(entity_or_cls: Any | None = None) -> None:
     )
 
 
+_INT_DTYPE_NAMES = frozenset(
+    {
+        "int8",
+        "int16",
+        "int32",
+        "int64",
+        "uint8",
+        "uint16",
+        "uint32",
+        "uint64",
+        "torch.int8",
+        "torch.int16",
+        "torch.int32",
+        "torch.int64",
+        "torch.uint8",
+    }
+)
+
+
+def _is_bool_dtype(dtype: Any) -> bool:
+    return dtype is bool or getattr(dtype, "kind", None) == "b" or str(dtype) in {"bool", "bool_", "torch.bool"}
+
+
+def _is_int_dtype(dtype: Any) -> bool:
+    return dtype is int or getattr(dtype, "kind", None) in {"i", "u"} or str(dtype) in _INT_DTYPE_NAMES
+
+
 def _is_bool_scalar(value: Any) -> bool:
-    return isinstance(value, bool) or (type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"})
+    if isinstance(value, bool) or (type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"}):
+        return True
+    return getattr(value, "ndim", None) == 0 and _is_bool_dtype(getattr(value, "dtype", None))
+
+
+def _bool_scalar_value(value: Any) -> bool:
+    item = getattr(value, "item", None)
+    return bool(item() if callable(item) else value)
+
+
+def _is_zero_dim_int_array(value: Any) -> bool:
+    return (
+        not isinstance(value, bool)
+        and getattr(value, "ndim", None) == 0
+        and _is_int_dtype(getattr(value, "dtype", None))
+        and callable(getattr(value, "item", None))
+    )
 
 
 def normalize_envs_idx(envs_idx: Any) -> Any:
     """Convert non-empty Python boolean sequences into boolean masks for Genesis.
 
     Genesis 1.7.0's ``Simulator.sanitize_envs_idx`` and ``SensorManager.reset`` coerce
-    Python boolean sequences into integer indices instead of boolean masks, and treat
-    scalar booleans as integer environment indices. Reject scalar booleans and mixed
-    boolean/integer sequences, and convert pure boolean lists/tuples to ``torch.bool``
-    tensors (falling back to ``numpy.bool_`` arrays when Torch is unavailable).
+    Python boolean sequences (including lists of 0-D boolean tensors/arrays) into integer
+    indices instead of boolean masks, and treat scalar booleans as integer environment
+    indices. Reject scalar booleans (including 0-D bool tensors/arrays) and mixed
+    boolean/integer sequences, convert pure boolean lists/tuples to ``torch.bool`` tensors
+    (falling back to ``numpy.bool_`` arrays when Torch is unavailable), and unwrap pure
+    integer sequences containing 0-D integer tensors/arrays into Python ``int`` values.
     """
 
     if envs_idx is None:
@@ -476,15 +522,21 @@ def normalize_envs_idx(envs_idx: Any) -> Any:
     if isinstance(envs_idx, (list, tuple)) and envs_idx:
         bool_flags = [_is_bool_scalar(v) for v in envs_idx]
         if all(bool_flags):
+            values = [_bool_scalar_value(v) for v in envs_idx]
             try:
                 import torch
             except ImportError:
                 import numpy as np
 
-                return np.asarray([bool(v) for v in envs_idx], dtype=np.bool_)
-            return torch.tensor([bool(v) for v in envs_idx], dtype=torch.bool)
+                return np.asarray(values, dtype=np.bool_)
+            return torch.tensor(values, dtype=torch.bool)
         if any(bool_flags):
             raise ValueError("envs_idx cannot mix boolean masks and integer indices")
+        if any(_is_zero_dim_int_array(v) for v in envs_idx) and all(
+            (not isinstance(v, bool) and isinstance(v, Integral)) or _is_zero_dim_int_array(v) for v in envs_idx
+        ):
+            unwrapped = [int(v.item()) if _is_zero_dim_int_array(v) else int(v) for v in envs_idx]
+            return tuple(unwrapped) if isinstance(envs_idx, tuple) else unwrapped
     return envs_idx
 
 
