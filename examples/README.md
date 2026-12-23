@@ -36,7 +36,7 @@ Pick-place and packaging run the MuJoCo `SafetyGate` collision preflight in ever
 
 3. Cache directory rules differ between standard simulation and RL examples:
    - **Standard simulation & viewers (`ufactory.simulation`)**: automatically initialize the 6 unset cache variables (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) under `~/.cache/ufactory_genesis` (honoring `UFACTORY_CACHE_DIR`, `XDG_CACHE_HOME`, and Windows `LOCALAPPDATA`), preserving any pre-set non-empty environment variables.
-   - **RL examples (moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples))**: `ufactory.training.runtime.configure_runtime` defaults to project-local `.cache/rl/reach` and `.cache/rl/pick_place` (overridable via `REACH_CACHE_DIR` / `PICK_PLACE_CACHE_DIR` inside the repository root) and **overwrites (`override=True`) 8 cache variables** (the 6 above plus `XDG_CACHE_HOME` and `TORCH_HOME`), while setting `PYTHONDONTWRITEBYTECODE=1`. Pre-set shell cache variables do not override RL entries.
+   - **RL runtime helper (`ufactory.training.runtime.configure_runtime`)**: requires an explicit `cache_root` inside `project_root`, **overwrites (`override=True`) 8 cache variables** (the 6 above plus `XDG_CACHE_HOME` and `TORCH_HOME`), and sets `PYTHONDONTWRITEBYTECODE=1`. Pre-set shell cache variables do not override RL entries; see the [`ufactory_genesis_examples` guide](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/README.md) for per-task cache defaults.
 
    To override `NUMBA_CACHE_DIR` explicitly for standard simulation:
 
@@ -50,7 +50,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 
 4. Supported `--robot` keys: `xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`.
 
-5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e .`. Pass `--backend cpu` on visualization, pick-place, packaging, `verify_robot.py`, and `dynamics-sim-check` / `dynamics-hardware-check` commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). All of them default to `gpu` while FK/IK verification defaults to `cpu`. The migrated RL examples (`reach` and `pick_place` in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)) also support explicit `--backend cpu`, though full-scale RL training still recommends Linux/NVIDIA GPUs.
+5. **Windows / no supported GPU:** install `torch>=2.8` (Python 3.14 requires `>=2.9`) from the CPU index (`--index-url https://download.pytorch.org/whl/cpu`) first, then `pip install -e .`. Pass `--backend cpu` on visualization, pick-place, packaging, `verify_robot.py`, and `dynamics-sim-check` / `dynamics-hardware-check` commands (do not rely on GPU auto-fallback when an unsupported card still enumerates under CUDA). All of them default to `gpu` while FK/IK verification defaults to `cpu`. RL examples in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples) also support explicit `--backend cpu`, though full-scale RL training still recommends Linux/NVIDIA GPUs.
 
 6. **Windows, viewer exits with no error:** if `view_robot.py` returns to the prompt with no window after `Building visualizer...`:
 
@@ -92,7 +92,7 @@ All robots accept the [camera stand](../assets/urdf/mounts/camera_stand/README.m
 | `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | Stand + ZED X Nano stereo camera (75 g; source checkout only, excluded from PyPI wheels) |
 
 - Configuration URDF references: `assembly:gripper_g2+d435`, `assembly:gripper_g2+ft_sensor_ai1500+d435`, `assembly:lite6_gripper+d435`, `assembly:bare+ft_sensor_ai1500`, `assembly:bare+camera_stand`, `assembly:bare+mounting_plate`, or `assembly:gripper_g2+d435+mounting_plate`.
-- Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; see the [pick-place RL guide](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/pick_place/README.md) for training and the current v5 checkpoint contract (`cartesian_and_g2_gap_delta_v5`; Reach remains v3).
+- Real packaging details: [Hardware & Real Robot](#hardware--real-robot). G2 simulations use `g2_calibrated_v1`; task-specific RL training recipes and checkpoint contracts are maintained in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README.md).
 
 `xarm5`, `xarm6`, `xarm7`, and `uf850` also accept the [AI1500 six-axis force/torque sensor](../assets/urdf/accessories/ft_sensor_ai1500/README.md) directly on the tool flange (`+58.6 mm` along flange `+Z`, `0.6 kg`), below any camera stand, adapter, or end effector.
 
@@ -224,13 +224,9 @@ python examples/simulation/packaging/run.py \
 
 ## Reinforcement Learning
 
-Simulation RL and Sim2Real examples now live in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples) (validated on Linux/NVIDIA GPUs; `--backend cpu` also supported):
+This repository's `examples/` directory covers visualization, kinematics, and trajectory-controlled simulation, while `ufactory.training` (`pip install -e ".[rl]"`) provides the task-agnostic RL framework layer.
 
-1. [Reach](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/reach/README.md): multi-robot (`xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`) bare-arm reaching, with a 5 mm success threshold.
-2. [Pick & Place](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/pick_place/README.md): xArm6 + Gripper G2 transfers a cube to a tabletop target.
-3. [Sim2Real Pick & Place](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/sim2real_pick_place/README.md): xArm6 + Gripper G2 + RealSense D435 force-free Asymmetric PPO box packing.
-
-See the [RL index](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README.md) for training and inference. The packaging showcase above uses trajectory control.
+Task-level RL and Sim2Real examples (`Reach`, `Pick & Place`, `Sim2Real Pick & Place`) live in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README.md) (validated on Linux/NVIDIA GPUs; simulation RL examples also support `--backend cpu`). The packaging showcase above uses trajectory control.
 
 ## Hardware & Real Robot
 

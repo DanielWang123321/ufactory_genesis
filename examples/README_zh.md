@@ -36,7 +36,7 @@ pip install -e .
 
 3. 缓存目录规则区分普通仿真与 RL 示例：
    - **普通仿真与查看器（`ufactory.simulation`）**：默认将未设置的 6 个缓存变量（`NUMBA_CACHE_DIR`、`GS_CACHE_FILE_PATH`、`QD_OFFLINE_CACHE_FILE_PATH`、`CUDA_CACHE_PATH`、`__GL_SHADER_DISK_CACHE_PATH`、`MPLCONFIGDIR`）引导至 `~/.cache/ufactory_genesis`（依次支持 `UFACTORY_CACHE_DIR`、`XDG_CACHE_HOME` 与 Windows `LOCALAPPDATA`），采用不覆盖已有非空环境变量的语义。
-   - **强化学习示例（已迁至 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)）**：`ufactory.training.runtime.configure_runtime` 默认使用项目内 `.cache/rl/reach` 与 `.cache/rl/pick_place`（可通过 `REACH_CACHE_DIR` / `PICK_PLACE_CACHE_DIR` 指定项目根目录内路径），并在启动时以 `override=True` 强制覆盖 8 个缓存变量（除上述 6 项外还含 `XDG_CACHE_HOME` 与 `TORCH_HOME`）且设置 `PYTHONDONTWRITEBYTECODE=1`，因此外部手动 `export` 的缓存环境变量对 RL 入口不生效。
+   - **RL 运行时辅助函数（`ufactory.training.runtime.configure_runtime`）**：要求调用方显式传入项目根目录内的 `cache_root`，在启动时以 `override=True` 强制覆盖 8 个缓存变量（除上述 6 项外还含 `XDG_CACHE_HOME` 与 `TORCH_HOME`）并设置 `PYTHONDONTWRITEBYTECODE=1`，因此外部手动 `export` 的缓存环境变量对 RL 入口不生效；各任务默认缓存目录见 [`ufactory_genesis_examples` 示例指南](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/README_zh.md)。
 
    普通仿真如需显式指定缓存目录：
 
@@ -49,7 +49,7 @@ export NUMBA_CACHE_DIR=~/.cache/numba
 ```
 
 4. 支持的 `--robot`：`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`。
-5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e .`。可视化、抓放、装箱、`verify_robot.py` 与 `dynamics-sim-check` / `dynamics-hardware-check` 命令均支持加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。以上均默认 `gpu`，FK/IK 校验默认 `cpu`。已迁出的 RL 示例（[`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples) 中的 `reach` 与 `pick_place`）同样支持显式传入 `--backend cpu`，但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
+5. **Windows / 无可用 GPU：** 先从 CPU 索引（`--index-url https://download.pytorch.org/whl/cpu`）安装 `torch>=2.8`（Python 3.14 需 `>=2.9`），再 `pip install -e .`。可视化、抓放、装箱、`verify_robot.py` 与 `dynamics-sim-check` / `dynamics-hardware-check` 命令均支持加 `--backend cpu`（有显卡但不被 Genesis 支持时，不要依赖 GPU 自动回退）。以上均默认 `gpu`，FK/IK 校验默认 `cpu`。[`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples) 中的 RL 示例同样支持显式传入 `--backend cpu`，但完整规模强化学习训练仍推荐 Linux/NVIDIA GPU。
 6. **Windows 下查看器无报错退出：** 若 `view_robot.py` 在 `Building visualizer...` 之后无窗口直接回到提示符：
 
 ```powershell
@@ -91,7 +91,7 @@ RL 与 Sim2Real 示例已迁至独立仓库 [`ufactory_genesis_examples`](https:
 | `zed_x_nano` | [Stereolabs ZED X Nano](../assets/urdf/cameras/zed_x_nano/README.md) | 支架 + ZED X Nano 双目相机（75 g；仅源码仓库可用，PyPI 轮子不含） |
 
 - 配置中的 URDF 引用示例：`assembly:gripper_g2+d435`、`assembly:gripper_g2+ft_sensor_ai1500+d435`、`assembly:lite6_gripper+d435`、`assembly:bare+ft_sensor_ai1500`、`assembly:bare+camera_stand`、`assembly:bare+mounting_plate` 或 `assembly:gripper_g2+d435+mounting_plate`。
-- 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，策略训练与当前 v5 检查点契约（`cartesian_and_g2_gap_delta_v5`；Reach 保持 v3）见[抓放 RL 指南](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/pick_place/README_zh.md)。
+- 真机说明与安全约束见[真机操作与硬件校验](#真机操作与硬件校验)；G2 仿真使用 `g2_calibrated_v1`，各 RL 任务训练配方与检查点契约维护于 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README_zh.md)。
 
 `xarm5`、`xarm6`、`xarm7` 与 `uf850` 均支持在末端法兰上加装 [AI1500 六维力矩传感器](../assets/urdf/accessories/ft_sensor_ai1500/README_zh.md)（沿法兰 `+Z` 抬升 `58.6 mm`、`0.6 kg`，位于相机支架、转接板及末端执行器之前）。
 
@@ -228,13 +228,9 @@ python examples/simulation/packaging/run.py \
 
 ## 强化学习
 
-仿真 RL 与 Sim2Real 示例已迁至独立仓库 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)（推荐 Linux/NVIDIA GPU，亦支持 `--backend cpu`）：
+本仓库 `examples/` 目录涵盖可视化、运动学与轨迹控制仿真；`ufactory.training`（`pip install -e ".[rl]"`）提供任务无关的通用 RL 框架层。
 
-1. [Reach](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/reach/README_zh.md)：多机型（`xarm5`、`xarm6`、`xarm7`、`uf850`、`lite6`）裸臂到达，成功阈值为 5 mm。
-2. [Pick & Place](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/pick_place/README_zh.md)：xArm6 + Gripper G2 将方块搬运到桌面目标位置。
-3. [Sim2Real Pick & Place](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/sim2real_pick_place/README.md)：xArm6 + Gripper G2 + RealSense D435 无力觉 Asymmetric PPO 抓方块装箱。
-
-训练、推理指令见 [RL 索引](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README_zh.md)。上面的装箱展示采用轨迹控制。
+任务级 RL 与 Sim2Real 示例（`Reach`、`Pick & Place`、`Sim2Real Pick & Place`）位于 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README_zh.md)（已验证 Linux/NVIDIA GPU，仿真 RL 示例亦支持 `--backend cpu`）。上面的装箱展示采用轨迹控制。
 
 ## 真机操作与硬件校验
 
