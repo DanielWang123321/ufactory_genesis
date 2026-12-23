@@ -290,12 +290,41 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
     assert loaded.camera_sn == "147122076712"
     np.testing.assert_allclose(loaded.t_flange_optical_cv, t_fc, atol=1e-12)  # type: ignore[arg-type]
 
-    # Resolve depth from color-referenced calibration via inverse depth_to_color.
+    # Resolve depth from color-referenced calibration using RealSense point-transform semantics
+    # (P_color = T_depth_to_color @ P_depth  =>  T_flange_depth = T_flange_color @ T_depth_to_color).
     nom_color = np.eye(4, dtype=np.float64)
     nom_depth = np.eye(4, dtype=np.float64)
-    nom_depth[:3, 3] = [-0.015, 0.0, 0.0]
+    nom_depth[:3, 3] = [0.015, 0.0, 0.0]
     t_depth = resolve_stream_extrinsic(loaded, "depth", {"color": nom_color, "depth": nom_depth})
-    np.testing.assert_allclose(t_depth, t_fc @ np.linalg.inv(t_d2c), atol=1e-12)
+    np.testing.assert_allclose(t_depth, t_fc @ t_d2c, atol=1e-12)
+    p_depth = np.array([0.05, -0.02, 0.40, 1.0], dtype=np.float64)
+    p_color = t_d2c @ p_depth
+    np.testing.assert_allclose(t_depth @ p_depth, t_fc @ p_color, atol=1e-12)
+
+    # Reverse key (color_to_depth = inv(depth_to_color)) must yield the exact same transform.
+    calib_rev = CameraCalibration(
+        schema_version=1,
+        camera_model="d435",
+        camera_sn="147122076712",
+        reference_stream="color",
+        sensor_extrinsics={"color_to_depth": np.linalg.inv(t_d2c)},
+        t_flange_optical_cv=t_fc,
+    )
+    t_depth_rev = resolve_stream_extrinsic(calib_rev, "depth", {"color": nom_color, "depth": nom_depth})
+    np.testing.assert_allclose(t_depth_rev, t_depth, atol=1e-12)
+
+    # Missing robot_sn is rejected when require_robot_sn=True.
+    calib_no_rsn = CameraCalibration(
+        schema_version=1,
+        camera_model="d435",
+        camera_sn="147122076712",
+        robot_sn=None,
+        reference_stream="color",
+        t_flange_optical_cv=t_fc,
+    )
+    no_rsn_path = save_camera_calibration(tmp_path / "calib_no_rsn.yaml", calib_no_rsn)
+    with pytest.raises(ValueError, match="missing required robot_sn"):
+        load_camera_calibration(no_rsn_path, expected_robot_sn="XI130504L56A13", require_robot_sn=True)
 
     with pytest.raises(ValueError, match="camera serial"):
         load_camera_calibration(out, expected_serial="000000")
@@ -334,6 +363,22 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
     mount = resolve_wrist_camera_mount(urdf, "d435", stream="color", res=(848, 480), calibration=loaded)
     assert mount.res == (848, 480)
     np.testing.assert_allclose(mount.offset_T_cv, t_fc, atol=1e-12)
+
+    # Cross-check factory D435 depth_to_color translation against composed URDF optical frames.
+    nom_c_urdf = compute_flange_to_optical_cv(urdf, "link6", "d435", stream="color")
+    nom_d_urdf = compute_flange_to_optical_cv(urdf, "link6", "d435", stream="depth")
+    factory_d2c = np.eye(4, dtype=np.float64)
+    factory_d2c[:3, 3] = [0.015118332579731941, -0.0001827167288865894, 2.604026667540893e-05]
+    calib_factory = CameraCalibration(
+        schema_version=1,
+        camera_model="d435",
+        camera_sn="147122076712",
+        reference_stream="color",
+        sensor_extrinsics={"depth_to_color": factory_d2c},
+        t_flange_optical_cv=nom_c_urdf,
+    )
+    resolved_d = resolve_stream_extrinsic(calib_factory, "depth", {"color": nom_c_urdf, "depth": nom_d_urdf})
+    assert float(np.linalg.norm(resolved_d[:3, 3] - nom_d_urdf[:3, 3])) < 0.0005
 
 
 def test_alignment_metrics_and_panel() -> None:
@@ -472,7 +517,8 @@ def test_hardware_camera_adapters_with_mocked_sdks(monkeypatch: pytest.MonkeyPat
     )
 
     class _ObFrame:
-        def __init__(self, w: int, h: int, buf: bytes, scale: float = 0.0001) -> None:
+        # pyorbbecsdk get_depth_scale() returns millimeters per raw uint16 unit (e.g. 0.1 mm -> 0.0001 m).
+        def __init__(self, w: int, h: int, buf: bytes, scale: float = 0.1) -> None:
             self._w, self._h, self._buf, self._scale = w, h, buf, scale
 
         def get_width(self) -> int:
@@ -532,9 +578,11 @@ def test_hardware_camera_adapters_with_mocked_sdks(monkeypatch: pytest.MonkeyPat
         ob_prof = ob_cam.get_calibration_profile()
         assert ob_prof.camera_model == "gemini_305"
         ob_frame = ob_cam.read_frame()
+        assert ob_frame.depth_m is not None and float(ob_frame.depth_m[0, 0]) == pytest.approx(0.3, abs=1e-4)
         assert ob_frame.aligned_depth_m is not None and float(ob_frame.aligned_depth_m[0, 0]) == pytest.approx(
             0.3, abs=1e-4
         )
+        assert ob_cam.get_calibration_profile().depth_scale_m == pytest.approx(0.0001, abs=1e-9)
 
     # 4. Mock pyzed.sl end-to-end.
     fake_zed_pkg: Any = types.ModuleType("pyzed")
@@ -594,3 +642,68 @@ def test_hardware_camera_adapters_with_mocked_sdks(monkeypatch: pytest.MonkeyPat
         z_frame = z_cam.read_frame()
         assert z_frame.rgb.shape == (600, 960, 3)
         assert z_frame.depth_m is not None and float(z_frame.depth_m[0, 0]) == pytest.approx(0.4)
+
+
+def test_kannala_brandt_zero_coeffs_and_brown_conrady_12_14_match_opencv() -> None:
+    cv2 = pytest.importorskip("cv2")
+
+    # Zero-coeff Kannala-Brandt must NOT downgrade to pinhole.
+    intr_fe_zero = CameraIntrinsics(
+        640, 480, 250.0, 250.0, 320.0, 240.0, distortion_model="kannala_brandt", coeffs=(0.0, 0.0, 0.0, 0.0)
+    )
+    assert intr_fe_zero.distortion_model == "kannala_brandt"
+    assert intr_fe_zero.coeffs == (0.0, 0.0, 0.0, 0.0)
+    assert intr_fe_zero.is_distorted is True
+    intr_fe_empty = CameraIntrinsics(640, 480, 250.0, 250.0, 320.0, 240.0, distortion_model="kannala_brandt", coeffs=())
+    assert intr_fe_empty == intr_fe_zero
+
+    rng = np.random.default_rng(123)
+    pts = np.column_stack(
+        [rng.uniform(-0.6, 0.6, size=32), rng.uniform(-0.4, 0.4, size=32), rng.uniform(0.6, 1.5, size=32)]
+    )
+    pts_with_unit = np.vstack([np.array([[1.0, 0.0, 1.0]]), pts])
+    for fe_coeffs in ((0.0, 0.0, 0.0, 0.0), (0.04, -0.01, 0.002, -0.0005)):
+        intr_fe = CameraIntrinsics(
+            640, 480, 250.0, 250.0, 320.0, 240.0, distortion_model="kannala_brandt", coeffs=fe_coeffs
+        )
+        uv_ours = project_points(pts_with_unit, intr_fe)
+        uv_cv, _ = cv2.fisheye.projectPoints(
+            pts_with_unit.reshape(-1, 1, 3),
+            np.zeros(3),
+            np.zeros(3),
+            intr_fe.matrix,
+            np.array(fe_coeffs, dtype=np.float64),
+        )
+        np.testing.assert_allclose(uv_ours, uv_cv.reshape(-1, 2), atol=1e-9)
+        recovered = deproject_pixels(uv_ours, pts_with_unit[:, 2], intr_fe)
+        np.testing.assert_allclose(recovered, pts_with_unit, atol=1e-6)
+
+    # OpenCV 12-coeff thin-prism and 14-coeff tilted-sensor models.
+    pts_bc = np.column_stack(
+        [rng.uniform(-0.35, 0.35, size=32), rng.uniform(-0.25, 0.25, size=32), rng.uniform(0.6, 1.5, size=32)]
+    )
+    c12 = (-0.1, 0.05, 0.002, -0.003, 0.01, -0.08, 0.04, -0.01, 0.015, -0.004, -0.012, 0.003)
+    c14 = (*c12, 0.06, -0.04)
+    for coeffs in (c12, c14):
+        intr_bc = CameraIntrinsics(
+            640, 480, 500.0, 505.0, 320.0, 240.0, distortion_model="brown_conrady", coeffs=coeffs
+        )
+        uv_ours = project_points(pts_bc, intr_bc)
+        uv_cv, _ = cv2.projectPoints(
+            pts_bc.reshape(-1, 1, 3),
+            np.zeros(3),
+            np.zeros(3),
+            intr_bc.matrix,
+            np.array(coeffs, dtype=np.float64),
+        )
+        np.testing.assert_allclose(uv_ours, uv_cv.reshape(-1, 2), atol=1e-9)
+        recovered = deproject_pixels(uv_ours, pts_bc[:, 2], intr_bc)
+        np.testing.assert_allclose(recovered, pts_bc, atol=1e-6)
+
+    # inverse_brown_conrady / modified_brown_conrady must reject unsupported coeff counts.
+    for bad_model in ("inverse_brown_conrady", "modified_brown_conrady"):
+        for bad_len in (8, 12, 14):
+            with pytest.raises(ValueError, match="expects 0 or 5"):
+                CameraIntrinsics(
+                    640, 480, 500.0, 500.0, 320.0, 240.0, distortion_model=bad_model, coeffs=(0.0,) * bad_len
+                )

@@ -76,18 +76,17 @@ class CameraIntrinsics:
         coeffs = tuple(float(c) for c in self.coeffs)
         if not all(math.isfinite(c) for c in coeffs):
             raise ValueError(f"Distortion coefficients must be finite, got {coeffs}")
-        if model == "kannala_brandt" and len(coeffs) not in (0, 4):
-            raise ValueError(f"kannala_brandt expects 0 or 4 distortion coeffs, got {len(coeffs)}")
-        if model in ("brown_conrady", "inverse_brown_conrady", "modified_brown_conrady") and len(coeffs) not in (
-            0,
-            4,
-            5,
-            8,
-            12,
-            14,
-        ):
+        if model == "kannala_brandt":
+            if len(coeffs) not in (0, 4):
+                raise ValueError(f"kannala_brandt expects 0 or 4 distortion coeffs, got {len(coeffs)}")
+            if len(coeffs) == 0:
+                coeffs = (0.0, 0.0, 0.0, 0.0)
+        elif model in ("inverse_brown_conrady", "modified_brown_conrady"):
+            if len(coeffs) not in (0, 5):
+                raise ValueError(f"{model} expects 0 or 5 distortion coeffs, got {len(coeffs)}")
+        elif model == "brown_conrady" and len(coeffs) not in (0, 4, 5, 8, 12, 14):
             raise ValueError(f"{model} expects 0, 4, 5, 8, 12, or 14 distortion coeffs, got {len(coeffs)}")
-        if not coeffs or all(c == 0.0 for c in coeffs):
+        if model != "kannala_brandt" and (not coeffs or all(c == 0.0 for c in coeffs)):
             model = "pinhole"
             coeffs = ()
         object.__setattr__(self, "width", w)
@@ -120,7 +119,9 @@ class CameraIntrinsics:
 
     @property
     def is_distorted(self) -> bool:
-        return self.distortion_model != "pinhole" and any(c != 0.0 for c in self.coeffs)
+        return self.distortion_model == "kannala_brandt" or (
+            self.distortion_model != "pinhole" and any(c != 0.0 for c in self.coeffs)
+        )
 
     def to_opengl_principal_point(self) -> tuple[float, float]:
         """Convert OpenCV pixel-index principal point ``(cx_cv, cy_cv)`` to Genesis OpenGL ``(cx_gl, cy_gl)``."""
@@ -254,7 +255,7 @@ def nominal_intrinsics_for(
 
 def _distort_normalized(xy: FloatArray, model: str, coeffs: tuple[float, ...]) -> FloatArray:
     """Map undistorted normalized image-plane coordinates ``(x, y)`` to distorted ``(xd, yd)``."""
-    if model == "pinhole" or not coeffs:
+    if model == "pinhole":
         return xy
     x = xy[:, 0]
     y = xy[:, 1]
@@ -268,9 +269,8 @@ def _distort_normalized(xy: FloatArray, model: str, coeffs: tuple[float, ...]) -
         scale = np.where(r > 1e-12, theta_d / np.where(r > 1e-12, r, 1.0), 1.0)
         return np.column_stack([x * scale, y * scale])
 
-    padded = coeffs + (0.0,) * max(0, 8 - len(coeffs))
-    k1, k2, p1, p2, k3, k4, k5, k6 = padded[:8]
     if model in ("inverse_brown_conrady", "modified_brown_conrady"):
+        k1, k2, p1, p2, k3 = (coeffs + (0.0,) * 5)[:5]
         radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
         x_r = x * radial
         y_r = y * radial
@@ -279,13 +279,34 @@ def _distort_normalized(xy: FloatArray, model: str, coeffs: tuple[float, ...]) -
         dy = 2.0 * p2 * x_r * y_r + p1 * (r2_t + 2.0 * y_r * y_r)
         return np.column_stack([x_r + dx, y_r + dy])
 
-    # OpenCV Brown-Conrady / rational polynomial model (4, 5, or 8 coefficients).
+    # OpenCV Brown-Conrady / rational polynomial / thin-prism / tilted-sensor model (4, 5, 8, 12, or 14 coeffs).
+    padded = coeffs + (0.0,) * max(0, 14 - len(coeffs))
+    k1, k2, p1, p2, k3, k4, k5, k6, s1, s2, s3, s4, tau_x, tau_y = padded[:14]
     numer = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
     denom = 1.0 + r2 * (k4 + r2 * (k5 + r2 * k6))
     radial = np.where(np.abs(denom) > 1e-12, numer / np.where(np.abs(denom) > 1e-12, denom, 1.0), 1.0)
     dx = 2.0 * p1 * x * y + p2 * (r2 + 2.0 * x * x)
     dy = p1 * (r2 + 2.0 * y * y) + 2.0 * p2 * x * y
-    return np.column_stack([x * radial + dx, y * radial + dy])
+    r4 = r2 * r2
+    xd = x * radial + dx + s1 * r2 + s2 * r4
+    yd = y * radial + dy + s3 * r2 + s4 * r4
+    if tau_x != 0.0 or tau_y != 0.0:
+        # Matches OpenCV computeTiltProjectionMatrix in calib3d/src/distortion_model.hpp.
+        cx_t, sx_t = math.cos(tau_x), math.sin(tau_x)
+        cy_t, sy_t = math.cos(tau_y), math.sin(tau_y)
+        rx = np.array([[1.0, 0.0, 0.0], [0.0, cx_t, sx_t], [0.0, -sx_t, cx_t]], dtype=np.float64)
+        ry = np.array([[cy_t, 0.0, -sy_t], [0.0, 1.0, 0.0], [sy_t, 0.0, cy_t]], dtype=np.float64)
+        r_xy = ry @ rx
+        proj = np.array(
+            [[r_xy[2, 2], 0.0, -r_xy[0, 2]], [0.0, r_xy[2, 2], -r_xy[1, 2]], [0.0, 0.0, 1.0]],
+            dtype=np.float64,
+        )
+        tilt_mat = proj @ r_xy
+        homog = np.column_stack([xd, yd, np.ones_like(xd)]) @ tilt_mat.T
+        w = np.where(np.abs(homog[:, 2]) > 1e-12, homog[:, 2], 1.0)
+        xd = homog[:, 0] / w
+        yd = homog[:, 1] / w
+    return np.column_stack([xd, yd])
 
 
 def project_points(points_cam_m: NDArray[Any], intrinsics: CameraIntrinsics) -> FloatArray:

@@ -31,9 +31,6 @@ REPORT_READY_STATES = (REPORT_STATE_IN_MOTION, REPORT_STATE_SLEEPING)
 READY_SETTLE_S = 0.5
 SERVO_PRIME_RETRIES = 10
 SERVO_PRIME_RETRY_S = 0.02
-SERVO_CMD_RETRY_S = 0.01
-# xArm UxbusState.STATE_NOT_READY (controller not ready for move_servoj)
-STATE_NOT_READY_SDK = 9
 
 
 def format_arm_status(arm: Any) -> str:

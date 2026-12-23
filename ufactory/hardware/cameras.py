@@ -2,11 +2,13 @@
 
 Supports Intel RealSense (D435 / D435i / D405 via ``pyrealsense2``), Orbbec Gemini 305
 (via ``pyorbbecsdk``), and Stereolabs ZED X Nano (via ``pyzed.sl``). No SDK is imported at module
+import math
 import time so CPU-only CI remains unaffected.
 """
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -174,6 +176,8 @@ class RealSenseCamera:
             depth_sp = self._profile.get_stream(rs.stream.depth).as_video_stream_profile()
             depth_intr = rs_intrinsics_to_model(depth_sp.get_intrinsics())
             streams["depth"] = depth_intr
+            # RealSense get_extrinsics_to follows point-transform semantics:
+            # P_color = T_depth_to_color @ P_depth.
             sensor_ext["depth_to_color"] = rs_extrinsics_to_matrix(depth_sp.get_extrinsics_to(color_sp))
         ref_stream = "left" if self._camera_model == "d405" else "color"
         if self._camera_model == "d405":
@@ -243,6 +247,16 @@ def _ob_intrinsics_to_model(intr: Any, dist: Any) -> CameraIntrinsics:
         distortion_model=normalize_distortion_model(str(model_raw)),
         coeffs=coeffs,
     )
+
+
+_ORBBEC_DEPTH_SCALE_MM_TO_M = 0.001
+
+
+def _orbbec_depth_scale_m(depth_frame: Any) -> float:
+    raw_scale_mm = float(depth_frame.get_depth_scale())
+    if not math.isfinite(raw_scale_mm) or raw_scale_mm <= 0.0:
+        raise RuntimeError(f"Invalid Orbbec depth scale (mm/unit): {raw_scale_mm!r}")
+    return raw_scale_mm * _ORBBEC_DEPTH_SCALE_MM_TO_M
 
 
 class OrbbecCamera:
@@ -353,7 +367,7 @@ class OrbbecCamera:
         depth_frame = frameset.get_depth_frame()
         depth_m: NDArray[np.float32] | None = None
         if depth_frame is not None:
-            self._depth_scale = float(depth_frame.get_depth_scale())
+            self._depth_scale = _orbbec_depth_scale_m(depth_frame)
             dw, dh = int(depth_frame.get_width()), int(depth_frame.get_height())
             depth_m = np.frombuffer(depth_frame.get_data(), dtype=np.uint16).reshape(dh, dw).astype(
                 np.float32
@@ -364,9 +378,10 @@ class OrbbecCamera:
             af = aligned_fs.get_depth_frame() if aligned_fs is not None else None
             if af is not None:
                 aw, ah = int(af.get_width()), int(af.get_height())
+                af_scale_m = _orbbec_depth_scale_m(af)
                 aligned_depth_m = np.frombuffer(af.get_data(), dtype=np.uint16).reshape(ah, aw).astype(
                     np.float32
-                ) * np.float32(af.get_depth_scale())
+                ) * np.float32(af_scale_m)
         param = self._pipeline.get_camera_param()
         color_intr = _ob_intrinsics_to_model(param.rgb_intrinsic, param.rgb_distortion)
         depth_intr = _ob_intrinsics_to_model(param.depth_intrinsic, param.depth_distortion)

@@ -295,6 +295,7 @@ def load_camera_calibration(
     expected_camera: str | None = None,
     expected_serial: str | None = None,
     expected_robot_sn: str | None = None,
+    require_robot_sn: bool = False,
 ) -> CameraCalibration:
     """Load a schema-v1 camera calibration YAML or a ``camera_tool`` ``eye_in_hand*.yaml``."""
     resolved = Path(path).expanduser().resolve()
@@ -317,6 +318,8 @@ def load_camera_calibration(
         raise ValueError(f"{resolved}: camera_model {calib.camera_model!r} does not match expected {expected_camera!r}")
     if expected_serial is not None and calib.camera_sn != str(expected_serial).strip():
         raise ValueError(f"{resolved}: camera serial {calib.camera_sn!r} does not match expected {expected_serial!r}")
+    if require_robot_sn and not calib.robot_sn:
+        raise ValueError(f"{resolved}: missing required robot_sn")
     if expected_robot_sn is not None and calib.robot_sn and calib.robot_sn != str(expected_robot_sn).strip():
         raise ValueError(f"{resolved}: robot SN {calib.robot_sn!r} does not match expected {expected_robot_sn!r}")
     return calib
@@ -357,6 +360,10 @@ def resolve_stream_extrinsic(
 
     Uses ``calib.t_flange_optical_cv`` directly when ``target_stream`` matches ``reference_stream``.
     Otherwise chains factory inter-sensor extrinsics if available, falling back to nominal CAD deltas.
+
+    Convention: ``sensor_extrinsics["{src}_to_{dst}"]`` encodes the point-transform matrix
+    ``P_dst = T_{src_to_dst} @ P_src`` (matching ``librealsense`` ``src.get_extrinsics_to(dst)``
+    and :attr:`RealCameraFrame.depth_to_color_T`).
     """
     ref_key = resolve_stream_name(calib.camera_model, calib.reference_stream)
     tgt_key = resolve_stream_name(calib.camera_model, target_stream)
@@ -364,13 +371,13 @@ def resolve_stream_extrinsic(
         return nominal_t_flange_by_stream[tgt_key].copy()
     if tgt_key == ref_key:
         return calib.t_flange_optical_cv.copy()
-    direct_key = f"{ref_key}_to_{tgt_key}"
-    rev_key = f"{tgt_key}_to_{ref_key}"
-    if direct_key in calib.sensor_extrinsics:
-        return np.asarray(calib.t_flange_optical_cv @ calib.sensor_extrinsics[direct_key], dtype=np.float64)
-    if rev_key in calib.sensor_extrinsics:
+    tgt_to_ref_key = f"{tgt_key}_to_{ref_key}"
+    ref_to_tgt_key = f"{ref_key}_to_{tgt_key}"
+    if tgt_to_ref_key in calib.sensor_extrinsics:
+        return np.asarray(calib.t_flange_optical_cv @ calib.sensor_extrinsics[tgt_to_ref_key], dtype=np.float64)
+    if ref_to_tgt_key in calib.sensor_extrinsics:
         return np.asarray(
-            calib.t_flange_optical_cv @ np.linalg.inv(calib.sensor_extrinsics[rev_key]),
+            calib.t_flange_optical_cv @ np.linalg.inv(calib.sensor_extrinsics[ref_to_tgt_key]),
             dtype=np.float64,
         )
     # Fall back to nominal CAD relative offset between reference and target sensors.

@@ -17,7 +17,6 @@ if str(PROJECT_ROOT) not in sys.path:
 _TORCH_OR_GENESIS_COLLECTION_MODULES = frozenset(
     {
         "test_dynamics_sim_regression.py",
-        "test_reach_environment.py",
     }
 )
 

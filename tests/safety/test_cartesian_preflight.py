@@ -12,6 +12,7 @@ from ufactory.safety import (
     CartesianPreflightResult,
     check_blended_corner_clearance,
     check_cartesian_segment_clearance,
+    clamp_blend_radius_m,
     flange_down_target_matrix,
 )
 
@@ -267,3 +268,61 @@ def test_flange_down_and_pose_error_without_scipy() -> None:
 
     err0 = _pose_error_vec(t90, t90)
     assert np.allclose(err0, 0.0, atol=1e-12)
+
+
+def test_cartesian_segment_rejects_first_sample_jump_from_q_start() -> None:
+    # q_start = 0 deg, first (i=0) and all subsequent IK solutions = 180 deg must fail closed.
+    with pytest.raises(RuntimeError, match=r"step 0 jump 180\.00 deg > 20\.0 deg"):
+        check_cartesian_segment_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.30),
+            0.0,
+            (0.35, 0.0, 0.30),
+            0.0,
+            np.zeros(6),
+            label="first_jump",
+            ik_solver=lambda _t, _q: (np.array([math.pi, 0.0, 0.0, 0.0, 0.0, 0.0]), 0.0, 0.0),
+            samples=5,
+            max_step_deg=20.0,
+        )
+
+
+def test_blend_radius_clamp_and_strict_limit_enforcement() -> None:
+    pa = (0.30, 0.0, 0.18)
+    pc = (0.30, 0.0, 0.38)  # d_in = 0.20 -> 0.45 * d_in = 0.09
+    pb = (0.30, 0.40, 0.38)  # d_out = 0.40 -> 0.45 * d_out = 0.18
+    assert clamp_blend_radius_m(pa, pc, pb, 0.12) == pytest.approx(0.09)
+    assert clamp_blend_radius_m(pa, pc, pb, 0.05) == pytest.approx(0.05)
+
+    with pytest.raises(RuntimeError, match="non-negative"):
+        clamp_blend_radius_m(pa, pc, pb, -0.01)
+
+    with pytest.raises(RuntimeError, match="exceeds 45% segment limit"):
+        check_blended_corner_clearance(
+            _StubBackend(),
+            pa,
+            pc,
+            pb,
+            0.0,
+            0.0,
+            0.0,
+            np.array([0.30, 0.0, 0.38, 0.0, 0.0, 0.0]),
+            radius_m=0.10,
+            label="too_big_radius",
+            ik_solver=_linear_ik,
+        )
+
+    with pytest.raises(RuntimeError, match="non-negative"):
+        check_blended_corner_clearance(
+            _StubBackend(),
+            pa,
+            pc,
+            pb,
+            0.0,
+            0.0,
+            0.0,
+            np.array([0.30, 0.0, 0.38, 0.0, 0.0, 0.0]),
+            radius_m=-0.01,
+            label="neg_radius",
+            ik_solver=_linear_ik,
+        )

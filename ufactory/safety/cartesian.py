@@ -249,10 +249,9 @@ def check_cartesian_segment_clearance(
                 f"Cartesian segment {label!r} step {i} IK failed: {pe_val * 1000:.2f} mm / {re_val:.2f} deg"
             )
         _check_joint_abs_limits(q_i, joint_abs_limits_deg, f"Cartesian segment {label!r} step {i}")
-        if i > 0:
-            step_deg = float(np.max(np.abs(np.degrees(q_i - q_prev))))
-            if not math.isfinite(step_deg) or step_deg > max_step:
-                raise RuntimeError(f"Cartesian segment {label!r} step {i} jump {step_deg:.2f} deg > {max_step:.1f} deg")
+        step_deg = float(np.max(np.abs(np.degrees(q_i - q_prev))))
+        if not math.isfinite(step_deg) or step_deg > max_step:
+            raise RuntimeError(f"Cartesian segment {label!r} step {i} jump {step_deg:.2f} deg > {max_step:.1f} deg")
         fk_pos, _ = backend.body_pose_in_base(ee_link, q_i)
         fk_arr = np.asarray(fk_pos, dtype=np.float64).reshape(3)
         if not np.all(np.isfinite(fk_arr)):
@@ -281,6 +280,31 @@ def check_cartesian_segment_clearance(
         closest_pair=closest_pair,
         environment=closest_env,
     )
+
+
+def clamp_blend_radius_m(
+    pos_a_m: Sequence[float] | NDArray[np.floating[Any]],
+    pos_corner_m: Sequence[float] | NDArray[np.floating[Any]],
+    pos_b_m: Sequence[float] | NDArray[np.floating[Any]],
+    radius_m: float,
+    *,
+    max_fraction: float = 0.45,
+) -> float:
+    """Clamp a non-negative blend radius to ``max_fraction`` of adjacent segment lengths."""
+    pa = _require_finite_array(pos_a_m, "blend pos_a_m").reshape(3)
+    pc = _require_finite_array(pos_corner_m, "blend pos_corner_m").reshape(3)
+    pb = _require_finite_array(pos_b_m, "blend pos_b_m").reshape(3)
+    rad_val = _require_finite_scalar(radius_m, "blend radius_m")
+    frac = _require_finite_scalar(max_fraction, "blend max_fraction")
+    if rad_val < 0.0:
+        raise RuntimeError(f"Blended corner radius_m must be non-negative, got {rad_val!r}")
+    if not (0.0 < frac <= 0.5):
+        raise ValueError(f"max_fraction must lie in (0, 0.5], got {frac!r}")
+    d_in = float(np.linalg.norm(pc - pa))
+    d_out = float(np.linalg.norm(pb - pc))
+    if d_in < 1e-6 or d_out < 1e-6:
+        raise RuntimeError(f"Blended corner has degenerate segment length: in={d_in:.6f}, out={d_out:.6f}")
+    return min(rad_val, frac * d_in, frac * d_out)
 
 
 def check_blended_corner_clearance(
@@ -324,9 +348,16 @@ def check_blended_corner_clearance(
     d_out = float(np.linalg.norm(v_out))
     if d_in < 1e-6 or d_out < 1e-6:
         raise RuntimeError(f"Blended corner {label!r} has degenerate segment length: in={d_in:.6f}, out={d_out:.6f}")
+    if rad_val < 0.0:
+        raise RuntimeError(f"Blended corner {label!r} radius_m must be non-negative, got {rad_val!r}")
+    max_rad = 0.45 * min(d_in, d_out)
+    if rad_val > max_rad + 1e-9:
+        raise RuntimeError(
+            f"Blended corner {label!r} radius_m {rad_val * 1000:.2f} mm exceeds 45% segment limit {max_rad * 1000:.2f} mm"
+        )
     u_in = v_in / d_in
     u_out = v_out / d_out
-    r_eff = min(max(0.0, rad_val), 0.45 * d_in, 0.45 * d_out)
+    r_eff = min(rad_val, max_rad)
     p_in = pc - r_eff * u_in
     p_out = pc + r_eff * u_out
 
@@ -399,6 +430,7 @@ __all__ = [
     "IKSolverFn",
     "check_blended_corner_clearance",
     "check_cartesian_segment_clearance",
+    "clamp_blend_radius_m",
     "flange_down_target_matrix",
     "solve_mujoco_pose_ik_dls",
 ]

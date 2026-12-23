@@ -7,6 +7,7 @@ from ufactory.safety.cartesian import (
     CartesianPreflightResult,
     check_blended_corner_clearance,
     check_cartesian_segment_clearance,
+    clamp_blend_radius_m,
     flange_down_target_matrix,
     solve_mujoco_pose_ik_dls,
 )
@@ -75,6 +76,7 @@ __all__ = [
     "ViolationType",
     "check_blended_corner_clearance",
     "check_cartesian_segment_clearance",
+    "clamp_blend_radius_m",
     "flange_down_target_matrix",
     "solve_mujoco_pose_ik_dls",
     "validate_sdk_simulation",
