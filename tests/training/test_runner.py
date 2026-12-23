@@ -89,3 +89,103 @@ def test_shared_runner_logs_completed_episodes_and_saves_task_contract(
     assert saved["infos"]["ufactory_env_state"]["counter"].tolist() == [7]
     _, manifest = validate_checkpoint_artifacts(checkpoint, config_path)
     assert manifest.executor_action_contract == contract
+
+
+@pytest.mark.parametrize("auto_advance", [False, True])
+def test_runner_iteration_alignment_for_resume_chunks_and_initial_none(tmp_path, monkeypatch, auto_advance: bool):
+    """Verify 5.5/6.0 (init=0) and 6.1+ (init=None, auto +1) produce identical iteration indices."""
+    ran_iters: list[int] = []
+    loaded_states: list[dict] = []
+
+    def fake_init(self):
+        self.logger = SimpleNamespace(log_dir=str(tmp_path), ep_extras=[], log=lambda **_: None)
+        self.current_learning_iteration = None if auto_advance else 0
+        self.alg = SimpleNamespace(load=lambda state, _cfg, strict=True: loaded_states.append(state) or True)
+
+    def fake_learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False):
+        _ = init_at_random_ep_len
+        if auto_advance:
+            start_it = 0 if self.current_learning_iteration is None else self.current_learning_iteration + 1
+        else:
+            start_it = int(self.current_learning_iteration)
+        for it in range(start_it, start_it + num_learning_iterations):
+            ran_iters.append(it)
+            self.current_learning_iteration = it
+
+    monkeypatch.setattr(OnPolicyRunner, "__init__", fake_init)
+    monkeypatch.setattr(OnPolicyRunner, "learn", fake_learn)
+
+    # 1) Segmented training (2 + 1) -> [0, 1, 2]
+    runner = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    assert runner.last_completed_iteration == 0
+    runner.learn_segment(2)
+    runner.learn_segment(1)
+    assert ran_iters == [0, 1, 2]
+    assert runner.last_completed_iteration == 2
+
+    # 2) Resume from model_1 (iter=1) for 1 iteration -> [2]
+    ran_iters.clear()
+    env_restored: list[dict] = []
+    fake_env = SimpleNamespace(load_training_state_dict=lambda s: env_restored.append(s))
+    resumed = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    resumed.restore_training_state({"iter": 1, "infos": {"ufactory_env_state": {"step": 5}}}, env=fake_env)
+    resumed.learn_segment(1)
+    assert ran_iters == [2]
+    assert env_restored == [{"step": 5}]
+
+    # 3) Resume from initial-eval checkpoint with iter=None -> starts cleanly at [0, 1]
+    ran_iters.clear()
+    from_init = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    from_init.restore_training_state({"iter": None, "infos": {}})
+    from_init.learn_segment(2)
+    assert ran_iters == [0, 1]
+
+
+def test_runtime_version_boundaries_match_pyproject(monkeypatch):
+    import importlib.metadata as meta
+    import tomllib
+    from pathlib import Path
+
+    from packaging.requirements import Requirement
+    from packaging.specifiers import SpecifierSet
+
+    from ufactory.training.runtime import (
+        GYMNASIUM_VERSION_SPEC,
+        RSL_RL_VERSION_SPEC,
+        SB3_VERSION_SPEC,
+        require_rsl_runtime,
+        require_sb3_runtime,
+    )
+
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
+    rl_reqs = {
+        Requirement(item).name.lower(): Requirement(item).specifier
+        for item in pyproject["project"]["optional-dependencies"]["rl"]
+    }
+    assert rl_reqs["rsl-rl-lib"] == SpecifierSet(RSL_RL_VERSION_SPEC)
+    assert rl_reqs["stable-baselines3"] == SpecifierSet(SB3_VERSION_SPEC)
+    assert rl_reqs["gymnasium"] == SpecifierSet(GYMNASIUM_VERSION_SPEC)
+
+    for ok_ver in ("5.5.0", "6.0.0", "6.1.0"):
+        monkeypatch.setattr(
+            meta,
+            "version",
+            lambda name, v=ok_ver: (_ for _ in ()).throw(meta.PackageNotFoundError(name)) if name == "rsl-rl" else v,
+        )
+        require_rsl_runtime("test")
+
+    for bad_ver in ("5.4.2", "7.0.0rc1", "7.0.0"):
+        monkeypatch.setattr(
+            meta,
+            "version",
+            lambda name, v=bad_ver: (_ for _ in ()).throw(meta.PackageNotFoundError(name)) if name == "rsl-rl" else v,
+        )
+        with pytest.raises(ImportError, match="rsl-rl-lib>=5.5.0,<7"):
+            require_rsl_runtime("test")
+
+    monkeypatch.setattr(meta, "version", lambda name: "2.4.0" if name == "stable-baselines3" else "1.0.0")
+    require_sb3_runtime("test")
+    for sb3_v, gym_v in (("2.3.9", "1.0.0"), ("3.0.0rc1", "1.0.0"), ("2.4.0", "2.0.0rc1")):
+        monkeypatch.setattr(meta, "version", lambda name, sv=sb3_v, gv=gym_v: sv if name == "stable-baselines3" else gv)
+        with pytest.raises(ImportError, match="stable-baselines3>=2.4,<3"):
+            require_sb3_runtime("test")

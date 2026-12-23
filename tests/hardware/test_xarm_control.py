@@ -227,3 +227,16 @@ def test_prepare_arm_for_motion_stops_when_get_state_raises_timeout(make_arm):
         prepare_arm_for_motion(arm, mode=MODE_SERVO)
 
     assert arm.set_state.call_args_list == [call(STATE_MOTION), call(REPORT_STATE_STOPPING)]
+
+
+def test_disable_modbus_baud_autocheck_sets_wrapper_and_inner():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from ufactory.hardware.xarm import disable_modbus_baud_autocheck
+
+    inner = SimpleNamespace(_baud_checkset=True)
+    arm = SimpleNamespace(set_baud_checkset_enable=MagicMock(), _arm=inner)
+    disable_modbus_baud_autocheck(arm)
+    arm.set_baud_checkset_enable.assert_called_once_with(False)
+    assert inner._baud_checkset is False

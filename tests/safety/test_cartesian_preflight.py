@@ -139,3 +139,131 @@ def test_blended_corner_preflight_pass_and_degenerate_reject() -> None:
             label="deg",
             ik_solver=_linear_ik,
         )
+
+
+def test_cartesian_preflight_rejects_nonfinite_and_blended_jumps() -> None:
+    # NaN IK residuals must fail closed on both straight segments and blended corners.
+    with pytest.raises(RuntimeError, match="IK failed"):
+        check_cartesian_segment_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.30),
+            0.0,
+            (0.35, 0.0, 0.30),
+            0.0,
+            np.zeros(6),
+            label="seg_nan_res",
+            ik_solver=lambda _t, q: (q.copy(), float("nan"), float("nan")),
+            samples=2,
+        )
+
+    with pytest.raises(RuntimeError, match="IK failed"):
+        check_blended_corner_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.20),
+            (0.30, 0.0, 0.30),
+            (0.30, 0.10, 0.30),
+            0.0,
+            0.0,
+            0.0,
+            np.zeros(6),
+            radius_m=0.03,
+            label="blend_nan_res",
+            ik_solver=lambda _t, q: (q.copy(), float("nan"), 0.0),
+            samples=2,
+        )
+
+    # NaN joint solutions must fail closed.
+    bad_q = np.array([0.0, float("nan"), 0.0, 0.0, 0.0, 0.0])
+    with pytest.raises(RuntimeError, match="non-finite joint"):
+        check_cartesian_segment_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.30),
+            0.0,
+            (0.35, 0.0, 0.30),
+            0.0,
+            np.zeros(6),
+            label="seg_nan_q",
+            ik_solver=lambda _t, _q: (bad_q.copy(), 0.0, 0.0),
+            samples=2,
+        )
+    with pytest.raises(RuntimeError, match="non-finite joint"):
+        check_blended_corner_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.20),
+            (0.30, 0.0, 0.30),
+            (0.30, 0.10, 0.30),
+            0.0,
+            0.0,
+            0.0,
+            np.zeros(6),
+            radius_m=0.03,
+            label="blend_nan_q",
+            ik_solver=lambda _t, _q: (bad_q.copy(), 0.0, 0.0),
+            samples=2,
+        )
+
+    # 0 -> 180 -> 0 deg J1 flip must be rejected by per-sample jump check, and if allowed
+    # with a high threshold must report max_dq_deg == 180.0 (not 0.0).
+    def _make_flip_ik() -> object:
+        seq = [0.0, math.pi, 0.0]
+        idx = {"i": 0}
+
+        def _solver(_t: np.ndarray, _q: np.ndarray) -> tuple[np.ndarray, float, float]:
+            q = np.zeros(6, dtype=np.float64)
+            q[0] = seq[idx["i"]]
+            idx["i"] += 1
+            return q, 0.0, 0.0
+
+        return _solver
+
+    with pytest.raises(RuntimeError, match=r"jump 180\.00 deg"):
+        check_blended_corner_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.20),
+            (0.30, 0.0, 0.30),
+            (0.30, 0.10, 0.30),
+            0.0,
+            0.0,
+            0.0,
+            np.zeros(6),
+            radius_m=0.03,
+            label="blend_flip_reject",
+            ik_solver=_make_flip_ik(),  # type: ignore[arg-type]
+            samples=2,
+        )
+
+    res_wide = check_blended_corner_clearance(
+        _StubBackend(),
+        (0.30, 0.0, 0.20),
+        (0.30, 0.0, 0.30),
+        (0.30, 0.10, 0.30),
+        0.0,
+        0.0,
+        0.0,
+        np.zeros(6),
+        radius_m=0.03,
+        label="blend_flip_measure",
+        ik_solver=_make_flip_ik(),  # type: ignore[arg-type]
+        samples=2,
+        max_step_deg=200.0,
+    )
+    assert res_wide.max_dq_deg == pytest.approx(180.0)
+
+
+def test_flange_down_and_pose_error_without_scipy() -> None:
+    from ufactory.safety.cartesian import _pose_error_vec
+
+    t0 = flange_down_target_matrix((0.3, -0.1, 0.4), 0.0)
+    t90 = flange_down_target_matrix((0.3, -0.1, 0.4), 90.0)
+    t180 = flange_down_target_matrix((0.3, -0.1, 0.4), 180.0)
+
+    err90 = _pose_error_vec(t0, t90)
+    assert np.allclose(err90[:3], 0.0)
+    assert math.degrees(float(np.linalg.norm(err90[3:]))) == pytest.approx(90.0, abs=1e-9)
+
+    err180 = _pose_error_vec(t0, t180)
+    assert np.allclose(err180[:3], 0.0)
+    assert math.degrees(float(np.linalg.norm(err180[3:]))) == pytest.approx(180.0, abs=1e-9)
+
+    err0 = _pose_error_vec(t90, t90)
+    assert np.allclose(err0, 0.0, atol=1e-12)

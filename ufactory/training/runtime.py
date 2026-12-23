@@ -46,35 +46,47 @@ def configure_runtime(
         os.environ.setdefault("PYOPENGL_PLATFORM", "egl")
 
 
+RSL_RL_VERSION_SPEC = ">=5.5.0,<7"
+SB3_VERSION_SPEC = ">=2.4,<3"
+GYMNASIUM_VERSION_SPEC = ">=1.0,<2"
+
+
 def require_rsl_runtime(policy: str) -> None:
+    from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
+    spec = SpecifierSet(RSL_RL_VERSION_SPEC)
     try:
         try:
             metadata.version("rsl-rl")
         except metadata.PackageNotFoundError:
             rsl_ver = Version(metadata.version("rsl-rl-lib"))
-            if Version("5.5.0") <= rsl_ver < Version("7.0.0"):
+            if rsl_ver in spec:
                 return
     except metadata.PackageNotFoundError:
         pass
-    raise ImportError(f"Please uninstall 'rsl_rl' and install 'rsl-rl-lib>=5.5.0,<7' for the {policy} policy.")
+    raise ImportError(
+        f"Please uninstall 'rsl_rl' and install 'rsl-rl-lib{RSL_RL_VERSION_SPEC}' for the {policy} policy."
+    )
 
 
 def require_sb3_runtime(policy: str) -> None:
+    from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
+    sb3_spec = SpecifierSet(SB3_VERSION_SPEC)
+    gym_spec = SpecifierSet(GYMNASIUM_VERSION_SPEC)
     try:
         sb3_ver = Version(metadata.version("stable-baselines3"))
         gym_ver = Version(metadata.version("gymnasium"))
     except metadata.PackageNotFoundError as exc:
         raise ImportError(
-            f"Please install 'stable-baselines3>=2.4,<3' and 'gymnasium>=1.0,<2' "
+            f"Please install 'stable-baselines3{SB3_VERSION_SPEC}' and 'gymnasium{GYMNASIUM_VERSION_SPEC}' "
             f'(e.g. `pip install -e ".[rl]"`) for the {policy} policy.'
         ) from exc
-    if sb3_ver < Version("2.4.0") or gym_ver < Version("1.0.0"):
+    if sb3_ver not in sb3_spec or gym_ver not in gym_spec:
         raise ImportError(
-            f"Requires stable-baselines3>=2.4 and gymnasium>=1.0 for {policy}; "
+            f"Requires stable-baselines3{SB3_VERSION_SPEC} and gymnasium{GYMNASIUM_VERSION_SPEC} for {policy}; "
             f"found stable-baselines3={sb3_ver}, gymnasium={gym_ver}."
         )
 

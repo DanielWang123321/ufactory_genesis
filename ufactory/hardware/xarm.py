@@ -105,6 +105,20 @@ def assert_no_controller_error(arm: Any) -> None:
         )
 
 
+def disable_modbus_baud_autocheck(arm: Any) -> None:
+    """Disable xArm SDK automatic RS485 baud switching so reads never write registers or clear errors."""
+    setter = getattr(arm, "set_baud_checkset_enable", None)
+    if callable(setter):
+        setter(False)
+    inner = getattr(arm, "_arm", None)
+    if inner is not None:
+        inner_setter = getattr(inner, "set_baud_checkset_enable", None)
+        if callable(inner_setter):
+            inner_setter(False)
+        elif hasattr(inner, "_baud_checkset"):
+            inner._baud_checkset = False
+
+
 def assert_motion_ready(arm: Any) -> None:
     """Runtime / post-enable check: no active error and reported state in (1, 2)."""
     assert_no_controller_error(arm)

@@ -163,8 +163,6 @@ module = [
     "pyzed.*",
     "rsl_rl",
     "rsl_rl.*",
-    "scipy",
-    "scipy.*",
     "stable_baselines3",
     "stable_baselines3.*",
     "tensordict",

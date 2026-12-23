@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial.transform import Rotation
 
 FloatArray = NDArray[np.float64]
 IKSolverFn = Callable[[FloatArray, FloatArray], tuple[FloatArray, float, float]]
@@ -41,10 +40,67 @@ def _wrap180_deg(angle_deg: float) -> float:
     return (float(angle_deg) + 180.0) % 360.0 - 180.0
 
 
+def _require_finite_scalar(value: float, name: str) -> float:
+    scalar = float(value)
+    if not math.isfinite(scalar):
+        raise RuntimeError(f"{name} must be finite, got {value!r}")
+    return scalar
+
+
+def _require_finite_array(values: Sequence[float] | NDArray[np.floating[Any]], name: str) -> FloatArray:
+    arr = np.asarray(values, dtype=np.float64)
+    if not np.all(np.isfinite(arr)):
+        raise RuntimeError(f"{name} contains non-finite values")
+    return arr
+
+
+def _rotation_matrix_to_rotvec(r_mat: FloatArray) -> FloatArray:
+    """Convert a 3x3 rotation matrix to its axis-angle rotation vector without SciPy."""
+    r = _require_finite_array(r_mat, "rotation matrix").reshape(3, 3)
+    trace = float(r[0, 0] + r[1, 1] + r[2, 2])
+    if trace > 0.0:
+        s = 2.0 * math.sqrt(max(1e-16, 1.0 + trace))
+        w = 0.25 * s
+        x = float(r[2, 1] - r[1, 2]) / s
+        y = float(r[0, 2] - r[2, 0]) / s
+        z = float(r[1, 0] - r[0, 1]) / s
+    elif r[0, 0] >= r[1, 1] and r[0, 0] >= r[2, 2]:
+        s = 2.0 * math.sqrt(max(1e-16, 1.0 + float(r[0, 0] - r[1, 1] - r[2, 2])))
+        w = float(r[2, 1] - r[1, 2]) / s
+        x = 0.25 * s
+        y = float(r[0, 1] + r[1, 0]) / s
+        z = float(r[0, 2] + r[2, 0]) / s
+    elif r[1, 1] >= r[2, 2]:
+        s = 2.0 * math.sqrt(max(1e-16, 1.0 + float(r[1, 1] - r[0, 0] - r[2, 2])))
+        w = float(r[0, 2] - r[2, 0]) / s
+        x = float(r[0, 1] + r[1, 0]) / s
+        y = 0.25 * s
+        z = float(r[1, 2] + r[2, 1]) / s
+    else:
+        s = 2.0 * math.sqrt(max(1e-16, 1.0 + float(r[2, 2] - r[0, 0] - r[1, 1])))
+        w = float(r[1, 0] - r[0, 1]) / s
+        x = float(r[0, 2] + r[2, 0]) / s
+        y = float(r[1, 2] + r[2, 1]) / s
+        z = 0.25 * s
+    q = np.array([w, x, y, z], dtype=np.float64)
+    q_norm = float(np.linalg.norm(q))
+    if not math.isfinite(q_norm) or q_norm <= 0.0:
+        raise RuntimeError("rotation matrix conversion produced invalid quaternion")
+    q /= q_norm
+    if q[0] < 0.0:
+        q = -q
+    vec = q[1:]
+    vec_norm = float(np.linalg.norm(vec))
+    if vec_norm < 1e-12:
+        return np.asarray(2.0 * vec, dtype=np.float64)
+    angle = 2.0 * math.atan2(vec_norm, float(q[0]))
+    return np.asarray((angle / vec_norm) * vec, dtype=np.float64)
+
+
 def _pose_error_vec(t_cur: FloatArray, t_tgt: FloatArray) -> FloatArray:
     pos_err = t_tgt[:3, 3] - t_cur[:3, 3]
     r_err = t_tgt[:3, :3] @ t_cur[:3, :3].T
-    rot_err = Rotation.from_matrix(r_err).as_rotvec()
+    rot_err = _rotation_matrix_to_rotvec(r_err)
     return np.asarray(np.concatenate([pos_err, rot_err]), dtype=np.float64)
 
 
@@ -53,12 +109,15 @@ def _check_joint_abs_limits(
     joint_abs_limits_deg: Mapping[int, float] | None,
     context: str,
 ) -> None:
+    if not np.all(np.isfinite(q_rad)):
+        raise RuntimeError(f"{context} contains non-finite joint values")
     if not joint_abs_limits_deg:
         return
     for idx, limit_deg in joint_abs_limits_deg.items():
+        lim = _require_finite_scalar(limit_deg, f"{context} joint limit")
         val_deg = math.degrees(float(q_rad[int(idx)]))
-        if abs(val_deg) > float(limit_deg):
-            raise RuntimeError(f"{context} violates |J{int(idx) + 1}|<={float(limit_deg):.1f} deg: {val_deg:.2f} deg")
+        if not math.isfinite(val_deg) or abs(val_deg) > lim:
+            raise RuntimeError(f"{context} violates |J{int(idx) + 1}|<={lim:.1f} deg: {val_deg:.2f} deg")
 
 
 def flange_down_target_matrix(
@@ -66,9 +125,20 @@ def flange_down_target_matrix(
     yaw_deg: float,
 ) -> FloatArray:
     """Build a 4x4 homogeneous target pose with gripper-down ``RPY=(pi, 0, yaw_rad)``."""
+    pos = _require_finite_array(pos_m, "target position").reshape(3)
+    yaw_rad = math.radians(_require_finite_scalar(yaw_deg, "yaw_deg"))
+    cos_y = math.cos(yaw_rad)
+    sin_y = math.sin(yaw_rad)
     target = np.eye(4, dtype=np.float64)
-    target[:3, :3] = Rotation.from_euler("xyz", [math.pi, 0.0, math.radians(float(yaw_deg))]).as_matrix()
-    target[:3, 3] = np.asarray(pos_m, dtype=np.float64).reshape(3)
+    target[:3, :3] = np.array(
+        [
+            [cos_y, sin_y, 0.0],
+            [sin_y, -cos_y, 0.0],
+            [0.0, 0.0, -1.0],
+        ],
+        dtype=np.float64,
+    )
+    target[:3, 3] = pos
     return target
 
 
@@ -84,7 +154,8 @@ def solve_mujoco_pose_ik_dls(
     eps: float = 1e-5,
 ) -> tuple[FloatArray, float, float]:
     """Solve damped least-squares pose IK on a MuJoCo collision backend."""
-    q = np.asarray(q_init, dtype=np.float64).copy().reshape(-1)
+    target_pose = _require_finite_array(target_pose, "target_pose").reshape(4, 4)
+    q = _require_finite_array(q_init, "q_init").copy().reshape(-1)
     n_dof = len(joint_names)
     if q.shape[0] != n_dof:
         raise ValueError(f"expected q_init of length {n_dof}, got {q.shape[0]}")
@@ -147,11 +218,18 @@ def check_cartesian_segment_clearance(
     """Fail-closed Cartesian straight-line IK continuity and collision preflight."""
     if int(samples) < 1:
         raise ValueError(f"samples must be >= 1, got {samples!r}")
-    p0 = np.asarray(pos_start_m, dtype=np.float64).reshape(3)
-    p1 = np.asarray(pos_end_m, dtype=np.float64).reshape(3)
-    dyaw_deg = _wrap180_deg(float(yaw_end_deg) - float(yaw_start_deg))
-    q_init = np.asarray(q_start, dtype=np.float64).copy().reshape(-1)
+    p0 = _require_finite_array(pos_start_m, f"Cartesian segment {label!r} pos_start_m").reshape(3)
+    p1 = _require_finite_array(pos_end_m, f"Cartesian segment {label!r} pos_end_m").reshape(3)
+    yaw_s = _require_finite_scalar(yaw_start_deg, f"Cartesian segment {label!r} yaw_start_deg")
+    yaw_e = _require_finite_scalar(yaw_end_deg, f"Cartesian segment {label!r} yaw_end_deg")
+    min_clear = _require_finite_scalar(min_clearance_m, f"Cartesian segment {label!r} min_clearance_m")
+    max_pe = _require_finite_scalar(max_ik_pos_err_m, f"Cartesian segment {label!r} max_ik_pos_err_m")
+    max_re = _require_finite_scalar(max_ik_rot_err_deg, f"Cartesian segment {label!r} max_ik_rot_err_deg")
+    max_step = _require_finite_scalar(max_step_deg, f"Cartesian segment {label!r} max_step_deg")
+    dyaw_deg = _wrap180_deg(yaw_e - yaw_s)
+    q_init = _require_finite_array(q_start, f"Cartesian segment {label!r} q_start").copy().reshape(-1)
     q_prev = q_init.copy()
+    max_dq_deg = 0.0
     min_dist = math.inf
     min_ee_z = math.inf
     closest_pair = ""
@@ -159,20 +237,27 @@ def check_cartesian_segment_clearance(
     for i in range(int(samples) + 1):
         alpha = i / int(samples)
         pos_i = (1.0 - alpha) * p0 + alpha * p1
-        yaw_i = float(yaw_start_deg) + alpha * dyaw_deg
+        yaw_i = yaw_s + alpha * dyaw_deg
         q_i, pe, re = ik_solver(flange_down_target_matrix(pos_i, yaw_i), q_prev)
         q_i = np.asarray(q_i, dtype=np.float64).reshape(-1)
-        if pe > float(max_ik_pos_err_m) or re > float(max_ik_rot_err_deg):
-            raise RuntimeError(f"Cartesian segment {label!r} step {i} IK failed: {pe * 1000:.2f} mm / {re:.2f} deg")
+        if not np.all(np.isfinite(q_i)):
+            raise RuntimeError(f"Cartesian segment {label!r} step {i} returned non-finite joint values")
+        pe_val = float(pe)
+        re_val = float(re)
+        if not math.isfinite(pe_val) or not math.isfinite(re_val) or pe_val > max_pe or re_val > max_re:
+            raise RuntimeError(
+                f"Cartesian segment {label!r} step {i} IK failed: {pe_val * 1000:.2f} mm / {re_val:.2f} deg"
+            )
         _check_joint_abs_limits(q_i, joint_abs_limits_deg, f"Cartesian segment {label!r} step {i}")
         if i > 0:
             step_deg = float(np.max(np.abs(np.degrees(q_i - q_prev))))
-            if step_deg > float(max_step_deg):
-                raise RuntimeError(
-                    f"Cartesian segment {label!r} step {i} jump {step_deg:.2f} deg > {float(max_step_deg):.1f} deg"
-                )
+            if not math.isfinite(step_deg) or step_deg > max_step:
+                raise RuntimeError(f"Cartesian segment {label!r} step {i} jump {step_deg:.2f} deg > {max_step:.1f} deg")
         fk_pos, _ = backend.body_pose_in_base(ee_link, q_i)
-        min_ee_z = min(min_ee_z, float(fk_pos[2]))
+        fk_arr = np.asarray(fk_pos, dtype=np.float64).reshape(3)
+        if not np.all(np.isfinite(fk_arr)):
+            raise RuntimeError(f"Cartesian segment {label!r} step {i} returned non-finite FK position")
+        min_ee_z = min(min_ee_z, float(fk_arr[2]))
         res = backend.check(q_i, stage=label)
         if not math.isfinite(res.min_distance_m):
             raise RuntimeError(f"Cartesian segment {label!r} step {i} returned non-finite collision distance")
@@ -180,14 +265,14 @@ def check_cartesian_segment_clearance(
             min_dist = float(res.min_distance_m)
             closest_pair = f"{res.link_a}<->{res.link_b}"
             closest_env = bool(res.environment)
-        if res.colliding or res.min_distance_m < float(min_clearance_m):
+        if res.colliding or res.min_distance_m < min_clear:
             raise RuntimeError(
                 f"Cartesian segment {label!r} failed collision preflight at step {i}: "
-                f"{res.min_distance_m * 1000:.1f} mm < {float(min_clearance_m) * 1000:.1f} mm "
+                f"{res.min_distance_m * 1000:.1f} mm < {min_clear * 1000:.1f} mm "
                 f"({res.link_a}<->{res.link_b}, env={res.environment})"
             )
+        max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_init)))))
         q_prev = q_i
-    max_dq_deg = float(np.max(np.abs(np.degrees(q_prev - q_init))))
     return CartesianPreflightResult(
         label=label,
         max_dq_deg=max_dq_deg,
@@ -216,14 +301,23 @@ def check_blended_corner_clearance(
     min_clearance_m: float = 0.010,
     max_ik_pos_err_m: float = 0.0005,
     max_ik_rot_err_deg: float = 0.15,
+    max_step_deg: float = 20.0,
     joint_abs_limits_deg: Mapping[int, float] | None = None,
 ) -> CartesianPreflightResult:
     """Fail-closed quadratic Bezier corner-blend IK continuity and collision preflight."""
     if int(samples) < 1:
         raise ValueError(f"samples must be >= 1, got {samples!r}")
-    pa = np.asarray(pos_a_m, dtype=np.float64).reshape(3)
-    pc = np.asarray(pos_corner_m, dtype=np.float64).reshape(3)
-    pb = np.asarray(pos_b_m, dtype=np.float64).reshape(3)
+    pa = _require_finite_array(pos_a_m, f"Blended corner {label!r} pos_a_m").reshape(3)
+    pc = _require_finite_array(pos_corner_m, f"Blended corner {label!r} pos_corner_m").reshape(3)
+    pb = _require_finite_array(pos_b_m, f"Blended corner {label!r} pos_b_m").reshape(3)
+    yaw_a = _require_finite_scalar(yaw_a_deg, f"Blended corner {label!r} yaw_a_deg")
+    yaw_c = _require_finite_scalar(yaw_corner_deg, f"Blended corner {label!r} yaw_corner_deg")
+    yaw_b = _require_finite_scalar(yaw_b_deg, f"Blended corner {label!r} yaw_b_deg")
+    rad_val = _require_finite_scalar(radius_m, f"Blended corner {label!r} radius_m")
+    min_clear = _require_finite_scalar(min_clearance_m, f"Blended corner {label!r} min_clearance_m")
+    max_pe = _require_finite_scalar(max_ik_pos_err_m, f"Blended corner {label!r} max_ik_pos_err_m")
+    max_re = _require_finite_scalar(max_ik_rot_err_deg, f"Blended corner {label!r} max_ik_rot_err_deg")
+    max_step = _require_finite_scalar(max_step_deg, f"Blended corner {label!r} max_step_deg")
     v_in = pc - pa
     v_out = pb - pc
     d_in = float(np.linalg.norm(v_in))
@@ -232,17 +326,18 @@ def check_blended_corner_clearance(
         raise RuntimeError(f"Blended corner {label!r} has degenerate segment length: in={d_in:.6f}, out={d_out:.6f}")
     u_in = v_in / d_in
     u_out = v_out / d_out
-    r_eff = min(max(0.0, float(radius_m)), 0.45 * d_in, 0.45 * d_out)
+    r_eff = min(max(0.0, rad_val), 0.45 * d_in, 0.45 * d_out)
     p_in = pc - r_eff * u_in
     p_out = pc + r_eff * u_out
 
-    dyaw_in = _wrap180_deg(float(yaw_corner_deg) - float(yaw_a_deg))
-    dyaw_out = _wrap180_deg(float(yaw_b_deg) - float(yaw_corner_deg))
+    dyaw_in = _wrap180_deg(yaw_c - yaw_a)
+    dyaw_out = _wrap180_deg(yaw_b - yaw_c)
     d_yc_in = -(r_eff / d_in) * dyaw_in
     d_yc_out = (r_eff / d_out) * dyaw_out
 
-    q_prev = np.asarray(q_corner, dtype=np.float64).copy().reshape(-1)
+    q_prev = _require_finite_array(q_corner, f"Blended corner {label!r} q_corner").copy().reshape(-1)
     q_first: FloatArray | None = None
+    max_dq_deg = 0.0
     min_dist = math.inf
     min_ee_z = math.inf
     closest_pair = ""
@@ -251,14 +346,27 @@ def check_blended_corner_clearance(
         t = i / int(samples)
         omt = 1.0 - t
         pos_i = (omt * omt) * p_in + (2.0 * omt * t) * pc + (t * t) * p_out
-        yaw_i = float(yaw_corner_deg) + (omt * omt) * d_yc_in + (t * t) * d_yc_out
+        yaw_i = yaw_c + (omt * omt) * d_yc_in + (t * t) * d_yc_out
         q_i, pe, re = ik_solver(flange_down_target_matrix(pos_i, yaw_i), q_prev)
         q_i = np.asarray(q_i, dtype=np.float64).reshape(-1)
-        if pe > float(max_ik_pos_err_m) or re > float(max_ik_rot_err_deg):
-            raise RuntimeError(f"Blended corner {label!r} step {i} IK failed: {pe * 1000:.2f} mm / {re:.2f} deg")
+        if not np.all(np.isfinite(q_i)):
+            raise RuntimeError(f"Blended corner {label!r} step {i} returned non-finite joint values")
+        pe_val = float(pe)
+        re_val = float(re)
+        if not math.isfinite(pe_val) or not math.isfinite(re_val) or pe_val > max_pe or re_val > max_re:
+            raise RuntimeError(
+                f"Blended corner {label!r} step {i} IK failed: {pe_val * 1000:.2f} mm / {re_val:.2f} deg"
+            )
         _check_joint_abs_limits(q_i, joint_abs_limits_deg, f"Blended corner {label!r} step {i}")
+        if i > 0:
+            step_deg = float(np.max(np.abs(np.degrees(q_i - q_prev))))
+            if not math.isfinite(step_deg) or step_deg > max_step:
+                raise RuntimeError(f"Blended corner {label!r} step {i} jump {step_deg:.2f} deg > {max_step:.1f} deg")
         fk_pos, _ = backend.body_pose_in_base(ee_link, q_i)
-        min_ee_z = min(min_ee_z, float(fk_pos[2]))
+        fk_arr = np.asarray(fk_pos, dtype=np.float64).reshape(3)
+        if not np.all(np.isfinite(fk_arr)):
+            raise RuntimeError(f"Blended corner {label!r} step {i} returned non-finite FK position")
+        min_ee_z = min(min_ee_z, float(fk_arr[2]))
         res = backend.check(q_i, stage=label)
         if not math.isfinite(res.min_distance_m):
             raise RuntimeError(f"Blended corner {label!r} step {i} returned non-finite collision distance")
@@ -266,17 +374,16 @@ def check_blended_corner_clearance(
             min_dist = float(res.min_distance_m)
             closest_pair = f"{res.link_a}<->{res.link_b}"
             closest_env = bool(res.environment)
-        if res.colliding or res.min_distance_m < float(min_clearance_m):
+        if res.colliding or res.min_distance_m < min_clear:
             raise RuntimeError(
                 f"Blended corner {label!r} failed collision preflight at step {i}: "
-                f"{res.min_distance_m * 1000:.1f} mm < {float(min_clearance_m) * 1000:.1f} mm "
+                f"{res.min_distance_m * 1000:.1f} mm < {min_clear * 1000:.1f} mm "
                 f"({res.link_a}<->{res.link_b}, env={res.environment})"
             )
         if q_first is None:
             q_first = q_i.copy()
+        max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_first)))))
         q_prev = q_i
-    assert q_first is not None
-    max_dq_deg = float(np.max(np.abs(np.degrees(q_prev - q_first))))
     return CartesianPreflightResult(
         label=label,
         max_dq_deg=max_dq_deg,

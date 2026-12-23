@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,10 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
     def __init__(self, *args: Any, executor_action_contract: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self.executor_action_contract = executor_action_contract
+        # rsl-rl-lib 6.1+ initializes current_learning_iteration=None and auto-advances
+        # from current_learning_iteration + 1 inside learn(); 5.5/6.0 start at 0 and do not.
+        self._auto_advances_iteration: bool = getattr(self, "current_learning_iteration", 0) is None
+        self._segments_run: int = 0
         original_log = self.logger.log
 
         def log_with_metrics(**metrics: Any) -> None:
@@ -63,6 +68,45 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
                 stream.write(json.dumps(report, allow_nan=False) + "\n")
 
         self.logger.log = log_with_metrics
+
+    @property
+    def last_completed_iteration(self) -> int:
+        """Return the last completed learning iteration as a safe non-None integer."""
+        cur = getattr(self, "current_learning_iteration", None)
+        return 0 if cur is None else int(cur)
+
+    def restore_training_state(
+        self,
+        resume_state: Mapping[str, Any],
+        *,
+        env: Any | None = None,
+        strict: bool = True,
+    ) -> bool:
+        """Load algorithm/env state and align the starting iteration across rsl-rl 5.5/6.0/6.1+."""
+        load_iteration = bool(self.alg.load(dict(resume_state), None, strict=strict))
+        if load_iteration:
+            raw_iter = resume_state.get("iter")
+            if raw_iter is None:
+                # Saved before iteration 0 (e.g. initial validation checkpoint on rsl-rl 6.1+).
+                self.current_learning_iteration = None if self._auto_advances_iteration else 0
+            else:
+                saved_iter = int(raw_iter)
+                self.current_learning_iteration = saved_iter if self._auto_advances_iteration else saved_iter + 1
+        resume_infos = resume_state.get("infos")
+        if env is not None and isinstance(resume_infos, Mapping) and "ufactory_env_state" in resume_infos:
+            env.load_training_state_dict(resume_infos["ufactory_env_state"])
+        self._segments_run = 0
+        return load_iteration
+
+    def learn_segment(self, num_learning_iterations: int, *, init_at_random_ep_len: bool = False) -> None:
+        """Run one contiguous training segment without double-incrementing iterations on 6.1+."""
+        if self._segments_run > 0 and not self._auto_advances_iteration:
+            self.current_learning_iteration = self.last_completed_iteration + 1
+        self.learn(
+            num_learning_iterations=int(num_learning_iterations),
+            init_at_random_ep_len=init_at_random_ep_len,
+        )
+        self._segments_run += 1
 
     def save(self, path: str, infos: dict[str, Any] | None = None) -> None:
         saved_infos = {} if infos is None else dict(infos)

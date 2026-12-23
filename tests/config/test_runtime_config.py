@@ -465,3 +465,15 @@ def test_example_style_overlay_rejects_unknown_fields(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match="unknown"):
         load_runtime_config("xarm6", task="pick_place", config_path=overlay)
+
+
+def test_resolve_runtime_config_sources_handles_builtin_and_absolute_overlay(tmp_path: Path) -> None:
+    from ufactory.config import resolve_runtime_config_sources
+
+    overlay = tmp_path / "reach_overlay.yaml"
+    overlay.write_text("schema_version: 1\ntask:\n  parameters:\n    episode_length_s: 0.16\n", encoding="utf-8")
+    cfg = load_runtime_config("xarm6", task="reach", config_path=overlay)
+    resolved = resolve_runtime_config_sources(cfg)
+    assert overlay.resolve() in resolved
+    assert len(resolved) == len(set(resolved))
+    assert all(p.is_file() for p in resolved)
