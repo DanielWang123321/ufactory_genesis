@@ -80,7 +80,25 @@ def prime_visual_states(scene: Any) -> None:
     sync_rasterizer_context(context)
 
 
-def start_deferred_viewer(scene, *, kinematic_mirror: bool = False) -> None:
+def reset_viewer_aspect_ratio(viewer: Any) -> bool:
+    """Clear fixed aspect ratios so interactive viewports track window resizing."""
+    pv = getattr(viewer, "_pyrender_viewer", None)
+    if pv is None:
+        return False
+    updated = False
+    cam_node = getattr(pv, "_camera_node", None)
+    cam = getattr(cam_node, "camera", None)
+    if cam is not None and hasattr(cam, "aspect_ratio"):
+        cam.aspect_ratio = None
+        updated = True
+    default_cam = getattr(pv, "_default_persp_cam", None)
+    if default_cam is not None and hasattr(default_cam, "aspect_ratio"):
+        default_cam.aspect_ratio = None
+        updated = True
+    return updated
+
+
+def start_deferred_viewer(scene: Any, *, kinematic_mirror: bool = False) -> None:
     """Open the interactive viewer after the scene has been initialized and warmed up.
 
     ``kinematic_mirror`` disables Genesis' simulation-time pacer.  A real-robot
@@ -141,6 +159,7 @@ def start_deferred_viewer(scene, *, kinematic_mirror: bool = False) -> None:
         visualizer._rasterizer._viewer = viewer
         visualizer._rasterizer._offscreen = False
     viewer.build(scene)
+    reset_viewer_aspect_ratio(viewer)
     visualizer.viewer_lock = viewer.lock
     # viewer.build() already resets the visualizer; avoid a redundant reset
     # after the window becomes visible to prevent a black-frame flash.

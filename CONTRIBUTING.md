@@ -24,10 +24,10 @@ pip install -e ".[dev]"
 
 # Optional: real robot / RL library APIs
 pip install -e ".[real]"
-pip install -e ".[rl]"       # public Reach + Pick-and-Place RL examples + ufactory.training
+pip install -e ".[rl]"       # task-agnostic RL framework layer (ufactory.training)
 ```
 
-Core dependencies require `genesis-world>=1.4.2` (no upper version cap), `mujoco>=4.0.0`, and `trimesh>=4.8.2`, and do not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.7.0, Quadrants 1.6.0, and MuJoCo 4.0.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` includes `xarm-python-sdk` and `matplotlib>=3.8`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.7.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`, and Genesis 1.7.0 and later additionally require `manifold3d>=3.3.2`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` on Genesis releases (1.4.5–1.5.0) carrying the SupportField azimuth index underflow and restored on 1.5.1+ (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
+Core dependencies require `genesis-world>=1.4.2` (no upper version cap), `mujoco>=4.0.0`, and `trimesh>=4.8.2`, and do not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.7.0, Quadrants 1.6.0, and MuJoCo 4.0.0; `[rl]` requires `rsl-rl-lib>=5.5.0,<6` (lock file `5.5.2`, no `torchvision`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` includes `xarm-python-sdk` and `matplotlib>=3.8`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.7.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`, and Genesis 1.7.0 and later additionally require `manifold3d>=3.3.2`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` on Genesis releases (1.4.5–1.5.0) carrying the SupportField azimuth index underflow and restored on 1.5.1+ (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
 
 The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.7.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
 
@@ -104,7 +104,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_reports.py`, `test_dynamics_hardware_check.py`, `test_dynamics_sim_regression.py` |
 | `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_xarm_transport.py`, `test_real_robot_session.py` |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
-| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_pick_place_e2e.py`, `test_runner.py` |
+| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_contract.py` |
 | `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
 | `tests/manipulation/` | `ufactory.manipulation` | `test_commands.py`, `test_packaging_drop.py` |
 
@@ -152,12 +152,11 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/grippers/` | Gripper command conversions and controllers |
 | `ufactory/trajectory/`, `ufactory/manipulation/` | Trajectory planning/preflight/execution and reusable task helpers |
 | `ufactory/simulation/` | Shared Genesis runtime ownership |
-| `ufactory/training/` | RL configuration, shared runners/caches, action scaling, and safe checkpoint artifacts |
+| `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric contract helpers, and safe checkpoint artifacts (task examples and contracts live in `ufactory_genesis_examples`) |
 | `ufactory/visualization/` | GLB/PBR visualization helpers |
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
-| `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries |
-| `examples/rl/` | Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes (validated on Linux/NVIDIA; `--backend cpu` supported) |
+| `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries (RL examples moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)) |
 | `tests/` | Contributor pytest suite (not required for library use) |
 
 ## Pull Request Process

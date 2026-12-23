@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +24,13 @@ GRIPPER_G2_OPEN_GAP_M = GRIPPER_G2_OPEN_GAP_MM / 1000.0
 GRIPPER_G2_SIM_OPEN_DRIVE = 0.057210812728026743
 GRIPPER_G2_SIM_CLOSE_DRIVE = 0.86509464599328212
 GRIPPER_G2_JOINT_VELOCITY_RAD_S = 2.608067454724
+
+G2_STATUS_STOPPED = 0
+G2_STATUS_MOVING = 1
+G2_STATUS_CAUGHT = 2
+G2_STATUS_MASK = 0x03
+G2_GAP_QUANTIZATION_MM = 1.0
+G2_STAGE_A_MEASURED_CYCLE_S = 1.755
 
 
 @dataclass(frozen=True)
@@ -148,3 +156,59 @@ def gripper_g2_sim_drive_to_gap_m(drive: float) -> float:
 def gripper_g2_gap_m_to_sdk_pos_mm(gap_m: float) -> float:
     """Map a physical gap in metres to ``set_gripper_g2_position`` millimetres."""
     return clamp_gripper_g2_gap_m(gap_m) * 1000.0
+
+
+def decode_g2_status(raw_status: int) -> int:
+    """Extract the low 2-bit Gripper G2 motion/grasp status flag."""
+    return int(raw_status) & G2_STATUS_MASK
+
+
+def is_g2_object_caught(
+    raw_status: int,
+    gap_mm: float | None = None,
+    *,
+    max_gap_mm: float | None = None,
+) -> bool:
+    """Return True when G2 reports ``caught`` status and optional gap upper bound holds."""
+    if decode_g2_status(raw_status) != G2_STATUS_CAUGHT:
+        return False
+    if max_gap_mm is not None and gap_mm is not None:
+        return float(gap_mm) <= float(max_gap_mm)
+    return True
+
+
+def quantize_g2_gap_mm(gap_mm: float, *, step_mm: float = G2_GAP_QUANTIZATION_MM) -> float:
+    """Quantize and clamp a G2 gap reading in millimetres to SDK resolution."""
+    step = float(step_mm)
+    if not math.isfinite(step) or step <= 0.0:
+        raise ValueError(f"step_mm must be finite and positive, got {step_mm!r}")
+    clamped = max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, float(gap_mm)))
+    quantized = round(clamped / step) * step
+    return max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, quantized))
+
+
+class G2CommandDelayBuffer:
+    """FIFO command-delay buffer and soft-pad compression bias helper for G2 sim-to-real alignment."""
+
+    def __init__(self, *, delay_steps: int = 0, pad_compression_bias_m: float = 0.0) -> None:
+        if int(delay_steps) < 0:
+            raise ValueError(f"delay_steps must be >= 0, got {delay_steps!r}")
+        self.delay_steps = int(delay_steps)
+        self.pad_compression_bias_m = float(pad_compression_bias_m)
+        self._queue: deque[float] = deque(maxlen=self.delay_steps + 1)
+        self.reset(GRIPPER_G2_OPEN_GAP_M)
+
+    def reset(self, initial_gap_m: float = GRIPPER_G2_OPEN_GAP_M) -> None:
+        """Fill the delay pipeline with ``initial_gap_m``."""
+        init_val = clamp_gripper_g2_gap_m(initial_gap_m)
+        self._queue = deque([init_val] * (self.delay_steps + 1), maxlen=self.delay_steps + 1)
+
+    def push(self, command_gap_m: float) -> float:
+        """Enqueue a new gap command in metres and return the delayed command to apply."""
+        clamped = clamp_gripper_g2_gap_m(command_gap_m)
+        self._queue.append(clamped)
+        return float(self._queue[0])
+
+    def effective_gap_m(self, measured_gap_m: float) -> float:
+        """Apply calibrated soft-pad compression bias to a measured gap in metres."""
+        return clamp_gripper_g2_gap_m(float(measured_gap_m) + self.pad_compression_bias_m)

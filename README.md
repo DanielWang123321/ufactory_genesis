@@ -41,10 +41,11 @@ Supports xArm5, xArm6, xArm7, UF850 and Lite6. See the [robot and gripper combin
 
 [![Reach evaluation demo](https://i.ytimg.com/vi/FRZopwFl-aM/maxresdefault.jpg)](https://youtu.be/FRZopwFl-aM)
 
-Simulation-only training and inference, validated on Linux/NVIDIA GPUs (`--backend cpu` is also supported). See the [RL index](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/README.md) for the task progression and guides.
+Simulation-only training and inference examples now live in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples) (validated on Linux/NVIDIA GPUs; `--backend cpu` is also supported).
 
-1. **[Reach: target reaching](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/reach/README.md)** — Move the end effector of a bare-arm robot (`xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`) to a target with a success distance strictly below **5 mm**. Supports single-arm and four-arm real-time GLB inference, with [pretrained checkpoints on Hugging Face](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl).
-2. **[Pick & Place: tabletop](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/rl/pick_place/README.md)** — xArm6 + Gripper G2 grasps and transfers a cube sampled uniformly in `x ∈ [300, 500] mm`, `y ∈ [-200, 200] mm` to a fixed target at `(300, 300) mm`, trained from scratch with pure PPO, with a [pretrained checkpoint on Hugging Face](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl).
+1. **[Reach: target reaching](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/reach/README.md)** — Move the end effector of a bare-arm robot (`xarm5`, `xarm6`, `xarm7`, `uf850`, `lite6`) to a target with a success distance strictly below **5 mm**. Supports single-arm and four-arm real-time GLB inference, with [pretrained checkpoints on Hugging Face](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl).
+2. **[Pick & Place: tabletop](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/pick_place/README.md)** — xArm6 + Gripper G2 grasps and transfers a cube sampled uniformly in `x ∈ [300, 500] mm`, `y ∈ [-200, 200] mm` to a fixed target at `(300, 300) mm`, trained from scratch with pure PPO, with a [pretrained checkpoint on Hugging Face](https://huggingface.co/UFACTORY-Developer/ufactory_genesis_rl).
+3. **[Sim2Real Pick & Place: box packing](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/sim2real_pick_place/README.md)** — xArm6 + Gripper G2 + RealSense D435 force-free Asymmetric PPO (`obs["policy"]` 33D / `obs["critic"]` 52D) with Stage A deterministic baseline and staged hardware runner.
 
 ## Documentation
 

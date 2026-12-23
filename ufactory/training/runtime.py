@@ -53,11 +53,11 @@ def require_rsl_runtime(policy: str) -> None:
         try:
             metadata.version("rsl-rl")
         except metadata.PackageNotFoundError:
-            if Version(metadata.version("rsl-rl-lib")) >= Version("5.4.2"):
+            if Version(metadata.version("rsl-rl-lib")) >= Version("5.5.0"):
                 return
     except metadata.PackageNotFoundError:
         pass
-    raise ImportError(f"Please uninstall 'rsl_rl' and install 'rsl-rl-lib>=5.4.2' for the {policy} policy.")
+    raise ImportError(f"Please uninstall 'rsl_rl' and install 'rsl-rl-lib>=5.5.0,<6' for the {policy} policy.")
 
 
 def require_sb3_runtime(policy: str) -> None:

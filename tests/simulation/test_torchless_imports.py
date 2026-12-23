@@ -31,7 +31,9 @@ import ufactory.manipulation.packaging.scene
 import ufactory.manipulation.packaging.simulation
 import ufactory.trajectory.mirror_executor
 import ufactory.trajectory.scene
-import ufactory.training.tasks
+import ufactory.training.artifacts
+import ufactory.training.asymmetric
+import ufactory.training.train_config
 from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
     GenesisRuntimeManager,

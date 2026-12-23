@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import ast
 import re
-import shlex
 import shutil
 import subprocess
 import tomllib
@@ -130,7 +129,7 @@ def _translation_pairs() -> list[tuple[Path, Path]]:
 
 def test_english_and_chinese_guides_show_the_same_commands():
     pairs = _translation_pairs()
-    assert len(pairs) >= 8
+    assert len(pairs) >= 7
     mismatched = [str(en.relative_to(ROOT)) for en, zh in pairs if _commands(en) != _commands(zh)]
     assert not mismatched, mismatched
 
@@ -215,132 +214,6 @@ def test_examples_readme_capability_tables_match_registry():
 _SENSITIVE_DOC_ID = re.compile(
     r"\b(?:AI1500[0-9A-Z]{8,}|(?:XF|XI|XS)1305[0-9A-Z]{6,}|LI1006[0-9A-Z]{6,}|UF[0-9]{4}[0-9A-Z]{6,}|192\.168\.\d+\.\d+)\b"
 )
-
-
-def _extract_rl_script_flags(script_path: Path) -> dict[str, bool]:
-    """Return ``{flag: takes_value}`` extracted statically from ``parser.add_argument(...)`` calls."""
-    tree = ast.parse(script_path.read_text(encoding="utf-8"))
-    flags: dict[str, bool] = {}
-    for node in ast.walk(tree):
-        if not (
-            isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument"
-        ):
-            continue
-        option_strings = [
-            arg.value
-            for arg in node.args
-            if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and arg.value.startswith("-")
-        ]
-        if not option_strings:
-            continue
-        action = next(
-            (
-                kw.value.value
-                for kw in node.keywords
-                if kw.arg == "action" and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str)
-            ),
-            None,
-        )
-        takes_value = action not in {"store_true", "store_false", "count", "version", "help"}
-        for flag in option_strings:
-            flags[flag] = takes_value
-    return flags
-
-
-def _fenced_shell_commands(doc: Path) -> list[str]:
-    commands: list[str] = []
-    buf: list[str] = []
-    fenced = False
-    for line in doc.read_text(encoding="utf-8").splitlines():
-        if FENCE.match(line):
-            if fenced and buf:
-                commands.append(" ".join(buf))
-                buf = []
-            fenced = not fenced
-            continue
-        if not fenced:
-            continue
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            if buf:
-                commands.append(" ".join(buf))
-                buf = []
-            continue
-        if stripped.endswith("\\"):
-            buf.append(stripped[:-1].strip())
-        else:
-            buf.append(stripped)
-            commands.append(" ".join(buf))
-            buf = []
-    return commands
-
-
-def test_rl_readme_commands_match_entry_flags() -> None:
-    rl_docs = sorted(doc for doc in _tracked("*.md") if doc.is_relative_to(ROOT / "examples" / "rl"))
-    checked = 0
-    for doc in rl_docs:
-        rel = doc.relative_to(ROOT)
-        for cmd in _fenced_shell_commands(doc):
-            tokens = shlex.split(cmd, comments=True)
-            if len(tokens) < 3 or tokens[0] not in {"python", "python3"} or tokens[1] != "-m":
-                continue
-            module = tokens[2]
-            if not module.startswith("examples.rl."):
-                continue
-            script = ROOT / Path(*module.split(".")).with_suffix(".py")
-            assert script.is_file(), f"{rel}: unknown RL module {module}"
-            flag_specs = _extract_rl_script_flags(script)
-            checked += 1
-            argv = tokens[3:]
-            for idx, tok in enumerate(argv):
-                if not tok.startswith("-") or re.fullmatch(r"-\d+(?:\.\d+)?", tok):
-                    continue
-                flag = tok.split("=", 1)[0]
-                assert flag in flag_specs, f"{rel}: {module} has no option {flag!r} in `{cmd}`"
-                if "=" not in tok and not flag_specs[flag] and idx + 1 < len(argv):
-                    assert argv[idx + 1].startswith("-"), (
-                        f"{rel}: boolean flag {flag!r} on {module} takes no value (got {argv[idx + 1]!r})"
-                    )
-    assert checked >= 20
-
-
-def test_rl_docs_inline_flags_and_checkpoint_versions() -> None:
-    from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT, PICK_PLACE_ENV_VERSION
-    from ufactory.training.reach_config import REACH_ENV_VERSION
-
-    assert PICK_PLACE_ENV_VERSION == 5
-    assert REACH_ENV_VERSION == 3
-
-    for doc_rel in ("examples/README.md", "examples/README_zh.md"):
-        text = (ROOT / doc_rel).read_text(encoding="utf-8")
-        contract_line = next(line for line in text.splitlines() if "g2_calibrated_v1" in line)
-        assert f"v{PICK_PLACE_ENV_VERSION}" in contract_line, doc_rel
-        assert PICK_PLACE_ACTION_CONTRACT in contract_line, doc_rel
-        assert f"v{REACH_ENV_VERSION}" in contract_line, doc_rel
-        assert "v3 checkpoint" not in text and "v3 检查点" not in text, doc_rel
-
-    for doc_rel, forbidden_eval_hint in (
-        ("examples/rl/pick_place/README.md", "or pass `-e"),
-        ("examples/rl/pick_place/README_zh.md", "或传入 `-e"),
-    ):
-        text = (ROOT / doc_rel).read_text(encoding="utf-8")
-        assert forbidden_eval_hint not in text, doc_rel
-        assert "`evaluate.py`" in text and "`--checkpoint`" in text, doc_rel
-        assert "config.yaml" in text and "*.vec_normalize.json" in text, doc_rel
-
-    for doc_rel in ("examples/rl/reach/README.md", "examples/rl/reach/README_zh.md"):
-        text = (ROOT / doc_rel).read_text(encoding="utf-8")
-        assert "config.yaml" in text and "*.vec_normalize.json" in text, doc_rel
-
-    for doc_rel, bad_phrase, dict_word in (
-        ("examples/rl/README.md", "pure `torch.Tensor` 5-tuple", "dict"),
-        ("examples/rl/README_zh.md", "纯 `torch.Tensor` 5 元组", "字典"),
-    ):
-        line = next(
-            line for line in (ROOT / doc_rel).read_text(encoding="utf-8").splitlines() if "BatchedEnvProtocol" in line
-        )
-        assert bad_phrase not in line, doc_rel
-        assert "extras" in line and dict_word in line, doc_rel
 
 
 def test_bio_g2_docs_preflight_and_report_parity() -> None:

@@ -802,3 +802,13 @@ def test_bio_g2_mixed_filter_excludes_link_base_only_gpu() -> None:
         right_q = robot.get_link("bio_gripper_g2_right_finger").get_quat()
         torch.testing.assert_close(left_q, base_q)
         torch.testing.assert_close(right_q, base_q)
+
+
+def test_robot_base_link_returns_root_and_rejects_empty() -> None:
+    from ufactory.simulation import robot_base_link
+
+    root = SimpleNamespace(name="world", idx=0)
+    other = SimpleNamespace(name="link1", idx=1)
+    assert robot_base_link(SimpleNamespace(links=[root, other])) is root
+    with pytest.raises(ValueError, match="no links"):
+        robot_base_link(SimpleNamespace(links=[]))

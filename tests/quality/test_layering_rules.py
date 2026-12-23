@@ -361,32 +361,9 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
         "examples/simulation/packaging/runtime.example.yaml",
         "examples/simulation/packaging/README.md",
         "examples/simulation/packaging/README_zh.md",
-        "examples/rl/pick_place/env.py",
-        "examples/rl/pick_place/expert.py",
-        "examples/rl/pick_place/evaluate.py",
-        "examples/rl/pick_place/metrics.py",
-        "examples/rl/pick_place/recipe.yaml",
-        "examples/rl/pick_place/runtime.py",
-        "examples/rl/pick_place/run_seeds.py",
-        "examples/rl/pick_place/train.py",
-        "examples/rl/pick_place/visualize.py",
-        "examples/rl/pick_place/README.md",
-        "examples/rl/pick_place/README_zh.md",
-        "examples/rl/reach/env.py",
-        "examples/rl/reach/evaluate.py",
-        "examples/rl/reach/recipe.yaml",
-        "examples/rl/reach/train.py",
-        "examples/rl/reach/visualize.py",
-        "examples/rl/reach/realtime_env.py",
-        "examples/rl/reach/realtime_viewer.py",
-        "examples/rl/reach/runtime.py",
-        "examples/rl/reach/run_experiments.py",
-        "examples/rl/reach/README.md",
-        "examples/rl/reach/README_zh.md",
     }
     assert all((PROJECT_ROOT / relative).is_file() for relative in expected)
     for removed in (
-        "examples/rl/pick_place/contacts.py",
         "examples/visualization/view_gripper_g2.py",
         "examples/visualization/view_bio_gripper_g2.py",
         "examples/visualization/view_lite6_gripper.py",
@@ -394,7 +371,7 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
         assert not (PROJECT_ROOT / removed).exists()
     assert not (PROJECT_ROOT / "examples" / "pick_place").exists()
     assert not (PROJECT_ROOT / "examples" / "packaging").exists()
-    assert not (PROJECT_ROOT / "examples" / "rl" / "pick_place" / "pretrained").exists()
+    assert not (PROJECT_ROOT / "examples" / "rl").exists()
     assert not (PROJECT_ROOT / "scripts").exists()
 
 
@@ -425,7 +402,7 @@ def test_non_rl_examples_are_thin_cli_wrappers() -> None:
     checked: list[str] = []
     for path in _example_sources(examples_root):
         rel = path.relative_to(PROJECT_ROOT).as_posix()
-        if rel == "examples/__init__.py" or rel.startswith("examples/rl/"):
+        if rel == "examples/__init__.py":
             continue
         checked.append(rel)
         text = path.read_text(encoding="utf-8")

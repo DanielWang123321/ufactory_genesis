@@ -126,25 +126,26 @@ def test_checkpoint_with_matching_hash_but_conflicting_runtime_body_is_rejected(
         )
 
 
-@pytest.mark.parametrize("saved_profile", [None, "legacy_g2_contact"])
-def test_checkpoint_without_current_physics_profile_is_rejected(
+@pytest.mark.parametrize("saved_profile", [None, "legacy_profile"])
+def test_checkpoint_generic_contract_keys_action_and_task_validator(
     tmp_path: Path,
+    monkeypatch,
     saved_profile: str | None,
 ) -> None:
+    torch = pytest.importorskip("torch")
     config_path = tmp_path / "config.yaml"
-    saved_env = {
-        "physics_profile": G2_PHYSICS_PROFILE,
+    saved_env: dict[str, object] = {
         "num_obs": 48,
         "num_actions": 4,
         "runtime_config_sha256": "same",
         "substeps": 32,
+        "extra_ignored": "a",
     }
-    saved_env.pop("physics_profile", None)
     if saved_profile is not None:
         saved_env["physics_profile"] = saved_profile
     write_training_config(
         config_path,
-        task="pick_place",
+        task="custom_task",
         robot_key="xarm6_1305",
         env=saved_env,
         reward={},
@@ -152,22 +153,51 @@ def test_checkpoint_without_current_physics_profile_is_rejected(
         train={},
     )
     checkpoint = tmp_path / "model_0.pt"
-    checkpoint.write_bytes(b"checkpoint integrity fixture")
+    torch.save({"actor_state_dict": {}, "critic_state_dict": {}, "iter": 0}, checkpoint)
     artifact = load_training_config(config_path)
     write_checkpoint_manifest(
         checkpoint,
         training_config=artifact,
-        executor_action_contract="cartesian_delta",
+        executor_action_contract="cartesian_delta_v1",
     )
 
-    expected_env = {**saved_env, "physics_profile": G2_PHYSICS_PROFILE}
-    with pytest.raises(ArtifactError, match="G2 physics version"):
+    expected_env = {**saved_env, "physics_profile": G2_PHYSICS_PROFILE, "extra_ignored": "b"}
+    with pytest.raises(ArtifactError, match="runtime config body.*physics_profile"):
         validate_checkpoint_artifacts(
             checkpoint,
             config_path,
             expected_runtime_config_sha256="same",
             expected_runtime_env=expected_env,
+            runtime_env_keys=("num_obs", "physics_profile"),
         )
+
+    with pytest.raises(ArtifactError, match="executor action contract"):
+        validate_checkpoint_artifacts(
+            checkpoint,
+            config_path,
+            expected_action_contract="other_contract",
+        )
+
+    called = False
+
+    def forbidden_load(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("torch.load must not run when task_validator fails")
+
+    def reject_task(cfg, manifest):
+        raise ArtifactError(f"task rejected for {manifest.task}: {cfg['env'].get('physics_profile')}")
+
+    monkeypatch.setattr(torch, "load", forbidden_load)
+    with pytest.raises(ArtifactError, match="task rejected for custom_task"):
+        validate_and_load_rsl_checkpoint(
+            checkpoint,
+            config_path,
+            expected_task="custom_task",
+            expected_action_contract="cartesian_delta_v1",
+            task_validator=reject_task,
+        )
+    assert called is False
 
 
 def test_artifact_inventory_contains_resolved_config_and_checkpoint_hash(tmp_path: Path):

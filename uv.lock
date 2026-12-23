@@ -2713,7 +2713,7 @@ wheels = [
 
 [[package]]
 name = "rsl-rl-lib"
-version = "5.4.2"
+version = "5.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gitpython" },
@@ -2723,11 +2723,10 @@ dependencies = [
     { name = "tensorboard" },
     { name = "tensordict" },
     { name = "torch" },
-    { name = "torchvision" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/cc/a6/11460213f75318253ae20d792802faa0c3cfe2b49e29ec785e590cd81eaa/rsl_rl_lib-5.4.2.tar.gz", hash = "sha256:688e881db7f7af06d12e5498fd6f0c41b0e2f858dc0667f5fd68219c86b9667d", size = 66011, upload-time = "2026-07-15T09:45:34.847Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/29/ce/44a29895a6df8b91f88ad366ba7928e1af61364297a4ea9886c0bb1dd303/rsl_rl_lib-5.5.2.tar.gz", hash = "sha256:5bafde369a794e46378d65a2b67a0887da91189ba8c398419e5d0de76b13f3ff", size = 68898, upload-time = "2026-10-28T15:50:51.944Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/48/fa/7f4da9b79f98c1f6d899b80723da8ede4c408a30f5a832ce8e94f92c1052/rsl_rl_lib-5.4.2-py3-none-any.whl", hash = "sha256:8fe07f6746df351f23467e0825e17e776835cb172d7e3fdf806120774bab61a3", size = 92923, upload-time = "2026-07-15T09:45:33.579Z" },
+    { url = "https://files.pythonhosted.org/packages/42/5b/7381036e2b6413989341b7301690cf973111816dde9e181fa1af37152315/rsl_rl_lib-5.5.2-py3-none-any.whl", hash = "sha256:559a7707cfe6233b359ff79e28eaddd4751d8350bd9a0bc62f36c1507f44e7d8", size = 100676, upload-time = "2026-10-28T15:50:50.566Z" },
 ]
 
 [[package]]
@@ -3148,22 +3147,6 @@ wheels = [
 ]
 
 [[package]]
-name = "torchvision"
-version = "0.29.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "torch" },
-]
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/60/ec/ce97c46e5322b588b95be388f2c21878d014ca20838478e7aab59edd128a/torchvision-0.29.2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:d412494ff011f24c884a3cffd33eba1cb45a0299d4e26c1e175113f9d3b3ebc7", size = 1823414, upload-time = "2026-10-28T15:21:31.892Z" },
-    { url = "https://files.pythonhosted.org/packages/30/7a/414f8188d01925491f74d8d125fe00e9c2354b6f0ede21c07737c2619ea4/torchvision-0.29.2-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:a47f8f586df22d9e8e436854f9f613448e36788af8fb2e0eba91516034df2189", size = 7739265, upload-time = "2026-10-28T15:21:33.018Z" },
-    { url = "https://files.pythonhosted.org/packages/92/74/699d28bed7453dbe40b09d37aab8f6cd75f19a77a77d5ab4588a4f3239e7/torchvision-0.29.2-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:0875f7a23bd298813240f716c56df44ce72ddb45146589442a38edd0e1f59637", size = 7585493, upload-time = "2026-10-28T15:21:34.372Z" },
-    { url = "https://files.pythonhosted.org/packages/cf/9a/a728c3af061bff5e0c8a8389b6dfe99646f8290a2f6a5f8fb624a0c15b92/torchvision-0.29.2-py3-none-win_amd64.whl", hash = "sha256:5812c312d4401c3587a045fa4c6228d982ebc4faa9b472275d11afe5852e24f9", size = 1379121, upload-time = "2026-10-28T15:21:30.558Z" },
-]
-
-[[package]]
 name = "trimesh"
 version = "5.2.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3280,7 +3263,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.6" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "rsl-rl-lib", marker = "extra == 'rl'", specifier = ">=5.4.2,<6" },
+    { name = "rsl-rl-lib", marker = "extra == 'rl'", specifier = ">=5.5.0,<6" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.1" },
     { name = "stable-baselines3", marker = "extra == 'rl'", specifier = ">=2.4,<3" },
     { name = "tensorboard", marker = "extra == 'rl'" },

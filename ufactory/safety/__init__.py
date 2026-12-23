@@ -3,6 +3,13 @@
 from typing import TYPE_CHECKING, Any
 
 from ufactory.safety.approved import ApprovedProgram
+from ufactory.safety.cartesian import (
+    CartesianPreflightResult,
+    check_blended_corner_clearance,
+    check_cartesian_segment_clearance,
+    flange_down_target_matrix,
+    solve_mujoco_pose_ik_dls,
+)
 from ufactory.safety.clock import SystemClock
 from ufactory.safety.interfaces import (
     ArmState,
@@ -47,6 +54,7 @@ __all__ = [
     "ApprovedProgram",
     "ArmState",
     "ArmTransport",
+    "CartesianPreflightResult",
     "CartesianStepController",
     "CartesianStepOutcome",
     "Clock",
@@ -65,6 +73,10 @@ __all__ = [
     "SdkSimulationEvidence",
     "SystemClock",
     "ViolationType",
+    "check_blended_corner_clearance",
+    "check_cartesian_segment_clearance",
+    "flange_down_target_matrix",
+    "solve_mujoco_pose_ik_dls",
     "validate_sdk_simulation",
     "load_sdk_simulation_evidence",
 ]

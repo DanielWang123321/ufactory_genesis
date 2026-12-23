@@ -103,6 +103,7 @@ _LAZY_EXPORTS = {
     "contact_sensor_filter_link_ids": "ufactory.simulation.contact_sensors",
     "plan_entity_path": "ufactory.simulation.motion_planner",
     "reset_scene_sensors": "ufactory.simulation.contact_sensors",
+    "robot_base_link": "ufactory.simulation.contact_sensors",
     "WristCameraMount": "ufactory.simulation.cameras",
     "apply_stereo_depth_model": "ufactory.simulation.cameras",
     "attach_wrist_camera": "ufactory.simulation.cameras",
@@ -152,6 +153,7 @@ if TYPE_CHECKING:
         add_contact_sensor,
         contact_sensor_filter_link_ids,
         reset_scene_sensors,
+        robot_base_link,
     )
     from ufactory.simulation.firmware_stepper import (
         step_batched_arm_firmware_subticks,
@@ -306,6 +308,7 @@ __all__ = [
     "plan_entity_path",
     "require_batched_motion_planner",
     "reset_scene_sensors",
+    "robot_base_link",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS",
     "ROBOTIQ_RATE_HZ",

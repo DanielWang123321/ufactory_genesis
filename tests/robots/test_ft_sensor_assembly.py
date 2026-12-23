@@ -456,7 +456,6 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
 def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
     from ufactory.config import ConfigError, discover_asset_store, load_runtime_config
     from ufactory.manipulation.commands import model_and_hashes
-    from ufactory.training.tasks import build_reach_task_configs
     from ufactory.trajectory.preflight import create_safety_gate
 
     store = discover_asset_store()
@@ -522,19 +521,14 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
     with pytest.raises(ConfigError, match="ft_sensor_ai1500"):
         load_runtime_config("lite6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
 
-    cfg = load_runtime_config("xarm6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
-    recipe_path = PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml"
     ft_yaml = tmp_path / "reach_ft.yaml"
     ft_yaml.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
-    _env_cfg, _reward_cfg, robot_cfg = build_reach_task_configs(
-        "xarm6",
-        recipe_path=recipe_path,
-        runtime_config_path=ft_yaml,
-    )
+    cfg = load_runtime_config("xarm6", task="reach", config_path=ft_yaml)
+    resolved_ft_urdf = robot_urdf(cfg.robot.key, cfg.robot.urdf, ft_sensor=cfg.robot.ft_sensor)
     assert "ft_sensor_ai1500_output" in {
-        link.attrib["name"] for link in ET.parse(robot_cfg["urdf_path"]).getroot().findall("link")
+        link.attrib["name"] for link in ET.parse(resolved_ft_urdf).getroot().findall("link")
     }
-    assert robot_cfg["urdf_path"] == str(stl_resolved)
+    assert resolved_ft_urdf == str(stl_resolved)
     from ufactory.safety.gate import sha256_file
 
     cmd_urdf, urdf_sha, _cal_sha = model_and_hashes(cfg, None, None)

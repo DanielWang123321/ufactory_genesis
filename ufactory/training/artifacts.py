@@ -8,101 +8,20 @@ import math
 import platform
 import subprocess
 import sys
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 import yaml
 
-from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.training.env_protocol import SUPPORTED_FRAMEWORKS, normalize_framework_name
-from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT, PICK_PLACE_ENV_VERSION
-from ufactory.training.reach_config import REACH_SUCCESS_DISTANCE_M
 
 
 class ArtifactError(ValueError):
     pass
-
-
-_PICK_PLACE_RUNTIME_ENV_CONTRACT_KEYS = (
-    "runtime_config_sha256",
-    "physics_profile",
-    "g2",
-    "g2_physics",
-    "episode_length_s",
-    "ctrl_dt",
-    "sim_rate_hz",
-    "spawn_xy_lower",
-    "spawn_xy_upper",
-    "workspace_lower",
-    "workspace_upper",
-    "place_success_dist_m",
-    "success_hold_steps",
-    "substeps",
-    "constraint_solver",
-    "solver_iterations",
-    "noslip_iterations",
-    "friction_cone",
-    "contact_resolution",
-    "constraint_time_constant_s",
-    "use_gjk_collision",
-    "obj_mass_kg",
-    "task_name",
-    "env_version",
-    "num_obs",
-    "num_actions",
-    "control",
-    "action_scale",
-    "action_clip",
-    "gap_action_scale",
-    "setpoint_leash_m",
-    "pre_grasp_gap_m",
-    "close_floor_gap_m",
-    "reward_gamma",
-    "place_clearance_m",
-    "release_max_height_m",
-    "press_limit_m",
-    "near_table_m",
-    "max_near_table_descent_m_s",
-    "table_overload_margin_n",
-    "drag_limit_m",
-    "tilt_limit_deg",
-    "contact_force_sensor",
-)
-_REACH_RUNTIME_ENV_CONTRACT_KEYS = (
-    "task_name",
-    "env_version",
-    "num_obs",
-    "num_actions",
-    "episode_length_s",
-    "ctrl_dt",
-    "sim_rate_hz",
-    "success_distance_m",
-    "action_scale",
-    "action_clip",
-    "servo_speed_rad_s",
-    "max_joint_delta_rad",
-    "target_pos_lower",
-    "target_pos_upper",
-    "substeps",
-    "constraint_solver",
-    "solver_iterations",
-    "noslip_iterations",
-    "friction_cone",
-    "contact_resolution",
-    "constraint_time_constant_s",
-    "use_gjk_collision",
-)
-
-
-def runtime_env_contract_keys(env: Mapping[str, Any]) -> tuple[str, ...]:
-    """Return the runtime environment contract keys for the given task."""
-
-    if str(env.get("task_name", "")) == "reach":
-        return _REACH_RUNTIME_ENV_CONTRACT_KEYS
-    return _PICK_PLACE_RUNTIME_ENV_CONTRACT_KEYS
 
 
 def _plain(value: Any) -> Any:
@@ -143,10 +62,16 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def runtime_env_contract(env: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the task fields that must agree with the resolved runtime YAML."""
+def runtime_env_contract(
+    env: Mapping[str, Any],
+    *,
+    keys: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Return the normalized runtime environment contract mapping."""
 
-    return {key: _plain(env.get(key)) for key in runtime_env_contract_keys(env)}
+    if keys is not None:
+        return {str(key): _plain(env.get(key)) for key in keys}
+    return {str(key): _plain(env[key]) for key in sorted(env)}
 
 
 def _git_provenance(cwd: Path) -> dict[str, Any]:
@@ -178,6 +103,7 @@ def write_run_provenance(
     *,
     training_config: Mapping[str, Any],
     source_paths: list[str | Path],
+    runtime_env_keys: Sequence[str] | None = None,
 ) -> Path:
     """Write machine, dependency, Git, config and source hashes."""
 
@@ -233,7 +159,9 @@ def write_run_provenance(
         "gpu": gpu_query,
         "git": _git_provenance(Path.cwd()),
         "training_config_sha256": str(training_config["config_sha256"]),
-        "runtime_env_contract_sha256": _canonical_sha256(runtime_env_contract(training_config["env"])),
+        "runtime_env_contract_sha256": _canonical_sha256(
+            runtime_env_contract(training_config["env"], keys=runtime_env_keys)
+        ),
         "sources": resolved_sources,
     }
     target.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -497,18 +425,12 @@ def validate_checkpoint_artifacts(
     expected_runtime_config_sha256: str | None = None,
     expected_runtime_env: Mapping[str, Any] | None = None,
     expected_framework: str | None = None,
+    expected_action_contract: str | None = None,
+    runtime_env_keys: Sequence[str] | None = None,
+    task_validator: Callable[[Mapping[str, Any], CheckpointManifest], None] | None = None,
 ) -> tuple[dict[str, Any], CheckpointManifest]:
     checkpoint = Path(checkpoint_path)
     config = load_training_config(config_path)
-    if (
-        expected_task == "pick_place"
-        and expected_runtime_env is not None
-        and expected_runtime_env.get("env_version") == PICK_PLACE_ENV_VERSION
-        and config["env"].get("env_version") != PICK_PLACE_ENV_VERSION
-    ):
-        raise ArtifactError(
-            "pick-place environment v5 switched contact reads to native ContactForce sensors; retrain the policy"
-        )
     path = Path(manifest_path) if manifest_path else checkpoint.with_suffix(".checkpoint_manifest.json")
     manifest = load_checkpoint_manifest(path)
     failures: list[str] = []
@@ -520,6 +442,8 @@ def validate_checkpoint_artifacts(
         failures.append("checkpoint filename")
     if expected_framework is not None and manifest.framework != normalize_framework_name(expected_framework):
         failures.append("framework")
+    if expected_action_contract is not None and manifest.executor_action_contract != str(expected_action_contract):
+        failures.append("executor action contract")
     if manifest.vec_normalize_file is not None:
         vec_path = checkpoint.parent / manifest.vec_normalize_file
         if not vec_path.is_file():
@@ -531,32 +455,21 @@ def validate_checkpoint_artifacts(
     if expected_robot_key is not None and manifest.robot_key != expected_robot_key:
         failures.append("robot")
     env = config["env"]
-    if env.get("task_name") == "pick_place" and env.get("env_version") == PICK_PLACE_ENV_VERSION:
-        if manifest.executor_action_contract != PICK_PLACE_ACTION_CONTRACT:
-            failures.append("pick-place v5 action contract (retrain the policy)")
-    if config["task"] == "pick_place" and env.get("physics_profile") != G2_PHYSICS_PROFILE:
-        failures.append("G2 physics version (retrain the policy)")
-    if config["task"] == "reach" and env.get("success_distance_m") != REACH_SUCCESS_DISTANCE_M:
-        failures.append("reach success_distance_m (5 mm required)")
+    if failures:
+        raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
+    if task_validator is not None:
+        task_validator(config, manifest)
     if expected_runtime_config_sha256 is not None and env.get("runtime_config_sha256") != str(
         expected_runtime_config_sha256
     ):
         failures.append("runtime config hash")
     if expected_runtime_env is not None:
-        if expected_task == "reach" and env.get("env_version") != expected_runtime_env.get("env_version"):
-            raise ArtifactError(
-                "reach environment version changed (3 * dof + 6 observations, accumulated commands); retrain the policy"
-            )
-        saved_keys = runtime_env_contract_keys(env)
-        expected_keys = runtime_env_contract_keys(expected_runtime_env)
-        if saved_keys != expected_keys:
-            failures.append("runtime config body (task_name)")
-        else:
-            saved_contract = runtime_env_contract(env)
-            expected_contract = runtime_env_contract(expected_runtime_env)
-            mismatched_keys = [key for key in saved_keys if saved_contract.get(key) != expected_contract.get(key)]
-            if mismatched_keys:
-                failures.append(f"runtime config body ({', '.join(mismatched_keys)})")
+        keys = tuple(runtime_env_keys) if runtime_env_keys is not None else tuple(sorted(expected_runtime_env))
+        saved_contract = runtime_env_contract(env, keys=keys)
+        expected_contract = runtime_env_contract(expected_runtime_env, keys=keys)
+        mismatched_keys = [key for key in keys if saved_contract.get(key) != expected_contract.get(key)]
+        if mismatched_keys:
+            failures.append(f"runtime config body ({', '.join(mismatched_keys)})")
     if int(env["num_obs"]) != manifest.observation_dim or int(env["num_actions"]) != manifest.action_dim:
         failures.append("observation/action dimensions")
     if failures:
@@ -574,6 +487,9 @@ def validate_and_load_rsl_checkpoint(
     expected_robot_key: str | None = None,
     expected_runtime_config_sha256: str | None = None,
     expected_runtime_env: Mapping[str, Any] | None = None,
+    expected_action_contract: str | None = None,
+    runtime_env_keys: Sequence[str] | None = None,
+    task_validator: Callable[[Mapping[str, Any], CheckpointManifest], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], CheckpointManifest]:
     """Validate a complete artifact bundle before safely loading RSL-RL weights.
 
@@ -591,6 +507,9 @@ def validate_and_load_rsl_checkpoint(
         expected_runtime_config_sha256=expected_runtime_config_sha256,
         expected_runtime_env=expected_runtime_env,
         expected_framework="rsl_rl",
+        expected_action_contract=expected_action_contract,
+        runtime_env_keys=runtime_env_keys,
+        task_validator=task_validator,
     )
 
     # Keep torch optional for configuration-only users and lightweight CI

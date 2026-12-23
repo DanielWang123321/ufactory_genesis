@@ -8,6 +8,19 @@ from typing import Any
 from ufactory.simulation.compat import GenesisCompatibilityError, normalize_envs_idx
 
 
+def robot_base_link(robot: Any) -> Any:
+    """Return the entity's root link for ``exclude_links`` across Genesis 1.4.2-1.7.0+.
+
+    Genesis 1.7.0 merges fixed ``link_base`` into ``world`` when
+    ``merge_fixed_links=True``, so resolving by ``robot.get_link("link_base")``
+    can fail. Using ``robot.links[0]`` reliably selects the base link to exclude.
+    """
+    links = getattr(robot, "links", None)
+    if not links:
+        raise ValueError("robot entity exposes no links")
+    return links[0]
+
+
 def _add_filtered_sensor(
     scene: Any,
     link: Any,

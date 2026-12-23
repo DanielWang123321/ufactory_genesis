@@ -8,17 +8,15 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("rsl_rl")
 
-from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.training import load_training_config, validate_checkpoint_artifacts, write_training_config
-from ufactory.training.pick_place_config import PICK_PLACE_ACTION_CONTRACT
 from ufactory.training.runner import ArtifactOnPolicyRunner, OnPolicyRunner
 
 
 @pytest.mark.parametrize(
     "task,contract,obs,actions",
     [
-        ("reach", "normalized_joint_position_delta", 24, 6),
-        ("pick_place", PICK_PLACE_ACTION_CONTRACT, 70, 4),
+        ("joint_task", "normalized_joint_position_delta", 24, 6),
+        ("custom_arm_task", "cartesian_delta_v1", 70, 4),
     ],
 )
 def test_shared_runner_logs_completed_episodes_and_saves_task_contract(
@@ -44,11 +42,9 @@ def test_shared_runner_logs_completed_episodes_and_saves_task_contract(
         robot_key="xarm6_1305",
         env={
             "task_name": task,
-            "env_version": 5 if task == "pick_place" else 3,
+            "env_version": 1,
             "num_obs": obs,
             "num_actions": actions,
-            "physics_profile": G2_PHYSICS_PROFILE,
-            "success_distance_m": 0.005,
         },
         reward={},
         robot={},

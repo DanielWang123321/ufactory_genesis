@@ -14,6 +14,11 @@ from ufactory.training.artifacts import (
     write_run_provenance,
     write_training_config,
 )
+from ufactory.training.asymmetric import (
+    assert_actor_only_obs_group,
+    assert_zero_privileged_leakage,
+    find_forbidden_imports_in_tree,
+)
 from ufactory.training.env_protocol import (
     SB3_ALGORITHMS,
     SB3_TRAINABLE_ALGORITHMS,
@@ -26,16 +31,7 @@ from ufactory.training.env_protocol import (
     validate_batched_env,
 )
 from ufactory.training.recipe import load_training_recipe
-from ufactory.training.tasks import (
-    PICK_PLACE_RL_NOSLIP_ITERATIONS,
-    PICK_PLACE_RL_ROBOTS,
-    REACH_RL_ROBOTS,
-    build_pick_place_task_configs,
-    build_reach_task_configs,
-    build_sb3_train_config,
-    build_train_config,
-    load_pick_place_rl_runtime_config,
-)
+from ufactory.training.train_config import build_sb3_train_config, build_train_config
 from ufactory.training.wrappers import wrap_vec_env
 
 __all__ = [
@@ -47,19 +43,16 @@ __all__ = [
     "SUPPORTED_FRAMEWORKS",
     "TERMINAL_OBSERVATIONS_KEY",
     "TERMINAL_OBS_ENV_IDS_KEY",
+    "assert_actor_only_obs_group",
+    "assert_zero_privileged_leakage",
     "detect_checkpoint_framework",
     "env_action_bounds",
+    "find_forbidden_imports_in_tree",
     "load_checkpoint_manifest",
-    "load_pick_place_rl_runtime_config",
     "load_training_config",
     "load_training_recipe",
     "normalize_framework_name",
     "runtime_env_contract",
-    "PICK_PLACE_RL_NOSLIP_ITERATIONS",
-    "PICK_PLACE_RL_ROBOTS",
-    "REACH_RL_ROBOTS",
-    "build_pick_place_task_configs",
-    "build_reach_task_configs",
     "build_sb3_train_config",
     "build_train_config",
     "validate_and_load_rsl_checkpoint",
