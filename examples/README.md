@@ -26,7 +26,7 @@ cd ufactory_genesis
 pip install -e .
 
 # Optional:
-#   pip install -e ".[rl]"    # Task-agnostic RL adapters and runners (validated on Linux/NVIDIA; --backend cpu supported; rsl-rl-lib>=5.5.0,<6, stable-baselines3>=2.4,<3)
+#   pip install -e ".[rl]"    # Task-agnostic RL adapters and runners (validated on Linux/NVIDIA; --backend cpu supported; rsl-rl-lib>=5.5.0,<7, stable-baselines3>=2.4,<3)
 #   pip install -e ".[real]"  # xArm SDK + matplotlib for physical robot, sdk-sim, and hardware torque plots
 ```
 

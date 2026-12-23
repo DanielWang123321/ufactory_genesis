@@ -63,8 +63,23 @@ def test_shared_runner_logs_completed_episodes_and_saves_task_contract(
     report = json.loads((tmp_path / "training_metrics.jsonl").read_text())
     assert logged == [metrics]
     assert report["completed_episodes"] == 3
+    assert report["learning_rate"] == pytest.approx(3e-4)
+    assert report["action_std"] == pytest.approx(1.0)
     assert report["episode"]["success_rate"] == pytest.approx(2 / 3)
     assert report["episode"]["distance"] == pytest.approx(0.051)
+    # rsl-rl-lib 6.x logger signature uses stats_dict instead of learning_rate/action_std kwargs.
+    metrics_v6 = dict(
+        it=5,
+        collect_time=0.1,
+        learn_time=0.2,
+        loss_dict={"value": 0.25},
+        stats_dict={"Optimizer/learning_rate": 2e-4, "Model/mean_policy_std": 0.45},
+    )
+    runner.logger.log(**metrics_v6)
+    report_v6 = json.loads((tmp_path / "training_metrics.jsonl").read_text().splitlines()[-1])
+    assert report_v6["iteration"] == 5
+    assert report_v6["learning_rate"] == pytest.approx(2e-4)
+    assert report_v6["action_std"] == pytest.approx(0.45)
     infos = {"validation": "passed"}
     checkpoint = tmp_path / "model_4.pt"
     runner.save(str(checkpoint), infos)

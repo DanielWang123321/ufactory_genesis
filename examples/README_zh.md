@@ -26,7 +26,7 @@ cd ufactory_genesis
 pip install -e .
 
 # 可选：
-#   pip install -e ".[rl]"    # 通用 RL 适配层与运行器（已验证 Linux/NVIDIA，亦支持 --backend cpu；含 rsl-rl-lib>=5.5.0,<6、stable-baselines3>=2.4,<3）
+#   pip install -e ".[rl]"    # 通用 RL 适配层与运行器（已验证 Linux/NVIDIA，亦支持 --backend cpu；含 rsl-rl-lib>=5.5.0,<7、stable-baselines3>=2.4,<3）
 #   pip install -e ".[real]"  # xArm SDK + matplotlib，用于真机控制、sdk-sim 与硬件力矩绘图
 ```
 

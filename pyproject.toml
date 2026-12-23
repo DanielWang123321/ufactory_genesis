@@ -60,7 +60,7 @@ real = [
     "matplotlib>=3.8",
 ]
 rl = [
-    "rsl-rl-lib>=5.5.0,<6",
+    "rsl-rl-lib>=5.5.0,<7",
     "tensordict>=0.7.0",
     "stable-baselines3>=2.4,<3",
     "gymnasium>=1.0,<2",

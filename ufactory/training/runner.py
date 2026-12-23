@@ -32,13 +32,29 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
                 )
                 for key in keys
             }
+            stats = metrics.get("stats_dict")
+            stats_dict = stats if isinstance(stats, dict) else {}
+            if "learning_rate" in metrics:
+                learning_rate = float(metrics["learning_rate"])
+            elif "Optimizer/learning_rate" in stats_dict:
+                learning_rate = float(stats_dict["Optimizer/learning_rate"])
+            else:
+                learning_rate = float(getattr(getattr(self, "alg", None), "learning_rate", 0.0))
+            if "action_std" in metrics:
+                raw_std = metrics["action_std"]
+                action_std = float(raw_std.mean().item()) if isinstance(raw_std, torch.Tensor) else float(raw_std)
+            elif "Model/mean_policy_std" in stats_dict:
+                raw_std = stats_dict["Model/mean_policy_std"]
+                action_std = float(raw_std.mean().item()) if isinstance(raw_std, torch.Tensor) else float(raw_std)
+            else:
+                action_std = 0.0
             report = {
                 "iteration": metrics["it"],
                 "completed_episodes": values["success_rate"].numel() if "success_rate" in values else 0,
                 "collection_s": metrics["collect_time"],
                 "learning_s": metrics["learn_time"],
-                "learning_rate": metrics["learning_rate"],
-                "action_std": metrics["action_std"].mean().item(),
+                "learning_rate": learning_rate,
+                "action_std": action_std,
                 "loss": metrics["loss_dict"],
                 "episode": {key: value.float().mean().item() for key, value in values.items()},
             }

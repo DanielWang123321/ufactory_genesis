@@ -2713,7 +2713,7 @@ wheels = [
 
 [[package]]
 name = "rsl-rl-lib"
-version = "5.5.2"
+version = "6.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "gitpython" },
@@ -2724,9 +2724,9 @@ dependencies = [
     { name = "tensordict" },
     { name = "torch" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/29/ce/44a29895a6df8b91f88ad366ba7928e1af61364297a4ea9886c0bb1dd303/rsl_rl_lib-5.5.2.tar.gz", hash = "sha256:5bafde369a794e46378d65a2b67a0887da91189ba8c398419e5d0de76b13f3ff", size = 68898, upload-time = "2026-10-28T15:50:51.944Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/36/ea/1943b1a7d9462f6f010c5dacfb46a5c2e030e76c2717d3ee19edd5dfc7be/rsl_rl_lib-6.1.0.tar.gz", hash = "sha256:b6e46170f209a4b8925a796c46802413cfa6fe5e6023f8fd7ada88a62275c387", size = 87263, upload-time = "2026-12-07T18:19:49.989Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/5b/7381036e2b6413989341b7301690cf973111816dde9e181fa1af37152315/rsl_rl_lib-5.5.2-py3-none-any.whl", hash = "sha256:559a7707cfe6233b359ff79e28eaddd4751d8350bd9a0bc62f36c1507f44e7d8", size = 100676, upload-time = "2026-10-28T15:50:50.566Z" },
+    { url = "https://files.pythonhosted.org/packages/95/df/b65a56fb0cd8f3793a0c81e10b36fe145e5bd1280013714dc5dee4e76fcc/rsl_rl_lib-6.1.0-py3-none-any.whl", hash = "sha256:21093c32e3b6e82c1e8426f4931b01f7576864d043fb65ab013cbbda9376ab43", size = 123031, upload-time = "2026-12-07T18:19:48.583Z" },
 ]
 
 [[package]]
@@ -3263,7 +3263,7 @@ requires-dist = [
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=6.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.6" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "rsl-rl-lib", marker = "extra == 'rl'", specifier = ">=5.5.0,<6" },
+    { name = "rsl-rl-lib", marker = "extra == 'rl'", specifier = ">=5.5.0,<7" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.17.1" },
     { name = "stable-baselines3", marker = "extra == 'rl'", specifier = ">=2.4,<3" },
     { name = "tensorboard", marker = "extra == 'rl'" },
