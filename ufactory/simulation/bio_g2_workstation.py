@@ -12,7 +12,17 @@ from typing import Any, Final
 import numpy as np
 import numpy.typing as npt
 
-from ufactory.kinematics.tcp_offset import matrix_to_rpy, rpy_matrix
+from ufactory.kinematics.orientation import (
+    matrix_to_rpy,
+    quat_angle_rad,
+    quat_slerp,
+    rotation_to_quat_wxyz,
+    rpy_matrix,
+)
+
+rotation_error_rad = quat_angle_rad
+quaternion_slerp = quat_slerp
+rotation_quaternion = rotation_to_quat_wxyz
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation.bio_g2_adapter import origin_transform, quaternion_rotation
@@ -40,23 +50,6 @@ TASK_START_TCP_WORLD_M: Final[tuple[float, float, float]] = (0.36, 0.0, 0.548)
 TRANSPORT_Z: Final[float] = 0.523
 
 
-def rotation_quaternion(rotation: npt.NDArray[Any]) -> FloatArray:
-    """Convert a rotation matrix to a normalized WXYZ quaternion."""
-    roll, pitch, yaw = matrix_to_rpy(rotation)
-    cr, cp, cy = np.cos(np.array([roll, pitch, yaw]) / 2)
-    sr, sp, sy = np.sin(np.array([roll, pitch, yaw]) / 2)
-    q = np.array(
-        [
-            cr * cp * cy + sr * sp * sy,
-            sr * cp * cy - cr * sp * sy,
-            cr * sp * cy + sr * cp * sy,
-            cr * cp * sy - sr * sp * cy,
-        ],
-        dtype=np.float64,
-    )
-    return np.asarray(q / np.linalg.norm(q), dtype=np.float64)
-
-
 def pose_matrix(xyz: Sequence[float] | npt.NDArray[Any], quat: Sequence[float] | npt.NDArray[Any]) -> FloatArray:
     """Build a 4x4 homogeneous transform from finite XYZ and WXYZ quaternion."""
     xyz_arr, quat_arr = np.asarray(xyz, dtype=np.float64), np.asarray(quat, dtype=np.float64)
@@ -72,30 +65,6 @@ def pose_matrix(xyz: Sequence[float] | npt.NDArray[Any], quat: Sequence[float] |
 def pose_components(matrix: npt.NDArray[Any]) -> tuple[FloatArray, FloatArray]:
     """Extract ``(xyz_m, quat_wxyz)`` from a 4x4 homogeneous transform."""
     return np.asarray(matrix[:3, 3], dtype=np.float64).copy(), rotation_quaternion(matrix[:3, :3])
-
-
-def rotation_error_rad(first: Sequence[float] | npt.NDArray[Any], second: Sequence[float] | npt.NDArray[Any]) -> float:
-    """Geodesic angle (rad) between two WXYZ quaternions."""
-    a, b = np.asarray(first, dtype=np.float64), np.asarray(second, dtype=np.float64)
-    return float(2 * np.arccos(np.clip(abs(np.dot(a / np.linalg.norm(a), b / np.linalg.norm(b))), 0, 1)))
-
-
-def quaternion_slerp(
-    first: Sequence[float] | npt.NDArray[Any], second: Sequence[float] | npt.NDArray[Any], progress: float
-) -> FloatArray:
-    """Interpolate the shortest quaternion arc, including equal and antipodal inputs."""
-    a, b = np.asarray(first, dtype=np.float64), np.asarray(second, dtype=np.float64)
-    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
-    dot = float(np.dot(a, b))
-    if dot < 0:
-        b, dot = -b, -dot
-    u = float(np.clip(progress, 0, 1))
-    if dot > 0.9995:
-        q = (1 - u) * a + u * b
-    else:
-        angle = math.acos(np.clip(dot, -1, 1))
-        q = (np.sin((1 - u) * angle) * a + np.sin(u * angle) * b) / np.sin(angle)
-    return np.asarray(q / np.linalg.norm(q), dtype=np.float64)
 
 
 def pose_report(matrix: npt.NDArray[Any], frame: str) -> dict[str, Any]:

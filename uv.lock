@@ -3251,7 +3251,7 @@ rl = [
 
 [package.metadata]
 requires-dist = [
-    { name = "genesis-world", specifier = ">=1.4.2" },
+    { name = "genesis-world", specifier = ">=1.5.1" },
     { name = "gymnasium", marker = "extra == 'rl'", specifier = ">=1.0,<2" },
     { name = "matplotlib", marker = "extra == 'real'", specifier = ">=3.8" },
     { name = "mujoco", specifier = ">=4.0.0" },
@@ -3268,7 +3268,7 @@ requires-dist = [
     { name = "stable-baselines3", marker = "extra == 'rl'", specifier = ">=2.4,<3" },
     { name = "tensorboard", marker = "extra == 'rl'" },
     { name = "tensordict", marker = "extra == 'rl'", specifier = ">=0.7.0" },
-    { name = "trimesh", specifier = ">=4.8.2" },
+    { name = "trimesh", specifier = ">=5.0.0" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
     { name = "xarm-python-sdk", marker = "extra == 'real'" },
 ]

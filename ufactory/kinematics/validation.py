@@ -17,6 +17,9 @@ from ufactory.kinematics.calibration import (
     resolve_kinematics_suffix,
     validate_kinematics_calibration_request,
 )
+from ufactory.kinematics.orientation import quat_wxyz_to_rpy as quat_to_rpy
+from ufactory.kinematics.orientation import rpy_to_quat_wxyz as rpy_to_quat
+from ufactory.kinematics.orientation import wrap_angle_rad
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, read_tcp_offset
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import get_robot_profile, joint_names
@@ -47,34 +50,8 @@ def sample_ik_case(
     return q_target, np.clip(q_target + noise, lower, upper)
 
 
-def quat_to_rpy(quat: Sequence[float]) -> tuple[float, float, float]:
-    w, x, y, z = float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3])
-    sinr_cosp = 2.0 * (w * x + y * z)
-    cosr_cosp = 1.0 - 2.0 * (x * x + y * y)
-    roll = math.atan2(sinr_cosp, cosr_cosp)
-    sinp = 2.0 * (w * y - z * x)
-    pitch = math.copysign(math.pi / 2, sinp) if abs(sinp) >= 1.0 else math.asin(sinp)
-    siny_cosp = 2.0 * (w * z + x * y)
-    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
-    yaw = math.atan2(siny_cosp, cosy_cosp)
-    return roll, pitch, yaw
-
-
-def rpy_to_quat(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:
-    cr, sr = math.cos(roll / 2), math.sin(roll / 2)
-    cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
-    cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
-    return (
-        cr * cp * cy + sr * sp * sy,
-        sr * cp * cy - cr * sp * sy,
-        cr * sp * cy + sr * cp * sy,
-        cr * cp * sy - sr * sp * cy,
-    )
-
-
 def angle_diff_deg(a: float, b: float) -> float:
-    diff = (a - b + math.pi) % (2.0 * math.pi) - math.pi
-    return abs(diff) * 180.0 / math.pi
+    return abs(wrap_angle_rad(a - b)) * 180.0 / math.pi
 
 
 def validation_configs(runtime: RobotRuntimeProfile) -> list[tuple[str, np.ndarray]]:

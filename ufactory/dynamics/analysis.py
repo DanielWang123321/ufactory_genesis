@@ -3,7 +3,7 @@
 Owns:
 * the L2a/L2b/L3a/L3b static layer machinery (``StaticLayerResult`` /
   ``StaticPoseAnalysis``) with the refactored L2b oracle
-  ``pd_hold_tau vs pin_G(q_actual)``
+  ``pd_hold_tau vs ref_G(q_actual)``
 * armature-aligned mass-matrix comparison (:func:`analyze_mass_matrices`)
 * URDF static dynamics checks (:func:`validate_urdf_dynamics`)
 * torque compare / classify / ``build_dynamics_sample`` glue that wires a
@@ -51,9 +51,9 @@ LAYER_L3A = "L3a"
 LAYER_L3B = "L3b"
 STATIC_LAYERS = (LAYER_L2A, LAYER_L2B, LAYER_L3A, LAYER_L3B)
 
-# PD saturated at effort limit because of tracking error while |pin_G| stays modest.
+# PD saturated at effort limit because of tracking error while |ref_G| stays modest.
 PD_TRACKING_POS_ERR_RAD = 0.02
-PD_TRACKING_PIN_GRAVITY_FRACTION = 0.25
+PD_TRACKING_REF_GRAVITY_FRACTION = 0.25
 
 
 @dataclass(frozen=True)
@@ -61,7 +61,7 @@ class PdHoldGateDecision:
     block_hardware: bool
     reason: str
     tracking_limited_joints: tuple[int, ...] = ()
-    pin_gravity_theory: np.ndarray | None = None
+    ref_gravity_theory: np.ndarray | None = None
 
 
 def evaluate_pd_hold_gate(
@@ -86,8 +86,8 @@ def evaluate_pd_hold_gate(
         return PdHoldGateDecision(block_hardware=True, reason=reason)
 
     try:
-        pin_at_actual = np.asarray(reference.gravity(q_actual), dtype=np.float64).reshape(-1)
-        pin_at_target = np.asarray(reference.gravity(target), dtype=np.float64).reshape(-1)
+        ref_at_actual = np.asarray(reference.gravity(q_actual), dtype=np.float64).reshape(-1)
+        ref_at_target = np.asarray(reference.gravity(target), dtype=np.float64).reshape(-1)
     except Exception:
         reason = "not_settled" if not genesis_sample.settled else "saturated"
         return PdHoldGateDecision(block_hardware=True, reason=reason)
@@ -98,7 +98,7 @@ def evaluate_pd_hold_gate(
             continue
         if (
             per_joint_pos_err[i] > PD_TRACKING_POS_ERR_RAD
-            and abs(pin_at_actual[i]) < limits[i] * PD_TRACKING_PIN_GRAVITY_FRACTION
+            and abs(ref_at_actual[i]) < limits[i] * PD_TRACKING_REF_GRAVITY_FRACTION
         ):
             tracking_limited.append(i)
 
@@ -110,7 +110,7 @@ def evaluate_pd_hold_gate(
                 block_hardware=False,
                 reason="pd_tracking_saturation",
                 tracking_limited_joints=tuple(tracking_limited),
-                pin_gravity_theory=pin_at_target,
+                ref_gravity_theory=ref_at_target,
             )
 
     reason = "not_settled" if not genesis_sample.settled else "saturated"
@@ -121,14 +121,14 @@ def genesis_sample_for_torque_compare(
     genesis_sample: GenesisDynamicsSample,
     gate: PdHoldGateDecision,
 ) -> GenesisDynamicsSample:
-    """Use pin_G(q_target) as theory torque when PD saturation is tracking-limited."""
+    """Use ref_G(q_target) as theory torque when PD saturation is tracking-limited."""
     from dataclasses import replace
 
-    if gate.pin_gravity_theory is None:
+    if gate.ref_gravity_theory is None:
         return genesis_sample
     return replace(
         genesis_sample,
-        pd_hold_tau=np.asarray(gate.pin_gravity_theory, dtype=np.float64).copy(),
+        pd_hold_tau=np.asarray(gate.ref_gravity_theory, dtype=np.float64).copy(),
         settled=True,
         saturated=False,
     )
@@ -281,53 +281,49 @@ def analyze_genesis_internal(
     )
 
 
-def analyze_pd_vs_pinocchio(
+def analyze_pd_vs_reference(
     pd_hold_tau: np.ndarray,
     q_actual: Sequence[float] | npt.NDArray[Any],
     *,
     reference: Any,
     runtime_profile: Any,
 ) -> StaticLayerResult:
-    """L2b: Genesis PD hold torque vs reference URDF gravity oracle G(q_actual).
+    """L2b: Genesis PD hold torque vs reference URDF gravity oracle ``ref_G(q_actual)``.
 
-    The gravity oracle is ``pin_G(q_actual)`` (legacy schema name) evaluated on
-    the independent MuJoCo reference backend. ``pd_hold_tau`` is the Genesis controller output at the
-    settled configuration, which at steady state carries the gravity-compensating
-    torque plus joint friction/damping. This compares those two quantities instead
-    of the previous ``gravity_est = pd_hold_tau - pd_residual`` term, which is
-    identically the force-range clamp slack (~0 when unsaturated) and is not a
-    gravity estimate.
+    Evaluated on the independent MuJoCo reference backend. ``pd_hold_tau`` is the
+    Genesis controller output at the settled configuration, which at steady state
+    carries the gravity-compensating torque plus joint friction/damping.
     """
     dyn = runtime_profile.dynamics
     limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
-    pin_gravity = np.asarray(reference.gravity(np.asarray(q_actual, dtype=np.float64)), dtype=np.float64)
-    signed = np.asarray(pd_hold_tau, dtype=np.float64) - pin_gravity
+    ref_gravity = np.asarray(reference.gravity(np.asarray(q_actual, dtype=np.float64)), dtype=np.float64)
+    signed = np.asarray(pd_hold_tau, dtype=np.float64) - ref_gravity
     return _layer_result(
         LAYER_L2B,
         signed,
-        abs_limits=np.asarray(dyn.pd_vs_pin_abs_limits, dtype=np.float64),
-        l2_limit=dyn.pd_vs_pin_l2_limit,
+        abs_limits=np.asarray(dyn.pd_vs_ref_abs_limits, dtype=np.float64),
+        l2_limit=dyn.pd_vs_ref_l2_limit,
         rel_limit=dyn.rel_err_limit,
         effort_limits=limits,
         warn_scale=1.0,
         fail_scale=1.5,
-        notes="pd_hold_tau vs pin_G",
+        notes="pd_hold_tau vs ref_G",
     )
 
 
 def analyze_mass_matrices(
     mass_genesis: np.ndarray,
-    mass_pin: np.ndarray,
+    mass_ref: np.ndarray,
     *,
     runtime_profile: Any,
     armature: Sequence[float] | np.ndarray | None = None,
 ) -> tuple[StaticLayerResult, float]:
     m_gen = np.asarray(mass_genesis, dtype=np.float64)
-    m_pin = np.asarray(mass_pin, dtype=np.float64)
-    if m_gen.shape != m_pin.shape:
-        n = min(m_gen.shape[0], m_pin.shape[0])
+    m_ref = np.asarray(mass_ref, dtype=np.float64)
+    if m_gen.shape != m_ref.shape:
+        n = min(m_gen.shape[0], m_ref.shape[0])
         m_gen = m_gen[:n, :n]
-        m_pin = m_pin[:n, :n]
+        m_ref = m_ref[:n, :n]
     arm_note = ""
     if armature is not None:
         arm_arr = np.asarray(armature, dtype=np.float64).reshape(-1)
@@ -335,9 +331,9 @@ def analyze_mass_matrices(
         if k > 0:
             m_gen = armature_aligned_mass(m_gen, arm_arr[:k])
             arm_note = f" armature={arm_arr[:k].tolist()}"
-    diff = m_gen - m_pin
-    pin_norm = float(np.linalg.norm(m_pin))
-    rel_fro = float(np.linalg.norm(diff) / max(pin_norm, 1e-9))
+    diff = m_gen - m_ref
+    ref_norm = float(np.linalg.norm(m_ref))
+    rel_fro = float(np.linalg.norm(diff) / max(ref_norm, 1e-9))
     dyn = runtime_profile.dynamics
     if rel_fro <= dyn.mass_rel_fro_limit_warn:
         severity = "pass"
@@ -360,13 +356,13 @@ def analyze_mass_matrices(
     return layer, rel_fro
 
 
-def analyze_pin_vs_real(
-    pin_gravity: np.ndarray,
+def analyze_reference_vs_real(
+    ref_gravity: np.ndarray,
     tau_real: np.ndarray,
     *,
     runtime_profile: Any,
 ) -> StaticLayerResult:
-    """L3b: Pinocchio URDF gravity vs controller-reported static hold torque.
+    """L3b: Reference URDF gravity vs controller-reported static hold torque.
 
     When ``tau_real`` comes from SDK ``get_joint_states(..., effort)`` or
     ``get_joints_torque()`` at steady static hold, the controller reports its
@@ -378,18 +374,18 @@ def analyze_pin_vs_real(
     dyn = runtime_profile.dynamics
     limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
     base_abs = np.asarray(dyn.abs_err_limits, dtype=np.float64)
-    pin_abs = base_abs * dyn.pin_vs_real_abs_scale
-    signed = pin_gravity - tau_real
+    ref_abs = base_abs * dyn.ref_vs_real_abs_scale
+    signed = ref_gravity - tau_real
     return _layer_result(
         LAYER_L3B,
         signed,
-        abs_limits=pin_abs,
-        l2_limit=dyn.l2_err_limit * dyn.pin_vs_real_abs_scale,
+        abs_limits=ref_abs,
+        l2_limit=dyn.l2_err_limit * dyn.ref_vs_real_abs_scale,
         rel_limit=dyn.rel_err_limit,
         effort_limits=limits,
         warn_scale=1.0,
         fail_scale=1.0,
-        notes="pin_G vs sdk_effort (model gravity consistency)",
+        notes="ref_G vs sdk_effort (model gravity consistency)",
     )
 
 
@@ -475,17 +471,17 @@ def analyze_current_vs_gravity(
     )
 
 
-def pinocchio_static_at_q(reference: Any, q: Sequence[float]) -> dict[str, Any]:
+def reference_static_at_q(reference: Any, q: Sequence[float]) -> dict[str, Any]:
     q_arr = np.asarray(q, dtype=np.float64)
-    pin_g = reference.gravity(q_arr)
+    ref_g = reference.gravity(q_arr)
     rnea_g = reference.rnea(q_arr, np.zeros_like(q_arr), np.zeros_like(q_arr))
-    mass_pin = reference.mass_matrix(q_arr)
-    rnea_delta = float(np.linalg.norm(pin_g - rnea_g))
+    mass_ref = reference.mass_matrix(q_arr)
+    rnea_delta = float(np.linalg.norm(ref_g - rnea_g))
     return {
-        "pin_gravity": pin_g,
+        "ref_gravity": ref_g,
         "rnea_static": rnea_g,
         "rnea_delta": rnea_delta,
-        "mass_pin": mass_pin,
+        "mass_ref": mass_ref,
     }
 
 
@@ -521,13 +517,13 @@ def build_static_pose_analysis(
         analysis.warnings.append("mujoco reference unavailable")
         return analysis
 
-    static_ref = pinocchio_static_at_q(reference, genesis_sample.q_actual)
-    pin_g = static_ref["pin_gravity"]
+    static_ref = reference_static_at_q(reference, genesis_sample.q_actual)
+    ref_g = static_ref["ref_gravity"]
     if static_ref["rnea_delta"] > 1e-4:
         analysis.warnings.append(f"ref rnea(q,0,0) delta={static_ref['rnea_delta']:.2e}")
 
     analysis.layers.append(
-        analyze_pd_vs_pinocchio(
+        analyze_pd_vs_reference(
             genesis_sample.pd_hold_tau,
             genesis_sample.q_actual,
             reference=reference,
@@ -536,17 +532,17 @@ def build_static_pose_analysis(
     )
     mass_layer, rel_fro = analyze_mass_matrices(
         genesis_sample.mass_matrix,
-        static_ref["mass_pin"],
+        static_ref["mass_ref"],
         runtime_profile=runtime_profile,
         armature=analysis.armature,
     )
     analysis.layers.append(mass_layer)
     analysis.mass_rel_fro = rel_fro
-    analysis.reference_mass_matrix = static_ref["mass_pin"]
+    analysis.reference_mass_matrix = static_ref["mass_ref"]
 
     if tau_real is not None and np.isfinite(np.asarray(tau_real, dtype=np.float64)).all():
         analysis.layers.append(
-            analyze_pin_vs_real(pin_g, np.asarray(tau_real, dtype=np.float64), runtime_profile=runtime_profile)
+            analyze_reference_vs_real(ref_g, np.asarray(tau_real, dtype=np.float64), runtime_profile=runtime_profile)
         )
 
     for layer in analysis.layers:
@@ -658,9 +654,9 @@ def _apply_static_analysis_fields(
         sample.clamp_slack_l2 = float(np.linalg.norm(analysis.clamp_slack_est))
     ref_g = reference_gravity_tau
     if ref_g is not None:
-        sample.pin_G_l2 = float(np.linalg.norm(np.asarray(ref_g, dtype=np.float64)))
+        sample.ref_G_l2 = float(np.linalg.norm(np.asarray(ref_g, dtype=np.float64)))
     elif sample.reference_gravity_tau is not None:
-        sample.pin_G_l2 = float(np.linalg.norm(np.asarray(sample.reference_gravity_tau, dtype=np.float64)))
+        sample.ref_G_l2 = float(np.linalg.norm(np.asarray(sample.reference_gravity_tau, dtype=np.float64)))
 
 
 def build_dynamics_sample(
@@ -758,7 +754,7 @@ def build_dynamics_sample(
     if reference_gravity_tau is None and reference is not None:
         try:
             sample.reference_gravity_tau = reference.gravity(genesis_sample.q_actual)
-            sample.pin_G_l2 = float(np.linalg.norm(sample.reference_gravity_tau))
+            sample.ref_G_l2 = float(np.linalg.norm(sample.reference_gravity_tau))
         except Exception:
             pass
     if current_real is not None:

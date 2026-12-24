@@ -10,7 +10,7 @@ Implementation of dynamics simulation checks, hardware torque comparison and rep
 | --- | --- |
 | `probe` | Genesis scene construction; PD hold sampling (joint torques computed by the PD controller to hold target joint angles, with armature + frictionloss readback); EE z table; plane morph; static torque and path collision probes. |
 | `reference` | Independent MuJoCo CRBA + gravity oracle backend; armature-aligned mass helpers. |
-| `analysis` | L2a/L2b/L3a/L3b static layers (L2b oracle = `pd_hold_tau vs pin_G(q_actual)`); URDF dynamics validation; torque comparison / classification / `build_dynamics_sample`. |
+| `analysis` | L2a/L2b/L3a/L3b static layers (L2b oracle = `pd_hold_tau vs ref_G(q_actual)`); URDF dynamics validation; torque comparison / classification / `build_dynamics_sample`. |
 | `calibration` | Serial-bound per-unit joint dynamics calibration: loads friction/damping (optional armature) overrides, layers them on the nominal parameters in `assets/configs/runtime/robots/*.yaml`, and injects the result into Genesis. |
 | `report` | `DynamicsRunConfig` / `GenesisDynamicsSample` / `DynamicsSample` / `ValidationStatus`; JSONL/CSV report writing, reading and comparison; simulation/runtime constants. |
 | `plot` | Per-joint torque plot for hardware reports (Genesis theory vs SDK sample mean). |

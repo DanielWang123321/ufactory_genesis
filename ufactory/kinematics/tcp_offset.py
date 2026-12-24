@@ -10,7 +10,6 @@ expressed in the flange (tool) frame:
 
 from __future__ import annotations
 
-import math
 import re
 import sys
 import time
@@ -19,6 +18,9 @@ from importlib import metadata
 from typing import Any
 
 import numpy as np
+
+from ufactory.kinematics.orientation import matrix_to_rpy as matrix_to_rpy
+from ufactory.kinematics.orientation import rpy_matrix as rpy_matrix
 
 _TCP_OFFSET_LEN = 6
 
@@ -125,31 +127,6 @@ def _as_pose6(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarray:
     if not np.all(np.isfinite(arr)):
         raise ValueError(f"{name} must be finite")
     return arr.copy()
-
-
-def rpy_matrix(roll: float, pitch: float, yaw: float) -> np.ndarray:
-    """Return R = Rz(yaw) @ Ry(pitch) @ Rx(roll) (same convention as URDF RPY)."""
-    cr, sr = math.cos(roll), math.sin(roll)
-    cp, sp = math.cos(pitch), math.sin(pitch)
-    cy, sy = math.cos(yaw), math.sin(yaw)
-    rz = np.array([[cy, -sy, 0.0], [sy, cy, 0.0], [0.0, 0.0, 1.0]], dtype=np.float64)
-    ry = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]], dtype=np.float64)
-    rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]], dtype=np.float64)
-    return rz @ ry @ rx
-
-
-def matrix_to_rpy(rotation: np.ndarray) -> tuple[float, float, float]:
-    """Extract roll/pitch/yaw from R = Rz @ Ry @ Rx."""
-    r = np.asarray(rotation, dtype=np.float64).reshape(3, 3)
-    pitch = math.asin(float(np.clip(-r[2, 0], -1.0, 1.0)))
-    if abs(math.cos(pitch)) < 1e-8:
-        # Gimbal lock: yaw := 0, roll from remaining DOF.
-        roll = math.atan2(r[0, 1] if pitch >= 0.0 else -r[0, 1], r[1, 1])
-        yaw = 0.0
-    else:
-        roll = math.atan2(r[2, 1], r[2, 2])
-        yaw = math.atan2(r[1, 0], r[0, 0])
-    return roll, pitch, yaw
 
 
 def pose_to_matrix(pose_mm_rpy: Sequence[float] | np.ndarray) -> np.ndarray:

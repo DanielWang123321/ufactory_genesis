@@ -1,6 +1,6 @@
 """Camera frame conversions, pure-XML URDF optical chain traversal, and calibration YAML I/O.
 
-Self-contained (no ``ufactory.kinematics``, Pinocchio, MuJoCo, or Genesis imports) so ``ufactory.cameras``
+Self-contained (no ``ufactory.kinematics``, MuJoCo, or Genesis imports) so ``ufactory.cameras``
 stays a clean rank-3 CPU module.
 """
 

@@ -8,6 +8,10 @@ from typing import Any
 
 import numpy as np
 
+from ufactory.kinematics.orientation import axis_angle_matrix, quat_wxyz_to_rotation, rpy_matrix
+
+axis_rotation = axis_angle_matrix
+quaternion_rotation = quat_wxyz_to_rotation
 from ufactory.simulation.bio_g2_controller import (
     DEFAULT_SERVO_PARAMETERS,
     BioG2ControlOutput,
@@ -256,35 +260,12 @@ class BioG2GenesisController:
         )
 
 
-def quaternion_rotation(quat: Any) -> np.ndarray:
-    q = np.asarray(quat, dtype=np.float64).reshape(4)
-    w, x, y, z = q / np.linalg.norm(q)
-    return np.array(
-        [
-            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-        ],
-        dtype=np.float64,
-    )
-
-
-def axis_rotation(axis: Any, angle: float) -> np.ndarray:
-    vec = np.asarray(axis, dtype=np.float64)
-    vec = vec / np.linalg.norm(vec)
-    x, y, z = vec
-    skew = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]], dtype=np.float64)
-    return np.eye(3) + np.sin(angle) * skew + (1.0 - np.cos(angle)) * (skew @ skew)
-
-
 def origin_transform(node: ET.Element | None) -> np.ndarray:
     result = np.eye(4, dtype=np.float64)
     if node is not None:
         result[:3, 3] = np.fromstring(node.get("xyz", "0 0 0"), sep=" ")
         roll, pitch, yaw = np.fromstring(node.get("rpy", "0 0 0"), sep=" ")
-        result[:3, :3] = (
-            axis_rotation([0, 0, 1], yaw) @ axis_rotation([0, 1, 0], pitch) @ axis_rotation([1, 0, 0], roll)
-        )
+        result[:3, :3] = rpy_matrix(float(roll), float(pitch), float(yaw))
     return result
 
 

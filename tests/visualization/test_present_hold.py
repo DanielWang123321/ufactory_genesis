@@ -10,8 +10,7 @@ import ufactory.visualization.render_patch as render_patch
 
 
 class _Viewer:
-    def __init__(self, *, offscreen: bool = False) -> None:
-        self.render_flags = {"offscreen": offscreen, "rgb": True, "depth": False, "seg": False}
+    def __init__(self) -> None:
         self.flips = 0
         self.resizes = 0
         self.visible_calls: list[bool] = []
@@ -20,7 +19,8 @@ class _Viewer:
         self._lock_depth = 0
         self._viewport_size = (800, 600)
 
-    def render(self, camera_node=None, renderer=None, normal=False):
+    def render(self, renderer, request=None):
+        del renderer, request
         return self._next_render_result
 
     def flip(self) -> str:
@@ -67,43 +67,19 @@ def test_render_wrapper_marks_hold_only_on_empty_first_pass():
     wrapped = render_patch.wrap_render_method(_Viewer.render)
 
     viewer._next_render_result = ()
-    assert wrapped(viewer) == ()
+    assert wrapped(viewer, object(), None) == ()
     assert viewer._uf_hold_present is True
     assert viewer._uf_scene_drawn is False
 
     viewer._next_render_result = None
-    assert wrapped(viewer) is None
+    assert wrapped(viewer, object()) is None
     assert viewer._uf_hold_present is False
     assert viewer._uf_scene_drawn is True
 
 
-def test_render_wrapper_ignores_offscreen_and_unrequested_passes():
-    offscreen = _Viewer(offscreen=True)
+def test_render_wrapper_ignores_offscreen_request():
+    viewer = _Viewer()
     wrapped = render_patch.wrap_render_method(_Viewer.render)
-    offscreen._next_render_result = ()
-    wrapped(offscreen)
-    assert getattr(offscreen, "_uf_hold_present", False) is False
-
-    unrequested = _Viewer()
-    unrequested.render_flags["rgb"] = False
-    unrequested._next_render_result = ()
-    wrapped(unrequested)
-    assert getattr(unrequested, "_uf_hold_present", False) is False
-
-
-def test_render_wrapper_supports_genesis_1_5_1_request_contract():
-    class _Viewer151:
-        def _render(self, renderer, request=None):
-            del renderer, request
-            return self._next_render_result
-
-    viewer = _Viewer151()
-    wrapped = render_patch.wrap_render_method(_Viewer151._render)
-
-    viewer._next_render_result = ()
-    assert wrapped(viewer, object(), None) == ()
-    assert viewer._uf_hold_present is True
-    assert viewer._uf_scene_drawn is False
 
     viewer._next_render_result = None
     assert wrapped(viewer, object()) is None
@@ -324,15 +300,9 @@ def test_install_present_hold_is_idempotent(monkeypatch):
 
 
 def test_render_wrapper_preserves_viewer_render_signature() -> None:
-    class _Viewer151:
-        def _render(self, renderer, request=None):
-            return (renderer, request)
+    wrapped = render_patch.wrap_render_method(_Viewer.render)
 
-    wrapped_legacy = render_patch.wrap_render_method(_Viewer.render)
-    wrapped_151 = render_patch.wrap_render_method(_Viewer151._render)
-
-    assert {"camera_node", "renderer"} <= set(inspect.signature(wrapped_legacy).parameters)
-    assert {"renderer", "request"} <= set(inspect.signature(wrapped_151).parameters)
+    assert {"renderer", "request"} <= set(inspect.signature(wrapped).parameters)
 
 
 def test_installed_present_hold_keeps_compat_hooks_valid() -> None:

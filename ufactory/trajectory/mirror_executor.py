@@ -7,7 +7,6 @@ the xArm servo stream without adding measurable tick overrun.
 
 from __future__ import annotations
 
-import inspect
 import threading
 import time
 from collections.abc import Sequence
@@ -241,81 +240,8 @@ def _set_kinematic_pose(
 
 def _notify_viewer_sim_step(pyrender_viewer: Any, *, advanced: bool = False) -> None:
     update_on_sim_step = getattr(pyrender_viewer, "update_on_sim_step", None)
-    if not callable(update_on_sim_step):
-        return
-    try:
-        params = inspect.signature(update_on_sim_step).parameters
-    except (TypeError, ValueError):
-        update_on_sim_step()
-        return
-    accepts_positional = "advanced" in params or any(
-        param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        for param in params.values()
-    )
-    if accepts_positional:
+    if callable(update_on_sim_step):
         update_on_sim_step(advanced)
-    else:
-        update_on_sim_step()
-
-
-def _update_mirror_entities(context, entities: tuple[object, ...]) -> None:
-    """Upload only moving rigid entities to the rasterizer node buffers."""
-    visualizer = getattr(context, "visualizer", None)
-    update_visual_states = getattr(visualizer, "update_visual_states", None)
-    rigid_nodes = getattr(context, "rigid_nodes", None)
-    if not callable(update_visual_states) or rigid_nodes is None:
-        # Genesis 1.5+ replaced rigid_nodes with changelog-tracked _sync_shapes().
-        sync_rasterizer_context(context)
-        return
-
-    update_visual_states(force_render=True)
-    context._scene._bounds = None
-
-    rigid_geoms_t = getattr(context, "rigid_geoms_T", None)
-    geoms_t_cache: dict[tuple[int, bool], np.ndarray] = {}
-
-    for entity in entities:
-        if getattr(entity._morph, "enable_custom_vverts", False):
-            # Custom per-vertex geometry needs Genesis' complete update path.
-            sync_rasterizer_context(context)
-            return
-        solver = entity._solver
-        is_visual = entity.surface.vis_mode == "visual"
-        geoms = entity.vgeoms if is_visual else entity.geoms
-
-        if callable(rigid_geoms_t):
-            # Genesis 1.4.7+: shape (n_rendered_envs, n_geoms, 4, 4), already indexed
-            # by context.rendered_envs_idx.
-            cache_key = (id(solver), is_visual)
-            geoms_t = geoms_t_cache.get(cache_key)
-            if geoms_t is None:
-                geoms_t = rigid_geoms_t(solver, is_visual)
-                geoms_t_cache[cache_key] = geoms_t
-            rendered_layout = True
-        else:
-            render_attr = "_vgeoms_render_T" if is_visual else "_geoms_render_T"
-            geoms_t = getattr(solver, render_attr, None)
-            if geoms_t is None:
-                sync_rasterizer_context(context)
-                return
-            rendered_layout = False
-
-        for geom in geoms:
-            if geom.uid not in rigid_nodes:
-                continue
-            geom_envs_idx = context._get_geom_active_envs_idx(geom, context.rendered_envs_idx)
-            if len(geom_envs_idx) == 0:
-                continue
-            if rendered_layout:
-                geom_t = geoms_t[:, geom.idx]
-            elif len(geom_envs_idx) < len(context.rendered_envs_idx):
-                geom_t = geoms_t[geom.idx][context.rendered_envs_idx]
-            else:
-                geom_t = geoms_t[geom.idx][geom_envs_idx]
-            node = rigid_nodes[geom.uid]
-            node.mesh._bounds = None
-            node.mesh.primitives[0].poses = geom_t
-            context.jit.update_buffer(node, "model", np.ascontiguousarray(geom_t.transpose((0, 2, 1))))
 
 
 def update_scene_visualizer(scene, *, entities: tuple[object, ...] | None = None) -> bool:
@@ -353,10 +279,8 @@ def update_scene_visualizer(scene, *, entities: tuple[object, ...] | None = None
         if not viewer.is_alive():
             return False
         _notify_viewer_sim_step(pyrender_viewer, advanced=False)
-        if entities is None:
-            sync_rasterizer_context(context)
-        else:
-            _update_mirror_entities(context, entities)
+        del entities
+        sync_rasterizer_context(context)
         return True
     finally:
         render_lock.release()

@@ -13,7 +13,6 @@ from ufactory.simulation.bio_g2_model import (
 )
 from ufactory.simulation.compat import (
     forward_kinematics,
-    require_batched_motion_planner,
 )
 from ufactory.simulation.g2_model import (
     G2_MAX_RIGID_SUBSTEP_DT_S,
@@ -29,7 +28,6 @@ from ufactory.simulation.physics import (
     DEFAULT_NOSLIP_ITERATIONS,
     DEFAULT_SOLVER_ITERATIONS,
     make_rigid_options,
-    make_rigid_vis_options,
     validate_rigid_physics,
 )
 from ufactory.simulation.robotiq_model import (
@@ -101,7 +99,6 @@ _LAZY_EXPORTS = {
     "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
     "add_contact_sensor": "ufactory.simulation.contact_sensors",
     "contact_sensor_filter_link_ids": "ufactory.simulation.contact_sensors",
-    "plan_entity_path": "ufactory.simulation.motion_planner",
     "reset_scene_sensors": "ufactory.simulation.contact_sensors",
     "robot_base_link": "ufactory.simulation.contact_sensors",
     "WristCameraMount": "ufactory.simulation.cameras",
@@ -197,7 +194,6 @@ if TYPE_CHECKING:
         compute_sim_net_joint_torque_torch,
     )
     from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
-    from ufactory.simulation.motion_planner import plan_entity_path
     from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
@@ -303,10 +299,7 @@ __all__ = [
     "forward_kinematics",
     "genesis_backend_constant",
     "make_rigid_options",
-    "make_rigid_vis_options",
     "override_simulation_backend",
-    "plan_entity_path",
-    "require_batched_motion_planner",
     "reset_scene_sensors",
     "robot_base_link",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S",

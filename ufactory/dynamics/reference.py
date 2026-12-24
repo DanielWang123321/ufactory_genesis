@@ -19,12 +19,9 @@ DEFAULT_GRAVITY_VECTOR = (0.0, 0.0, -9.81)
 
 
 def _full_mass_matrix(mujoco: Any, model: Any, data: Any) -> np.ndarray:
-    """Populate a dense symmetric mass matrix across MuJoCo 3.x and 4.x signatures."""
+    """Populate a dense symmetric mass matrix via MuJoCo 4.x ``mj_fullM``."""
     mat = np.zeros((model.nv, model.nv), dtype=np.float64)
-    if hasattr(data, "qM"):
-        mujoco.mj_fullM(model, mat, data.qM)
-    else:
-        mujoco.mj_fullM(model, data, mat)
+    mujoco.mj_fullM(model, data, mat)
     return np.asarray((mat + mat.T) * 0.5, dtype=np.float64)
 
 

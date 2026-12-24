@@ -155,7 +155,6 @@ def _patch_fake_genesis(monkeypatch, robot_viewer, fake_gs) -> None:
 
     monkeypatch.setattr(robot_viewer, "gs", fake_gs)
     monkeypatch.setattr(compat_mod, "require_genesis_runtime", lambda _gs=None: fake_gs)
-    monkeypatch.setattr(compat_mod, "require_gpu_fp64_support", lambda *_args, **_kwargs: None)
 
 
 def test_g2_demo_holds_arm_with_pd_and_only_drives_master(monkeypatch, tmp_path):

@@ -9,12 +9,12 @@ from ufactory.grippers import (
     G2_STATUS_CAUGHT,
     G2_STATUS_MOVING,
     G2_STATUS_STOPPED,
-    GRIPPER_G2_OPEN_GAP_M,
-    G2CommandDelayBuffer,
     decode_g2_status,
     is_g2_object_caught,
     quantize_g2_gap_mm,
 )
+from ufactory.grippers.g2 import G2_LINKAGE_GEOMETRY, G2LinkageGeometry
+from ufactory.robots.paths import gripper_g2_movable_visual_urdf
 
 
 def test_g2_status_decode_and_caught_gate() -> None:
@@ -38,14 +38,9 @@ def test_quantize_g2_gap_mm() -> None:
         quantize_g2_gap_mm(30.0, step_mm=0.0)
 
 
-def test_g2_command_delay_buffer() -> None:
-    buf = G2CommandDelayBuffer(delay_steps=2, pad_compression_bias_m=0.002)
-    assert buf.push(0.050) == pytest.approx(GRIPPER_G2_OPEN_GAP_M)
-    assert buf.push(0.040) == pytest.approx(GRIPPER_G2_OPEN_GAP_M)
-    assert buf.push(0.030) == pytest.approx(0.050)
-    assert buf.effective_gap_m(0.028) == pytest.approx(0.030)
-    assert buf.effective_gap_m(0.083) == pytest.approx(GRIPPER_G2_OPEN_GAP_M)
-    buf.reset(0.060)
-    assert buf.push(0.020) == pytest.approx(0.060)
-    with pytest.raises(ValueError, match="delay_steps"):
-        G2CommandDelayBuffer(delay_steps=-1)
+def test_g2_linkage_geometry_pad_tip_z_matches_urdf() -> None:
+    pytest.importorskip("trimesh")
+    parsed = G2LinkageGeometry.from_urdf(gripper_g2_movable_visual_urdf())
+    assert G2_LINKAGE_GEOMETRY.base_joint_z_m == pytest.approx(parsed.base_joint_z_m, abs=1e-9)
+    assert G2_LINKAGE_GEOMETRY.pad_tip_z_m == pytest.approx(parsed.pad_tip_z_m, abs=1e-9)
+    assert G2_LINKAGE_GEOMETRY.pad_tip_z_m > G2_LINKAGE_GEOMETRY.pad_center_z_m

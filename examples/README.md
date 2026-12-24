@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-Validated with Python 3.12/3.13/3.14 and Genesis World 1.7.0, the minimum Genesis version is 1.4.2. Versions >= 1.4.2 other than 1.7.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
+Validated with Python 3.12/3.13/3.14 and Genesis World 1.7.0, the minimum Genesis version is 1.5.1. Versions >= 1.5.1 other than 1.7.0 warn once and run against runtime hook checks. See the [version policy](../ROADMAP.md).
 
 The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install ufactory-genesis` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
 
@@ -30,7 +30,7 @@ pip install -e .
 #   pip install -e ".[real]"  # xArm SDK + matplotlib for physical robot, sdk-sim, and hardware torque plots
 ```
 
-The base installation includes `genesis-world>=1.4.2`, `mujoco>=4.0.0`, and `trimesh>=4.8.2`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
+The base installation includes `genesis-world>=1.5.1`, `mujoco>=4.0.0`, and `trimesh>=5.0.0`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
 Pick-place and packaging run the MuJoCo `SafetyGate` collision preflight in every mode (including `sim` and Bio G2 `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
 

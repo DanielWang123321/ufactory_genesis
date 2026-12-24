@@ -386,3 +386,86 @@ def test_inplace_ik_mutation_and_zero_radius_corner_first_step_jump() -> None:
         max_step_deg=200.0,
     )
     assert res.max_dq_deg == pytest.approx(180.0)
+
+
+def test_cartesian_preflight_gripper_drives_uses_worst_clearance() -> None:
+    class _DriveAwareBackend(_StubBackend):
+        def __init__(self) -> None:
+            super().__init__()
+            self.seen_drives: list[float | None] = []
+
+        def check(self, q: np.ndarray, *, stage: str, gripper_drive: float | None = None) -> SimpleNamespace:
+            del q, stage
+            self.seen_drives.append(gripper_drive)
+            dist = 0.014 if gripper_drive == pytest.approx(0.8) else 0.045
+            return SimpleNamespace(
+                min_distance_m=dist,
+                colliding=False,
+                link_a="left_finger",
+                link_b="box_wall",
+                environment=True,
+            )
+
+    backend = _DriveAwareBackend()
+    seg = check_cartesian_segment_clearance(
+        backend,
+        (0.30, 0.0, 0.30),
+        0.0,
+        (0.35, 0.0, 0.30),
+        0.0,
+        np.array([0.30, 0.0, 0.30, 0.0, 0.0, 0.0]),
+        label="multi_drive_seg",
+        ik_solver=_linear_ik,
+        samples=2,
+        gripper_drives=(0.1, 0.8),
+    )
+    assert seg.min_dist_mm == pytest.approx(14.0)
+    assert backend.seen_drives == [0.1, 0.8, 0.1, 0.8, 0.1, 0.8]
+
+    backend_blend = _DriveAwareBackend()
+    corner = check_blended_corner_clearance(
+        backend_blend,
+        (0.30, 0.0, 0.20),
+        (0.30, 0.0, 0.30),
+        (0.30, 0.10, 0.30),
+        0.0,
+        0.0,
+        0.0,
+        np.array([0.30, 0.0, 0.30, 0.0, 0.0, 0.0]),
+        radius_m=0.03,
+        label="multi_drive_corner",
+        ik_solver=_linear_ik,
+        samples=2,
+        gripper_drives=(0.1, 0.8),
+    )
+    assert corner.min_dist_mm == pytest.approx(14.0)
+    assert backend_blend.seen_drives == [0.1, 0.8, 0.1, 0.8, 0.1, 0.8]
+
+
+def test_solve_mujoco_pose_ik_dls_analytical_jacobian_accuracy() -> None:
+    pytest.importorskip("mujoco")
+    from ufactory.robots.paths import robot_urdf
+    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
+    from ufactory.safety.cartesian import solve_mujoco_pose_ik_dls
+
+    joint_names = tuple(f"joint{i}" for i in range(1, 7))
+    backend = MujocoCollisionBackend(
+        robot_urdf("xarm6", "assembly:gripper_g2:stl"),
+        joint_names=joint_names,
+        ee_link="link6",
+        tool_root_link="link6",
+    )
+    target = flange_down_target_matrix((0.32, 0.08, 0.28), 25.0)
+    q_init = np.array([0.1, -0.4, -0.8, 0.0, 1.2, 0.1], dtype=np.float64)
+    q_sol, pos_err, rot_err_deg = solve_mujoco_pose_ik_dls(
+        backend,
+        target,
+        q_init,
+        joint_names=joint_names,
+        ee_link="link6",
+    )
+    assert pos_err < 1e-4
+    assert rot_err_deg < 0.05
+    fk_pos, fk_rot = backend.body_pose_in_base("link6", q_sol)
+    assert np.allclose(fk_pos, target[:3, 3], atol=1e-4)
+    assert np.allclose(fk_rot, target[:3, :3], atol=1e-3)

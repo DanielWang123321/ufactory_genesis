@@ -10,6 +10,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from ufactory.kinematics.orientation import so3_log, wrap_angle_deg
+
 FloatArray = NDArray[np.float64]
 IKSolverFn = Callable[[FloatArray, FloatArray], tuple[FloatArray, float, float]]
 
@@ -36,10 +38,6 @@ class CartesianPreflightResult:
         }
 
 
-def _wrap180_deg(angle_deg: float) -> float:
-    return (float(angle_deg) + 180.0) % 360.0 - 180.0
-
-
 def _require_finite_scalar(value: float, name: str) -> float:
     scalar = float(value)
     if not math.isfinite(scalar):
@@ -54,53 +52,10 @@ def _require_finite_array(values: Sequence[float] | NDArray[np.floating[Any]], n
     return arr
 
 
-def _rotation_matrix_to_rotvec(r_mat: FloatArray) -> FloatArray:
-    """Convert a 3x3 rotation matrix to its axis-angle rotation vector without SciPy."""
-    r = _require_finite_array(r_mat, "rotation matrix").reshape(3, 3)
-    trace = float(r[0, 0] + r[1, 1] + r[2, 2])
-    if trace > 0.0:
-        s = 2.0 * math.sqrt(max(1e-16, 1.0 + trace))
-        w = 0.25 * s
-        x = float(r[2, 1] - r[1, 2]) / s
-        y = float(r[0, 2] - r[2, 0]) / s
-        z = float(r[1, 0] - r[0, 1]) / s
-    elif r[0, 0] >= r[1, 1] and r[0, 0] >= r[2, 2]:
-        s = 2.0 * math.sqrt(max(1e-16, 1.0 + float(r[0, 0] - r[1, 1] - r[2, 2])))
-        w = float(r[2, 1] - r[1, 2]) / s
-        x = 0.25 * s
-        y = float(r[0, 1] + r[1, 0]) / s
-        z = float(r[0, 2] + r[2, 0]) / s
-    elif r[1, 1] >= r[2, 2]:
-        s = 2.0 * math.sqrt(max(1e-16, 1.0 + float(r[1, 1] - r[0, 0] - r[2, 2])))
-        w = float(r[0, 2] - r[2, 0]) / s
-        x = float(r[0, 1] + r[1, 0]) / s
-        y = 0.25 * s
-        z = float(r[1, 2] + r[2, 1]) / s
-    else:
-        s = 2.0 * math.sqrt(max(1e-16, 1.0 + float(r[2, 2] - r[0, 0] - r[1, 1])))
-        w = float(r[1, 0] - r[0, 1]) / s
-        x = float(r[0, 2] + r[2, 0]) / s
-        y = float(r[1, 2] + r[2, 1]) / s
-        z = 0.25 * s
-    q = np.array([w, x, y, z], dtype=np.float64)
-    q_norm = float(np.linalg.norm(q))
-    if not math.isfinite(q_norm) or q_norm <= 0.0:
-        raise RuntimeError("rotation matrix conversion produced invalid quaternion")
-    q /= q_norm
-    if q[0] < 0.0:
-        q = -q
-    vec = q[1:]
-    vec_norm = float(np.linalg.norm(vec))
-    if vec_norm < 1e-12:
-        return np.asarray(2.0 * vec, dtype=np.float64)
-    angle = 2.0 * math.atan2(vec_norm, float(q[0]))
-    return np.asarray((angle / vec_norm) * vec, dtype=np.float64)
-
-
 def _pose_error_vec(t_cur: FloatArray, t_tgt: FloatArray) -> FloatArray:
     pos_err = t_tgt[:3, 3] - t_cur[:3, 3]
     r_err = t_tgt[:3, :3] @ t_cur[:3, :3].T
-    rot_err = _rotation_matrix_to_rotvec(r_err)
+    rot_err = so3_log(_require_finite_array(r_err, "rotation matrix"))
     return np.asarray(np.concatenate([pos_err, rot_err]), dtype=np.float64)
 
 
@@ -153,48 +108,91 @@ def solve_mujoco_pose_ik_dls(
     max_iters: int = 120,
     eps: float = 1e-5,
 ) -> tuple[FloatArray, float, float]:
-    """Solve damped least-squares pose IK on a MuJoCo collision backend."""
+    """Solve damped least-squares pose IK using MuJoCo native ``mj_jacBody`` and quaternion math."""
+    del eps  # Retained in signature for compatibility; Jacobian is computed analytically via mj_jacBody.
     target_pose = _require_finite_array(target_pose, "target_pose").reshape(4, 4)
     q = _require_finite_array(q_init, "q_init").copy().reshape(-1)
     n_dof = len(joint_names)
     if q.shape[0] != n_dof:
         raise ValueError(f"expected q_init of length {n_dof}, got {q.shape[0]}")
-    lows = np.array([backend.model.jnt_range[backend.model.joint(n).id][0] for n in joint_names], dtype=np.float64)
-    highs = np.array([backend.model.jnt_range[backend.model.joint(n).id][1] for n in joint_names], dtype=np.float64)
+
+    mujoco = backend.mujoco
+    model = backend.model
+    data = backend.data
+    body_id = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, ee_link))
+    if body_id < 0:
+        raise ValueError(f"body {ee_link!r} missing from MuJoCo model")
+
+    joint_ids = [int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)) for name in joint_names]
+    dof_cols = [int(model.jnt_dofadr[jid]) for jid in joint_ids]
+    lows = np.array([model.jnt_range[jid][0] for jid in joint_ids], dtype=np.float64)
+    highs = np.array([model.jnt_range[jid][1] for jid in joint_ids], dtype=np.float64)
     if joint_abs_limits_deg:
         for idx, limit_deg in joint_abs_limits_deg.items():
             lim_rad = math.radians(float(limit_deg))
             lows[int(idx)] = max(lows[int(idx)], -lim_rad)
             highs[int(idx)] = min(highs[int(idx)], lim_rad)
 
-    def _fk(q_vec: FloatArray) -> FloatArray:
-        pos, rot = backend.body_pose_in_base(ee_link, q_vec)
-        mat = np.eye(4, dtype=np.float64)
-        mat[:3, :3] = rot
-        mat[:3, 3] = pos
-        return mat
+    tgt_pos = np.ascontiguousarray(target_pose[:3, 3], dtype=np.float64)
+    tgt_quat = np.empty(4, dtype=np.float64)
+    mujoco.mju_mat2Quat(tgt_quat, np.ascontiguousarray(target_pose[:3, :3], dtype=np.float64).reshape(-1))
+    rot_body = np.empty(3, dtype=np.float64)
+    err = np.empty(6, dtype=np.float64)
+    jacp = np.zeros((3, int(model.nv)), dtype=np.float64)
+    jacr = np.zeros((3, int(model.nv)), dtype=np.float64)
+    jac = np.empty((6, n_dof), dtype=np.float64)
+    damping_eye = 1e-4 * np.eye(6, dtype=np.float64)
 
-    lam2 = 1e-4
+    def _eval_error(q_vec: FloatArray) -> tuple[float, float]:
+        data.qpos[:] = backend.full_q(q_vec)
+        mujoco.mj_kinematics(model, data)
+        err[:3] = tgt_pos - data.xpos[body_id]
+        mujoco.mju_subQuat(rot_body, tgt_quat, data.xquat[body_id])
+        err[3:] = data.xmat[body_id].reshape(3, 3) @ rot_body
+        return float(np.linalg.norm(err[:3])), float(math.degrees(np.linalg.norm(err[3:])))
+
     for _ in range(int(max_iters)):
-        t_cur = _fk(q)
-        err = _pose_error_vec(t_cur, target_pose)
-        pos_err = float(np.linalg.norm(err[:3]))
-        rot_err_deg = float(math.degrees(np.linalg.norm(err[3:])))
+        pos_err, rot_err_deg = _eval_error(q)
         if pos_err < 1e-5 and rot_err_deg < 0.005:
             return q, pos_err, rot_err_deg
-        jac = np.zeros((6, n_dof), dtype=np.float64)
-        for j in range(n_dof):
-            qp = q.copy()
-            qp[j] += float(eps)
-            jac[:, j] = _pose_error_vec(t_cur, _fk(qp)) / float(eps)
-        dq = jac.T @ np.linalg.solve(jac @ jac.T + lam2 * np.eye(6, dtype=np.float64), err)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_jacBody(model, data, jacp, jacr, body_id)
+        jac[:3, :] = jacp[:, dof_cols]
+        jac[3:, :] = jacr[:, dof_cols]
+        dq = jac.T @ np.linalg.solve(jac @ jac.T + damping_eye, err)
         max_step = float(np.max(np.abs(dq)))
         if max_step > 0.25:
             dq *= 0.25 / max_step
         q = np.clip(q + dq, lows, highs)
 
-    err = _pose_error_vec(_fk(q), target_pose)
-    return q, float(np.linalg.norm(err[:3])), float(math.degrees(np.linalg.norm(err[3:])))
+    pos_err, rot_err_deg = _eval_error(q)
+    return q, pos_err, rot_err_deg
+
+
+def _check_backend_clearance(
+    backend: Any,
+    q_rad: FloatArray,
+    *,
+    stage: str,
+    gripper_drives: Sequence[float | None] | None,
+) -> Any:
+    if gripper_drives is None:
+        return backend.check(q_rad, stage=stage)
+    drives = tuple(gripper_drives)
+    if not drives:
+        raise ValueError("gripper_drives must be non-empty when provided")
+    worst: Any = None
+    for drive in drives:
+        res = (
+            backend.check(q_rad, stage=stage)
+            if drive is None
+            else backend.check(q_rad, stage=stage, gripper_drive=float(drive))
+        )
+        if not math.isfinite(res.min_distance_m):
+            return res
+        if worst is None or (res.colliding and not worst.colliding) or res.min_distance_m < worst.min_distance_m:
+            worst = res
+    return worst
 
 
 def check_cartesian_segment_clearance(
@@ -214,6 +212,7 @@ def check_cartesian_segment_clearance(
     max_ik_rot_err_deg: float = 0.15,
     max_step_deg: float = 20.0,
     joint_abs_limits_deg: Mapping[int, float] | None = None,
+    gripper_drives: Sequence[float | None] | None = None,
 ) -> CartesianPreflightResult:
     """Fail-closed Cartesian straight-line IK continuity and collision preflight."""
     if int(samples) < 1:
@@ -226,7 +225,7 @@ def check_cartesian_segment_clearance(
     max_pe = _require_finite_scalar(max_ik_pos_err_m, f"Cartesian segment {label!r} max_ik_pos_err_m")
     max_re = _require_finite_scalar(max_ik_rot_err_deg, f"Cartesian segment {label!r} max_ik_rot_err_deg")
     max_step = _require_finite_scalar(max_step_deg, f"Cartesian segment {label!r} max_step_deg")
-    dyaw_deg = _wrap180_deg(yaw_e - yaw_s)
+    dyaw_deg = wrap_angle_deg(yaw_e - yaw_s)
     q_init = _require_finite_array(q_start, f"Cartesian segment {label!r} q_start").copy().reshape(-1)
     q_prev = q_init.copy()
     max_dq_deg = 0.0
@@ -257,7 +256,7 @@ def check_cartesian_segment_clearance(
         if not np.all(np.isfinite(fk_arr)):
             raise RuntimeError(f"Cartesian segment {label!r} step {i} returned non-finite FK position")
         min_ee_z = min(min_ee_z, float(fk_arr[2]))
-        res = backend.check(q_i, stage=label)
+        res = _check_backend_clearance(backend, q_i, stage=label, gripper_drives=gripper_drives)
         if not math.isfinite(res.min_distance_m):
             raise RuntimeError(f"Cartesian segment {label!r} step {i} returned non-finite collision distance")
         if res.min_distance_m < min_dist:
@@ -327,6 +326,7 @@ def check_blended_corner_clearance(
     max_ik_rot_err_deg: float = 0.15,
     max_step_deg: float = 20.0,
     joint_abs_limits_deg: Mapping[int, float] | None = None,
+    gripper_drives: Sequence[float | None] | None = None,
 ) -> CartesianPreflightResult:
     """Fail-closed quadratic Bezier corner-blend IK continuity and collision preflight."""
     if int(samples) < 1:
@@ -361,8 +361,8 @@ def check_blended_corner_clearance(
     p_in = pc - r_eff * u_in
     p_out = pc + r_eff * u_out
 
-    dyaw_in = _wrap180_deg(yaw_c - yaw_a)
-    dyaw_out = _wrap180_deg(yaw_b - yaw_c)
+    dyaw_in = wrap_angle_deg(yaw_c - yaw_a)
+    dyaw_out = wrap_angle_deg(yaw_b - yaw_c)
     d_yc_in = -(r_eff / d_in) * dyaw_in
     d_yc_out = (r_eff / d_out) * dyaw_out
 
@@ -399,7 +399,7 @@ def check_blended_corner_clearance(
         if not np.all(np.isfinite(fk_arr)):
             raise RuntimeError(f"Blended corner {label!r} step {i} returned non-finite FK position")
         min_ee_z = min(min_ee_z, float(fk_arr[2]))
-        res = backend.check(q_i, stage=label)
+        res = _check_backend_clearance(backend, q_i, stage=label, gripper_drives=gripper_drives)
         if not math.isfinite(res.min_distance_m):
             raise RuntimeError(f"Blended corner {label!r} step {i} returned non-finite collision distance")
         if res.min_distance_m < min_dist:

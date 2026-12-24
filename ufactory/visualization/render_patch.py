@@ -64,16 +64,9 @@ def wrap_render_method(original: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(original)
     def _render(self: Any, *args: Any, **kwargs: Any) -> Any:
         result = original(self, *args, **kwargs)
-        render_flags = getattr(self, "render_flags", None)
-        if isinstance(render_flags, dict):
-            on_screen = not render_flags.get("offscreen", False)
-            requested = bool(render_flags.get("rgb") or render_flags.get("depth") or render_flags.get("seg"))
-        else:
-            # Genesis 1.5.1+ removed render_flags; request is None iff rendering on-screen RGB.
-            request = kwargs["request"] if "request" in kwargs else (args[1] if len(args) > 1 else None)
-            on_screen = request is None
-            requested = on_screen
-        if on_screen and requested:
+        # Genesis 1.5.1+: request is None iff rendering on-screen RGB.
+        request = kwargs["request"] if "request" in kwargs else (args[1] if len(args) > 1 else None)
+        if request is None:
             skipped = is_skipped_render_result(result)
             setattr(self, _HOLD_FLAG, skipped)
             setattr(self, _DRAWN_FLAG, not skipped)

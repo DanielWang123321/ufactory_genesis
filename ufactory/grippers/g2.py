@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
-from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -38,10 +37,12 @@ class G2LinkageGeometry:
     """Parallel-pad linkage dimensions from the project URDF and collision mesh."""
 
     base_joint_y_m: float = 0.035
+    base_joint_z_m: float = 0.0606
     finger_joint_y_m: float = 0.035465
     finger_joint_z_m: float = 0.042039
     pad_inner_y_m: float = -0.02600320242345333
     pad_center_z_m: float = 0.041003202088177204
+    pad_tip_z_m: float = 0.06100569665431976
     drive_lower_rad: float = GRIPPER_G2_SIM_OPEN_DRIVE
     drive_upper_rad: float = GRIPPER_G2_SIM_CLOSE_DRIVE
 
@@ -93,10 +94,12 @@ class G2LinkageGeometry:
         finger_xyz = vector(finger, "origin", "xyz", "0 0 0")
         return cls(
             base_joint_y_m=drive_xyz[1],
+            base_joint_z_m=drive_xyz[2],
             finger_joint_y_m=finger_xyz[1],
             finger_joint_z_m=finger_xyz[2],
             pad_inner_y_m=inner_y,
             pad_center_z_m=float((pad[:, 2].min() + pad[:, 2].max()) / 2.0),
+            pad_tip_z_m=float(vertices[:, 2].max()),
             drive_lower_rad=float(limit.attrib["lower"]),
             drive_upper_rad=float(limit.attrib["upper"]),
         )
@@ -185,30 +188,3 @@ def quantize_g2_gap_mm(gap_mm: float, *, step_mm: float = G2_GAP_QUANTIZATION_MM
     clamped = max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, float(gap_mm)))
     quantized = round(clamped / step) * step
     return max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, quantized))
-
-
-class G2CommandDelayBuffer:
-    """FIFO command-delay buffer and soft-pad compression bias helper for G2 sim-to-real alignment."""
-
-    def __init__(self, *, delay_steps: int = 0, pad_compression_bias_m: float = 0.0) -> None:
-        if int(delay_steps) < 0:
-            raise ValueError(f"delay_steps must be >= 0, got {delay_steps!r}")
-        self.delay_steps = int(delay_steps)
-        self.pad_compression_bias_m = float(pad_compression_bias_m)
-        self._queue: deque[float] = deque(maxlen=self.delay_steps + 1)
-        self.reset(GRIPPER_G2_OPEN_GAP_M)
-
-    def reset(self, initial_gap_m: float = GRIPPER_G2_OPEN_GAP_M) -> None:
-        """Fill the delay pipeline with ``initial_gap_m``."""
-        init_val = clamp_gripper_g2_gap_m(initial_gap_m)
-        self._queue = deque([init_val] * (self.delay_steps + 1), maxlen=self.delay_steps + 1)
-
-    def push(self, command_gap_m: float) -> float:
-        """Enqueue a new gap command in metres and return the delayed command to apply."""
-        clamped = clamp_gripper_g2_gap_m(command_gap_m)
-        self._queue.append(clamped)
-        return float(self._queue[0])
-
-    def effective_gap_m(self, measured_gap_m: float) -> float:
-        """Apply calibrated soft-pad compression bias to a measured gap in metres."""
-        return clamp_gripper_g2_gap_m(float(measured_gap_m) + self.pad_compression_bias_m)

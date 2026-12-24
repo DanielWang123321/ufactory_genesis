@@ -10,7 +10,7 @@
 | --- | --- |
 | `probe` | Genesis 场景构建；PD 持位采样（为维持目标关节角由 PD 控制器算出的关节力矩，含 armature + frictionloss 回读）；EE z 表；plane morph；静态力矩与路径碰撞探针。 |
 | `reference` | MuJoCo 独立 CRBA + 重力 oracle 后端；armature 对齐质量辅助函数。 |
-| `analysis` | L2a/L2b/L3a/L3b 静态分层（L2b oracle = `pd_hold_tau vs pin_G(q_actual)`）；URDF 动力学验证；力矩对比 / 分类 / `build_dynamics_sample`。 |
+| `analysis` | L2a/L2b/L3a/L3b 静态分层（L2b oracle = `pd_hold_tau vs ref_G(q_actual)`）；URDF 动力学验证；力矩对比 / 分类 / `build_dynamics_sample`。 |
 | `calibration` | 按 SN 绑定的逐台关节动力学标定：加载 friction/damping（可选 armature）覆盖，叠加到 `assets/configs/runtime/robots/*.yaml` 名义参数后统一注入 Genesis。 |
 | `report` | `DynamicsRunConfig` / `GenesisDynamicsSample` / `DynamicsSample` / `ValidationStatus`；JSONL/CSV 报告写入、读取、对比；仿真/运行时常量。 |
 | `plot` | 硬件报告逐关节力矩图（Genesis 理论值 vs SDK 采样均值）。 |

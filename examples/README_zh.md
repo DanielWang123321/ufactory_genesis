@@ -4,7 +4,7 @@
 
 ## 前置条件
 
-已验证 Python 3.12/3.13/3.14、Genesis World 1.7.0（参考基线），Genesis 最低版本为 1.4.2。除 1.7.0 外的 `>=1.4.2` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
+已验证 Python 3.12/3.13/3.14、Genesis World 1.7.0（参考基线），Genesis 最低版本为 1.5.1。除 1.7.0 外的 `>=1.5.1` 版本会告警一次并按运行时能力校验放行。详见[版本策略](../ROADMAP.md)。
 
 `ufactory` 库、内置 URDF/网格资产与非仓库运维类命令行入口可直接从 [PyPI](https://pypi.org/project/ufactory-genesis/) 安装（先预装 `torch>=2.8`，再执行 `pip install ufactory-genesis`；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。使用 wheel 安装时存在以下限制：
 
@@ -30,7 +30,7 @@ pip install -e .
 #   pip install -e ".[real]"  # xArm SDK + matplotlib，用于真机控制、sdk-sim 与硬件力矩绘图
 ```
 
-默认安装即包含 `genesis-world>=1.4.2`、`mujoco>=4.0.0` 与 `trimesh>=4.8.2`，并与 `genesis-world` 官方一致不声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e .`。`torch==2.10.0`（cu128）是本项目验证过的 CUDA 12 构建，但有已知安全公告（PYSEC-2025-194、PYSEC-2026-139，2.13.0 修复），2.15.0 没有 CUDA 12 构建；`cu129` 索引的 `torch==2.13.0` 无已知公告，但本项目未验证。
+默认安装即包含 `genesis-world>=1.5.1`、`mujoco>=4.0.0` 与 `trimesh>=5.0.0`，并与 `genesis-world` 官方一致不声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e .`。`torch==2.10.0`（cu128）是本项目验证过的 CUDA 12 构建，但有已知安全公告（PYSEC-2025-194、PYSEC-2026-139，2.13.0 修复），2.15.0 没有 CUDA 12 构建；`cu129` 索引的 `torch==2.13.0` 无已知公告，但本项目未验证。
 
 抓放与装箱在所有模式（包含 `sim` 与 Bio G2 `sim`）均使用默认内置的 MuJoCo `SafetyGate` 碰撞预检，`mujoco` 提供全平台（Linux / macOS / Windows）PyPI 轮子。
 

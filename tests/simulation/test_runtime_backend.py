@@ -112,7 +112,6 @@ def test_runtime_manager_for_backend_options_and_gpu_fallback_rejection(
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setitem(sys.modules, "genesis", fake_gs)
     monkeypatch.setattr(compat_mod, "require_genesis_runtime", lambda: fake_gs)
-    monkeypatch.setattr(compat_mod, "require_gpu_fp64_support", lambda *_a, **_kw: None)
 
     assert not GenesisRuntimeManager.is_active()
     with GenesisRuntimeManager.for_backend(

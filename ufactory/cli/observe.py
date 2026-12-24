@@ -246,9 +246,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_q = select_pose_q(configs, pose_name)
             chain_stop = args.chain_stop_at or pose_name
             chain = chain_poses_up_to(configs, chain_stop)
-            pin_g_j = None
+            ref_g_j = None
             if reference is not None:
-                pin_g_j = float(reference.gravity(target_q)[joint_idx])
+                ref_g_j = float(reference.gravity(target_q)[joint_idx])
 
             for context in contexts:
                 planned_steps = [(pose_name, target_q)] if context == "direct" else list(chain)
@@ -331,7 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     pose=pose_name,
                     duration_s=args.duration,
                     poll_s=args.poll,
-                    pin_g_j=pin_g_j,
+                    ref_g_j=ref_g_j,
                     abs_err_limit_j=abs_err_j,
                 )
                 summaries.append(summary)

@@ -13,14 +13,14 @@ from ufactory.hardware.observe import analyze_hold_timeseries
 from ufactory.hardware.session import HoldTimeSeriesSample, RealRobotSession
 
 # Synthetic J2 reference values, deliberately not taken from any robot profile.
-PIN_G_J2_NM = -10.0
+REF_G_J2_NM = -10.0
 ABS_ERR_LIMIT_J2_NM = 8.0
 
 
 def test_analyze_hold_timeseries_detects_decay():
     # Segment A mean is about 2.5 Nm above the t=0 torque. Start far enough
-    # below pin_G that the mean still exceeds the absolute error limit.
-    tau_start = PIN_G_J2_NM - (ABS_ERR_LIMIT_J2_NM + 4.0) - 2.5
+    # below ref_G that the mean still exceeds the absolute error limit.
+    tau_start = REF_G_J2_NM - (ABS_ERR_LIMIT_J2_NM + 4.0) - 2.5
     samples = []
     for i in range(601):
         t_s = i * 0.1
@@ -46,7 +46,7 @@ def test_analyze_hold_timeseries_detects_decay():
         pose="0",
         duration_s=60.0,
         poll_s=0.1,
-        pin_g_j=PIN_G_J2_NM,
+        ref_g_j=REF_G_J2_NM,
         abs_err_limit_j=ABS_ERR_LIMIT_J2_NM,
     )
 

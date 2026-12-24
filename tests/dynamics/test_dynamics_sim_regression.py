@@ -5,10 +5,10 @@ calibrated pose set (deterministic, no random poses) plus the MuJoCo reference
 oracle, then asserts the invariants the regression checks care about:
 
 * every pose settles (no NOT_SETTLED / SATURATED)
-* per-sample ``pd_hold_tau`` / ``pin_G`` / mass matrix are finite
+* per-sample ``pd_hold_tau`` / ``ref_G`` / mass matrix are finite
 * the mass matrix is symmetric and positive-definite
 * L1/L2b/L3a layer metrics are finite
-* the gravity oracle is non-trivial (``pin_G_l2`` > threshold)
+* the gravity oracle is non-trivial (``ref_G_l2`` > threshold)
 * the report is schema version 4, while still accepting legacy schema v2/v3 records,
   and records a joint_frictionloss run value
 
@@ -124,16 +124,16 @@ def _assert_dynamics_sim_regression(
     else:
         np.testing.assert_allclose(actual_fl, np.zeros(n_dof, dtype=np.float64), atol=1e-6)
 
-    pin_g_l2_threshold = 0.5 if robot_key == "xarm5" else 1.0
+    ref_g_l2_threshold = 0.5 if robot_key == "xarm5" else 1.0
     bad_poses = [s for s in samples if s["status"] in {"NOT_SETTLED", "SATURATED"}]
     assert bad_poses == [], bad_poses
 
     for s in samples:
         tau = np.asarray(s["pd_hold_tau"], dtype=np.float64)
-        pin = np.asarray(s["reference_gravity_tau"], dtype=np.float64)
+        ref = np.asarray(s["reference_gravity_tau"], dtype=np.float64)
         mass = np.asarray(s["mass_matrix"], dtype=np.float64)
         assert np.isfinite(tau).all()
-        assert np.isfinite(pin).all() and np.isfinite(mass).all()
+        assert np.isfinite(ref).all() and np.isfinite(mass).all()
         assert mass.shape == (n_dof, n_dof)
         assert np.allclose(mass, mass.T, atol=1e-4)
         assert (np.linalg.eigvalsh(mass) > 0.0).all()
@@ -145,4 +145,4 @@ def _assert_dynamics_sim_regression(
         assert s["l2b_l2_err"] < 5.0, f"{robot_key} pose {s['pose']} L2b residual={s['l2b_l2_err']}"
         assert np.isfinite(s["l3a_mass_rel_fro"])
         assert s["l3a_mass_rel_fro"] < 0.05, f"{robot_key} pose {s['pose']} L3a rel_fro={s['l3a_mass_rel_fro']}"
-        assert s["pin_G_l2"] > pin_g_l2_threshold, f"{robot_key} pose {s['pose']}"
+        assert s["ref_G_l2"] > ref_g_l2_threshold, f"{robot_key} pose {s['pose']}"

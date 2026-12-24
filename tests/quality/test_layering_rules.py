@@ -390,7 +390,7 @@ def test_core_dependencies_include_simulation_and_no_pinocchio_or_coal() -> None
     all_names = {
         Requirement(spec).name.lower() for spec in [*project["dependencies"], *(d for g in extras.values() for d in g)]
     }
-    assert {"pin", "pinocchio", "coal", "hpp-fcl"}.isdisjoint(all_names)
+    assert {"pin", "pinocchio", "coal", "hpp-fcl", "ikpy", "scipy"}.isdisjoint(all_names)
     real_names = {Requirement(spec).name.lower() for spec in extras["real"]}
     assert "xarm-python-sdk" in real_names
     assert "matplotlib" in real_names

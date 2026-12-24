@@ -7,9 +7,7 @@ to Genesis enums only when a scene is actually constructed.
 
 from __future__ import annotations
 
-import inspect
 import math
-from collections.abc import Mapping
 from numbers import Integral
 from typing import Any
 
@@ -19,7 +17,6 @@ from ufactory.config.models import (
     FRICTION_CONES,
     validate_rigid_physics,
 )
-from ufactory.simulation.compat import GenesisCompatibilityError
 
 DEFAULT_CONSTRAINT_SOLVER = "newton"
 DEFAULT_FRICTION_CONE = "pyramidal"
@@ -57,83 +54,6 @@ def validate_linkage_contact_substeps(
             f"gives {substep_dt * 1000.0:g} ms. Use at least {required_substeps} substeps."
         )
     return substep_dt
-
-
-_RIGID_VIS_DEFAULTS: dict[str, Any] = {
-    "link_frames": False,
-    "link_frame_size": 0.2,
-    "constraints": False,
-    "contact_force_scale": 0.01,
-    "islands": False,
-    "hibernation": False,
-    "external_forces": True,
-    "collision_wireframe": False,
-}
-
-
-def make_rigid_vis_options(
-    gs_module: Any,
-    *,
-    link_frames: bool = False,
-    link_frame_size: float = 0.2,
-    constraints: bool = False,
-    contact_force_scale: float = 0.01,
-    islands: bool = False,
-    hibernation: bool = False,
-    external_forces: bool = True,
-    collision_wireframe: bool = False,
-) -> Any:
-    """Create ``gs.options.RigidVisOptions`` across Genesis 1.5.0–1.5.1+."""
-
-    link_frame_size_f = float(link_frame_size)
-    contact_force_scale_f = float(contact_force_scale)
-    if not math.isfinite(link_frame_size_f) or link_frame_size_f <= 0.0:
-        raise ValueError("link_frame_size must be positive")
-    if not math.isfinite(contact_force_scale_f) or contact_force_scale_f <= 0.0:
-        raise ValueError("contact_force_scale must be positive")
-
-    rigid_vis_cls = getattr(getattr(gs_module, "options", None), "RigidVisOptions", None)
-    if not callable(rigid_vis_cls):
-        raise GenesisCompatibilityError("Genesis options.RigidVisOptions requires Genesis>=1.5.0.")
-
-    requested: dict[str, Any] = {
-        "link_frames": bool(link_frames),
-        "link_frame_size": link_frame_size_f,
-        "constraints": bool(constraints),
-        "contact_force_scale": contact_force_scale_f,
-        "islands": bool(islands),
-        "hibernation": bool(hibernation),
-        "external_forces": bool(external_forces),
-        "collision_wireframe": bool(collision_wireframe),
-    }
-
-    model_fields = getattr(rigid_vis_cls, "model_fields", None)
-    supported_fields: set[str] | None
-    if isinstance(model_fields, Mapping):
-        supported_fields = set(model_fields)
-    else:
-        try:
-            params = inspect.signature(rigid_vis_cls).parameters
-        except (TypeError, ValueError):
-            supported_fields = None
-        else:
-            if any(param.kind is inspect.Parameter.VAR_KEYWORD for param in params.values()):
-                supported_fields = None
-            else:
-                supported_fields = set(params)
-
-    if supported_fields is None:
-        return rigid_vis_cls(**requested)
-
-    kwargs: dict[str, Any] = {}
-    for field_name, value in requested.items():
-        if field_name in supported_fields:
-            kwargs[field_name] = value
-        elif value != _RIGID_VIS_DEFAULTS[field_name]:
-            raise GenesisCompatibilityError(
-                f"Genesis options.RigidVisOptions does not support {field_name!r}; Genesis>=1.5.1 is required."
-            )
-    return rigid_vis_cls(**kwargs)
 
 
 def make_rigid_options(
@@ -204,7 +124,6 @@ __all__ = [
     "FRICTION_CONES",
     "LINKAGE_MAX_RIGID_SUBSTEP_DT_S",
     "make_rigid_options",
-    "make_rigid_vis_options",
     "validate_linkage_contact_substeps",
     "validate_rigid_physics",
 ]

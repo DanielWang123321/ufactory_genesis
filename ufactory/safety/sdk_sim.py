@@ -12,6 +12,7 @@ from typing import Callable
 
 import numpy as np
 
+from ufactory.kinematics.orientation import quat_angle_rad as _quaternion_angle
 from ufactory.safety.interfaces import CollisionBackend, CollisionResult, KinematicsBackend
 from ufactory.safety.models import SafetyPolicy
 from ufactory.types import FloatArray
@@ -22,27 +23,6 @@ SDK_SIMULATION_EVIDENCE_SCHEMA_VERSION = 2
 # redundant: its firmware may resolve the extra DoF (xArm7 elbow) differently
 # from the host IK while the end effector stays on the commanded pose.
 TASK_SPACE_DOF = 6
-
-
-def _quaternion_angle(a: FloatArray, b: FloatArray) -> float:
-    """Rotation angle (rad) between two xyzw quaternions, robust for small angles."""
-
-    qa_raw = np.asarray(a, dtype=np.float64).reshape(-1)
-    qb_raw = np.asarray(b, dtype=np.float64).reshape(-1)
-    if qa_raw.shape != (4,) or qb_raw.shape != (4,):
-        raise ValueError("quaternions must be finite with nonzero norm")
-    if not np.all(np.isfinite(qa_raw)) or not np.all(np.isfinite(qb_raw)):
-        raise ValueError("quaternions must be finite with nonzero norm")
-    norm_a = float(np.linalg.norm(qa_raw))
-    norm_b = float(np.linalg.norm(qb_raw))
-    if not (math.isfinite(norm_a) and norm_a >= 1e-12 and math.isfinite(norm_b) and norm_b >= 1e-12):
-        raise ValueError("quaternions must be finite with nonzero norm")
-    qa = qa_raw / norm_a
-    qb = qb_raw / norm_b
-    if float(qa @ qb) < 0.0:
-        qb = -qb
-    # |qa - qb| = 2 sin(phi/2), |qa + qb| = 2 cos(phi/2) with cos(phi) = qa.qb; the rotation angle is 2 phi.
-    return 4.0 * math.atan2(float(np.linalg.norm(qa - qb)), float(np.linalg.norm(qa + qb)))
 
 
 def stream_sha256(stream: FloatArray) -> str:

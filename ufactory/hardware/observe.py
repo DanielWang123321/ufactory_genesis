@@ -45,7 +45,7 @@ class HoldObserveSummary:
     joint: int
     duration_s: float
     poll_s: float
-    pin_g_j: float | None
+    ref_g_j: float | None
     abs_err_limit_j: float | None
     segment_a: SegmentStats
     segment_b: SegmentStats
@@ -177,7 +177,7 @@ def analyze_hold_timeseries(
     pose: str,
     duration_s: float,
     poll_s: float,
-    pin_g_j: float | None,
+    ref_g_j: float | None,
     abs_err_limit_j: float | None,
 ) -> HoldObserveSummary:
     joint_idx = joint - 1
@@ -197,8 +197,8 @@ def analyze_hold_timeseries(
     current_a = np.asarray([s.current[joint_idx] for s in samples if s.t_s <= 3.0], dtype=np.float64)
 
     l1_fail = None
-    if pin_g_j is not None and abs_err_limit_j is not None and math.isfinite(seg_a.tau_mean):
-        l1_fail = abs(seg_a.tau_mean - pin_g_j) > abs_err_limit_j
+    if ref_g_j is not None and abs_err_limit_j is not None and math.isfinite(seg_a.tau_mean):
+        l1_fail = abs(seg_a.tau_mean - ref_g_j) > abs_err_limit_j
 
     summary = HoldObserveSummary(
         context=context,
@@ -206,7 +206,7 @@ def analyze_hold_timeseries(
         joint=joint,
         duration_s=duration_s,
         poll_s=poll_s,
-        pin_g_j=pin_g_j,
+        ref_g_j=ref_g_j,
         abs_err_limit_j=abs_err_limit_j,
         segment_a=seg_a,
         segment_b=seg_b,
@@ -267,8 +267,8 @@ def write_timeseries_csv(
 def print_summary(summary: HoldObserveSummary) -> None:
     j = summary.joint
     print(f"\n=== Hold observe: context={summary.context} pose={summary.pose} J{j} ===")
-    if summary.pin_g_j is not None:
-        print(f"pin_G[J{j}] = {summary.pin_g_j:.4f} Nm  abs_err_limit = {summary.abs_err_limit_j:.4f} Nm")
+    if summary.ref_g_j is not None:
+        print(f"ref_G[J{j}] = {summary.ref_g_j:.4f} Nm  abs_err_limit = {summary.abs_err_limit_j:.4f} Nm")
     for label, seg in [("A [0,3s]", summary.segment_a), ("B [3,8s]", summary.segment_b), ("C tail", summary.segment_c)]:
         print(
             f"  segment {label}: n={seg.n} "
@@ -281,7 +281,7 @@ def print_summary(summary: HoldObserveSummary) -> None:
     )
     if summary.l1_fail_segment_a is not None:
         verdict = "FAIL" if summary.l1_fail_segment_a else "PASS"
-        print(f"  L1 using segment-A tau mean vs pin_G: {verdict}")
+        print(f"  L1 using segment-A tau mean vs ref_G: {verdict}")
     print(f"  interpretation: {summary.interpretation}")
 
 
