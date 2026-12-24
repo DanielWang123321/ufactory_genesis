@@ -326,3 +326,63 @@ def test_blend_radius_clamp_and_strict_limit_enforcement() -> None:
             label="neg_radius",
             ik_solver=_linear_ik,
         )
+
+
+def test_inplace_ik_mutation_and_zero_radius_corner_first_step_jump() -> None:
+    def _inplace_flip_ik(_t: np.ndarray, q_seed: np.ndarray) -> tuple[np.ndarray, float, float]:
+        q_seed[0] = math.pi
+        return q_seed, 0.0, 0.0
+
+    # Straight segment must copy q_prev so an in-place mutating IK solver cannot hide a 180 deg jump.
+    with pytest.raises(RuntimeError, match=r"step 0 jump 180\.00 deg > 20\.0 deg"):
+        check_cartesian_segment_clearance(
+            _StubBackend(),
+            (0.30, 0.0, 0.30),
+            0.0,
+            (0.35, 0.0, 0.30),
+            0.0,
+            np.zeros(6),
+            label="inplace_seg",
+            ik_solver=_inplace_flip_ik,
+            samples=4,
+            max_step_deg=20.0,
+        )
+
+    # Zero-radius corner sits directly at pc, so a 0 -> 180 deg jump at i == 0 must be rejected,
+    # and with a wide jump threshold must report max_dq_deg == 180.0 (not 0.0).
+    pa = (0.30, 0.0, 0.20)
+    pc = (0.30, 0.0, 0.30)
+    pb = (0.30, 0.10, 0.30)
+    with pytest.raises(RuntimeError, match=r"step 0 jump 180\.00 deg > 20\.0 deg"):
+        check_blended_corner_clearance(
+            _StubBackend(),
+            pa,
+            pc,
+            pb,
+            0.0,
+            0.0,
+            0.0,
+            np.zeros(6),
+            radius_m=0.0,
+            label="zero_radius_jump",
+            ik_solver=_inplace_flip_ik,
+            samples=4,
+            max_step_deg=20.0,
+        )
+
+    res = check_blended_corner_clearance(
+        _StubBackend(),
+        pa,
+        pc,
+        pb,
+        0.0,
+        0.0,
+        0.0,
+        np.zeros(6),
+        radius_m=0.0,
+        label="zero_radius_measure",
+        ik_solver=_inplace_flip_ik,
+        samples=4,
+        max_step_deg=200.0,
+    )
+    assert res.max_dq_deg == pytest.approx(180.0)

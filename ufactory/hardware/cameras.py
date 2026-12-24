@@ -48,7 +48,19 @@ def rs_extrinsics_to_matrix(extrinsics: Any) -> FloatArray:
 def rs_intrinsics_to_model(intr: Any) -> CameraIntrinsics:
     """Convert a ``pyrealsense2`` ``intrinsics`` object to :class:`CameraIntrinsics`."""
     raw_model = getattr(intr.model, "name", str(intr.model))
-    coeffs = tuple(float(c) for c in intr.coeffs)
+    model = normalize_distortion_model(raw_model)
+    raw_coeffs = tuple(float(c) for c in intr.coeffs)
+    if model == "pinhole":
+        coeffs: tuple[float, ...] = ()
+    elif model == "kannala_brandt":
+        if len(raw_coeffs) == 5:
+            if raw_coeffs[4] != 0.0:
+                raise ValueError(f"RealSense kannala_brandt expected trailing zero 5th coeff, got {raw_coeffs}")
+            coeffs = raw_coeffs[:4]
+        else:
+            coeffs = raw_coeffs
+    else:
+        coeffs = raw_coeffs
     return CameraIntrinsics(
         width=int(intr.width),
         height=int(intr.height),
@@ -56,7 +68,7 @@ def rs_intrinsics_to_model(intr: Any) -> CameraIntrinsics:
         fy=float(intr.fy),
         cx=float(intr.ppx),
         cy=float(intr.ppy),
-        distortion_model=normalize_distortion_model(raw_model),
+        distortion_model=model,
         coeffs=coeffs,
     )
 
@@ -235,8 +247,28 @@ class RealSenseCamera:
 
 
 def _ob_intrinsics_to_model(intr: Any, dist: Any) -> CameraIntrinsics:
-    coeffs = tuple(float(getattr(dist, name, 0.0)) for name in ("k1", "k2", "p1", "p2", "k3", "k4", "k5", "k6"))
     model_raw = getattr(dist, "model", "brown_conrady")
+    model = normalize_distortion_model(str(model_raw))
+    k1 = float(getattr(dist, "k1", 0.0))
+    k2 = float(getattr(dist, "k2", 0.0))
+    p1 = float(getattr(dist, "p1", 0.0))
+    p2 = float(getattr(dist, "p2", 0.0))
+    k3 = float(getattr(dist, "k3", 0.0))
+    k4 = float(getattr(dist, "k4", 0.0))
+    k5 = float(getattr(dist, "k5", 0.0))
+    k6 = float(getattr(dist, "k6", 0.0))
+    if model == "pinhole":
+        coeffs: tuple[float, ...] = ()
+    elif model == "kannala_brandt":
+        if any(c != 0.0 for c in (p1, p2, k5, k6)):
+            raise ValueError(f"Orbbec kannala_brandt expected zero p1/p2/k5/k6, got p1={p1}, p2={p2}, k5={k5}, k6={k6}")
+        coeffs = (k1, k2, k3, k4)
+    elif model in ("inverse_brown_conrady", "modified_brown_conrady"):
+        if any(c != 0.0 for c in (k4, k5, k6)):
+            raise ValueError(f"Orbbec {model} expected zero k4/k5/k6, got k4={k4}, k5={k5}, k6={k6}")
+        coeffs = (k1, k2, p1, p2, k3)
+    else:
+        coeffs = (k1, k2, p1, p2, k3, k4, k5, k6)
     return CameraIntrinsics(
         width=int(intr.width),
         height=int(intr.height),
@@ -244,7 +276,7 @@ def _ob_intrinsics_to_model(intr: Any, dist: Any) -> CameraIntrinsics:
         fy=float(intr.fy),
         cx=float(intr.cx),
         cy=float(intr.cy),
-        distortion_model=normalize_distortion_model(str(model_raw)),
+        distortion_model=model,
         coeffs=coeffs,
     )
 

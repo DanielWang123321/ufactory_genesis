@@ -238,7 +238,7 @@ def check_cartesian_segment_clearance(
         alpha = i / int(samples)
         pos_i = (1.0 - alpha) * p0 + alpha * p1
         yaw_i = yaw_s + alpha * dyaw_deg
-        q_i, pe, re = ik_solver(flange_down_target_matrix(pos_i, yaw_i), q_prev)
+        q_i, pe, re = ik_solver(flange_down_target_matrix(pos_i, yaw_i), q_prev.copy())
         q_i = np.asarray(q_i, dtype=np.float64).reshape(-1)
         if not np.all(np.isfinite(q_i)):
             raise RuntimeError(f"Cartesian segment {label!r} step {i} returned non-finite joint values")
@@ -271,7 +271,7 @@ def check_cartesian_segment_clearance(
                 f"({res.link_a}<->{res.link_b}, env={res.environment})"
             )
         max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_init)))))
-        q_prev = q_i
+        q_prev = q_i.copy()
     return CartesianPreflightResult(
         label=label,
         max_dq_deg=max_dq_deg,
@@ -366,8 +366,9 @@ def check_blended_corner_clearance(
     d_yc_in = -(r_eff / d_in) * dyaw_in
     d_yc_out = (r_eff / d_out) * dyaw_out
 
-    q_prev = _require_finite_array(q_corner, f"Blended corner {label!r} q_corner").copy().reshape(-1)
-    q_first: FloatArray | None = None
+    q_corner_arr = _require_finite_array(q_corner, f"Blended corner {label!r} q_corner").copy().reshape(-1)
+    q_prev = q_corner_arr.copy()
+    q_ref: FloatArray | None = q_corner_arr if r_eff == 0.0 else None
     max_dq_deg = 0.0
     min_dist = math.inf
     min_ee_z = math.inf
@@ -378,7 +379,7 @@ def check_blended_corner_clearance(
         omt = 1.0 - t
         pos_i = (omt * omt) * p_in + (2.0 * omt * t) * pc + (t * t) * p_out
         yaw_i = yaw_c + (omt * omt) * d_yc_in + (t * t) * d_yc_out
-        q_i, pe, re = ik_solver(flange_down_target_matrix(pos_i, yaw_i), q_prev)
+        q_i, pe, re = ik_solver(flange_down_target_matrix(pos_i, yaw_i), q_prev.copy())
         q_i = np.asarray(q_i, dtype=np.float64).reshape(-1)
         if not np.all(np.isfinite(q_i)):
             raise RuntimeError(f"Blended corner {label!r} step {i} returned non-finite joint values")
@@ -389,7 +390,7 @@ def check_blended_corner_clearance(
                 f"Blended corner {label!r} step {i} IK failed: {pe_val * 1000:.2f} mm / {re_val:.2f} deg"
             )
         _check_joint_abs_limits(q_i, joint_abs_limits_deg, f"Blended corner {label!r} step {i}")
-        if i > 0:
+        if i > 0 or r_eff == 0.0:
             step_deg = float(np.max(np.abs(np.degrees(q_i - q_prev))))
             if not math.isfinite(step_deg) or step_deg > max_step:
                 raise RuntimeError(f"Blended corner {label!r} step {i} jump {step_deg:.2f} deg > {max_step:.1f} deg")
@@ -411,10 +412,10 @@ def check_blended_corner_clearance(
                 f"{res.min_distance_m * 1000:.1f} mm < {min_clear * 1000:.1f} mm "
                 f"({res.link_a}<->{res.link_b}, env={res.environment})"
             )
-        if q_first is None:
-            q_first = q_i.copy()
-        max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_first)))))
-        q_prev = q_i
+        if q_ref is None:
+            q_ref = q_i.copy()
+        max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_ref)))))
+        q_prev = q_i.copy()
     return CartesianPreflightResult(
         label=label,
         max_dq_deg=max_dq_deg,

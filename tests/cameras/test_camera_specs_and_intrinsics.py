@@ -707,3 +707,126 @@ def test_kannala_brandt_zero_coeffs_and_brown_conrady_12_14_match_opencv() -> No
                 CameraIntrinsics(
                     640, 480, 500.0, 500.0, 320.0, 240.0, distortion_model=bad_model, coeffs=(0.0,) * bad_len
                 )
+
+
+def test_sdk_intrinsics_adapters_handle_kannala_brandt4_and_orbbec_models() -> None:
+    from types import SimpleNamespace
+
+    from ufactory.hardware.cameras import _ob_intrinsics_to_model
+
+    assert normalize_distortion_model("distortion.kannala_brandt4") == "kannala_brandt"
+    assert normalize_distortion_model("OBCameraDistortionModel.KANNALA_BRANDT4") == "kannala_brandt"
+
+    # RealSense 5-element kannala_brandt4 -> 4 coeffs; non-zero 5th coeff rejected.
+    rs_kb = SimpleNamespace(
+        width=848,
+        height=480,
+        fx=420.0,
+        fy=420.0,
+        ppx=424.0,
+        ppy=240.0,
+        model=SimpleNamespace(name="kannala_brandt4"),
+        coeffs=[0.04, -0.01, 0.002, -0.0005, 0.0],
+    )
+    m_rs = rs_intrinsics_to_model(rs_kb)
+    assert m_rs.distortion_model == "kannala_brandt"
+    assert m_rs.coeffs == pytest.approx((0.04, -0.01, 0.002, -0.0005))
+
+    rs_kb_bad = SimpleNamespace(**{**rs_kb.__dict__, "coeffs": [0.04, -0.01, 0.002, -0.0005, 0.01]})
+    with pytest.raises(ValueError, match="trailing zero 5th coeff"):
+        rs_intrinsics_to_model(rs_kb_bad)
+
+    rs_none = SimpleNamespace(**{**rs_kb.__dict__, "model": SimpleNamespace(name="none"), "coeffs": [0.0] * 5})
+    assert rs_intrinsics_to_model(rs_none).distortion_model == "pinhole"
+
+    # Orbbec: NONE, MODIFIED_BROWN_CONRADY, INVERSE_BROWN_CONRADY, BROWN_CONRADY, BROWN_CONRADY_K6, KANNALA_BRANDT4.
+    ob_intr = SimpleNamespace(width=640, height=480, fx=500.0, fy=500.0, cx=320.0, cy=240.0)
+    for ob_model, exp_model, exp_coeffs in (
+        ("OBCameraDistortionModel.NONE", "pinhole", ()),
+        ("OBCameraDistortionModel.MODIFIED_BROWN_CONRADY", "modified_brown_conrady", (0.1, -0.2, 0.001, -0.002, 0.03)),
+        ("OBCameraDistortionModel.INVERSE_BROWN_CONRADY", "inverse_brown_conrady", (0.1, -0.2, 0.001, -0.002, 0.03)),
+    ):
+        ob_dist = SimpleNamespace(model=ob_model, k1=0.1, k2=-0.2, p1=0.001, p2=-0.002, k3=0.03, k4=0.0, k5=0.0, k6=0.0)
+        out = _ob_intrinsics_to_model(ob_intr, ob_dist)
+        assert out.distortion_model == exp_model
+        assert out.coeffs == pytest.approx(exp_coeffs)
+
+    ob_kb = SimpleNamespace(
+        model="OBCameraDistortionModel.KANNALA_BRANDT4",
+        k1=0.04,
+        k2=-0.01,
+        k3=0.002,
+        k4=-0.0005,
+        k5=0.0,
+        k6=0.0,
+        p1=0.0,
+        p2=0.0,
+    )
+    out_kb = _ob_intrinsics_to_model(ob_intr, ob_kb)
+    assert out_kb.distortion_model == "kannala_brandt"
+    assert out_kb.coeffs == pytest.approx((0.04, -0.01, 0.002, -0.0005))
+
+    # Non-zero extra terms must fail closed instead of being silently dropped.
+    with pytest.raises(ValueError, match="expected zero k4/k5/k6"):
+        _ob_intrinsics_to_model(
+            ob_intr,
+            SimpleNamespace(
+                model="OBCameraDistortionModel.MODIFIED_BROWN_CONRADY",
+                k1=0.1,
+                k2=0.0,
+                p1=0.0,
+                p2=0.0,
+                k3=0.0,
+                k4=0.05,
+                k5=0.0,
+                k6=0.0,
+            ),
+        )
+    with pytest.raises(ValueError, match="expected zero p1/p2/k5/k6"):
+        _ob_intrinsics_to_model(
+            ob_intr,
+            SimpleNamespace(
+                model="OBCameraDistortionModel.KANNALA_BRANDT4",
+                k1=0.04,
+                k2=0.0,
+                k3=0.0,
+                k4=0.0,
+                k5=0.0,
+                k6=0.0,
+                p1=0.01,
+                p2=0.0,
+            ),
+        )
+
+    # Also test real pyrealsense2 and pyorbbecsdk objects when installed.
+    try:
+        import pyrealsense2 as rs
+    except ImportError:
+        rs = None
+    if rs is not None:
+        r_i = rs.intrinsics()
+        r_i.width, r_i.height = 848, 480
+        r_i.fx, r_i.fy, r_i.ppx, r_i.ppy = 420.0, 420.0, 424.0, 240.0
+        r_i.model = rs.distortion.kannala_brandt4
+        r_i.coeffs = [0.04, -0.01, 0.002, -0.0005, 0.0]
+        assert rs_intrinsics_to_model(r_i).distortion_model == "kannala_brandt"
+
+    try:
+        import pyorbbecsdk as ob
+    except ImportError:
+        ob = None
+    if ob is not None:
+        oi = ob.OBCameraIntrinsic()
+        oi.width, oi.height, oi.fx, oi.fy, oi.cx, oi.cy = 640, 480, 500.0, 500.0, 320.0, 240.0
+        for enum_val, expected in (
+            (ob.OBCameraDistortionModel.NONE, "pinhole"),
+            (ob.OBCameraDistortionModel.MODIFIED_BROWN_CONRADY, "modified_brown_conrady"),
+            (ob.OBCameraDistortionModel.INVERSE_BROWN_CONRADY, "inverse_brown_conrady"),
+            (ob.OBCameraDistortionModel.BROWN_CONRADY, "brown_conrady"),
+            (ob.OBCameraDistortionModel.BROWN_CONRADY_K6, "brown_conrady"),
+            (ob.OBCameraDistortionModel.KANNALA_BRANDT4, "kannala_brandt"),
+        ):
+            od = ob.OBCameraDistortion()
+            od.model = enum_val
+            od.k1 = 0.05
+            assert _ob_intrinsics_to_model(oi, od).distortion_model == expected

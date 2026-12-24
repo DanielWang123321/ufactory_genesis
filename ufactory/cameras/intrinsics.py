@@ -41,7 +41,7 @@ def normalize_distortion_model(raw: object) -> str:
         return "pinhole"
     if text in ("brown_conrady_k6", "plumb_bob", "rational_polynomial"):
         return "brown_conrady"
-    if text in ("fisheye", "equidistant", "kannala_brandt_4"):
+    if text in ("fisheye", "equidistant", "kannala_brandt_4", "kannala_brandt4"):
         return "kannala_brandt"
     if text not in SUPPORTED_DISTORTION_MODELS:
         raise ValueError(f"Unsupported distortion model: {raw!r} (normalized={text!r})")
