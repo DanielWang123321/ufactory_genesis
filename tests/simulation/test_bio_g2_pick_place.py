@@ -1000,3 +1000,25 @@ def test_collision_audit_detects_self_penetration():
         assert collision["first"].startswith("link2") and "left_finger" in collision["second"]
     assert result["min_distance_mm"]["self"] < -10
     assert result["min_distance_mm"]["table"] > 100 and result["min_distance_mm"]["nest"] > 100
+
+
+def test_collision_audit_rejects_nan_left_finger_and_empty_samples():
+    pytest.importorskip("mujoco")
+    from ufactory.simulation.bio_g2_collision import audit_collisions
+    from ufactory.trajectory.bio_g2_frames import BioG2TaskFrames
+
+    frames = BioG2TaskFrames.load("xarm6")
+    with pytest.raises(ValueError, match="no auditable samples"):
+        audit_collisions(frames, {"initial_arm_q_rad": None, "executed": []})
+
+    row = {
+        "target_index": 0,
+        "phase": "approach",
+        "right_finger_m": 0.0,
+        "left_finger_m": float("nan"),
+    }
+    for name, val in zip(frames.runtime.arm.joint_names, frames.ik_seed, strict=True):
+        row[f"target_{name}_rad"] = float(val)
+        row[f"actual_{name}_rad"] = float(val)
+    with pytest.raises(ValueError, match="non-finite left finger"):
+        audit_collisions(frames, {"initial_arm_q_rad": None, "executed": [row]})

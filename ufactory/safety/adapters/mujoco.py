@@ -380,7 +380,10 @@ class MujocoCollisionBackend:
 
     def set_qpos_and_kinematics(self, qpos: FloatArray) -> None:
         """Write a full MuJoCo ``qpos`` vector directly and update forward kinematics."""
-        self.data.qpos[:] = np.asarray(qpos, dtype=np.float64)
+        arr = np.asarray(qpos, dtype=np.float64).reshape(-1)
+        if arr.shape != (int(self.model.nq),) or not np.all(np.isfinite(arr)):
+            raise ValueError(f"qpos must contain {int(self.model.nq)} finite values")
+        self.data.qpos[:] = arr
         self.mujoco.mj_kinematics(self.model, self.data)
 
     def pair_distance(self, pair: CollisionPairSpec, *, distmax: float = 1e6) -> float:

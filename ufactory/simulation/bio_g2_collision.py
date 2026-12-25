@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -106,13 +107,21 @@ def audit_collisions(
             arm = [row[f"{kind}_{name}_rad"] for name in frames.runtime.arm.joint_names]
             samples.append((kind, row["target_index"], row["phase"], arm, right, -right if kind == "target" else left))
 
+    if not samples:
+        raise ValueError("joint_artifact contains no auditable samples")
+
     minima = {"self": float("inf"), "table": float("inf"), "nest": float("inf")}
     collisions = []
     max_tcp_error_mm = 0.0
     distance_queries = 0
     for kind, index, phase, arm, right, left in samples:
+        left_val = float(left)
+        if not math.isfinite(left_val):
+            raise ValueError(f"non-finite left finger position at {kind} sample {index}: {left!r}")
         q_full = backend.full_q(np.asarray(arm, dtype=np.float64), gripper_drive=float(right))
-        q_full[left_idx] = float(left)
+        q_full[left_idx] = left_val
+        if not np.all(np.isfinite(q_full)):
+            raise ValueError(f"non-finite joint configuration at {kind} sample {index}")
         backend.set_qpos_and_kinematics(q_full)
 
         if len(pairs):
@@ -137,6 +146,10 @@ def audit_collisions(
             if not exhaustive and bounds[pair_idx] > 1e-12 and bounds[pair_idx] * 1000 >= minima[category]:
                 continue
             distance = backend.pair_distance(pair)
+            if not math.isfinite(distance):
+                raise RuntimeError(
+                    f"MuJoCo returned non-finite distance for {pair.geometry_a}/{pair.geometry_b} at {kind} sample {index}"
+                )
             distance_queries += 1
             minima[category] = min(minima[category], distance * 1000)
             if distance < -1e-6:

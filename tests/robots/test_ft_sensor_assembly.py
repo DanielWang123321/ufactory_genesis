@@ -275,7 +275,7 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
 
     # 4. Flange-subtree internal clearance sweep with ft_sensor_ai1500 (+ optional d435)
     #    using fusestatic=False + mj_geomDistance so static-to-static and static-to-first-link pairs are checked.
-    from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph
+    from _urdf_mimic import resolve_urdf_mimic_qpos
 
     for ee, acc in itertools.product(
         ("gripper_g2", "vacuum_gripper", "robotiq_2f_85", "robotiq_2f_140"), (None, "d435")
@@ -302,7 +302,6 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
         spec.compiler.fusestatic = False
         model = spec.compile()
         data = mujoco.MjData(model)
-        graph = build_urdf_kinematic_graph(root_xml)
         tool = urdf_subtree_links(root_xml, "link6")
         adjacent = {
             frozenset((str(parent.get("link")), str(child.get("link"))))
@@ -327,12 +326,7 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
             name: [gid for gid in range(model.ngeom) if str(model.body(model.geom_bodyid[gid]).name) == name]
             for name in other_links
         }
-        mimic_ids = []
-        for child, parent, mult, offset in graph.mimic_joints:
-            cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
-            pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
-            if cid >= 0 and pid >= 0:
-                mimic_ids.append((int(model.jnt_qposadr[cid]), int(model.jnt_qposadr[pid]), mult, offset))
+        mimic_ids = resolve_urdf_mimic_qpos(mujoco, model, root_xml)
         drive_adr = (
             int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, drive_name)) if drive_name is not None else None
         )

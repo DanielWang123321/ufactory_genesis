@@ -44,3 +44,17 @@ def test_g2_linkage_geometry_pad_tip_z_matches_urdf() -> None:
     assert G2_LINKAGE_GEOMETRY.base_joint_z_m == pytest.approx(parsed.base_joint_z_m, abs=1e-9)
     assert G2_LINKAGE_GEOMETRY.pad_tip_z_m == pytest.approx(parsed.pad_tip_z_m, abs=1e-9)
     assert G2_LINKAGE_GEOMETRY.pad_tip_z_m > G2_LINKAGE_GEOMETRY.pad_center_z_m
+
+
+def test_g2_linkage_geometry_preserves_v040_seven_positional_args() -> None:
+    legacy = G2LinkageGeometry(
+        0.035,
+        0.035465,
+        0.042039,
+        -0.02600320242345333,
+        0.041003202088177204,
+        G2_LINKAGE_GEOMETRY.drive_lower_rad,
+        G2_LINKAGE_GEOMETRY.drive_upper_rad,
+    )
+    assert legacy.pad_gap_m(legacy.drive_lower_rad) == pytest.approx(0.084, abs=1e-6)
+    assert legacy == G2_LINKAGE_GEOMETRY

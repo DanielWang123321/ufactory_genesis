@@ -139,6 +139,26 @@ def test_compare_lock_to_installed_respects_false_markers() -> None:
     assert result["missing"] == []
 
 
+def _valid_evidence_report(mode: str, commit: str, *, dirty: bool = False) -> dict[str, object]:
+    from ufactory.quality.project_check import ROBOT_KEYS
+
+    if mode == "sim":
+        checks = [{"name": "fast", "status": "PASS"}, {"name": "pytest-sim", "status": "PASS"}]
+    elif mode == "deep":
+        checks = [{"name": "pytest-deep", "status": "PASS"}]
+    elif mode in ("sdk-sim", "hardware"):
+        checks = [{"name": f"{mode}-{key}-0", "status": "PASS"} for key in ROBOT_KEYS]
+    else:
+        raise ValueError(mode)
+    return {
+        "schema_version": 1,
+        "mode": mode,
+        "passed": True,
+        "git": {"commit": commit, "dirty": dirty},
+        "checks": checks,
+    }
+
+
 def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypatch) -> None:
     import json
 
@@ -148,7 +168,7 @@ def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypat
     evidence = tmp_path / "reports" / "project-check"
     evidence.mkdir(parents=True)
     for mode in ("sim", "sdk-sim", "hardware"):
-        report = {"passed": True, "git": {"commit": "abc123", "dirty": False}}
+        report = _valid_evidence_report(mode, "abc123")
         (evidence / f"20261209_000000_{mode}.json").write_text(json.dumps(report), encoding="utf-8")
     check = ProjectCheck(tmp_path, "release")
     check.commit, check.dirty = "abc123", False
@@ -165,7 +185,7 @@ def test_release_requires_deep_evidence_for_the_commit(tmp_path: Path, monkeypat
     assert check.report()["passed"] is False
 
     (evidence / "20261209_000000_deep.json").write_text(
-        json.dumps({"passed": True, "git": {"commit": "abc123", "dirty": False}}), encoding="utf-8"
+        json.dumps(_valid_evidence_report("deep", "abc123")), encoding="utf-8"
     )
     check.results = []
     check.release("1.2.3")
@@ -215,13 +235,22 @@ def test_release_rejects_dirty_and_legacy_reports_and_reuses_clean_docs_descenda
     legacy_deep = evidence / "20261210_020000_deep.json"
     clean_ancestor_deep = evidence / "20261210_030000_deep.json"
     dirty_ancestor_deep = evidence / "20261210_040000_deep.json"
-    dirty_deep.write_text(json.dumps({"passed": True, "git": {"commit": "head2", "dirty": True}}), encoding="utf-8")
-    legacy_deep.write_text(json.dumps({"passed": True, "git": {"commit": "head2"}}), encoding="utf-8")
-    clean_ancestor_deep.write_text(
-        json.dumps({"passed": True, "git": {"commit": "docs_base", "dirty": False}}), encoding="utf-8"
+    dirty_deep.write_text(json.dumps(_valid_evidence_report("deep", "head2", dirty=True)), encoding="utf-8")
+    legacy_deep.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "deep",
+                "passed": True,
+                "git": {"commit": "head2"},
+                "checks": [{"name": "pytest-deep", "status": "PASS"}],
+            }
+        ),
+        encoding="utf-8",
     )
+    clean_ancestor_deep.write_text(json.dumps(_valid_evidence_report("deep", "docs_base")), encoding="utf-8")
     dirty_ancestor_deep.write_text(
-        json.dumps({"passed": True, "git": {"commit": "docs_base", "dirty": True}}), encoding="utf-8"
+        json.dumps(_valid_evidence_report("deep", "docs_base", dirty=True)), encoding="utf-8"
     )
 
     monkeypatch.setattr(
@@ -600,3 +629,97 @@ def test_packaging_orchestration_missing_tools_dirty_source_and_clean_flow(
     assert [r.name for r in clean.results] == list(PACKAGING_CHECK_NAMES)
     assert all(r.status == "PASS" for r in clean.results)
     assert clean.report()["passed"] is True
+
+
+def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_reports(tmp_path: Path) -> None:
+    import json
+
+    from ufactory.quality.project_check import ROBOT_KEYS, ProjectCheck
+
+    evidence = tmp_path / "reports" / "project-check"
+    evidence.mkdir(parents=True)
+    commit = "head_strict"
+
+    # 1. Renamed empty fast report pretending to be hardware
+    (evidence / "renamed_hardware.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "fast",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # 2. Hardware report missing one robot
+    (evidence / "missing_robot_hardware.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "hardware",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [{"name": f"hardware-{key}-0", "status": "PASS"} for key in ROBOT_KEYS[:-1]],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # 3. Hardware report with one non-PASS check despite passed=True
+    (evidence / "failed_item_hardware.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "hardware",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [
+                    *[{"name": f"hardware-{key}-0", "status": "PASS"} for key in ROBOT_KEYS],
+                    {"name": "hardware-lite6-1", "status": "FAIL"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # 4. Wrong schema_version
+    bad_schema = _valid_evidence_report("sim", commit)
+    bad_schema["schema_version"] = 2
+    (evidence / "bad_schema_sim.json").write_text(json.dumps(bad_schema), encoding="utf-8")
+    # 5. Sim report missing pytest-sim
+    (evidence / "no_pytest_sim.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "sim",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [{"name": "fast", "status": "PASS"}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    # 6. Deep report with empty checks
+    (evidence / "empty_deep.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "deep",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    checker = ProjectCheck(tmp_path, "release")
+    checker.commit, checker.dirty = commit, False
+    assert checker._collect_evidence("hardware") == []
+    assert checker._collect_evidence("sim") == []
+    assert checker._collect_evidence("deep") == []
+
+    # Valid hardware report passes
+    valid_hw = evidence / "valid_hardware.json"
+    valid_hw.write_text(json.dumps(_valid_evidence_report("hardware", commit)), encoding="utf-8")
+    assert checker._collect_evidence("hardware") == [str(valid_hw)]

@@ -209,6 +209,49 @@ def test_read_report_records_supports_legacy_v2_csv(tmp_path: Path):
     assert record["abs_err"] == [2.0]
 
 
+def test_read_report_records_distinguishes_v4_and_v5_csv_and_jsonl(tmp_path: Path):
+    import json
+
+    assert REPORT_SCHEMA_VERSION == "5"
+    csv_v4 = tmp_path / "v4.csv"
+    csv_v4.write_text(
+        "schema_version,pose,status,torque_l2_err_nm,pin_G_l2_nm,q_cmd_J1_rad,genesis_tau_J1_nm,sdk_tau_mean_J1_nm,abs_err_J1_nm\n"
+        "4,home,PASS,1.5,12.0,0.0,3.5,2.0,1.5\n",
+        encoding="utf-8",
+    )
+    csv_v5 = tmp_path / "v5.csv"
+    csv_v5.write_text(
+        "schema_version,pose,status,torque_l2_err_nm,ref_G_l2_nm,q_cmd_J1_rad,genesis_tau_J1_nm,sdk_tau_mean_J1_nm,abs_err_J1_nm\n"
+        "5,home,PASS,1.2,12.0,0.0,3.2,2.0,1.2\n",
+        encoding="utf-8",
+    )
+    rec_v4 = read_report_records(csv_v4)[0]
+    rec_v5 = read_report_records(csv_v5)[0]
+    assert rec_v4["schema_version"] == "4" and rec_v4["l2_err"] == pytest.approx(1.5)
+    assert rec_v5["schema_version"] == "5" and rec_v5["l2_err"] == pytest.approx(1.2)
+
+    jsonl_v4 = tmp_path / "v4.jsonl"
+    jsonl_v4.write_text(
+        json.dumps({"type": "run_config", "data": {"version": "4"}})
+        + "\n"
+        + json.dumps({"type": "sample", "data": {"pose": "home", "pin_G_l2": 12.0, "l2_err": 1.5}})
+        + "\n",
+        encoding="utf-8",
+    )
+    jsonl_v5 = tmp_path / "v5.jsonl"
+    jsonl_v5.write_text(
+        json.dumps({"type": "run_config", "data": {"version": "5"}})
+        + "\n"
+        + json.dumps({"type": "sample", "data": {"pose": "home", "ref_G_l2": 12.0, "l2_err": 1.2}})
+        + "\n",
+        encoding="utf-8",
+    )
+    j4 = read_report_records(jsonl_v4)[0]
+    j5 = read_report_records(jsonl_v5)[0]
+    assert j4["_schema_version"] == "4" and "pin_G_l2" in j4
+    assert j5["_schema_version"] == "5" and "ref_G_l2" in j5
+
+
 def test_failure_detail_prints_theory_sdk_and_thresholds(capsys):
     runtime = get_robot_runtime_profile("xarm7")
     pose = SafePose("5", np.zeros(7), 500.0)

@@ -194,6 +194,7 @@ def create_wrist_depth_sensor_options(
     intrinsics: CameraIntrinsics | None = None,
     min_range: float = 0.0,
     max_range: float | None = None,
+    no_hit_value: float | None = 0.0,
     return_world_frame: bool = False,
     ray_start_offset_m: float = 0.01,
 ) -> Any:
@@ -238,6 +239,7 @@ def create_wrist_depth_sensor_options(
         euler_offset=euler_deg,
         min_range=float(min_range),
         max_range=float(mount.far if max_range is None else max_range),
+        no_hit_value=None if no_hit_value is None else float(no_hit_value),
         return_world_frame=bool(return_world_frame),
     )
 
@@ -248,19 +250,53 @@ def read_wrist_depth_m(
     ray_start_offset_m: float = 0.01,
     to_optical_z: bool = False,
     intrinsics: CameraIntrinsics | None = None,
+    no_hit_value: float | None = None,
+    invalid_value: float = 0.0,
 ) -> NDArray[np.float32]:
-    """Read a ``DepthCamera`` image as meters from the true optical origin (optionally optical Z)."""
-    dist = sensor.read_image().detach().cpu().numpy().astype(np.float32) + np.float32(ray_start_offset_m)
-    if not to_optical_z:
-        return np.asarray(dist, dtype=np.float32)
-    if intrinsics is None:
-        raise ValueError("intrinsics is required when to_optical_z=True")
-    u = np.arange(intrinsics.width, dtype=np.float32)[None, :]
-    v = np.arange(intrinsics.height, dtype=np.float32)[:, None]
-    x = (u - np.float32(intrinsics.cx)) / np.float32(intrinsics.fx)
-    y = (v - np.float32(intrinsics.cy)) / np.float32(intrinsics.fy)
-    cos_theta = 1.0 / np.sqrt(1.0 + x * x + y * y)
-    return np.asarray(dist * cos_theta, dtype=np.float32)
+    """Read a ``DepthCamera`` image as meters from the true optical origin (optionally optical Z).
+
+    Missed rays (non-finite, ``<= 0``, or equal to ``no_hit_value`` / ``max_range``) are masked
+    before applying ``ray_start_offset_m`` and optical-Z projection so missed pixels remain at
+    ``invalid_value`` instead of shrinking into the valid stereo depth range.
+    """
+    raw_img = sensor.read_image()
+    if hasattr(raw_img, "detach"):
+        raw_img = raw_img.detach()
+    if hasattr(raw_img, "cpu"):
+        raw_img = raw_img.cpu()
+    raw = np.asarray(raw_img.numpy() if hasattr(raw_img, "numpy") else raw_img, dtype=np.float32)
+
+    opts = getattr(sensor, "options", None)
+    if opts is None:
+        opts = getattr(sensor, "_options", None)
+    opt_no_hit = getattr(opts, "no_hit_value", None) if opts is not None else getattr(sensor, "no_hit_value", None)
+    opt_max_range = getattr(opts, "max_range", None) if opts is not None else getattr(sensor, "max_range", None)
+    sentinel = no_hit_value if no_hit_value is not None else (opt_no_hit if opt_no_hit is not None else opt_max_range)
+
+    invalid = (~np.isfinite(raw)) | (raw <= np.float32(0.0))
+    if sentinel is not None:
+        sentinel_f = float(sentinel)
+        if math.isfinite(sentinel_f):
+            invalid |= np.isclose(raw, np.float32(sentinel_f), rtol=1e-5, atol=1e-6)
+    if opt_max_range is not None:
+        max_r = float(opt_max_range)
+        if math.isfinite(max_r) and (
+            sentinel is None
+            or (math.isfinite(float(sentinel)) and math.isclose(float(sentinel), max_r, rel_tol=1e-5, abs_tol=1e-6))
+        ):
+            invalid |= raw >= np.float32(max_r) - np.float32(1e-6)
+
+    dist = raw + np.float32(ray_start_offset_m)
+    if to_optical_z:
+        if intrinsics is None:
+            raise ValueError("intrinsics is required when to_optical_z=True")
+        u = np.arange(intrinsics.width, dtype=np.float32)[None, :]
+        v = np.arange(intrinsics.height, dtype=np.float32)[:, None]
+        x = (u - np.float32(intrinsics.cx)) / np.float32(intrinsics.fx)
+        y = (v - np.float32(intrinsics.cy)) / np.float32(intrinsics.fy)
+        cos_theta = 1.0 / np.sqrt(1.0 + x * x + y * y)
+        dist = dist * cos_theta
+    return np.asarray(np.where(invalid, np.float32(invalid_value), dist), dtype=np.float32)
 
 
 def apply_stereo_depth_model(

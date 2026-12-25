@@ -101,11 +101,15 @@ def validate_sdk_simulation(
                 f"firmware/shadow joint error {max_joint_error:.6g} rad exceeds "
                 f"{policy.max_shadow_joint_error_rad:.6g} rad"
             )
-        if joint_lower_rad is not None and joint_upper_rad is not None:
+        if (joint_lower_rad is None) != (joint_upper_rad is None):
+            failures.append("joint_lower_rad and joint_upper_rad must both be provided")
+        elif joint_lower_rad is not None and joint_upper_rad is not None:
             lower = np.asarray(joint_lower_rad, dtype=np.float64).reshape(-1) + policy.joint_limit_margin_rad
             upper = np.asarray(joint_upper_rad, dtype=np.float64).reshape(-1) - policy.joint_limit_margin_rad
             if lower.shape != (shadow.shape[1],) or upper.shape != (shadow.shape[1],):
                 failures.append("joint limits must have one value per joint")
+            elif not np.all(np.isfinite(lower)) or not np.all(np.isfinite(upper)) or np.any(lower > upper):
+                failures.append("joint limits must be finite and satisfy lower <= upper after applying margin")
             else:
                 outside = np.argwhere((firmware < lower) | (firmware > upper))
                 if outside.size:
@@ -125,8 +129,8 @@ def validate_sdk_simulation(
         for index, (host_q, firmware_q, stage) in enumerate(zip(shadow, firmware, stages, strict=True)):
             fk_ok = True
             try:
-                host_pose = np.asarray(kinematics.forward(host_q), dtype=np.float64).reshape(-1)
-                firmware_pose = np.asarray(kinematics.forward(firmware_q), dtype=np.float64).reshape(-1)
+                host_pose = np.array(kinematics.forward(host_q), dtype=np.float64, copy=True).reshape(-1)
+                firmware_pose = np.array(kinematics.forward(firmware_q), dtype=np.float64, copy=True).reshape(-1)
             except Exception as exc:
                 failures.append(f"FK failed at sample {index}: {exc}")
                 fk_ok = False

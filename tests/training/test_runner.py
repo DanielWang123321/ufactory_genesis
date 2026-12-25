@@ -141,6 +141,65 @@ def test_runner_iteration_alignment_for_resume_chunks_and_initial_none(tmp_path,
     assert ran_iters == [0, 1]
 
 
+@pytest.mark.parametrize("auto_advance", [False, True])
+def test_runner_initial_eval_save_preserves_completed_iteration_on_reload(tmp_path, monkeypatch, auto_advance: bool):
+    """Saving before learn() (fresh or right after resume) must persist completed iter, not next start."""
+    ran_iters: list[int] = []
+
+    def fake_init(self):
+        self.logger = SimpleNamespace(
+            log_dir=str(tmp_path),
+            ep_extras=[],
+            log=lambda **_: None,
+            save_model=lambda _p, _it: None,
+        )
+        self.current_learning_iteration = None if auto_advance else 0
+        self.alg = SimpleNamespace(
+            save=lambda: {"model_state_dict": {}},
+            load=lambda _state, _cfg, strict=True: True,
+        )
+
+    def fake_learn(self, num_learning_iterations: int, init_at_random_ep_len: bool = False):
+        _ = init_at_random_ep_len
+        if auto_advance:
+            start_it = 0 if self.current_learning_iteration is None else self.current_learning_iteration + 1
+        else:
+            start_it = int(self.current_learning_iteration)
+        for it in range(start_it, start_it + num_learning_iterations):
+            ran_iters.append(it)
+            self.current_learning_iteration = it
+
+    # Use real OnPolicyRunner.save so saved_dict["iter"] matches production behavior on 5.5.2 and 6.1.0.
+    monkeypatch.setattr(OnPolicyRunner, "__init__", fake_init)
+    monkeypatch.setattr(OnPolicyRunner, "learn", fake_learn)
+
+    # Case A: fresh runner -> save before training -> reload -> first trained iteration must be 0.
+    fresh = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    p_fresh = tmp_path / "fresh_init.pt"
+    fresh.save(str(p_fresh))
+    saved_fresh = torch.load(p_fresh, weights_only=True)
+    assert saved_fresh["iter"] is None
+
+    reloaded_fresh = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    reloaded_fresh.restore_training_state(saved_fresh)
+    reloaded_fresh.learn_segment(2)
+    assert ran_iters == [0, 1]
+
+    # Case B: resume from completed iter 12 -> initial-eval save before training -> reload -> next iter must be 13.
+    ran_iters.clear()
+    resumed = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    resumed.restore_training_state({"iter": 12, "infos": {}})
+    p_resumed = tmp_path / "resumed_init.pt"
+    resumed.save(str(p_resumed))
+    saved_resumed = torch.load(p_resumed, weights_only=True)
+    assert saved_resumed["iter"] == 12
+
+    reloaded = ArtifactOnPolicyRunner(executor_action_contract="test_contract")
+    reloaded.restore_training_state(saved_resumed)
+    reloaded.learn_segment(2)
+    assert ran_iters == [13, 14]
+
+
 def test_runtime_version_boundaries_match_pyproject(monkeypatch):
     import importlib.metadata as meta
     import tomllib

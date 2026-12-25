@@ -37,6 +37,16 @@ def test_assert_zero_privileged_leakage() -> None:
             critic_obs_b=c_b,
         )
 
+    # Policy reusing a single float64 output buffer to leak critic obs must still be caught.
+    reused_buf = np.empty(3, dtype=np.float64)
+
+    def _reusing_leaker(obs: dict[str, np.ndarray]) -> np.ndarray:
+        reused_buf[:] = obs["critic"][0, :3]
+        return reused_buf
+
+    with pytest.raises(AssertionError, match="leakage"):
+        assert_zero_privileged_leakage(_reusing_leaker, pol, critic_obs_a=c_a, critic_obs_b=c_b)
+
 
 def test_find_forbidden_imports_in_tree(tmp_path: Path) -> None:
     (tmp_path / "ok.py").write_text("from examples.rl.sim2real_pick_place.box_geometry import X\n", encoding="utf-8")

@@ -66,7 +66,10 @@ def sha256_file(path: str | Path) -> str:
 def program_sha256(program: Program) -> str:
     """Hash exact samples and metadata, independent of NumPy formatting."""
 
-    rate = float(program.rate)
+    try:
+        rate = float(program.rate)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("program rate must be finite and positive") from exc
     if not math.isfinite(rate) or rate <= 0.0:
         raise ValueError("program rate must be finite and positive")
     digest = hashlib.sha256()
@@ -213,7 +216,11 @@ class SafetyGate:
             return None
         pose = np.concatenate((pose_start, quat_start))
         try:
-            projected = np.asarray(self.kinematics.inverse(pose, start_q), dtype=np.float64).reshape(-1)
+            projected = np.array(
+                self.kinematics.inverse(pose, start_q.copy()),
+                dtype=np.float64,
+                copy=True,
+            ).reshape(-1)
         except Exception:
             return None
         if projected.shape != start_q.shape or not np.all(np.isfinite(projected)):
@@ -224,7 +231,10 @@ class SafetyGate:
 
     def _build_timeline(self, program: Program) -> tuple[_Timeline | None, list[SafetyViolation]]:
         violations: list[SafetyViolation] = []
-        rate = float(program.rate)
+        try:
+            rate = float(program.rate)
+        except (TypeError, ValueError):
+            rate = math.nan
         if not math.isfinite(rate) or rate <= 0.0:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
             return None, violations
@@ -297,13 +307,25 @@ class SafetyGate:
                     continue
                 q_segment = samples
                 if current_q is None and segment.q_start is not None:
-                    start_q = np.asarray(segment.q_start, dtype=np.float64).reshape(-1)
+                    try:
+                        start_q = np.asarray(segment.q_start, dtype=np.float64).reshape(-1)
+                    except (TypeError, ValueError) as exc:
+                        violations.append(_violation(ViolationType.INVALID_INPUT, stage, f"invalid q_start: {exc}"))
+                        continue
+                    if start_q.shape != (self.config.robot.dof,) or not np.all(np.isfinite(start_q)):
+                        violations.append(
+                            _violation(
+                                ViolationType.INVALID_INPUT,
+                                stage,
+                                f"q_start must contain {self.config.robot.dof} finite values",
+                            )
+                        )
+                        continue
                     projected = self._project_stationary_seed(program, segment, start_q, samples)
                     if projected is not None:
                         start_q = projected
                         q_segment = np.repeat(projected[None, :], len(samples), axis=0)
-                    if start_q.shape == (self.config.robot.dof,) and np.all(np.isfinite(start_q)):
-                        q_segment = np.concatenate((start_q[None, :], q_segment), axis=0)
+                    q_segment = np.concatenate((start_q[None, :], q_segment), axis=0)
                 drive_segment: FloatArray = np.full(len(q_segment), current_drive, dtype=np.float64)
             elif segment.kind == "movel":
                 if samples.shape[1] not in (3, 7):
@@ -348,8 +370,8 @@ class SafetyGate:
                         else:
                             pose = np.concatenate((row, np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)))
                         if step_controller is not None:
-                            step_result = step_controller.solve_step(pose, seed, dt_s=step_dt, include_tcp=False)
-                            q = np.asarray(step_result.q_rad, dtype=np.float64).reshape(-1)
+                            step_result = step_controller.solve_step(pose, seed.copy(), dt_s=step_dt, include_tcp=False)
+                            q = np.array(step_result.q_rad, dtype=np.float64, copy=True).reshape(-1)
                             if bool(step_result.used_approx):
                                 approx_steps += 1
                                 max_approx_pos_err_m = max(max_approx_pos_err_m, float(step_result.position_error_m))
@@ -357,7 +379,11 @@ class SafetyGate:
                                     max_approx_rot_err_rad, float(step_result.orientation_error_rad)
                                 )
                         else:
-                            q = np.asarray(self.kinematics.inverse(pose, seed), dtype=np.float64).reshape(-1)
+                            q = np.array(
+                                self.kinematics.inverse(pose, seed.copy()),
+                                dtype=np.float64,
+                                copy=True,
+                            ).reshape(-1)
                     except Exception as exc:
                         violations.append(
                             _violation(ViolationType.INVALID_INPUT, stage, f"IK failed: {exc}", sample_index=row_index)
@@ -385,8 +411,8 @@ class SafetyGate:
                                 limit=self.config.safety.max_ik_jump_rad,
                             )
                         )
-                    shadow.append(q)
-                    seed = q
+                    shadow.append(q.copy())
+                    seed = q.copy()
                 if len(shadow) != len(samples):
                     continue
                 q_segment = np.stack(shadow)
@@ -571,7 +597,10 @@ class SafetyGate:
                     f"program robot {program.robot_key} does not match {self.config.robot.key}",
                 )
             )
-        rate = float(program.rate)
+        try:
+            rate = float(program.rate)
+        except (TypeError, ValueError):
+            rate = math.nan
         if not math.isfinite(rate) or rate <= 0.0:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
             checks.append(

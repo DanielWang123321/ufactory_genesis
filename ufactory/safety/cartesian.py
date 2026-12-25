@@ -112,9 +112,16 @@ def solve_mujoco_pose_ik_dls(
     del eps  # Retained in signature for compatibility; Jacobian is computed analytically via mj_jacBody.
     target_pose = _require_finite_array(target_pose, "target_pose").reshape(4, 4)
     q = _require_finite_array(q_init, "q_init").copy().reshape(-1)
-    n_dof = len(joint_names)
+    joint_names_tuple = tuple(str(name) for name in joint_names)
+    n_dof = len(joint_names_tuple)
     if q.shape[0] != n_dof:
         raise ValueError(f"expected q_init of length {n_dof}, got {q.shape[0]}")
+    n_iters = int(max_iters)
+    if n_iters < 0:
+        raise ValueError(f"max_iters must be non-negative, got {max_iters!r}")
+    backend_joints = getattr(backend, "joint_names", None)
+    if backend_joints is not None and tuple(str(name) for name in backend_joints) != joint_names_tuple:
+        raise ValueError(f"joint_names {joint_names_tuple!r} must match backend.joint_names {tuple(backend_joints)!r}")
 
     mujoco = backend.mujoco
     model = backend.model
@@ -123,15 +130,30 @@ def solve_mujoco_pose_ik_dls(
     if body_id < 0:
         raise ValueError(f"body {ee_link!r} missing from MuJoCo model")
 
-    joint_ids = [int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)) for name in joint_names]
+    joint_ids: list[int] = []
+    for name in joint_names_tuple:
+        jid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name))
+        if jid < 0:
+            raise ValueError(f"joint {name!r} missing from MuJoCo model")
+        joint_ids.append(jid)
     dof_cols = [int(model.jnt_dofadr[jid]) for jid in joint_ids]
     lows = np.array([model.jnt_range[jid][0] for jid in joint_ids], dtype=np.float64)
     highs = np.array([model.jnt_range[jid][1] for jid in joint_ids], dtype=np.float64)
     if joint_abs_limits_deg:
         for idx, limit_deg in joint_abs_limits_deg.items():
-            lim_rad = math.radians(float(limit_deg))
-            lows[int(idx)] = max(lows[int(idx)], -lim_rad)
-            highs[int(idx)] = min(highs[int(idx)], lim_rad)
+            j_idx = int(idx)
+            if not (0 <= j_idx < n_dof):
+                raise ValueError(f"joint limit index {j_idx} out of range for {n_dof} joints")
+            lim_val = _require_finite_scalar(limit_deg, f"joint_abs_limits_deg[{j_idx}]")
+            if lim_val < 0.0:
+                raise ValueError(f"joint limit for joint index {j_idx} must be non-negative, got {lim_val!r}")
+            lim_rad = math.radians(lim_val)
+            lows[j_idx] = max(lows[j_idx], -lim_rad)
+            highs[j_idx] = min(highs[j_idx], lim_rad)
+    if not (np.all(np.isfinite(lows)) and np.all(np.isfinite(highs)) and np.all(lows <= highs)):
+        raise ValueError("joint limits have an empty or non-finite feasible intersection")
+
+    q = np.clip(q, lows, highs)
 
     tgt_pos = np.ascontiguousarray(target_pose[:3, 3], dtype=np.float64)
     tgt_quat = np.empty(4, dtype=np.float64)
@@ -151,10 +173,10 @@ def solve_mujoco_pose_ik_dls(
         err[3:] = data.xmat[body_id].reshape(3, 3) @ rot_body
         return float(np.linalg.norm(err[:3])), float(math.degrees(np.linalg.norm(err[3:])))
 
-    for _ in range(int(max_iters)):
+    for _ in range(n_iters):
         pos_err, rot_err_deg = _eval_error(q)
         if pos_err < 1e-5 and rot_err_deg < 0.005:
-            return q, pos_err, rot_err_deg
+            return q.copy(), pos_err, rot_err_deg
         mujoco.mj_comPos(model, data)
         mujoco.mj_jacBody(model, data, jacp, jacr, body_id)
         jac[:3, :] = jacp[:, dof_cols]
@@ -166,7 +188,7 @@ def solve_mujoco_pose_ik_dls(
         q = np.clip(q + dq, lows, highs)
 
     pos_err, rot_err_deg = _eval_error(q)
-    return q, pos_err, rot_err_deg
+    return q.copy(), pos_err, rot_err_deg
 
 
 def _check_backend_clearance(

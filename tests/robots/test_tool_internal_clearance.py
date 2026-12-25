@@ -16,9 +16,11 @@ import pytest
 
 mujoco = pytest.importorskip("mujoco")
 
+from _urdf_mimic import resolve_urdf_mimic_qpos  # noqa: E402
+
 from ufactory.robots.assembly import accessories, compose_robot_urdf  # noqa: E402
 from ufactory.robots.registry import get_robot_profile  # noqa: E402
-from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph, urdf_subtree_links  # noqa: E402
+from ufactory.safety.adapters.mujoco import urdf_subtree_links  # noqa: E402
 
 # One robot per tool flange: parts and their mounts are shared by every robot on the same flange.
 FLANGE_ROBOTS = ("xarm6_1305", "lite6")
@@ -123,7 +125,6 @@ def _sweep(
     spec.compiler.fusestatic = False
     model = spec.compile()
     data = mujoco.MjData(model)
-    graph = build_urdf_kinematic_graph(root)
     tool = urdf_subtree_links(root, profile.ee_link)
     adjacent = {
         frozenset((str(parent.get("link")), str(child.get("link"))))
@@ -137,12 +138,7 @@ def _sweep(
             by_link.setdefault(body_name, []).append(gid)
     links = sorted(by_link)
     pairs = [(la, lb) for i, la in enumerate(links) for lb in links[i + 1 :] if frozenset((la, lb)) not in adjacent]
-    mimic_ids = []
-    for child, parent, mult, offset in graph.mimic_joints:
-        cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
-        pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
-        if cid >= 0 and pid >= 0:
-            mimic_ids.append((int(model.jnt_qposadr[cid]), int(model.jnt_qposadr[pid]), mult, offset))
+    mimic_ids = resolve_urdf_mimic_qpos(mujoco, model, root)
     drive_adr = (
         int(model.jnt_qposadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, drive_name)])
         if drive_name is not None

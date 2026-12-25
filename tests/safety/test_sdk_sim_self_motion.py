@@ -320,3 +320,59 @@ def test_validate_sdk_simulation_rejects_mismatched_host_and_firmware_pose_lengt
     assert any("mismatched pose lengths at sample 0" in failure for failure in evidence.failures)
     if dof == 7:
         assert any("xyz+quaternion" in failure for failure in evidence.failures)
+
+
+def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_limits():
+    class _ReusedBufferFK:
+        def __init__(self) -> None:
+            self._buf = np.zeros(7, dtype=np.float64)
+
+        def forward(self, q):
+            self._buf[:] = [
+                0.3 + 0.1 * float(q[0]),
+                0.0,
+                0.3,
+                0.0,
+                0.0,
+                math.sin(float(q[-1]) * 0.5),
+                math.cos(float(q[-1]) * 0.5),
+            ]
+            return self._buf
+
+    # 7-DoF firmware differs by 50 mm (q[0]=0.5) and 1 rad (q[-1]=1.0); reused buffer must NOT hide the error.
+    evidence_buf = _validate([0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0], dof=7, kinematics=_ReusedBufferFK())
+    assert not evidence_buf.passed
+    assert evidence_buf.max_ee_error_m == pytest.approx(0.05, abs=1e-6)
+    assert evidence_buf.max_ee_rotation_error_rad == pytest.approx(1.0, abs=1e-6)
+
+    # NaN / inverted / one-sided joint limits must fail closed.
+    nan_limits = np.full(7, math.nan, dtype=np.float64)
+    ev_nan = _validate([4.0, -4.0, 0.0, 0.0, 0.0, 0.0, 0.0], dof=7, limits=(nan_limits, nan_limits))
+    assert not ev_nan.passed
+    assert any("finite" in f for f in ev_nan.failures)
+
+    ev_inverted = _validate(
+        [0.0] * 7,
+        dof=7,
+        limits=(np.full(7, 1.0, dtype=np.float64), np.full(7, -1.0, dtype=np.float64)),
+    )
+    assert not ev_inverted.passed
+    assert any("lower <= upper" in f for f in ev_inverted.failures)
+
+    config6 = load_runtime_config("xarm6")
+    ev_one_sided = validate_sdk_simulation(
+        robot_key=config6.robot.key,
+        serial_number="XS130502XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config6.sha256,
+        shadow_joint_stream_rad=np.zeros((2, 6)),
+        firmware_joint_stream_rad=np.zeros((2, 6)),
+        stages=("a", "b"),
+        policy=config6.safety,
+        kinematics=SelfMotionKin(),
+        collision=Clear(),
+        joint_lower_rad=np.full(6, -3.0, dtype=np.float64),
+        joint_upper_rad=None,
+    )
+    assert not ev_one_sided.passed
+    assert any("must both be provided" in f for f in ev_one_sided.failures)

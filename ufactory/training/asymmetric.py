@@ -16,7 +16,7 @@ def _to_numpy_float64(value: Any) -> NDArray[np.float64]:
         value = value.detach().cpu().numpy()
     elif hasattr(value, "cpu"):
         value = value.cpu().numpy()
-    return np.asarray(value, dtype=np.float64)
+    return np.array(value, dtype=np.float64, copy=True)
 
 
 def assert_actor_only_obs_group(

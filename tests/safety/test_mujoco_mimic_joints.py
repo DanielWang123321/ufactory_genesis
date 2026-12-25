@@ -4,9 +4,40 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from _urdf_mimic import resolve_urdf_mimic_qpos
 
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
+
+
+@pytest.mark.parametrize(
+    ("robot", "ee", "drive_joint"),
+    [
+        ("xarm6_1305", "gripper_g2", "drive_joint"),
+        ("xarm6_1305", "bio_gripper_g2", "bio_gripper_g2_right_finger_joint"),
+        ("xarm6_1305", "robotiq_2f_85", "robotiq_2f_85_drive_joint"),
+        ("xarm6_1305", "robotiq_2f_140", "robotiq_2f_140_drive_joint"),
+        ("lite6", "lite6_gripper", "finger_joint1"),
+    ],
+)
+def test_mujoco_native_eq_joint_matches_urdf_mimic_xml(robot: str, ee: str, drive_joint: str) -> None:
+    mujoco = pytest.importorskip("mujoco")
+
+    urdf = compose_robot_urdf(robot, ee)
+    backend = MujocoCollisionBackend(
+        urdf,
+        joint_names=("joint1", "joint2", "joint3", "joint4", "joint5", "joint6"),
+        ee_link="link6",
+        passive_joint_positions={drive_joint: 0.0},
+    )
+    expected = sorted(resolve_urdf_mimic_qpos(mujoco, backend.model, urdf))
+    actual = sorted(backend._mimic_map)
+    assert expected, f"{robot}+{ee} should declare URDF <mimic> joints"
+    assert len(actual) == len(expected)
+    for (ac, ap, am, ao), (ec, ep, em, eo) in zip(actual, expected, strict=True):
+        assert (ac, ap) == (ec, ep)
+        assert am == pytest.approx(em, abs=1e-12)
+        assert ao == pytest.approx(eo, abs=1e-12)
 
 
 def test_bio_g2_mimic_expansion_and_symmetric_fingers() -> None:

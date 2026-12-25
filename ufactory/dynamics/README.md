@@ -21,7 +21,7 @@ CLI implementations live in `ufactory.cli.dynamics`: `dynamics-sim-check`, `dyna
 
 ## Report schema v4
 
-`schema_version = "4"`. CSV and JSONL use distinct layouts with explicit unit names on primary verdict fields:
+`schema_version = "5"`. CSV and JSONL use distinct layouts with explicit unit names on primary verdict fields:
 
 - **CSV**: flat columns including `schema_version`, `torque_l2_err_nm` (`sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))`), `status_reason`, `worst_joint`, `worst_abs_err_nm`, and per-joint columns `genesis_tau_J{i}_nm`, `sdk_tau_mean_J{i}_nm`, `abs_err_J{i}_nm`, `rel_err_J{i}`.
 - **JSONL**: line-delimited `{"type": ..., "data": ...}` records of three kinds:
@@ -34,4 +34,4 @@ Default output is archived per robot identity:
 `reports/dyn_ver_<SN or robot_key>/<YYYYMMDD_HHMM>/dyn_ver_<SN or robot_key>_<YYYYMMDD_HHMMSS>.*`.
 A same-named `_torque.png` is written only when valid finite SDK torque data is present (skipped on `--dry-run` or if no pose collected valid SDK torque).
 
-`read_report_records` is version-aware: CSV reads the `schema_version` column, JSONL reads `run_config.version`; v1–v3 reports still parse and work with `compare_report_records`. New reports are always written as v4.
+`read_report_records` is version-aware: CSV reads the `schema_version` column, JSONL reads `run_config.version`; v1–v4 reports still parse and work with `compare_report_records`. New reports are always written as v5.

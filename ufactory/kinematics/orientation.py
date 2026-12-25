@@ -162,18 +162,8 @@ def so3_log(rotation: npt.ArrayLike) -> FloatArray:
 
 
 def quat_wxyz_to_rpy(quat: Sequence[float] | npt.NDArray[Any]) -> tuple[float, float, float]:
-    """Convert a WXYZ quaternion to URDF ``(roll, pitch, yaw)`` radians."""
-    q = np.asarray(quat, dtype=np.float64).reshape(4)
-    w, x, y, z = float(q[0]), float(q[1]), float(q[2]), float(q[3])
-    sinr_cosp = 2.0 * (w * x + y * z)
-    cosr_cosp = 1.0 - 2.0 * (x * x + y * y)
-    roll = math.atan2(sinr_cosp, cosr_cosp)
-    sinp = 2.0 * (w * y - z * x)
-    pitch = math.copysign(math.pi / 2.0, sinp) if abs(sinp) >= 1.0 else math.asin(sinp)
-    siny_cosp = 2.0 * (w * z + x * y)
-    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
-    yaw = math.atan2(siny_cosp, cosy_cosp)
-    return roll, pitch, yaw
+    """Convert a WXYZ quaternion to URDF ``(roll, pitch, yaw)`` radians, exact at gimbal lock."""
+    return matrix_to_rpy(quat_wxyz_to_rotation(quat))
 
 
 def rpy_to_quat_wxyz(roll: float, pitch: float, yaw: float) -> tuple[float, float, float, float]:

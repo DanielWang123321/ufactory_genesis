@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from _urdf_mimic import apply_urdf_mimics
 
 from ufactory.robots.assembly import (
     AssemblyError,
@@ -26,7 +27,6 @@ from ufactory.robots.assembly import (
 )
 from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
-from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph  # noqa: E402
 
 mujoco = pytest.importorskip("mujoco")
 
@@ -75,12 +75,7 @@ def _model(urdf: str | Path) -> tuple[object, object]:
 
 
 def _apply_mimics(model, data, urdf: str | Path) -> None:
-    graph = build_urdf_kinematic_graph(ET.parse(urdf).getroot())
-    for child, parent, multiplier, offset in graph.mimic_joints:
-        cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
-        pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
-        if cid >= 0 and pid >= 0:
-            data.qpos[model.jnt_qposadr[cid]] = multiplier * data.qpos[model.jnt_qposadr[pid]] + offset
+    apply_urdf_mimics(mujoco, model, data, urdf)
 
 
 def _placements(urdf: str | Path, q: np.ndarray | None = None) -> tuple[object, object]:

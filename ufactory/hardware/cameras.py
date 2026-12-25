@@ -194,6 +194,8 @@ class RealSenseCamera:
         ref_stream = "left" if self._camera_model == "d405" else "color"
         if self._camera_model == "d405":
             streams = {"left": color_intr}
+            if self.enable_depth:
+                streams["depth"] = depth_intr
         return CameraCalibration(
             schema_version=1,
             camera_model=self._camera_model,
@@ -375,12 +377,15 @@ class OrbbecCamera:
             raise RuntimeError("OrbbecCamera is not open.")
         param = self._pipeline.get_camera_param()
         left_intr = _ob_intrinsics_to_model(param.rgb_intrinsic, param.rgb_distortion)
+        streams: dict[str, CameraIntrinsics] = {"left": left_intr}
+        if getattr(param, "depth_intrinsic", None) is not None and getattr(param, "depth_distortion", None) is not None:
+            streams["depth"] = _ob_intrinsics_to_model(param.depth_intrinsic, param.depth_distortion)
         return CameraCalibration(
             schema_version=1,
             camera_model="gemini_305",
             camera_sn=self._active_serial,
             reference_stream="left",
-            intrinsics_by_stream={"left": left_intr},
+            intrinsics_by_stream=streams,
             depth_scale_m=self._depth_scale,
             metrics={"fps": self.fps},
         )

@@ -372,6 +372,7 @@ class RectifyMaps:
     src_intrinsics: CameraIntrinsics
     dst_intrinsics: CameraIntrinsics
     valid_mask: BoolArray
+    depth_z_scale: Float32Array | None = None
 
 
 def compute_canonical_rectify_maps(
@@ -391,6 +392,7 @@ def compute_canonical_rectify_maps(
     uu, vv = np.meshgrid(np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64))
     grid = np.column_stack([uu.ravel(), vv.ravel()])
     rays_dst = deproject_pixels(grid, 1.0, dst_intrinsics)
+    depth_z_scale: Float32Array | None = None
     if rotation_dst_from_src is not None:
         rot = np.asarray(rotation_dst_from_src, dtype=np.float64)
         if rot.shape != (3, 3):
@@ -398,23 +400,30 @@ def compute_canonical_rectify_maps(
         rays_src = rays_dst @ rot
     else:
         rays_src = rays_dst
+    src_ray_z = rays_src[:, 2].reshape(h, w)
     src_uv = project_points(rays_src, src_intrinsics)
     map_x = src_uv[:, 0].reshape(h, w)
     map_y = src_uv[:, 1].reshape(h, w)
     valid = (
-        np.isfinite(map_x)
+        np.isfinite(src_ray_z)
+        & (src_ray_z > 1e-12)
+        & np.isfinite(map_x)
         & np.isfinite(map_y)
         & (map_x >= 0.0)
         & (map_x <= float(src_intrinsics.width - 1))
         & (map_y >= 0.0)
         & (map_y <= float(src_intrinsics.height - 1))
     )
+    if rotation_dst_from_src is not None:
+        safe_z = np.where(valid, src_ray_z, 1.0)
+        depth_z_scale = np.where(valid, 1.0 / safe_z, 0.0).astype(np.float32)
     return RectifyMaps(
         map_x=np.where(valid, map_x, -1.0).astype(np.float32),
         map_y=np.where(valid, map_y, -1.0).astype(np.float32),
         src_intrinsics=src_intrinsics,
         dst_intrinsics=dst_intrinsics,
         valid_mask=valid,
+        depth_z_scale=depth_z_scale,
     )
 
 
@@ -433,19 +442,34 @@ def rectify_rgb(image: NDArray[Any], maps: RectifyMaps) -> NDArray[Any]:
 
 
 def rectify_depth(depth_m: NDArray[Any], maps: RectifyMaps, *, invalid_value: float = 0.0) -> Float32Array:
-    """Remap a metric depth map using ``INTER_NEAREST`` to prevent flying-pixel artifacts."""
+    """Remap a metric depth map using ``INTER_NEAREST`` to prevent flying-pixel artifacts.
+
+    When ``maps`` includes a camera rotation (``depth_z_scale``), valid source optical-Z depths
+    are divided by the rotated source-ray Z component so output values represent optical Z in
+    ``maps.dst_intrinsics``.
+    """
     import cv2
 
     src = np.asarray(depth_m, dtype=np.float32)
-    out = cv2.remap(
-        src,
-        maps.map_x,
-        maps.map_y,
-        interpolation=cv2.INTER_NEAREST,
-        borderMode=cv2.BORDER_CONSTANT,
-        borderValue=float(invalid_value),
+    out = np.asarray(
+        cv2.remap(
+            src,
+            maps.map_x,
+            maps.map_y,
+            interpolation=cv2.INTER_NEAREST,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=float(invalid_value),
+        ),
+        dtype=np.float32,
     )
-    return np.asarray(out, dtype=np.float32)
+    if maps.depth_z_scale is not None:
+        invalid_f = np.float32(invalid_value)
+        if math.isnan(float(invalid_value)):
+            is_valid = maps.valid_mask & np.isfinite(out) & (out > np.float32(0.0))
+        else:
+            is_valid = maps.valid_mask & np.isfinite(out) & (out > np.float32(0.0)) & (out != invalid_f)
+        out = np.asarray(np.where(is_valid, out * maps.depth_z_scale, invalid_f), dtype=np.float32)
+    return out
 
 
 def reproject_sim_to_real(

@@ -398,23 +398,20 @@ def test_adapter_frames_and_robotiq_tcp_offsets() -> None:
 @pytest.mark.parametrize("camera", CAMERAS)
 def test_robotiq_with_camera_stand_clearances(ee: str, camera: str) -> None:
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph
+    from _urdf_mimic import resolve_urdf_mimic_qpos
 
     urdf = compose_robot_urdf("xarm6_1305", ee, accessory=camera)
     spec = mujoco.MjSpec.from_file(str(urdf))
     spec.compiler.fusestatic = False
     model = spec.compile()
     data = mujoco.MjData(model)
-    graph = build_urdf_kinematic_graph(ET.parse(urdf).getroot())
+    mimic_ids = resolve_urdf_mimic_qpos(mujoco, model, urdf)
     fromto = np.zeros(6, dtype=np.float64)
 
     def min_dist(q: np.ndarray, a_links: set[str], b_links: set[str]) -> float:
         data.qpos[:] = q
-        for child, parent, multiplier, offset in graph.mimic_joints:
-            cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
-            pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
-            if cid >= 0 and pid >= 0:
-                data.qpos[model.jnt_qposadr[cid]] = multiplier * data.qpos[model.jnt_qposadr[pid]] + offset
+        for cadr, padr, multiplier, offset in mimic_ids:
+            data.qpos[cadr] = multiplier * data.qpos[padr] + offset
         mujoco.mj_kinematics(model, data)
         a_idx = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in a_links]
         b_idx = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in b_links]

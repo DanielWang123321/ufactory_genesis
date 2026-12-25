@@ -8,8 +8,10 @@ from pathlib import Path
 import pytest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+TESTS_ROOT = Path(__file__).resolve().parent
+for _path in (str(TESTS_ROOT), str(PROJECT_ROOT)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 # Public CI installs ``.[dev]`` only (no Torch; genesis-world requires Torch at import time).
 # Modules that import those stacks at collection time must be ignored there; maintainer

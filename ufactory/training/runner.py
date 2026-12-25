@@ -25,7 +25,9 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
         # rsl-rl-lib 6.1+ initializes current_learning_iteration=None and auto-advances
         # from current_learning_iteration + 1 inside learn(); 5.5/6.0 start at 0 and do not.
         self._auto_advances_iteration: bool = getattr(self, "current_learning_iteration", 0) is None
-        self._segments_run: int = 0
+        self._completed_iteration: int | None = None
+        self._next_iteration: int = 0
+        self._in_learn: bool = False
         original_log = self.logger.log
 
         def log_with_metrics(**metrics: Any) -> None:
@@ -53,6 +55,8 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
                 action_std = float(raw_std.mean().item()) if isinstance(raw_std, torch.Tensor) else float(raw_std)
             else:
                 action_std = 0.0
+            self._completed_iteration = int(metrics["it"])
+            self._next_iteration = self._completed_iteration + 1
             report = {
                 "iteration": metrics["it"],
                 "completed_episodes": values["success_rate"].numel() if "success_rate" in values else 0,
@@ -72,8 +76,7 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
     @property
     def last_completed_iteration(self) -> int:
         """Return the last completed learning iteration as a safe non-None integer."""
-        cur = getattr(self, "current_learning_iteration", None)
-        return 0 if cur is None else int(cur)
+        return 0 if self._completed_iteration is None else self._completed_iteration
 
     def restore_training_state(
         self,
@@ -87,32 +90,60 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
         if load_iteration:
             raw_iter = resume_state.get("iter")
             if raw_iter is None:
-                # Saved before iteration 0 (e.g. initial validation checkpoint on rsl-rl 6.1+).
+                # Saved before iteration 0 (e.g. initial validation checkpoint before any learn()).
+                self._completed_iteration = None
+                self._next_iteration = 0
                 self.current_learning_iteration = None if self._auto_advances_iteration else 0
             else:
                 saved_iter = int(raw_iter)
+                self._completed_iteration = saved_iter
+                self._next_iteration = saved_iter + 1
                 self.current_learning_iteration = saved_iter if self._auto_advances_iteration else saved_iter + 1
         resume_infos = resume_state.get("infos")
         if env is not None and isinstance(resume_infos, Mapping) and "ufactory_env_state" in resume_infos:
             env.load_training_state_dict(resume_infos["ufactory_env_state"])
-        self._segments_run = 0
         return load_iteration
 
     def learn_segment(self, num_learning_iterations: int, *, init_at_random_ep_len: bool = False) -> None:
         """Run one contiguous training segment without double-incrementing iterations on 6.1+."""
-        if self._segments_run > 0 and not self._auto_advances_iteration:
-            self.current_learning_iteration = self.last_completed_iteration + 1
-        self.learn(
-            num_learning_iterations=int(num_learning_iterations),
-            init_at_random_ep_len=init_at_random_ep_len,
-        )
-        self._segments_run += 1
+        n_iters = int(num_learning_iterations)
+        if n_iters <= 0:
+            return
+        if self._auto_advances_iteration:
+            self.current_learning_iteration = self._completed_iteration
+        else:
+            self.current_learning_iteration = self._next_iteration
+        self._in_learn = True
+        try:
+            self.learn(
+                num_learning_iterations=n_iters,
+                init_at_random_ep_len=init_at_random_ep_len,
+            )
+        finally:
+            self._in_learn = False
+        cur = getattr(self, "current_learning_iteration", None)
+        if cur is not None:
+            self._completed_iteration = int(cur)
+            self._next_iteration = self._completed_iteration + 1
 
     def save(self, path: str, infos: dict[str, Any] | None = None) -> None:
         saved_infos = {} if infos is None else dict(infos)
         if self.checkpoint_env is not None:
             saved_infos["ufactory_env_state"] = self.checkpoint_env.training_state_dict()
-        super().save(path, saved_infos)
+        had_attr = hasattr(self, "current_learning_iteration")
+        previous_iter = getattr(self, "current_learning_iteration", None)
+        if not self._in_learn:
+            # Persist the last *completed* iteration (None before iter 0) rather than the pending
+            # next-start cursor used by rsl-rl 5.5/6.0 prior to learn().
+            self.current_learning_iteration = self._completed_iteration
+        try:
+            super().save(path, saved_infos)
+        finally:
+            if not self._in_learn:
+                if had_attr:
+                    self.current_learning_iteration = previous_iter
+                elif hasattr(self, "current_learning_iteration"):
+                    delattr(self, "current_learning_iteration")
         if self.checkpoint_training_config is not None:
             write_checkpoint_manifest(
                 Path(path),

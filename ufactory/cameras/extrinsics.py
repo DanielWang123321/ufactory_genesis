@@ -204,12 +204,12 @@ class CameraCalibration:
     metrics: dict[str, Any] = field(default_factory=dict)
 
     def stream_intrinsics(self, stream: str | None = None) -> CameraIntrinsics | None:
-        key = resolve_stream_name(self.camera_model, stream or self.reference_stream)
+        requested = stream or self.reference_stream
+        if requested in self.intrinsics_by_stream:
+            return self.intrinsics_by_stream[requested]
+        key = resolve_stream_name(self.camera_model, requested)
         if key in self.intrinsics_by_stream:
             return self.intrinsics_by_stream[key]
-        # Fall back to exact alias match if stored under raw key.
-        if stream is not None and stream in self.intrinsics_by_stream:
-            return self.intrinsics_by_stream[stream]
         return None
 
 

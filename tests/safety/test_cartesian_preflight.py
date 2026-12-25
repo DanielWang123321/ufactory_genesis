@@ -469,3 +469,65 @@ def test_solve_mujoco_pose_ik_dls_analytical_jacobian_accuracy() -> None:
     fk_pos, fk_rot = backend.body_pose_in_base("link6", q_sol)
     assert np.allclose(fk_pos, target[:3, 3], atol=1e-4)
     assert np.allclose(fk_rot, target[:3, :3], atol=1e-3)
+
+
+def test_solve_mujoco_pose_ik_dls_enforces_limits_before_convergence_and_validates_joints() -> None:
+    pytest.importorskip("mujoco")
+    from ufactory.robots.paths import robot_urdf
+    from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
+    from ufactory.safety.cartesian import solve_mujoco_pose_ik_dls
+
+    joint_names = tuple(f"joint{i}" for i in range(1, 7))
+    backend = MujocoCollisionBackend(
+        robot_urdf("xarm6", "assembly:gripper_g2:stl"),
+        joint_names=joint_names,
+        ee_link="link6",
+        tool_root_link="link6",
+    )
+    q_scan, _, _ = solve_mujoco_pose_ik_dls(
+        backend,
+        flange_down_target_matrix((0.32, 0.0, 0.38), 0.0),
+        np.array([0.0, -0.4, -0.8, 0.0, 1.2, 0.0], dtype=np.float64),
+        joint_names=joint_names,
+    )
+    q_over = q_scan.copy()
+    q_over[5] = 1.1  # ~63.025 deg > 45 deg
+    pos_over, rot_over = backend.body_pose_in_base("link6", q_over)
+    target_over = np.eye(4, dtype=np.float64)
+    target_over[:3, :3] = rot_over
+    target_over[:3, 3] = pos_over
+
+    # Seed already hits target_over with zero error, but J6 violates 45 deg limit: must clamp first.
+    q_limited, _, _ = solve_mujoco_pose_ik_dls(
+        backend,
+        target_over,
+        q_over,
+        joint_names=joint_names,
+        joint_abs_limits_deg={5: 45.0},
+    )
+    assert abs(math.degrees(float(q_limited[5]))) <= 45.0 + 1e-9
+
+    # max_iters=0 must also clamp q_init to limits.
+    q_zero, _, _ = solve_mujoco_pose_ik_dls(
+        backend,
+        target_over,
+        q_over,
+        joint_names=joint_names,
+        joint_abs_limits_deg={5: 45.0},
+        max_iters=0,
+    )
+    assert abs(math.degrees(float(q_zero[5]))) <= 45.0 + 1e-9
+
+    # Missing / reordered joint names or invalid limit spec must raise.
+    with pytest.raises(ValueError, match="must match backend.joint_names|missing from MuJoCo model"):
+        solve_mujoco_pose_ik_dls(
+            backend, target_over, q_scan, joint_names=("joint1", "joint2", "joint3", "joint4", "joint5", "bogus")
+        )
+    with pytest.raises(ValueError, match="must match backend.joint_names"):
+        solve_mujoco_pose_ik_dls(
+            backend, target_over, q_scan, joint_names=("joint6", "joint5", "joint4", "joint3", "joint2", "joint1")
+        )
+    with pytest.raises(ValueError, match="non-negative"):
+        solve_mujoco_pose_ik_dls(backend, target_over, q_scan, joint_names=joint_names, joint_abs_limits_deg={5: -10.0})
+    with pytest.raises(ValueError, match="out of range"):
+        solve_mujoco_pose_ik_dls(backend, target_over, q_scan, joint_names=joint_names, joint_abs_limits_deg={9: 45.0})

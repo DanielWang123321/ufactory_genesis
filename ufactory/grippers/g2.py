@@ -37,14 +37,14 @@ class G2LinkageGeometry:
     """Parallel-pad linkage dimensions from the project URDF and collision mesh."""
 
     base_joint_y_m: float = 0.035
-    base_joint_z_m: float = 0.0606
     finger_joint_y_m: float = 0.035465
     finger_joint_z_m: float = 0.042039
     pad_inner_y_m: float = -0.02600320242345333
     pad_center_z_m: float = 0.041003202088177204
-    pad_tip_z_m: float = 0.06100569665431976
     drive_lower_rad: float = GRIPPER_G2_SIM_OPEN_DRIVE
     drive_upper_rad: float = GRIPPER_G2_SIM_CLOSE_DRIVE
+    base_joint_z_m: float = 0.0606
+    pad_tip_z_m: float = 0.06100569665431976
 
     @classmethod
     def from_urdf(cls, path: str | Path) -> G2LinkageGeometry:

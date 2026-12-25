@@ -21,7 +21,7 @@ CLI 实现位于 `ufactory.cli.dynamics`：`dynamics-sim-check`、`dynamics-sim-
 
 ## 报告 schema v4
 
-`schema_version = "4"`。CSV 与 JSONL 分别采用如下结构（主判定均使用显式单位命名）：
+`schema_version = "5"`。CSV 与 JSONL 分别采用如下结构（主判定均使用显式单位命名）：
 
 - **CSV**：扁平每关节列与汇总列——含 `schema_version`、`torque_l2_err_nm`（`sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))`）、`status_reason`、`worst_joint`、`worst_abs_err_nm`，以及每关节列 `genesis_tau_J{i}_nm`、`sdk_tau_mean_J{i}_nm`、`abs_err_J{i}_nm`、`rel_err_J{i}`。
 - **JSONL**：按行写入 `{"type": ..., "data": ...}` 记录，包含三类记录：
@@ -34,4 +34,4 @@ CLI 实现位于 `ufactory.cli.dynamics`：`dynamics-sim-check`、`dynamics-sim-
 `reports/dyn_ver_<SN或robot_key>/<YYYYMMDD_HHMM>/dyn_ver_<SN或robot_key>_<YYYYMMDD_HHMMSS>.*`。
 仅当存在有效且有限的 SDK 力矩数据时才生成同名 `_torque.png`（例如 `--dry-run` 或硬件运行未采得有效力矩样本时会跳过生成）。
 
-`read_report_records` 版本感知：CSV 读 `schema_version` 列，JSONL 读 `run_config.version`；v1–v3 旧报告仍可解析并用于 `compare_report_records`。新写入始终为 v4。
+`read_report_records` 版本感知：CSV 读 `schema_version` 列，JSONL 读 `run_config.version`；v1–v4 旧报告仍可解析并用于 `compare_report_records`。新写入始终为 v5。

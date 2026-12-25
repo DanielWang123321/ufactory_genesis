@@ -830,3 +830,217 @@ def test_sdk_intrinsics_adapters_handle_kannala_brandt4_and_orbbec_models() -> N
             od.model = enum_val
             od.k1 = 0.05
             assert _ob_intrinsics_to_model(oi, od).distortion_model == expected
+
+
+def test_read_wrist_depth_masks_no_hit_rays_before_offset_and_optical_z() -> None:
+    import types
+
+    from ufactory.cameras import get_camera_optical_spec, nominal_intrinsics_for
+    from ufactory.simulation.cameras import apply_stereo_depth_model, read_wrist_depth_m
+
+    for cam_key in ("d405", "d435"):
+        spec = get_camera_optical_spec(cam_key)
+        intr = nominal_intrinsics_for(cam_key, stream="depth", res=(848, 480))
+        # Simulate default Genesis Raycaster behavior where no_hit_value == max_range == spec.max_z_m.
+        miss_img = np.full((480, 848), spec.max_z_m, dtype=np.float32)
+        sensor = types.SimpleNamespace(
+            options=types.SimpleNamespace(max_range=spec.max_z_m, no_hit_value=spec.max_z_m),
+            read_image=lambda arr=miss_img: arr,
+        )
+        depth_z = read_wrist_depth_m(sensor, ray_start_offset_m=0.01, to_optical_z=True, intrinsics=intr)
+        masked = apply_stereo_depth_model(depth_z, spec, intr)
+        assert int(np.count_nonzero(masked > 0.0)) == 0, cam_key
+
+        # Valid hit pixels remain accurately compensated and projected to optical Z.
+        hit_img = miss_img.copy()
+        hit_img[240, 424] = np.float32(0.39)  # +0.01 m offset -> 0.40 m along principal ray
+        hit_sensor = types.SimpleNamespace(
+            options=types.SimpleNamespace(max_range=spec.max_z_m, no_hit_value=spec.max_z_m),
+            read_image=lambda arr=hit_img: arr,
+        )
+        hit_z = read_wrist_depth_m(hit_sensor, ray_start_offset_m=0.01, to_optical_z=True, intrinsics=intr)
+        assert float(hit_z[240, 424]) == pytest.approx(0.40, abs=1e-4)
+        assert float(hit_z[0, 0]) == 0.0
+
+
+def test_rectify_depth_with_rotation_converts_optical_z_and_rejects_backfacing() -> None:
+    pytest.importorskip("cv2")
+    import math
+
+    from ufactory.cameras import CameraIntrinsics, compute_canonical_rectify_maps, rectify_depth
+
+    intr = CameraIntrinsics(width=641, height=481, fx=400.0, fy=400.0, cx=320.0, cy=240.0)
+    src_depth = np.ones((481, 641), dtype=np.float32)
+    src_depth[240, 0] = 0.0  # invalid pixel must stay invalid
+
+    # 30 deg rotation about Y: center dst ray (0,0,1) maps to src ray with r_src_z = cos(30 deg) -> Z_dst = 1/cos(30 deg).
+    theta = math.radians(30.0)
+    rot_y = np.array(
+        [
+            [math.cos(theta), 0.0, math.sin(theta)],
+            [0.0, 1.0, 0.0],
+            [-math.sin(theta), 0.0, math.cos(theta)],
+        ],
+        dtype=np.float64,
+    )
+    maps = compute_canonical_rectify_maps(intr, intr, rotation_dst_from_src=rot_y)
+    rect_z = rectify_depth(src_depth, maps)
+    assert float(rect_z[240, 320]) == pytest.approx(1.0 / math.cos(theta), abs=1e-4)
+
+    # Identity rotation preserves valid depth and invalid zero pixels.
+    maps_id = compute_canonical_rectify_maps(intr, intr, rotation_dst_from_src=np.eye(3, dtype=np.float64))
+    rect_id = rectify_depth(src_depth, maps_id)
+    assert float(rect_id[240, 320]) == pytest.approx(1.0, abs=1e-6)
+    assert float(rect_id[240, 0]) == 0.0
+
+    # 180 deg rotation makes all destination rays back-facing in source frame -> all invalid.
+    rot_flip = np.diag([-1.0, 1.0, -1.0])
+    maps_back = compute_canonical_rectify_maps(intr, intr, rotation_dst_from_src=rot_flip)
+    assert not np.any(maps_back.valid_mask)
+    rect_back = rectify_depth(src_depth, maps_back)
+    assert int(np.count_nonzero(rect_back > 0.0)) == 0
+
+
+@pytest.mark.parametrize(
+    ("color_res", "color_f", "depth_res", "depth_f"),
+    [
+        ((848, 480), 607.0, (424, 240), 210.0),
+        ((848, 480), 607.0, (848, 480), 210.0),
+    ],
+)
+def test_d405_and_orbbec_preserve_distinct_depth_intrinsics(
+    monkeypatch: pytest.MonkeyPatch,
+    color_res: tuple[int, int],
+    color_f: float,
+    depth_res: tuple[int, int],
+    depth_f: float,
+) -> None:
+    import sys
+    import types
+
+    from ufactory.hardware.cameras import OrbbecCamera, RealSenseCamera
+
+    # 1. RealSense D405 with distinct color and depth stream intrinsics
+    fake_rs: Any = types.ModuleType("pyrealsense2")
+    fake_rs.camera_info = types.SimpleNamespace(name="name", serial_number="sn", firmware_version="fw")
+    fake_rs.stream = types.SimpleNamespace(color="color", depth="depth")
+    fake_rs.format = types.SimpleNamespace(rgb8="rgb8", z16="z16")
+    fake_ext = types.SimpleNamespace(rotation=[1, 0, 0, 0, 1, 0, 0, 0, 1], translation=[0.0, 0.0, 0.0])
+
+    c_intr = types.SimpleNamespace(
+        width=color_res[0],
+        height=color_res[1],
+        fx=color_f,
+        fy=color_f,
+        ppx=color_res[0] * 0.5,
+        ppy=color_res[1] * 0.5,
+        model=types.SimpleNamespace(name="none"),
+        coeffs=[0.0] * 5,
+    )
+    d_intr = types.SimpleNamespace(
+        width=depth_res[0],
+        height=depth_res[1],
+        fx=depth_f,
+        fy=depth_f,
+        ppx=depth_res[0] * 0.5,
+        ppy=depth_res[1] * 0.5,
+        model=types.SimpleNamespace(name="none"),
+        coeffs=[0.0] * 5,
+    )
+
+    class _D405Dev:
+        def get_info(self, k: str) -> str:
+            return {"name": "Intel RealSense D405", "sn": "D405TEST001", "fw": "5.17"}[k]
+
+        def first_depth_sensor(self) -> Any:
+            return types.SimpleNamespace(get_depth_scale=lambda: 0.0001)
+
+    class _SP:
+        def __init__(self, intr: Any) -> None:
+            self._intr = intr
+
+        def as_video_stream_profile(self) -> Any:
+            return self
+
+        def get_intrinsics(self) -> Any:
+            return self._intr
+
+        def get_extrinsics_to(self, _other: Any) -> Any:
+            return fake_ext
+
+    class _Profile:
+        def get_device(self) -> Any:
+            return _D405Dev()
+
+        def get_stream(self, s: str) -> Any:
+            return _SP(c_intr if s == "color" else d_intr)
+
+    class _Pipeline:
+        def start(self, _cfg: Any) -> Any:
+            return _Profile()
+
+        def stop(self) -> None:
+            return None
+
+    fake_rs.context = lambda: types.SimpleNamespace(query_devices=lambda: [_D405Dev()])
+    fake_rs.config = lambda: types.SimpleNamespace(enable_device=lambda *_: None, enable_stream=lambda *_: None)
+    fake_rs.pipeline = _Pipeline
+    fake_rs.align = lambda _s: types.SimpleNamespace(process=lambda fs: fs)
+    monkeypatch.setitem(sys.modules, "pyrealsense2", fake_rs)
+
+    with RealSenseCamera(serial="D405TEST001", color_res=color_res, depth_res=depth_res) as cam:
+        prof = cam.get_calibration_profile()
+        assert prof.camera_model == "d405"
+        got_color = prof.stream_intrinsics("color")
+        got_left = prof.stream_intrinsics("left")
+        got_depth = prof.stream_intrinsics("depth")
+        assert got_color is not None and got_color.res == color_res and got_color.fx == pytest.approx(color_f)
+        assert got_left is not None and got_left.res == color_res and got_left.fx == pytest.approx(color_f)
+        assert got_depth is not None and got_depth.res == depth_res and got_depth.fx == pytest.approx(depth_f)
+
+    # 2. Orbbec Gemini 305 with distinct color and depth stream intrinsics
+    fake_ob: Any = types.ModuleType("pyorbbecsdk")
+    fake_ob.OBSensorType = types.SimpleNamespace(COLOR_SENSOR="c", DEPTH_SENSOR="d")
+    fake_ob.OBFormat = types.SimpleNamespace(RGB="rgb", Y16="y16")
+    fake_ob.OBStreamType = types.SimpleNamespace(COLOR_STREAM="c")
+    ob_c = types.SimpleNamespace(
+        width=color_res[0], height=color_res[1], fx=color_f, fy=color_f, cx=color_res[0] * 0.5, cy=color_res[1] * 0.5
+    )
+    ob_d = types.SimpleNamespace(
+        width=depth_res[0], height=depth_res[1], fx=depth_f, fy=depth_f, cx=depth_res[0] * 0.5, cy=depth_res[1] * 0.5
+    )
+    ob_dist = types.SimpleNamespace(model="OBCameraDistortionModel.NONE")
+
+    class _ObPipe:
+        def __init__(self, _dev: Any) -> None:
+            pass
+
+        def get_stream_profile_list(self, _t: str) -> Any:
+            return types.SimpleNamespace(get_video_stream_profile=lambda *a: object())
+
+        def start(self, _c: Any) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def get_camera_param(self) -> Any:
+            return types.SimpleNamespace(
+                rgb_intrinsic=ob_c, rgb_distortion=ob_dist, depth_intrinsic=ob_d, depth_distortion=ob_dist
+            )
+
+    ob_info = types.SimpleNamespace(get_name=lambda: "Gemini 305", get_serial_number=lambda: "OBTEST001")
+    ob_dev = types.SimpleNamespace(get_device_info=lambda: ob_info)
+    ob_list = types.SimpleNamespace(get_count=lambda: 1, get_device_by_index=lambda _i: ob_dev)
+    fake_ob.Context = lambda: types.SimpleNamespace(query_devices=lambda: ob_list)
+    fake_ob.Pipeline = _ObPipe
+    fake_ob.Config = lambda: types.SimpleNamespace(enable_stream=lambda *_: None)
+    fake_ob.AlignFilter = lambda align_to_stream: types.SimpleNamespace(process=lambda fs: fs)
+    monkeypatch.setitem(sys.modules, "pyorbbecsdk", fake_ob)
+
+    with OrbbecCamera(serial="OBTEST001", color_res=color_res, depth_res=depth_res) as ob_cam:
+        ob_prof = ob_cam.get_calibration_profile()
+        got_c = ob_prof.stream_intrinsics("color")
+        got_d = ob_prof.stream_intrinsics("depth")
+        assert got_c is not None and got_c.res == color_res and got_c.fx == pytest.approx(color_f)
+        assert got_d is not None and got_d.res == depth_res and got_d.fx == pytest.approx(depth_f)

@@ -1227,3 +1227,59 @@ def test_safety_gate_maps_robotiq_gap_segments_to_drive_rad(variant: str, open_m
     assert report.passed, report.violations
     expected_close = robotiq_gap_m_to_sim_drive(variant, 0.022)
     assert collision.drives[-1] == pytest.approx(expected_close, abs=1e-6)
+
+
+def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rate() -> None:
+    # 1. In-place seed mutating / buffer-reusing inverse cannot hide ~0.998 rad MoveL round-trip jump.
+    class _InPlaceMutatingKin(Kin):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls = 0
+
+        def inverse(self, pose, seed):
+            del pose
+            self.calls += 1
+            seed[0] = 1.0 if self.calls == 1 else 0.002
+            return seed
+
+    base_prog = program()
+    movel_prog = Program(
+        [
+            *base_prog.segments,
+            Segment(
+                "movel",
+                0.04,
+                0.1,
+                0.2,
+                "cartesian_jump",
+                pose_start=np.array([0.3, 0.0, 0.3]),
+                pose_end=np.array([0.3, 0.0, 0.3]),
+                pose_samples=np.array([[0.3, 0.0, 0.3], [0.3, 0.0, 0.3]], dtype=np.float64),
+                samples_count=2,
+            ),
+        ],
+        rate=50.0,
+        robot_key="xarm6_1305",
+    )
+    jump_report = gate(kin=_InPlaceMutatingKin()).preflight(movel_prog, executor="servo_j")
+    assert not jump_report.passed
+    assert ViolationType.IK_DISCONTINUITY in {v.type for v in jump_report.violations}
+
+    # 2. Malformed explicit q_start on first MoveJ must report INVALID_INPUT rather than being silently dropped.
+    for bad_q_start in (np.zeros(3, dtype=np.float64), np.full(6, np.nan, dtype=np.float64)):
+        bad_start_prog = Program(
+            [replace(base_prog.segments[0], q_start=bad_q_start)],
+            rate=50.0,
+            robot_key="xarm6_1305",
+        )
+        rep = gate().preflight(bad_start_prog, executor="servo_j")
+        assert not rep.passed
+        assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
+
+    # 3. Non-numeric rate (None / "bad") must produce INVALID_INPUT report rather than raising TypeError/ValueError.
+    for bad_rate in (None, "bad"):
+        rep = gate().preflight(replace(base_prog, rate=bad_rate), executor="servo_j")  # type: ignore[arg-type]
+        assert not rep.passed
+        assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
+        with pytest.raises(ValueError, match="program rate must be finite and positive"):
+            program_sha256(replace(base_prog, rate=bad_rate))  # type: ignore[arg-type]
