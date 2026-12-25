@@ -40,4 +40,4 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 
 ## Source
 
-Derived from the published UFACTORY Lite 6 mounting plate mechanical STEP and validated meshes in `ufactory_mujoco` (`lite6_base_plate`). This repository maintains the Draco GLB, prefixed collision hull, and URDF packaging.
+Derived from the published UFACTORY Lite 6 mounting plate mechanical STEP. This repository maintains the Draco GLB, prefixed collision hull, and URDF packaging.

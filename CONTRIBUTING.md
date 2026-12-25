@@ -97,17 +97,22 @@ Tests are grouped under `tests/` by `ufactory` module:
 
 | Subdirectory | Module | Examples |
 |--------------|--------|----------|
-| `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
+| `tests/cameras/` | `ufactory.cameras`, `ufactory.hardware.cameras` | `test_camera_specs_and_intrinsics.py`, `test_genesis_camera_projection.py` |
+| `tests/cli/` | `ufactory.cli` | `test_cli_conventions.py`, `test_example_wrapper_scripts.py` |
 | `tests/config/` | `ufactory.config` | `test_runtime_config.py` |
-| `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py` |
-| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_kinematics_sn.py`, `test_strict_calibration.py` |
+| `tests/control/` | `ufactory.control` | `test_arm_controller.py`, `test_collision_detection.py`, `test_dynamics_chain.py` |
 | `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_reports.py`, `test_dynamics_hardware_check.py`, `test_dynamics_sim_regression.py` |
+| `tests/grippers/` | `ufactory.grippers` | `test_g2_sim2real.py` |
 | `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_xarm_transport.py`, `test_real_robot_session.py` |
-| `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
-| `tests/cameras/` | `ufactory.cameras`, `ufactory.hardware.cameras` | `test_camera_specs_and_intrinsics.py` |
-| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_contract.py` |
-| `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
+| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_kinematics_sn.py`, `test_orientation.py`, `test_strict_calibration.py` |
 | `tests/manipulation/` | `ufactory.manipulation` | `test_commands.py`, `test_packaging_drop.py` |
+| `tests/quality/` | `ufactory.quality`, docs, layering | `test_docs_consistency.py`, `test_layering_rules.py`, `test_packaging_readiness.py` |
+| `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py`, `test_baseline_snapshot.py` |
+| `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py`, `test_mujoco_mimic_joints.py` |
+| `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_executors.py` |
+| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_contract.py` |
+| `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
+| `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
 
 - Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
@@ -142,19 +147,21 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 
 | Directory | Purpose |
 |-----------|---------|
+| `ufactory/cameras/` | Pure-CPU camera optical specs, distortion/rectification, URDF extrinsics, and alignment helpers |
+| `ufactory/cli/` | Console entry points (`ufactory-pick-place`, `ufactory-packaging-showcase`, dynamics, F/T, kinematics export) |
 | `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
-| `ufactory/safety/` | SafetyGate, ApprovedProgram, collision/timing ports |
-| `ufactory/cli/` | Console entry points (`ufactory-pick-place`, packaging) |
-| `ufactory/quality/` | Local `project-check` reports and sanitized release-evidence summaries |
-| `ufactory/robots/` | Robot registry, asset paths, and runtime profiles |
-| `ufactory/kinematics/` | Calibration and Genesis FK/IK validation helpers |
-| `ufactory/dynamics/` | Dynamics simulation, validation, reports, and CLIs |
-| `ufactory/hardware/` | xArm SDK/session helpers and hold-current observation |
-| `ufactory/grippers/` | Gripper command conversions and controllers |
-| `ufactory/trajectory/`, `ufactory/manipulation/` | Trajectory planning/preflight/execution and reusable task helpers |
-| `ufactory/simulation/` | Shared Genesis runtime ownership |
+| `ufactory/control/` | Unified `ArmController`, LSPB trajectories, and C31 collision detection |
+| `ufactory/dynamics/` | Dynamics simulation, validation, reports (schema v5), and CLIs |
+| `ufactory/grippers/` | Gripper command conversions, linkage geometry, and controllers |
+| `ufactory/hardware/` | xArm SDK/session helpers, hold-current observation, and lazy real-camera adapters (`RealSense`, `Orbbec`, `ZED`) |
+| `ufactory/kinematics/` | Calibration, pure-NumPy SO(3)/RPY orientation helpers, and Genesis FK/IK validation |
+| `ufactory/manipulation/`, `ufactory/trajectory/` | Trajectory planning/preflight/execution and reusable task helpers |
+| `ufactory/quality/` | Local `project-check` reports, packaging checks, and sanitized release-evidence summaries |
+| `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
+| `ufactory/safety/` | `SafetyGate`, `ApprovedProgram`, Cartesian preflight, MuJoCo collision backend, and `sdk-sim` validation |
+| `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |
 | `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric contract helpers, and safe checkpoint artifacts (task examples and contracts live in `ufactory_genesis_examples`) |
-| `ufactory/visualization/` | GLB/PBR visualization helpers |
+| `ufactory/visualization/` | GLB/PBR visualization helpers and deferred viewer management |
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
 | `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries (RL examples moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)) |

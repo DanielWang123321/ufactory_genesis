@@ -19,13 +19,13 @@ Implementation of dynamics simulation checks, hardware torque comparison and rep
 
 CLI implementations live in `ufactory.cli.dynamics`: `dynamics-sim-check`, `dynamics-sim-collision-check`, `dynamics-hardware-check`, `dynamics-report-compare`.
 
-## Report schema v4
+## Report schema v5
 
 `schema_version = "5"`. CSV and JSONL use distinct layouts with explicit unit names on primary verdict fields:
 
 - **CSV**: flat columns including `schema_version`, `torque_l2_err_nm` (`sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))`), `status_reason`, `worst_joint`, `worst_abs_err_nm`, and per-joint columns `genesis_tau_J{i}_nm`, `sdk_tau_mean_J{i}_nm`, `abs_err_J{i}_nm`, `rel_err_J{i}`.
 - **JSONL**: line-delimited `{"type": ..., "data": ...}` records of three kinds:
-  - `run_config`: run metadata including `data.version = "4"` and pre-motion path check records `data.path_checks`.
+  - `run_config`: run metadata including `data.version = "5"` and pre-motion path check records `data.path_checks`.
   - `urdf_issue` (optional): emitted per URDF dynamics issue when present.
   - `sample`: top-level summary fields (`schema_version`, `torque_l2_err_nm`, `status_reason`, `worst_joint`, `worst_abs_err_nm`, etc.) plus per-joint entries in `data.torque_compare.joints[]` (`joint`, `genesis_tau_nm`, `sdk_tau_mean_nm`, `abs_err_nm`, `rel_err`).
 - L2/L3 static layers are kept as diagnostic fields; they do not affect Overall unless `--strict-static` is set.

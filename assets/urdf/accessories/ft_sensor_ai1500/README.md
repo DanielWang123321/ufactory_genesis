@@ -33,7 +33,7 @@ Because the AI1500 bottom skirt (`r ∈ [31.5, 38.8] mm`, `z ∈ [-3.0, 0.0] mm`
 
 ### Bare-Sensor Functional Verification (`xArm6`, controller `v2.8.2`, AI1500 `v1.1.1`)
 
-- **Verified via `ufactory-ft-sensor-check` (formerly `scripts/ft_sensor_check.py`)**: bare-sensor communication, `enable`/`disable`, SN/firmware readback, stationary zeroing (before/after external-wrench check; not a timed noise-floor measurement), admittance hold (`ft_mode=1`), and constant-force mode (`ft_mode=2`, `coord=TOOL`, `f_ref=-2 N`).
+- **Verified via `ufactory-ft-sensor-check`**: bare-sensor communication, `enable`/`disable`, SN/firmware readback, stationary zeroing (before/after external-wrench check; not a timed noise-floor measurement), admittance hold (`ft_mode=1`), and constant-force mode (`ft_mode=2`, `coord=TOOL`, `f_ref=-2 N`).
 - **Verified via additional real-robot SDK checks**: `±45°` `J5` tilt gravity sign convention (external force applied to distal flange in tool frame, `+Z` outward; bare distal cap equivalent mass `~154 g` estimated from gravity deltas) and constant-force closed-loop motion sign/gain (`f_ref=-2 N`, `kp=0.005` moved along tool `-Z` at `~2.0 mm/s`).
 - **Pending**: mounted-tool payload identification (`identify-load`, which requires a non-trivial external payload downstream of the sensor) and dynamic inertia calibration.
 
@@ -72,4 +72,4 @@ ft_sensor_ai1500/
 
 ## Source
 
-Exported via `dev/accessories/ai1500/export_ft_sensor_ai1500.py` (maintainer-local, not in the public repository) from the frozen source snapshots (`model.glb`, `collision.json`, derived from `6 Axis Force Torque Sensor(AI1500)_20260413.STEP`, SHA-256 verified) copied from `ufactory_mujoco`.
+Derived from the official UFACTORY STEP model (`6 Axis Force Torque Sensor(AI1500)_20260413.STEP`); Draco-compressed GLB, merged STL visual, convex collision hull, and part URDF are maintained in this repository.

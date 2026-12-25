@@ -34,6 +34,7 @@ Supports xArm5, xArm6, xArm7, UF850 and Lite6. See the [robot and gripper combin
 
 - [Robot and gripper visualization](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#visualization): GLB models, movable fingers and gripper opening/closing demos.
 - [Kinematics and contact simulation](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#kinematics--dynamics-simulation): URDF, FK and physics checks; [FK/IK verification](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#hardware--real-robot) against a controller.
+- [Wrist cameras and optical alignment](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#supported-robots-and-end-effectors): sensor-origin URDF frames, pure-CPU distortion/rectification (`ufactory.cameras`), Genesis wrist-camera adapters (`ufactory.simulation.cameras`), and real camera adapters (`ufactory.hardware.cameras`) for D435 (hardware-validated), D405, Gemini 305, and ZED X Nano.
 - [Trajectory-controlled pick & place](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/simulation/pick_place/README.md): pick up, transfer and place objects.
 - [Box packing simulation](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/simulation/packaging/README.md): YAML-configured trajectories and contact simulation.
 

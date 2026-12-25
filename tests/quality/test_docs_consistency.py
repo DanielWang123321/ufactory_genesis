@@ -242,3 +242,39 @@ def test_tracked_docs_contain_no_real_serials_or_lab_ips() -> None:
             if match:
                 hits.append(f"{rel}:{lineno}: {match.group(0)}")
     assert not hits, "\n".join(hits)
+
+
+def test_dynamics_readme_matches_report_schema_version() -> None:
+    from ufactory.dynamics.report import REPORT_SCHEMA_VERSION
+
+    en = (ROOT / "ufactory/dynamics/README.md").read_text(encoding="utf-8")
+    zh = (ROOT / "ufactory/dynamics/README_zh.md").read_text(encoding="utf-8")
+    assert f"## Report schema v{REPORT_SCHEMA_VERSION}" in en
+    assert f"## 报告 schema v{REPORT_SCHEMA_VERSION}" in zh
+    for label, text in (("README.md", en), ("README_zh.md", zh)):
+        assert f'`schema_version = "{REPORT_SCHEMA_VERSION}"`' in text, label
+        assert f'`data.version = "{REPORT_SCHEMA_VERSION}"`' in text, label
+
+
+def test_tracked_docs_have_no_dead_test_script_or_stale_version_refs() -> None:
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert "0.3.x" not in notice
+
+    test_files = _tracked("tests/*.py") + _tracked("tests/**/*.py")
+    joined_tests = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in test_files if p.is_file())
+    problems: list[str] = []
+    for doc in _tracked("*.md"):
+        rel = doc.relative_to(ROOT)
+        if rel == Path("CHANGELOG.md"):
+            continue
+        for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), start=1):
+            for script_ref in re.findall(r"`(scripts/[A-Za-z0-9_./-]+\.py)`", line):
+                if not (ROOT / script_ref).exists():
+                    problems.append(f"{rel}:{lineno}: dead script ref `{script_ref}`")
+            for test_path in re.findall(r"`(tests/[A-Za-z0-9_./-]+\.py)`", line):
+                if not (ROOT / test_path).exists():
+                    problems.append(f"{rel}:{lineno}: missing test file `{test_path}`")
+            for test_fn in re.findall(r"`(test_[A-Za-z0-9_]+)`", line):
+                if f"def {test_fn}(" not in joined_tests:
+                    problems.append(f"{rel}:{lineno}: missing test function `{test_fn}`")
+    assert not problems, "\n".join(problems)
