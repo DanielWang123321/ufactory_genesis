@@ -704,6 +704,28 @@ def load_runtime_config(
     return resolved
 
 
+def resolve_runtime_config_sources(
+    config: ResolvedRuntimeConfig,
+    store: AssetStore | None = None,
+) -> tuple[Path, ...]:
+    """Resolve both built-in asset paths and user-supplied absolute config overlays."""
+    asset_store = store or discover_asset_store()
+    resolved: list[Path] = []
+    seen: set[Path] = set()
+    for source in config.sources:
+        candidate = Path(source)
+        if candidate.is_absolute():
+            path = candidate.resolve()
+            if not path.is_file():
+                raise ConfigError(f"runtime configuration source does not exist: {path}")
+        else:
+            path = asset_store.require(source)
+        if path not in seen:
+            seen.add(path)
+            resolved.append(path)
+    return tuple(resolved)
+
+
 def runtime_config_dict(config: ResolvedRuntimeConfig, *, include_provenance: bool = True) -> dict[str, Any]:
     payload = _canonical_payload(config)
     if include_provenance:

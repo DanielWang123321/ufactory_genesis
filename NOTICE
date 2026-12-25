@@ -15,7 +15,7 @@ pure original MIT-only content.
 - **License:** BSD-3-Clause (full text vendored in `assets/urdf/robots/LICENSE`, from
   the upstream `xArm-Developer/xarm_ros2` `LICENSE`).
 - **This repository's modifications include (non-exhaustive):**
-  - Standalone URDF layouts and combo URDFs for Genesis (arm + end-effector).
+  - Standalone URDF layouts and runtime-composed URDF assemblies for Genesis (arm + end-effector).
   - Collision mesh packaging and visual GLB conversion / Draco compression.
   - Shared `visual_glb/` layouts and link-canonical gripper visuals.
   - Runtime manifests, overlays, and integrity budgets used by tests.
@@ -23,8 +23,8 @@ pure original MIT-only content.
 ### End-effectors (Gripper G2, Bio Gripper G2, Vacuum Gripper, Lite6 Gripper, Lite6 Vacuum)
 
 Visual and collision meshes for accessories follow the same upstream family
-where noted in each `assets/urdf/end_effectors/<name>/README.md`. Combo URDFs, movable
-visual variants, and compressed GLBs are maintained in this repository.
+where noted in each `assets/urdf/end_effectors/<name>/README.md`. Runtime-composed URDF assemblies,
+movable visual variants, and compressed GLBs are maintained in this repository.
 
 ### Robotiq 2F-85 and 2F-140 grippers (`assets/urdf/end_effectors/robotiq_2f_85/`, `assets/urdf/end_effectors/robotiq_2f_140/`)
 
@@ -43,9 +43,14 @@ visual variants, and compressed GLBs are maintained in this repository.
   in the source repository only and **excluded from PyPI wheel and sdist distributions**. Product names are
   trademarks of their owners.
 
+### Force/torque sensor (`assets/urdf/accessories/ft_sensor_ai1500/`)
+
+- **Upstream:** Derived from the official UFACTORY AI1500 mechanical STEP model.
+- **This repository's modifications:** Draco-compressed GLB visual, merged STL visual, convex collision hull, and part URDF.
+
 ### Mounting plates (`assets/urdf/mounts/{xarm_mounting_plate,uf850_mounting_plate,lite6_mounting_plate}/`)
 
-- **Upstream:** Derived from publicly published UFACTORY mechanical STEP files and validated meshes in `ufactory_mujoco` (`*_base_plate`).
+- **Upstream:** Derived from publicly published UFACTORY mechanical STEP files.
 - **This repository's modifications:** Draco-compressed GLB visuals, prefixed convex collision prism STLs, uniform-density aluminium inertials, and runtime URDF packaging.
 
 ### SBS 96-well microplate (`assets/urdf/objects/microplate/`)
@@ -58,8 +63,7 @@ visual variants, and compressed GLBs are maintained in this repository.
 
 xArm, UF850, Lite6, UFACTORY, and related names are trademarks of their
 respective owners. Use of those names here describes hardware compatibility
-only and does not imply official product endorsement of this 0.3.x
-repository.
+only and does not imply official product endorsement of this repository.
 
 ## Contact
 

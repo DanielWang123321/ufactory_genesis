@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import torch
 
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
@@ -87,6 +86,10 @@ def test_lite6_default_grasp_height_targets_flat_finger_pad():
     assert cube_top_below_fc > boss_reach_below_fc
 
 
+def _torch():
+    return pytest.importorskip("torch")
+
+
 class _FakeRobot:
     def __init__(self, *, contact_limited_drive: float) -> None:
         self.contact_limited_drive = contact_limited_drive
@@ -105,7 +108,7 @@ class _FakeRobot:
             self.drive = min(cmd, self.contact_limited_drive)
 
     def get_dofs_position(self, dofs_idx):
-        return torch.full((1, len(dofs_idx)), self.drive, dtype=torch.float32)
+        return _torch().full((1, len(dofs_idx)), self.drive, dtype=_torch().float32)
 
     def control_dofs_force(self, target, dofs_idx) -> None:
         indices = tuple(int(idx) for idx in dofs_idx)
@@ -136,7 +139,7 @@ class _FakeSolver:
 class _FakeLink:
     def __init__(self, idx: int = 0, pos: tuple[float, float, float] = (0.0, 0.0, 0.0)) -> None:
         self.idx = idx
-        self._pos = torch.tensor([pos], dtype=torch.float32)
+        self._pos = _torch().tensor([pos], dtype=_torch().float32)
 
     def get_pos(self):
         return self._pos
@@ -144,14 +147,14 @@ class _FakeLink:
 
 class _FakeObj:
     def __init__(self, pos: tuple[float, float, float] = (0.30, 0.30, 0.02), link_idx: int = 2) -> None:
-        self._pos = torch.tensor([pos], dtype=torch.float32)
+        self._pos = _torch().tensor([pos], dtype=_torch().float32)
         self.links = [_FakeLink(link_idx, pos)]
 
     def get_pos(self):
         return self._pos
 
     def get_quat(self):
-        return torch.tensor([[1.0, 0.0, 0.0, 0.0]], dtype=torch.float32)
+        return _torch().tensor([[1.0, 0.0, 0.0, 0.0]], dtype=_torch().float32)
 
     def set_pos(self, pos, zero_velocity=True) -> None:
         self._pos = pos
@@ -162,7 +165,7 @@ class _FakeObj:
 
 class _FakeContactSensor:
     def __init__(self, force: tuple[float, float, float]) -> None:
-        self._force = torch.tensor(force, dtype=torch.float32)
+        self._force = _torch().tensor(force, dtype=_torch().float32)
 
     def read(self):
         return self._force
@@ -194,8 +197,10 @@ class _FakeCtx:
 
 
 def test_replay_sim_holds_contact_limited_gripper_drive_after_close(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     robot = _FakeRobot(contact_limited_drive=0.45)
     ctx = _FakeCtx(
@@ -232,8 +237,10 @@ def test_replay_sim_holds_contact_limited_gripper_drive_after_close(monkeypatch)
 
 
 def test_replay_sim_metrics_use_full_place_position_after_physics_only_settle(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     scene = _FakeScene()
     ctx = _FakeCtx(
@@ -261,8 +268,10 @@ def test_replay_sim_metrics_use_full_place_position_after_physics_only_settle(mo
 
 
 def test_replay_sim_calls_on_tick_after_each_commanded_physics_step(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     scene = _FakeScene()
     ctx = _FakeCtx(
@@ -309,8 +318,10 @@ def test_replay_sim_calls_on_tick_after_each_commanded_physics_step(monkeypatch)
 
 
 def test_replay_sim_controls_mimic_dofs_only_while_opening(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     robot = _FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos)
     ctx = _FakeCtx(
@@ -341,8 +352,10 @@ def test_replay_sim_controls_mimic_dofs_only_while_opening(monkeypatch):
 
 
 def test_replay_sim_uses_all_release_dofs_until_initial_clearance(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     robot = _FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos)
     ctx = _FakeCtx(
@@ -389,10 +402,67 @@ def test_replay_sim_uses_all_release_dofs_until_initial_clearance(monkeypatch):
     assert [indices for indices in robot.dof_commands if 1 in indices] == [(1, 2, 3, 4), (1, 2, 3, 4)]
     assert robot.force_commands == [((2, 3, 4), (0.0, 0.0, 0.0))]
 
+    # Once finger span widens beyond opening_start_finger_span_m + initial_opening_clearance_m (3 mm),
+    # release switches from initial_open_dof_idx [1, 2, 3, 4] to gripper_open_dof_idx [1, 4],
+    # and all release-only DOFs [2, 3, 4] are returned to passive zero-force at cleanup.
+    left_wide = _FakeLink(pos=(0.0, -0.020, 0.0))
+    right_wide = _FakeLink(pos=(0.0, 0.020, 0.0))
+
+    class _WideningScene(_FakeScene):
+        def step(self) -> None:
+            super().step()
+            left_wide._pos = _torch().tensor([[0.0, -0.023, 0.0]], dtype=_torch().float32)
+            right_wide._pos = _torch().tensor([[0.0, 0.023, 0.0]], dtype=_torch().float32)
+
+    robot_wide = _FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos)
+    ctx_wide = _FakeCtx(
+        robot=robot_wide,
+        scene=_WideningScene(),
+        obj=_FakeObj(),
+        ik_link=_FakeLink(),
+        left_finger=left_wide,
+        right_finger=right_wide,
+        arm_dof_idx=[0],
+        gripper_dof_idx=[1],
+        home_qpos=np.zeros(2),
+    )
+    ctx_wide.all_gripper_dof_idx = [1, 2, 3, 4]
+    ctx_wide.gripper_open_dof_idx = [1, 4]
+    ctx_wide.gripper_initial_open_dof_idx = [1, 2, 3, 4]
+    ctx_wide.gripper_initial_open_clearance_m = 0.003
+    program_wide = Program(
+        rate=50.0,
+        segments=[
+            Segment(
+                kind="gripper",
+                duration=0.04,
+                v_max=0.0,
+                a_max=0.0,
+                gap_start=0.022,
+                gap_end=0.084,
+                label="release",
+            ),
+            Segment(
+                kind="gripper",
+                duration=0.02,
+                v_max=0.0,
+                a_max=0.0,
+                gap_start=0.084,
+                gap_end=0.084,
+                label="post-release-settle",
+            ),
+        ],
+    )
+    replay_sim(program_wide, ctx_wide)
+    assert [indices for indices in robot_wide.dof_commands if 1 in indices] == [(1, 2, 3, 4), (1, 4), (1, 2, 3, 4)]
+    assert robot_wide.force_commands == [((2, 3, 4), (0.0, 0.0, 0.0))]
+
 
 def test_replay_sim_does_not_weld_by_default_even_with_bilateral_contact(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     robot = _FakeRobot(contact_limited_drive=0.45)
     ctx = _FakeCtx(
@@ -424,8 +494,10 @@ def test_replay_sim_does_not_weld_by_default_even_with_bilateral_contact(monkeyp
 
 
 def test_replay_sim_adds_and_deletes_debug_grasp_weld_after_bilateral_contact(monkeypatch):
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    torch = _torch()
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     robot = _FakeRobot(contact_limited_drive=0.45)
     ctx = _FakeCtx(
@@ -565,12 +637,14 @@ def test_bilateral_finger_contact_rejects_non_finite_forces_and_invalid_threshol
 
 
 def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
+    torch = _torch()
     from ufactory.control import ArmController
     from ufactory.robots.runtime import get_robot_runtime_profile
     from ufactory.simulation.joint_servo import JointServoDrive
 
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
 
     runtime = get_robot_runtime_profile("xarm6_1305")
     arm_ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
@@ -645,10 +719,10 @@ def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
     expected_g = arm_ctrl.compute_gravity(q_home_arm)
     # Joints 1..5 are stationary at q_home_arm: their integrals remain seeded at G(q_home_arm)
     # rather than the pre-test stale 12.0 Nm; moving joint 0 integrates positive velocity error.
-    np.testing.assert_allclose(arm_servo.integral_torque_nm[0, 1:].numpy(), expected_g[1:], atol=1e-5)
-    assert arm_servo.integral_torque_nm[0, 0].item() > 12.0 or abs(
-        arm_servo.integral_torque_nm[0, 0].item()
-    ) != pytest.approx(12.0)
+    assert arm_servo.integral_torque_nm[0, 1:].numpy() == pytest.approx(expected_g[1:], abs=1e-5)
+    tau_i0 = arm_servo.integral_torque_nm[0, 0].item()
+    # Stale seed 12.0 Nm is cleared to G(q_home)[0] ~= 0.0 before integrating to 18.0 Nm (no reset would give 30.0 Nm).
+    assert tau_i0 == pytest.approx(18.0, abs=1e-4)
 
 
 def test_dry_heights_and_build_scene_defaults_with_ft_sensor(monkeypatch) -> None:
@@ -694,3 +768,23 @@ def test_dry_heights_and_build_scene_defaults_with_ft_sensor(monkeypatch) -> Non
 
     defaults_ft = scene_mod._robot_defaults("xarm6_1305", gripper="g2", ft_sensor="ft_sensor_ai1500")
     assert defaults_ft["tcp_offset_flange_m"][2] == pytest.approx(0.1786 + 0.0586)
+
+
+def test_physics_steps_for_tick_rates() -> None:
+    pytest.importorskip("torch")
+    pytest.importorskip("genesis")
+    from ufactory.trajectory.sim_executor import physics_steps_for_tick
+
+    assert physics_steps_for_tick(50.0, 50.0) == (1, 0.0)
+    assert physics_steps_for_tick(100.0, 50.0) == (2, 0.0)
+    assert physics_steps_for_tick(250.0, 50.0) == (5, 0.0)
+    # Non-integer ratio (60 Hz physics / 50 Hz control -> 6 steps every 5 control ticks)
+    acc = 0.0
+    counts = []
+    for _ in range(5):
+        n, acc = physics_steps_for_tick(60.0, 50.0, acc)
+        counts.append(n)
+    assert sum(counts) == 6
+    assert abs(acc) < 1e-12
+    with pytest.raises(ValueError, match="sim_rate_hz"):
+        physics_steps_for_tick(0.0, 50.0)

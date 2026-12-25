@@ -156,10 +156,9 @@ class GenesisRuntimeManager(AbstractContextManager["GenesisRuntimeManager"]):
                 raise GenesisRuntimeError("another GenesisRuntimeManager already owns this process")
             if self.configure_cache:
                 configure_cache_environment()
-            from ufactory.simulation.compat import require_genesis_runtime, require_gpu_fp64_support
+            from ufactory.simulation.compat import require_genesis_runtime
 
             gs = require_genesis_runtime()
-            require_gpu_fp64_support(self.config.backend, self.config.precision)
             backend = genesis_backend_constant(gs, self.config.backend)
             init_kwargs: dict[str, object] = {
                 "backend": backend,

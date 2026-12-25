@@ -24,12 +24,12 @@ pip install -e ".[dev]"
 
 # Optional: real robot / RL library APIs
 pip install -e ".[real]"
-pip install -e ".[rl]"       # public Reach + Pick-and-Place RL examples + ufactory.training
+pip install -e ".[rl]"       # task-agnostic RL framework layer (ufactory.training)
 ```
 
-Core dependencies require `genesis-world>=1.4.2` (no upper version cap), `mujoco>=4.0.0`, and `trimesh>=4.8.2`, and do not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.6.0, Quadrants 1.5.0, and MuJoCo 4.0.0; `[rl]` requires `rsl-rl-lib>=5.4.2,<6` (lock file `5.4.2`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` includes `xarm-python-sdk` and `matplotlib>=3.8`. Genesis 1.4.1 and older are unsupported. Versions >= 1.4.2 other than 1.6.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.4.5 and later require `trimesh>=5.0.0` and `zstandard`; GPU `precision="64"` is rejected by `ufactory.simulation.compat` on Genesis releases (1.4.5–1.5.0) carrying the SupportField azimuth index underflow and restored on 1.5.1+ (default simulations use `precision="32"`). Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
+Core dependencies require `genesis-world>=1.5.1` (no upper version cap), `mujoco>=4.0.0`, and `trimesh>=5.0.0`, and do not declare `torch`; pre-install `torch>=2.8` for your platform first (Python 3.14 requires `>=2.9`, Apple Metal requires `>=2.12`, and older CUDA 12.x drivers `<580` should pick a `cu126`/`cu128` wheel; the lock file and local Python 3.14 validation use `torch==2.15.0`). The tracked lock file pins the **reference baseline** Genesis World 1.7.0, Quadrants 1.6.0, and MuJoCo 4.0.0; `[rl]` requires `rsl-rl-lib>=5.5.0,<7` (lock file `6.1.0`, no `torchvision`), `stable-baselines3>=2.4,<3` (lock file `2.9.2`), and `gymnasium>=1.0,<2`, and `[real]` includes `xarm-python-sdk` and `matplotlib>=3.8`. Genesis 1.5.0 and older are unsupported. Versions >= 1.5.1 other than 1.7.0 run with one warning and are checked fail-fast against the required runtime capabilities and hooks. Genesis 1.7.0 and later additionally require `manifold3d>=3.3.2`. Install PyTorch from https://pytorch.org/get-started/locally/ and Genesis from PyPI or https://genesis-world.readthedocs.io/.
 
-The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.6.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
+The official repository is [xArm-Developer/ufactory_genesis](https://github.com/xArm-Developer/ufactory_genesis). The project is still 0.x, so entry points may be renamed or removed before 1.0.0. Genesis World 1.7.0 is the validated baseline — see [ROADMAP.md](ROADMAP.md).
 
 The `tests/` suite is for **contributors and maintainers**, not end-user onboarding. Library users should start from `examples/` and the dynamics CLI entry points.
 
@@ -67,18 +67,12 @@ project-check sim
 project-check deep
 # equivalent: pytest -m "(slow or integration or display) and not hardware"
 
-# Hardware via inventory (preferred) or ad-hoc marker
-# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real  (template: assets/configs/quality/hardware_inventory.example.yaml)
-# The ad-hoc marker reads the robot model from the controller; add XARM_ROBOT=<xarm5|xarm6|xarm7|lite6|uf850>
-# only when the controller model cannot be read.
+# Hardware acceptance via inventory (template: assets/configs/quality/hardware_inventory.example.yaml):
+# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real
 #
-# Read-only controller FK/IK checks only (no motor enable or controller setting writes):
-XARM_IP=192.168.1.xx pytest -m hardware -k "test_fk_verify or test_ik_verify"
-
-# WARNING — PHYSICAL ROBOT MOTION: the full `hardware` marker also runs `test_dynamics_verify_real`,
-# which passes `--confirm-real` internally, physically moves the robot (bare flange required), and modifies
-# controller gravity direction, TCP load, and torque report mode without restoring them on disconnect.
-XARM_IP=192.168.1.xx pytest -m hardware
+# Standalone read-only controller FK/IK checks (no motor enable or controller setting writes):
+python examples/kinematics/verify_fk.py --robot xarm6 --ip 192.168.1.xx
+python examples/kinematics/verify_ik.py --robot lite6 --ip 192.168.1.xx
 ```
 
 Every real-robot entry point (`dynamics-hardware-check`, `dynamics-sim-collision-check`, `observe-hold-current`, FK/IK verification, pick-place and packaging `sdk-sim`/`real`) compares the controller-reported model with `--robot` before sending any command and refuses a mismatch.
@@ -91,7 +85,7 @@ Online real-policy deployment, random-action real modes, and the `ufactory.deplo
 
 | Marker | Meaning |
 |--------|---------|
-| `hardware` | Real UFACTORY robot + xArm SDK (`XARM_IP`); includes read-only FK/IK checks AND `test_dynamics_verify_real`, which passes `--confirm-real` internally and drives physical motion |
+| `hardware` | Reserved marker for pytest tests requiring a real UFACTORY robot or xArm SDK (`XARM_IP`); current real-robot acceptance runs via `project-check hardware --inventory ... --confirm-real`, and standalone read-only FK/IK checks use `examples/kinematics/verify_fk.py` / `verify_ik.py` |
 | `gpu` | In-process Genesis GPU simulation |
 | `integration` | Subprocess smoke tests (`examples/` public entries); xArm6 representative + cheap `--print-config` |
 | `display` | Visual subprocess dry-run (`DISPLAY` required) |
@@ -103,20 +97,26 @@ Tests are grouped under `tests/` by `ufactory` module:
 
 | Subdirectory | Module | Examples |
 |--------------|--------|----------|
-| `tests/robots/` | `ufactory.robots`, kinematics SN, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
+| `tests/cameras/` | `ufactory.cameras`, `ufactory.hardware.cameras` | `test_camera_specs_and_intrinsics.py`, `test_genesis_camera_projection.py` |
+| `tests/cli/` | `ufactory.cli` | `test_cli_conventions.py`, `test_example_wrapper_scripts.py` |
 | `tests/config/` | `ufactory.config` | `test_runtime_config.py` |
-| `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py` |
-| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_strict_calibration.py` |
-| `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_validation.py`, `test_dynamics_sim_regression.py` |
-| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_real_robot_session.py`, `test_real_robot.py` (`hardware` marker) |
-| `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
-| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_public_rl_example.py`, `test_recipe.py`, `test_pick_place_e2e.py`, `test_runner.py` |
-| `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py` |
+| `tests/control/` | `ufactory.control` | `test_arm_controller.py`, `test_collision_detection.py`, `test_dynamics_chain.py` |
+| `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_reports.py`, `test_dynamics_hardware_check.py`, `test_dynamics_sim_regression.py` |
+| `tests/grippers/` | `ufactory.grippers` | `test_g2_sim2real.py` |
+| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_xarm_transport.py`, `test_real_robot_session.py` |
+| `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_kinematics_sn.py`, `test_orientation.py`, `test_strict_calibration.py` |
 | `tests/manipulation/` | `ufactory.manipulation` | `test_commands.py`, `test_packaging_drop.py` |
+| `tests/quality/` | `ufactory.quality`, docs, layering | `test_docs_consistency.py`, `test_layering_rules.py`, `test_packaging_readiness.py` |
+| `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py`, `test_baseline_snapshot.py` |
+| `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py`, `test_mujoco_mimic_joints.py` |
+| `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_executors.py` |
+| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_contract.py` |
+| `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
+| `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
 
 - Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
-- `tests/robots/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
+- `tests/cli/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
 - `tests/robots/test_baseline_snapshot.py` — byte-level baseline of every runtime configuration and composed URDF (`tests/robots/fixtures/baseline_snapshot.json`). Refactors keep it unchanged; for an intended change, regenerate with `UFACTORY_UPDATE_BASELINE=1 pytest tests/robots/test_baseline_snapshot.py` and review the diff
 - `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, `ROADMAP.md` root exports
 - `tests/dynamics/test_dynamics_*.py` — dynamics validation helpers and regressions
@@ -147,23 +147,24 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 
 | Directory | Purpose |
 |-----------|---------|
+| `ufactory/cameras/` | Pure-CPU camera optical specs, distortion/rectification, URDF extrinsics, and alignment helpers |
+| `ufactory/cli/` | Console entry points (`ufactory-pick-place`, `ufactory-packaging-showcase`, dynamics, F/T, kinematics export) |
 | `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
-| `ufactory/safety/` | SafetyGate, ApprovedProgram, collision/timing ports |
-| `ufactory/cli/` | Console entry points (`ufactory-pick-place`, packaging) |
-| `ufactory/quality/` | Local `project-check` reports and sanitized release-evidence summaries |
-| `ufactory/robots/` | Robot registry, asset paths, and runtime profiles |
-| `ufactory/kinematics/` | Calibration and Genesis FK/IK validation helpers |
-| `ufactory/dynamics/` | Dynamics simulation, validation, reports, and CLIs |
-| `ufactory/hardware/` | xArm SDK/session helpers and hold-current observation |
-| `ufactory/grippers/` | Gripper command conversions and controllers |
-| `ufactory/trajectory/`, `ufactory/manipulation/` | Trajectory planning/preflight/execution and reusable task helpers |
-| `ufactory/simulation/` | Shared Genesis runtime ownership |
-| `ufactory/training/` | RL configuration, shared runners/caches, action scaling, and safe checkpoint artifacts |
-| `ufactory/visualization/` | GLB/PBR visualization helpers |
+| `ufactory/control/` | Unified `ArmController`, LSPB trajectories, and C31 collision detection |
+| `ufactory/dynamics/` | Dynamics simulation, validation, reports (schema v5), and CLIs |
+| `ufactory/grippers/` | Gripper command conversions, linkage geometry, and controllers |
+| `ufactory/hardware/` | xArm SDK/session helpers, hold-current observation, and lazy real-camera adapters (`RealSense`, `Orbbec`, `ZED`) |
+| `ufactory/kinematics/` | Calibration, pure-NumPy SO(3)/RPY orientation helpers, and Genesis FK/IK validation |
+| `ufactory/manipulation/`, `ufactory/trajectory/` | Trajectory planning/preflight/execution and reusable task helpers |
+| `ufactory/quality/` | Local `project-check` reports, packaging checks, and sanitized release-evidence summaries |
+| `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
+| `ufactory/safety/` | `SafetyGate`, `ApprovedProgram`, Cartesian preflight, MuJoCo collision backend, and `sdk-sim` validation |
+| `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |
+| `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric contract helpers, and safe checkpoint artifacts (task examples and contracts live in `ufactory_genesis_examples`) |
+| `ufactory/visualization/` | GLB/PBR visualization helpers and deferred viewer management |
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
-| `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries |
-| `examples/rl/` | Reach and Pick-and-Place PPO training, evaluation, visualization, and recipes (validated on Linux/NVIDIA; `--backend cpu` supported) |
+| `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries (RL examples moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)) |
 | `tests/` | Contributor pytest suite (not required for library use) |
 
 ## Pull Request Process

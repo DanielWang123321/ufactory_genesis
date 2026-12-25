@@ -65,7 +65,7 @@ Adapter frame: contact face at z = 0, +Z toward the housing; the plate is 5 mm t
 - The two M6 countersunk screws in the 135°/225° holes are removed; the real part has through-holes there.
 - The curved faces (rim, centre bore, the four M6 holes, the lugs with their holes and screws, the stepped pin hole at −90°) lie on their analytic shapes within 0.015 mm, with analytic normals.
 - The contact face and the plate top end at round hole rims. All other vertices are unchanged from the export.
-- Checks: `test_bio_gripper_g2_adapter_circles_are_round`, `test_bio_gripper_g2_adapter_has_through_holes_not_screws`, `test_bio_gripper_g2_adapter_faces_stop_at_hole_rims`. History: [CHANGELOG](../../../../CHANGELOG.md).
+- History: [CHANGELOG](../../../../CHANGELOG.md).
 
 ## Usage
 

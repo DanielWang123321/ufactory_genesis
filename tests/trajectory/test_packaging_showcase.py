@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-import torch
 
 from ufactory.config import load_runtime_config, resolve_manipulation_object_spec
 from ufactory.manipulation.packaging import (
@@ -144,7 +143,9 @@ def test_packaging_robot_import_preserves_glb_pbr_materials(monkeypatch: pytest.
 
     monkeypatch.setattr(packaging_scene, "glb_pbr_surfaces", _PbrScope)
     monkeypatch.setattr(packaging_scene, "glb_view_surface", lambda: fallback_surface)
-    monkeypatch.setattr(packaging_scene.gs.morphs, "URDF", lambda **kwargs: kwargs)
+    monkeypatch.setitem(
+        packaging_scene.__dict__, "gs", SimpleNamespace(morphs=SimpleNamespace(URDF=lambda **kwargs: kwargs))
+    )
     layout = SimpleNamespace(robot_xy=(0.65, -0.337), table_top_z=0.75)
 
     result = packaging_scene._add_packaging_robot(_Scene(), layout, "calibrated-xarm6.urdf")
@@ -162,8 +163,14 @@ def test_cardboard_box_uses_five_solid_box_primitives(monkeypatch: pytest.Monkey
         def add_entity(self, morph, *, material, surface) -> None:
             recorded.append((morph, material, surface))
 
-    monkeypatch.setattr(packaging_scene.gs.morphs, "Box", lambda **kwargs: kwargs)
-    monkeypatch.setattr(packaging_scene.gs.materials, "Rigid", lambda **kwargs: kwargs)
+    monkeypatch.setitem(
+        packaging_scene.__dict__,
+        "gs",
+        SimpleNamespace(
+            morphs=SimpleNamespace(Box=lambda **kwargs: kwargs),
+            materials=SimpleNamespace(Rigid=lambda **kwargs: kwargs),
+        ),
+    )
     monkeypatch.setattr(packaging_scene, "color_rough", lambda color: color)
 
     layout = packaging_scene.make_layout()
@@ -357,10 +364,10 @@ def test_packaging_showcase_resolves_default_and_explicit_repetition() -> None:
 
 
 def test_packaging_cycle_reset_restores_position_orientation_and_velocity(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging import simulation as showcase
 
-    monkeypatch.setattr(showcase.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(showcase.gs, "tc_float", torch.float32, raising=False)
+    monkeypatch.setitem(showcase.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
 
     class _Block:
         def __init__(self) -> None:
@@ -389,10 +396,10 @@ def test_packaging_cycle_reset_restores_position_orientation_and_velocity(monkey
 def test_packaging_cycle_preparation_clears_release_control_and_restores_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging import simulation as showcase
 
-    monkeypatch.setattr(showcase.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(showcase.gs, "tc_float", torch.float32, raising=False)
+    monkeypatch.setitem(showcase.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
     held: dict[str, object] = {}
 
     class _Robot:
@@ -535,6 +542,7 @@ def test_packaging_g2_cycle_requires_transport_acceptance(transport_passed: bool
 @pytest.mark.slow
 @pytest.mark.integration
 def test_packaging_physics_grasp_and_drop_regression() -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
         init_showcase_robot,
@@ -630,3 +638,69 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         half_y = display_layout.box_outer[1] / 2.0 - display_layout.box_wall
         assert abs(final[0] - display_layout.box_center_xy[0]) < half_x
         assert abs(final[1] - display_layout.box_center_xy[1]) < half_y
+
+
+def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ufactory.manipulation.packaging import simulation as pkg_sim
+    from ufactory.manipulation.packaging.scene import make_layout
+
+    layout = make_layout()
+    for bad_sens in (True, -1, 6):
+        with pytest.raises(ValueError, match="collision_sensitivity"):
+            pkg_sim.init_showcase_robot(object(), layout, object(), collision_sensitivity=bad_sens)
+    with pytest.raises(TypeError, match="collision_rebound"):
+        pkg_sim.init_showcase_robot(object(), layout, object(), collision_rebound=1)  # type: ignore[arg-type]
+
+    torch = pytest.importorskip("torch")
+    from ufactory.robots.paths import robot_urdf
+    from ufactory.simulation import ArmJointTorqueAdapter, JointServoDrive
+
+    cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    urdf_path = str(robot_urdf("xarm6"))
+
+    class _FakeRobot:
+        _ufactory_model_path = urdf_path
+
+        def get_dofs_position(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+        def get_dofs_velocity(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+        def get_dofs_control_force(self, idx):
+            return torch.zeros((1, len(idx)), dtype=torch.float32)
+
+    class _FakeLink:
+        def get_pos(self):
+            return torch.zeros((1, 3), dtype=torch.float32)
+
+    monkeypatch.setitem(pkg_sim.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
+    monkeypatch.setattr(
+        pkg_sim,
+        "_setup_robot",
+        lambda *_a, **_kw: (
+            _FakeLink(),
+            _FakeLink(),
+            _FakeLink(),
+            list(range(6)),
+            [6],
+            [6],
+            torch.tensor([[1.0, 0.0, 0.0, 0.0]]),
+        ),
+    )
+    monkeypatch.setattr(pkg_sim, "_init_home_qpos", lambda *_a, **_kw: torch.zeros((1, 7), dtype=torch.float32))
+    monkeypatch.setattr(pkg_sim, "_measure_finger_offset", lambda *_a, **_kw: 0.17)
+    monkeypatch.setattr(JointServoDrive, "from_runtime_profile", lambda *_a, **_kw: object())
+    monkeypatch.setattr("ufactory.simulation.reset_arm_servo", lambda *_a, **_kw: None)
+
+    ctx = pkg_sim.init_showcase_robot(
+        _FakeRobot(),
+        layout,
+        SimpleNamespace(step=lambda: None),
+        runtime_config=cfg,
+        calibrated_g2=False,
+    )
+    assert isinstance(ctx.arm_torque_adapter, ArmJointTorqueAdapter)
+    assert ctx.arm_torque_adapter.arm_controller is ctx.arm_controller

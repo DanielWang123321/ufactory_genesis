@@ -13,7 +13,19 @@ import torch
 from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.grippers.g2 import G2_JOINT_NAMES
 from ufactory.simulation.g2_controller import ControlOutput, G2Controller
-from ufactory.simulation.g2_model import G2_ARMATURE, G2_KP, G2_KV, G2Model, sdk_position_counts
+from ufactory.simulation.g2_model import (
+    G2_ARMATURE,
+    G2_KP,
+    G2_KV,
+    G2Model,
+    sdk_position_counts,
+)
+from ufactory.simulation.g2_model import (
+    G2_MAX_RIGID_SUBSTEP_DT_S as G2_MAX_RIGID_SUBSTEP_DT_S,
+)
+from ufactory.simulation.g2_model import (
+    validate_g2_contact_substeps as validate_g2_contact_substeps,
+)
 from ufactory.simulation.gripper_protocol import sim_capabilities_for
 from ufactory.simulation.linkage_collision import (
     G2ContactCollisionBackend as G2ContactCollisionBackend,
@@ -22,7 +34,6 @@ from ufactory.simulation.linkage_collision import (
     LinkageContactCollisionBackend as LinkageContactCollisionBackend,
 )
 from ufactory.simulation.linkage_gripper import (
-    LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
     LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS,
     LinkageGenesisController,
     apply_linkage_batch_control,
@@ -30,10 +41,8 @@ from ufactory.simulation.linkage_gripper import (
     configure_linkage_mimic_constraints,
     linkage_measured_gap_mm,
     linkage_pad_centers,
-    validate_linkage_contact_substeps,
 )
 
-G2_MAX_RIGID_SUBSTEP_DT_S = LINKAGE_MAX_RIGID_SUBSTEP_DT_S
 # Genesis solver tuple:
 # (timeconst, dampratio, dmin, dmax, width, midpoint, power).
 #
@@ -52,17 +61,6 @@ G2_MIMIC_EQUALITY_NAMES = frozenset(
         "mimic_right_inner_knuckle_joint_to_drive_joint",
     }
 )
-
-
-def validate_g2_contact_substeps(*, dt: float, substeps: int) -> float:
-    """Enforce the project's conservative G2 production-step policy."""
-    return validate_linkage_contact_substeps(
-        dt=dt,
-        substeps=substeps,
-        profile_name=G2_PHYSICS_PROFILE,
-        label="G2",
-        max_substep_dt_s=G2_MAX_RIGID_SUBSTEP_DT_S,
-    )
 
 
 def configure_g2_mimic_constraints(robot: Any) -> int:

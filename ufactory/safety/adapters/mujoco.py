@@ -36,12 +36,11 @@ class EnvironmentObstacle:
 
 @dataclass(frozen=True)
 class UrdfKinematicGraph:
-    """URDF link adjacency, nearest movable-ancestor joints, and mimic definitions."""
+    """URDF link adjacency and nearest movable-ancestor joints."""
 
     adjacent_links: frozenset[frozenset[str]]
     movable_joint_of_link: dict[str, str]
     parent_movable_joint: dict[str, str | None]
-    mimic_joints: tuple[tuple[str, str, float, float], ...]
 
 
 @dataclass(frozen=True)
@@ -76,12 +75,11 @@ def urdf_subtree_links(urdf_root: ET.Element, root_link: str) -> frozenset[str]:
 
 
 def build_urdf_kinematic_graph(urdf_root: ET.Element) -> UrdfKinematicGraph:
-    """Extract direct link adjacency, movable ancestor joints, and mimic specs."""
+    """Extract direct link adjacency and movable ancestor joints."""
     adjacent: set[frozenset[str]] = set()
     parent_joint_of_link: dict[str, str] = {}
     joint_parent_link: dict[str, str] = {}
     joint_type: dict[str, str] = {}
-    mimics: list[tuple[str, str, float, float]] = []
 
     for joint in urdf_root.findall("joint"):
         name = joint.get("name") or ""
@@ -95,18 +93,6 @@ def build_urdf_kinematic_graph(urdf_root: ET.Element) -> UrdfKinematicGraph:
                 parent_joint_of_link[child_name] = name
                 joint_parent_link[name] = parent_name
                 joint_type[name] = jtype
-        mimic = joint.find("mimic")
-        if mimic is not None and name:
-            driver = mimic.get("joint") or ""
-            if driver:
-                mimics.append(
-                    (
-                        name,
-                        driver,
-                        float(mimic.get("multiplier", "1")),
-                        float(mimic.get("offset", "0")),
-                    )
-                )
 
     movable_of_link: dict[str, str] = {}
 
@@ -140,7 +126,6 @@ def build_urdf_kinematic_graph(urdf_root: ET.Element) -> UrdfKinematicGraph:
         adjacent_links=frozenset(adjacent),
         movable_joint_of_link=movable_of_link,
         parent_movable_joint=parent_movable,
-        mimic_joints=tuple(mimics),
     )
 
 
@@ -166,7 +151,7 @@ def should_skip_robot_pair(
 
 
 def name_spec_body_geoms(spec: Any, *, disable_bitmask: bool = True) -> list[tuple[str, str]]:
-    """Assign Pinocchio-style ``<link>_<idx>`` geom names across an ``MjSpec``."""
+    """Assign ``<link>_<idx>`` geom names across an ``MjSpec``."""
     geoms: list[tuple[str, str]] = []
     for body in spec.bodies:
         body_name = str(body.name)
@@ -326,13 +311,19 @@ class MujocoCollisionBackend:
         return int(self.model.jnt_qposadr[joint_id])
 
     def _resolve_mimic_qpos(self) -> tuple[tuple[int, int, float, float], ...]:
+        """Extract joint mimic couplings compiled natively by MuJoCo from URDF ``<mimic>``."""
         mujoco = self.mujoco
+        eq_joint = int(mujoco.mjtEq.mjEQ_JOINT)
         mappings: list[tuple[int, int, float, float]] = []
-        for child_name, parent_name, multiplier, offset in self._graph.mimic_joints:
-            child_id = int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, child_name))
-            parent_id = int(mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, parent_name))
+        for eq_idx in range(int(self.model.neq)):
+            if int(self.model.eq_type[eq_idx]) != eq_joint:
+                continue
+            child_id = int(self.model.eq_obj1id[eq_idx])
+            parent_id = int(self.model.eq_obj2id[eq_idx])
             if child_id < 0 or parent_id < 0:
                 continue
+            offset = float(self.model.eq_data[eq_idx, 0])
+            multiplier = float(self.model.eq_data[eq_idx, 1])
             mappings.append(
                 (
                     int(self.model.jnt_qposadr[child_id]),
@@ -387,9 +378,29 @@ class MujocoCollisionBackend:
         self._apply_mimics(q)
         return q
 
-    def _run_kinematics(self, q_rad: FloatArray, *, gripper_drive: float | None = None) -> None:
-        self.data.qpos[:] = self.full_q(q_rad, gripper_drive=gripper_drive)
+    def set_qpos_and_kinematics(self, qpos: FloatArray) -> None:
+        """Write a full MuJoCo ``qpos`` vector directly and update forward kinematics."""
+        arr = np.asarray(qpos, dtype=np.float64).reshape(-1)
+        if arr.shape != (int(self.model.nq),) or not np.all(np.isfinite(arr)):
+            raise ValueError(f"qpos must contain {int(self.model.nq)} finite values")
+        self.data.qpos[:] = arr
         self.mujoco.mj_kinematics(self.model, self.data)
+
+    def pair_distance(self, pair: CollisionPairSpec, *, distmax: float = 1e6) -> float:
+        """Query exact signed distance for ``pair`` at the current ``data`` kinematics state."""
+        return float(
+            self.mujoco.mj_geomDistance(
+                self.model,
+                self.data,
+                pair.geom_a_id,
+                pair.geom_b_id,
+                float(distmax),
+                self._fromto,
+            )
+        )
+
+    def _run_kinematics(self, q_rad: FloatArray, *, gripper_drive: float | None = None) -> None:
+        self.set_qpos_and_kinematics(self.full_q(q_rad, gripper_drive=gripper_drive))
 
     def body_pose_in_base(
         self,

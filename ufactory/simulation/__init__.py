@@ -14,7 +14,12 @@ from ufactory.simulation.bio_g2_model import (
 from ufactory.simulation.compat import (
     forward_kinematics,
 )
-from ufactory.simulation.g2_model import G2Model, g2_physics_summary
+from ufactory.simulation.g2_model import (
+    G2_MAX_RIGID_SUBSTEP_DT_S,
+    G2Model,
+    g2_physics_summary,
+    validate_g2_contact_substeps,
+)
 from ufactory.simulation.physics import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -23,10 +28,15 @@ from ufactory.simulation.physics import (
     DEFAULT_NOSLIP_ITERATIONS,
     DEFAULT_SOLVER_ITERATIONS,
     make_rigid_options,
-    make_rigid_vis_options,
     validate_rigid_physics,
 )
-from ufactory.simulation.robotiq_model import ROBOTIQ_RATE_HZ, RobotiqModel, robotiq_physics_summary
+from ufactory.simulation.robotiq_model import (
+    ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
+    ROBOTIQ_RATE_HZ,
+    RobotiqModel,
+    robotiq_physics_summary,
+    validate_robotiq_contact_substeps,
+)
 from ufactory.simulation.runtime import (
     BACKEND_INIT_HINT,
     SIMULATION_CACHE_ENV_VARS,
@@ -72,7 +82,6 @@ _LAZY_EXPORTS = {
     "configure_bio_g2_mimic_constraints": "ufactory.simulation.bio_g2_adapter",
     "ControlOutput": "ufactory.simulation.g2_controller",
     "G2Controller": "ufactory.simulation.g2_controller",
-    "G2_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.g2_adapter",
     "G2_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.g2_adapter",
     "G2_MIMIC_EQUALITY_NAMES": "ufactory.simulation.g2_adapter",
     "JOINT_SERVO_LAG_PRESETS": "ufactory.simulation.joint_servo",
@@ -89,9 +98,18 @@ _LAZY_EXPORTS = {
     "configure_g2_mimic_constraints": "ufactory.simulation.g2_adapter",
     "add_contact_force_sensor": "ufactory.simulation.contact_sensors",
     "add_contact_sensor": "ufactory.simulation.contact_sensors",
+    "contact_sensor_filter_link_ids": "ufactory.simulation.contact_sensors",
     "reset_scene_sensors": "ufactory.simulation.contact_sensors",
-    "validate_g2_contact_substeps": "ufactory.simulation.g2_adapter",
-    "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S": "ufactory.simulation.robotiq_adapter",
+    "robot_base_link": "ufactory.simulation.contact_sensors",
+    "WristCameraMount": "ufactory.simulation.cameras",
+    "apply_stereo_depth_model": "ufactory.simulation.cameras",
+    "attach_wrist_camera": "ufactory.simulation.cameras",
+    "bind_wrist_camera": "ufactory.simulation.cameras",
+    "create_wrist_depth_sensor_options": "ufactory.simulation.cameras",
+    "create_wrist_rasterizer_sensor_options": "ufactory.simulation.cameras",
+    "read_wrist_depth_m": "ufactory.simulation.cameras",
+    "resolve_wrist_camera_mount": "ufactory.simulation.cameras",
+    "sync_wrist_camera": "ufactory.simulation.cameras",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS": "ufactory.simulation.robotiq_adapter",
     "RobotiqContactCollisionBackend": "ufactory.simulation.linkage_collision",
     "RobotiqController": "ufactory.simulation.robotiq_controller",
@@ -100,7 +118,6 @@ _LAZY_EXPORTS = {
     "configure_robotiq_drive": "ufactory.simulation.robotiq_adapter",
     "configure_robotiq_mimic_constraints": "ufactory.simulation.robotiq_adapter",
     "robotiq_mimic_equality_names": "ufactory.simulation.robotiq_adapter",
-    "validate_robotiq_contact_substeps": "ufactory.simulation.robotiq_adapter",
 }
 
 if TYPE_CHECKING:
@@ -112,6 +129,17 @@ if TYPE_CHECKING:
         configure_bio_g2_drive,
         configure_bio_g2_mimic_constraints,
     )
+    from ufactory.simulation.cameras import (
+        WristCameraMount,
+        apply_stereo_depth_model,
+        attach_wrist_camera,
+        bind_wrist_camera,
+        create_wrist_depth_sensor_options,
+        create_wrist_rasterizer_sensor_options,
+        read_wrist_depth_m,
+        resolve_wrist_camera_mount,
+        sync_wrist_camera,
+    )
     from ufactory.simulation.collision_monitor import (
         ArmCollisionMonitor,
         ArmCollisionMonitorConfig,
@@ -120,18 +148,18 @@ if TYPE_CHECKING:
     from ufactory.simulation.contact_sensors import (
         add_contact_force_sensor,
         add_contact_sensor,
+        contact_sensor_filter_link_ids,
         reset_scene_sensors,
+        robot_base_link,
     )
     from ufactory.simulation.firmware_stepper import (
         step_batched_arm_firmware_subticks,
         step_single_arm_firmware_subticks,
     )
     from ufactory.simulation.g2_adapter import (
-        G2_MAX_RIGID_SUBSTEP_DT_S,
         G2_MIMIC_CONSTRAINT_SOL_PARAMS,
         G2_MIMIC_EQUALITY_NAMES,
         configure_g2_mimic_constraints,
-        validate_g2_contact_substeps,
     )
     from ufactory.simulation.g2_controller import ControlOutput, G2Controller
     from ufactory.simulation.gripper_protocol import (
@@ -168,14 +196,12 @@ if TYPE_CHECKING:
     from ufactory.simulation.linkage_collision import RobotiqContactCollisionBackend
     from ufactory.simulation.pneumatic_gripper import Lite6PneumaticSimGripper, VacuumSuctionSimGripper
     from ufactory.simulation.robotiq_adapter import (
-        ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
         ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
         RobotiqGenesisController,
         apply_robotiq_batch_control,
         configure_robotiq_drive,
         configure_robotiq_mimic_constraints,
         robotiq_mimic_equality_names,
-        validate_robotiq_contact_substeps,
     )
     from ufactory.simulation.robotiq_controller import RobotiqController
 
@@ -245,6 +271,15 @@ __all__ = [
     "compute_sim_net_joint_torque_torch",
     "Lite6PneumaticSimGripper",
     "VacuumSuctionSimGripper",
+    "WristCameraMount",
+    "apply_stereo_depth_model",
+    "attach_wrist_camera",
+    "bind_wrist_camera",
+    "create_wrist_depth_sensor_options",
+    "create_wrist_rasterizer_sensor_options",
+    "read_wrist_depth_m",
+    "resolve_wrist_camera_mount",
+    "sync_wrist_camera",
     "reset_arm_servo",
     "step_arm_servo",
     "step_batched_arm_firmware_subticks",
@@ -253,6 +288,7 @@ __all__ = [
     "GenesisRuntimeManager",
     "add_contact_force_sensor",
     "add_contact_sensor",
+    "contact_sensor_filter_link_ids",
     "bio_g2_physics_summary",
     "configure_bio_g2_drive",
     "configure_bio_g2_mimic_constraints",
@@ -263,9 +299,9 @@ __all__ = [
     "forward_kinematics",
     "genesis_backend_constant",
     "make_rigid_options",
-    "make_rigid_vis_options",
     "override_simulation_backend",
     "reset_scene_sensors",
+    "robot_base_link",
     "ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S",
     "ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS",
     "ROBOTIQ_RATE_HZ",

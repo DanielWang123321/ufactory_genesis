@@ -8,12 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from ufactory.config.models import G2_PHYSICS_PROFILE
 from ufactory.training import (
     ArtifactError,
     BatchedEnvProtocol,
-    build_pick_place_task_configs,
     build_sb3_train_config,
     build_train_config,
     detect_checkpoint_framework,
@@ -30,9 +29,59 @@ from ufactory.training import (
 )
 from ufactory.training.env_protocol import resolve_action_bounds
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-REACH_RECIPE = PROJECT_ROOT / "examples" / "rl" / "reach" / "recipe.yaml"
-PICK_PLACE_RECIPE = PROJECT_ROOT / "examples" / "rl" / "pick_place" / "recipe.yaml"
+
+def _write_synthetic_recipe(
+    path: Path,
+    *,
+    num_steps_per_env: int = 24,
+    gamma: float = 0.99,
+    hidden_dims: list[int] | None = None,
+    obs_normalization: bool = True,
+    sb3: dict[str, Any] | None = None,
+) -> Path:
+    dims = [256, 256, 128] if hidden_dims is None else hidden_dims
+    train: dict[str, Any] = {
+        "algorithm": {
+            "class_name": "PPO",
+            "gamma": gamma,
+            "lam": 0.95,
+            "clip_param": 0.2,
+            "entropy_coef": 0.001,
+            "value_loss_coef": 1.0,
+            "max_grad_norm": 1.0,
+            "learning_rate": 3e-4,
+            "num_mini_batches": 4,
+            "num_learning_epochs": 5,
+            "schedule": "fixed",
+            "desired_kl": 0.01,
+        },
+        "actor": {
+            "class_name": "MLPModel",
+            "hidden_dims": dims,
+            "activation": "elu",
+            "obs_normalization": obs_normalization,
+        },
+        "critic": {
+            "class_name": "MLPModel",
+            "hidden_dims": dims,
+            "activation": "elu",
+            "obs_normalization": obs_normalization,
+        },
+        "runner": {"experiment_name": "synthetic", "max_iterations": 10, "early_stop_evaluations": 2},
+        "num_steps_per_env": num_steps_per_env,
+        "save_interval": 25,
+        "seed": 7,
+    }
+    if sb3 is not None:
+        train["sb3"] = sb3
+    payload = {
+        "schema_version": 1,
+        "environment": {"num_envs": 4},
+        "reward": {"progress": 1.0},
+        "train": train,
+    }
+    path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    return path
 
 
 class _DummyEnv:
@@ -169,73 +218,57 @@ def test_checkpoint_manifest_legacy_compat_and_sb3_vec_normalize_verification(tm
         validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")
 
 
-def test_build_sb3_train_config_for_reach_and_pick_place(tmp_path: Path) -> None:
-    reach_sb3 = build_sb3_train_config(
-        REACH_RECIPE,
-        experiment_name="reach-sb3",
+def test_build_sb3_train_config_ppo_and_rsl_strip(tmp_path: Path) -> None:
+    ppo_recipe = _write_synthetic_recipe(
+        tmp_path / "ppo_recipe.yaml",
+        num_steps_per_env=24,
+        gamma=0.99,
+        hidden_dims=[256, 256, 128],
+        obs_normalization=True,
+    )
+    resolved_ppo = build_sb3_train_config(
+        ppo_recipe,
+        experiment_name="demo-sb3",
         max_iterations=3,
         num_envs=7,
         seed=11,
     )
-    assert reach_sb3["framework"] == "sb3"
-    assert reach_sb3["algorithm"] == "PPO"
-    assert reach_sb3["seed"] == 11
-    assert reach_sb3["n_steps"] == 24
-    assert (7 * reach_sb3["n_steps"]) % reach_sb3["batch_size"] == 0
-    assert reach_sb3["total_timesteps"] == 3 * 7 * 24
-    assert reach_sb3["vec_normalize"]["norm_obs"] is True
-    assert reach_sb3["ppo"]["target_kl"] is None
+    assert resolved_ppo["framework"] == "sb3"
+    assert resolved_ppo["algorithm"] == "PPO"
+    assert resolved_ppo["seed"] == 11
+    assert resolved_ppo["n_steps"] == 24
+    assert (7 * resolved_ppo["n_steps"]) % resolved_ppo["batch_size"] == 0
+    assert resolved_ppo["total_timesteps"] == 3 * 7 * 24
+    assert resolved_ppo["vec_normalize"]["norm_obs"] is True
+    assert resolved_ppo["ppo"]["target_kl"] is None
 
-    pp_sb3 = build_sb3_train_config(
-        PICK_PLACE_RECIPE,
+    pp_like = _write_synthetic_recipe(
+        tmp_path / "pp_like.yaml",
+        num_steps_per_env=32,
+        gamma=0.995,
+        hidden_dims=[256, 256],
+        obs_normalization=False,
+        sb3={"ppo": {"gamma": 0.99}},
+    )
+    resolved_pp = build_sb3_train_config(
+        pp_like,
         experiment_name="pp-sb3",
         max_iterations=2,
         num_envs=4,
     )
-    assert pp_sb3["n_steps"] == 32
-    assert pp_sb3["ppo"]["gamma"] == pytest.approx(0.995)
-    assert pp_sb3["vec_normalize"]["norm_obs"] is False
-    assert (4 * pp_sb3["n_steps"]) % pp_sb3["batch_size"] == 0
+    assert resolved_pp["n_steps"] == 32
+    assert resolved_pp["ppo"]["gamma"] == pytest.approx(0.99)
+    assert resolved_pp["vec_normalize"]["norm_obs"] is False
+    assert (4 * resolved_pp["n_steps"]) % resolved_pp["batch_size"] == 0
 
-    recipe = load_training_recipe(PICK_PLACE_RECIPE)
-    recipe["train"]["sb3"] = {"ppo": {"gamma": 0.99}}
-    bad_recipe = tmp_path / "bad_recipe.yaml"
-    import yaml
-
-    bad_recipe.write_text(yaml.safe_dump(recipe, sort_keys=False), encoding="utf-8")
-    with pytest.raises(ValueError, match="SB3 PPO gamma"):
-        build_pick_place_task_configs("xarm6", recipe_path=bad_recipe)
-
-    rsl_cfg = build_train_config(bad_recipe, experiment_name="x", max_iterations=1)
+    rsl_cfg = build_train_config(pp_like, experiment_name="x", max_iterations=1)
     assert "sb3" not in rsl_cfg
     assert rsl_cfg["runner"]["max_iterations"] == 1
-    assert G2_PHYSICS_PROFILE  # imported cleanly without heavy deps
-
-    # Pick & Place SAC gamma check
-    pp_sac_bad = load_training_recipe(PICK_PLACE_RECIPE)
-    pp_sac_bad["train"]["sb3"] = {"algorithm": "SAC", "sac": {"gamma": 0.99}}
-    pp_sac_bad_path = tmp_path / "pp_sac_bad.yaml"
-    pp_sac_bad_path.write_text(yaml.safe_dump(pp_sac_bad, sort_keys=False), encoding="utf-8")
-    with pytest.raises(ValueError, match="SB3 SAC gamma"):
-        build_pick_place_task_configs("xarm6", recipe_path=pp_sac_bad_path)
-
-
-def test_build_pick_place_task_configs_accepts_matching_sb3_sac_gamma(tmp_path: Path) -> None:
-    pytest.importorskip("trimesh")
-    import yaml
-
-    pp_sac_ok = load_training_recipe(PICK_PLACE_RECIPE)
-    pp_sac_ok["train"]["sb3"] = {"algorithm": "SAC", "sac": {"gamma": 0.995}}
-    pp_sac_ok_path = tmp_path / "pp_sac_ok.yaml"
-    pp_sac_ok_path.write_text(yaml.safe_dump(pp_sac_ok, sort_keys=False), encoding="utf-8")
-    pp_env, _, _ = build_pick_place_task_configs("xarm6", recipe_path=pp_sac_ok_path)
-    assert pp_env["reward_gamma"] == pytest.approx(0.995)
 
 
 def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_path: Path) -> None:
-    import yaml
-
-    base = load_training_recipe(REACH_RECIPE)
+    base_path = _write_synthetic_recipe(tmp_path / "base.yaml")
+    base = load_training_recipe(base_path)
 
     def write_recipe(name: str, sb3_cfg: object) -> Path:
         copy = json.loads(json.dumps(base))

@@ -31,6 +31,9 @@ from typing import Any
 
 import numpy as np
 
+from ufactory.kinematics.orientation import axis_angle_matrix as axis_angle_matrix
+from ufactory.kinematics.orientation import matrix_to_rpy
+from ufactory.kinematics.orientation import so3_log as rotation_vector
 from ufactory.kinematics.tcp_offset import pose_to_matrix, rpy_matrix
 from ufactory.types import FloatArray
 
@@ -113,30 +116,6 @@ def _transform(
     return matrix
 
 
-def _skew(vector: FloatArray) -> FloatArray:
-    x, y, z = (float(v) for v in vector)
-    return np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]], dtype=np.float64)
-
-
-def axis_angle_matrix(axis: FloatArray, angle: float) -> FloatArray:
-    """Rotation by ``angle`` about the unit vector ``axis`` (Rodrigues)."""
-
-    k = _skew(np.asarray(axis, dtype=np.float64))
-    return np.eye(3) + math.sin(angle) * k + (1.0 - math.cos(angle)) * (k @ k)
-
-
-def rotation_vector(rotation: FloatArray) -> FloatArray:
-    """Inverse of ``axis_angle_matrix`` for angles below pi."""
-
-    r = np.asarray(rotation, dtype=np.float64)
-    vee = 0.5 * np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]], dtype=np.float64)
-    sin_angle = float(np.linalg.norm(vee))
-    angle = math.atan2(sin_angle, (float(np.trace(r)) - 1.0) / 2.0)
-    if sin_angle < 1e-15:
-        return np.zeros(3, dtype=np.float64)
-    return np.asarray((vee / sin_angle) * angle, dtype=np.float64)
-
-
 def rotation_angle(a: FloatArray, b: FloatArray) -> float:
     """Angle (rad) of the rotation taking ``a`` to ``b``."""
 
@@ -162,13 +141,7 @@ def _minimal_rotation(a: FloatArray, b: FloatArray) -> FloatArray:
 def matrix_rpy(rotation: FloatArray) -> tuple[float, float, float]:
     """URDF roll/pitch/yaw of ``rotation`` (R = Rz(yaw) Ry(pitch) Rx(roll)), exact at gimbal lock."""
 
-    r = np.asarray(rotation, dtype=np.float64)
-    cos_pitch = math.hypot(float(r[0, 0]), float(r[1, 0]))
-    pitch = math.atan2(-float(r[2, 0]), cos_pitch)
-    if cos_pitch > 1e-9:
-        return math.atan2(float(r[2, 1]), float(r[2, 2])), pitch, math.atan2(float(r[1, 0]), float(r[0, 0]))
-    # pitch = +-pi/2: only roll - yaw (or roll + yaw) is defined; take yaw = 0.
-    return math.atan2(-float(r[1, 2]), float(r[1, 1])), pitch, 0.0
+    return matrix_to_rpy(rotation)
 
 
 def chain_pose(origins: FloatArray, axes: FloatArray, q: Sequence[float] | FloatArray) -> FloatArray:

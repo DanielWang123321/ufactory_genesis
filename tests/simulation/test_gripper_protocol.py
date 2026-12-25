@@ -332,13 +332,13 @@ def test_vacuum_suction_adapter_protocol_and_sim_executor_zero_dof_path(monkeypa
 
     # Verify sim_executor drives a 0-DOF vacuum context cleanly when suction_on is engaged.
     torch = pytest.importorskip("torch")
-    pytest.importorskip("genesis")
     from ufactory.robots.runtime import VACUUM_GRIPPER_PARAMS
     from ufactory.trajectory import sim_executor
     from ufactory.trajectory.segments import Program, Segment
 
-    monkeypatch.setattr(sim_executor.gs, "device", torch.device("cpu"), raising=False)
-    monkeypatch.setattr(sim_executor.gs, "tc_float", torch.float32, raising=False)
+    monkeypatch.setattr(
+        sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
+    )
     monkeypatch.setattr(sim_executor, "assert_finite_replay_state", lambda *a, **kw: None)
 
     class _MovingTensorLink:

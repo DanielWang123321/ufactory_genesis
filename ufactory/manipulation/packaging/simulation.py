@@ -19,12 +19,9 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import genesis as gs
 import numpy as np
-import torch
-from genesis.utils.geom import transform_quat_by_quat, xyz_to_quat
 
 from ufactory.config import load_runtime_config, runtime_config_dict
 from ufactory.config.loader import config_sha256
@@ -54,17 +51,30 @@ from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation import (
     G2_PHYSICS_PROFILE,
     GenesisRuntimeManager,
-    JointServoDrive,
-    build_arm_torque_adapter,
-    reset_arm_servo,
-    step_arm_servo,
 )
-from ufactory.simulation.collision_monitor import hold_arm_stopped
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.scene import TrajSceneContext
 from ufactory.trajectory.sim_executor import SimReport, controller_not_ready_error, replay_sim
 from ufactory.visualization.viewer import start_deferred_viewer
+
+if TYPE_CHECKING:
+    import torch
+
+
+def __getattr__(name: str) -> Any:
+    if name == "gs":
+        import genesis as gs_mod
+
+        globals()["gs"] = gs_mod
+        return gs_mod
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _genesis() -> Any:
+    existing = globals().get("gs")
+    return existing if existing is not None else __getattr__("gs")
+
 
 SIM_DT = 1.0 / 250.0
 SETTLE_STEPS = 200
@@ -117,6 +127,10 @@ def _world_home(layout) -> list[float]:
 
 def _world_down_quat() -> torch.Tensor:
     """TCP RPY in base frame → world quat (accounts for ROBOT_BASE_YAW_DEG)."""
+    import torch
+    from genesis.utils.geom import transform_quat_by_quat, xyz_to_quat
+
+    gs = _genesis()
     base_yaw_quat = xyz_to_quat(
         torch.tensor([[0.0, 0.0, ROBOT_BASE_YAW_DEG]], device=gs.device, dtype=gs.tc_float),
         rpy=True,
@@ -141,6 +155,11 @@ def _setup_robot(
     gripper = config.gripper
     if gripper is None:
         raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
+    import torch
+
+    from ufactory.simulation import JointServoDrive
+
+    gs = _genesis()
     ik_link = robot.get_link(config.robot.ee_link)
     left_finger = robot.get_link(gripper.finger_link_names[0])
     right_finger = robot.get_link(gripper.finger_link_names[1])
@@ -231,6 +250,9 @@ def _init_home_qpos(
     target_pos_base=None,
     default_qpos_rad=None,
 ):
+    import torch
+
+    gs = _genesis()
     home_link6_pos = torch.tensor([home_pos], device=gs.device, dtype=gs.tc_float)
     init_qpos = torch.zeros(1, robot.n_dofs, device=gs.device, dtype=gs.tc_float)
     home_qpos_result = solve_home_ik(
@@ -279,6 +301,9 @@ def init_showcase_robot(
         raise ValueError(f"collision_sensitivity must lie in [0, 5], got {collision_sensitivity}")
     if not isinstance(collision_rebound, bool):
         raise TypeError("collision_rebound must be a bool")
+    from ufactory.simulation import JointServoDrive, build_arm_torque_adapter, reset_arm_servo
+
+    gs = _genesis()
     config = runtime_config or load_runtime_config(layout.robot_key, task="packaging_showcase")
     resolved_dynamics_profile = dynamics_profile or config.arm.dynamics_profile
     task_layout = packaging_layout(config)
@@ -433,6 +458,8 @@ def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx, *, robot: Any | No
         if monitor is not None:
             monitor.hold_stopped(arm_servo=arm_servo)
         elif robot is not None:
+            from ufactory.simulation.collision_monitor import hold_arm_stopped
+
             hold_arm_stopped(
                 robot,
                 ctx.arm_dof_idx,
@@ -444,6 +471,11 @@ def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx, *, robot: Any | No
 
 def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> None:
     _ensure_packaging_controller_ready(ctx, robot=robot)
+    import torch
+
+    from ufactory.simulation import step_arm_servo
+
+    gs = _genesis()
     target_qpos = ctx.home_qpos_saved
     gripper_open = torch.full((1, 1), ctx.gripper_open_drive, device=gs.device, dtype=gs.tc_float)
     step_dt = float(getattr(ctx, "sim_dt", SIM_DT))
@@ -492,6 +524,9 @@ def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> N
 
 
 def _reset_block(block, layout) -> None:
+    import torch
+
+    gs = _genesis()
     pos = torch.tensor(
         [[layout.obj_spawn_xy[0], layout.obj_spawn_xy[1], layout.table_top_z + layout.obj_spawn_center_z]],
         device=gs.device,
@@ -515,6 +550,11 @@ def prepare_packaging_cycle(
 ) -> None:
     """Restore the cube and passive release joint, then settle at home."""
     _ensure_packaging_controller_ready(ctx, robot=robot)
+    import torch
+
+    from ufactory.simulation import reset_arm_servo
+
+    gs = _genesis()
     arm_collision_monitor = getattr(ctx, "arm_collision_monitor", None)
     if arm_collision_monitor is not None:
         arm_collision_monitor.reset()
@@ -615,6 +655,8 @@ def trajectory_context(
     ctx: ShowcaseRobotCtx,
     config,
 ) -> TrajSceneContext:
+    from ufactory.simulation import build_arm_torque_adapter
+
     task_layout = packaging_layout(config)
     gripper_name = config.gripper.adapter if config.gripper is not None else None
     runtime = get_robot_runtime_profile(config.robot.key, gripper=gripper_name)
@@ -875,6 +917,7 @@ def _hold_final_view(scene) -> None:
     viewer = getattr(visualizer, "viewer", None) if visualizer is not None else None
     if viewer is None:
         return
+    gs = _genesis()
     try:
         while True:
             scene.step()
@@ -927,7 +970,7 @@ def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config
         if getattr(runtime_config.simulation, sim_section).speed_percent <= 0:
             label = "Robotiq" if sim_section == "robotiq" else "G2"
             raise ValueError(f"automatic {label} manipulation requires speed_percent > 0")
-    require_genesis_capabilities(gs, pbr=True, deferred_viewer=True)
+    require_genesis_capabilities(_genesis(), pbr=True, deferred_viewer=True)
     with GenesisRuntimeManager(runtime_config.simulation):
         return _run_packaging_sim_body(options, runtime_config)
 

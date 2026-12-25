@@ -24,6 +24,13 @@ GRIPPER_G2_SIM_OPEN_DRIVE = 0.057210812728026743
 GRIPPER_G2_SIM_CLOSE_DRIVE = 0.86509464599328212
 GRIPPER_G2_JOINT_VELOCITY_RAD_S = 2.608067454724
 
+G2_STATUS_STOPPED = 0
+G2_STATUS_MOVING = 1
+G2_STATUS_CAUGHT = 2
+G2_STATUS_MASK = 0x03
+G2_GAP_QUANTIZATION_MM = 1.0
+G2_STAGE_A_MEASURED_CYCLE_S = 1.755
+
 
 @dataclass(frozen=True)
 class G2LinkageGeometry:
@@ -36,6 +43,8 @@ class G2LinkageGeometry:
     pad_center_z_m: float = 0.041003202088177204
     drive_lower_rad: float = GRIPPER_G2_SIM_OPEN_DRIVE
     drive_upper_rad: float = GRIPPER_G2_SIM_CLOSE_DRIVE
+    base_joint_z_m: float = 0.0606
+    pad_tip_z_m: float = 0.06100569665431976
 
     @classmethod
     def from_urdf(cls, path: str | Path) -> G2LinkageGeometry:
@@ -85,10 +94,12 @@ class G2LinkageGeometry:
         finger_xyz = vector(finger, "origin", "xyz", "0 0 0")
         return cls(
             base_joint_y_m=drive_xyz[1],
+            base_joint_z_m=drive_xyz[2],
             finger_joint_y_m=finger_xyz[1],
             finger_joint_z_m=finger_xyz[2],
             pad_inner_y_m=inner_y,
             pad_center_z_m=float((pad[:, 2].min() + pad[:, 2].max()) / 2.0),
+            pad_tip_z_m=float(vertices[:, 2].max()),
             drive_lower_rad=float(limit.attrib["lower"]),
             drive_upper_rad=float(limit.attrib["upper"]),
         )
@@ -148,3 +159,32 @@ def gripper_g2_sim_drive_to_gap_m(drive: float) -> float:
 def gripper_g2_gap_m_to_sdk_pos_mm(gap_m: float) -> float:
     """Map a physical gap in metres to ``set_gripper_g2_position`` millimetres."""
     return clamp_gripper_g2_gap_m(gap_m) * 1000.0
+
+
+def decode_g2_status(raw_status: int) -> int:
+    """Extract the low 2-bit Gripper G2 motion/grasp status flag."""
+    return int(raw_status) & G2_STATUS_MASK
+
+
+def is_g2_object_caught(
+    raw_status: int,
+    gap_mm: float | None = None,
+    *,
+    max_gap_mm: float | None = None,
+) -> bool:
+    """Return True when G2 reports ``caught`` status and optional gap upper bound holds."""
+    if decode_g2_status(raw_status) != G2_STATUS_CAUGHT:
+        return False
+    if max_gap_mm is not None and gap_mm is not None:
+        return float(gap_mm) <= float(max_gap_mm)
+    return True
+
+
+def quantize_g2_gap_mm(gap_mm: float, *, step_mm: float = G2_GAP_QUANTIZATION_MM) -> float:
+    """Quantize and clamp a G2 gap reading in millimetres to SDK resolution."""
+    step = float(step_mm)
+    if not math.isfinite(step) or step <= 0.0:
+        raise ValueError(f"step_mm must be finite and positive, got {step_mm!r}")
+    clamped = max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, float(gap_mm)))
+    quantized = round(clamped / step) * step
+    return max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, quantized))

@@ -31,9 +31,6 @@ REPORT_READY_STATES = (REPORT_STATE_IN_MOTION, REPORT_STATE_SLEEPING)
 READY_SETTLE_S = 0.5
 SERVO_PRIME_RETRIES = 10
 SERVO_PRIME_RETRY_S = 0.02
-SERVO_CMD_RETRY_S = 0.01
-# xArm UxbusState.STATE_NOT_READY (controller not ready for move_servoj)
-STATE_NOT_READY_SDK = 9
 
 
 def format_arm_status(arm: Any) -> str:
@@ -103,6 +100,20 @@ def assert_no_controller_error(arm: Any) -> None:
         raise RuntimeError(
             f"Arm has active error ({format_arm_status(arm)}). Inspect and recover manually in UFACTORY Studio."
         )
+
+
+def disable_modbus_baud_autocheck(arm: Any) -> None:
+    """Disable xArm SDK automatic RS485 baud switching so reads never write registers or clear errors."""
+    setter = getattr(arm, "set_baud_checkset_enable", None)
+    if callable(setter):
+        setter(False)
+    inner = getattr(arm, "_arm", None)
+    if inner is not None:
+        inner_setter = getattr(inner, "set_baud_checkset_enable", None)
+        if callable(inner_setter):
+            inner_setter(False)
+        elif hasattr(inner, "_baud_checkset"):
+            inner._baud_checkset = False
 
 
 def assert_motion_ready(arm: Any) -> None:

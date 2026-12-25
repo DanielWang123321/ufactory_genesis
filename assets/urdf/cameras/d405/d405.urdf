@@ -50,10 +50,23 @@
     <child link="d405_hole_1" />
     <origin xyz="0.01 0 -0.023" rpy="3.141592654 0 0" />
   </joint>
+  <!-- Primary optical frame (OpenCV: +X right, +Y down, +Z forward) at the Left sensor origin (RGB + Depth). -->
   <link name="d405_optical_frame" />
   <joint name="d405_optical_frame_joint" type="fixed">
     <parent link="d405_body" />
     <child link="d405_optical_frame" />
-    <origin xyz="0 0 0" rpy="0 0 3.141592654" />
+    <origin xyz="0.009 0 -0.0038" rpy="0 0 3.141592654" />
+  </joint>
+  <link name="d405_left_optical_frame" />
+  <joint name="d405_left_optical_frame_joint" type="fixed">
+    <parent link="d405_body" />
+    <child link="d405_left_optical_frame" />
+    <origin xyz="0.009 0 -0.0038" rpy="0 0 3.141592654" />
+  </joint>
+  <link name="d405_right_optical_frame" />
+  <joint name="d405_right_optical_frame_joint" type="fixed">
+    <parent link="d405_body" />
+    <child link="d405_right_optical_frame" />
+    <origin xyz="-0.009 0 -0.0038" rpy="0 0 3.141592654" />
   </joint>
 </robot>

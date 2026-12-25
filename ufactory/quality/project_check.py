@@ -53,10 +53,14 @@ EVIDENCE_CARRY_PATH_PREFIXES = (
     "CODE_OF_CONDUCT.md",
     "LICENSE",
     "docs/",
-    "examples/README",
-    "examples/simulation/README",
-    "examples/simulation/pick_place/README",
-    "examples/simulation/packaging/README",
+    "examples/README.md",
+    "examples/README_zh.md",
+    "examples/simulation/README.md",
+    "examples/simulation/README_zh.md",
+    "examples/simulation/pick_place/README.md",
+    "examples/simulation/pick_place/README_zh.md",
+    "examples/simulation/packaging/README.md",
+    "examples/simulation/packaging/README_zh.md",
 )
 
 FAST_CHECK_NAMES = (
@@ -133,7 +137,10 @@ def package_version(root: Path) -> str:
 def _path_allowed_for_evidence_carry(path: str) -> bool:
     normalized = path.replace("\\", "/")
     for prefix in EVIDENCE_CARRY_PATH_PREFIXES:
-        if normalized == prefix.rstrip("/") or normalized.startswith(prefix):
+        if prefix.endswith("/"):
+            if normalized.startswith(prefix):
+                return True
+        elif normalized == prefix:
             return True
     return False
 
@@ -142,20 +149,68 @@ def commits_differ_only_by_docs(root: Path, base: str, head: str) -> bool:
     if base == head:
         return True
     try:
-        diff = _git(("diff", "--name-only", f"{base}..{head}"), root)
+        diff = subprocess.run(
+            ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}"],
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
     except (OSError, subprocess.CalledProcessError):
         return False
-    paths = [line.strip() for line in diff.splitlines() if line.strip()]
+    paths = [item for item in diff.split("\x00") if item]
     if not paths:
         return True
     return all(_path_allowed_for_evidence_carry(path) for path in paths)
 
 
+def _passed_check_names(report: dict[str, Any]) -> set[str] | None:
+    """Return check names iff ``checks`` is a non-empty list where every entry passed."""
+    checks = report.get("checks")
+    if not isinstance(checks, list) or not checks:
+        return None
+    names: set[str] = set()
+    for item in checks:
+        if not isinstance(item, dict):
+            return None
+        name = item.get("name")
+        if not isinstance(name, str) or not name.strip() or item.get("status") != "PASS":
+            return None
+        names.add(name)
+    return names
+
+
 def _report_complete(report: dict[str, Any], *, mode: str, required_names: Sequence[str]) -> bool:
+    if "schema_version" in report and report.get("schema_version") != 1:
+        return False
     if report.get("mode") != mode or report.get("passed") is not True:
         return False
-    names = {item.get("name") for item in report.get("checks", []) if isinstance(item, dict)}
+    names = _passed_check_names(report)
+    if names is None:
+        return False
     return set(required_names).issubset(names)
+
+
+def _evidence_report_complete(report: dict[str, Any], required: str) -> bool:
+    """Validate schema, mode, non-empty PASS check list, and required checks for release evidence."""
+    if report.get("schema_version") != 1:
+        return False
+    if report.get("mode") != required or report.get("passed") is not True:
+        return False
+    names = _passed_check_names(report)
+    if names is None:
+        return False
+    if required == "sim":
+        has_fast = "fast" in names or set(FAST_CHECK_NAMES).issubset(names)
+        return "pytest-sim" in names and has_fast
+    if required == "deep":
+        return "pytest-deep" in names
+    if required in ("sdk-sim", "hardware"):
+        return all(
+            any(re.fullmatch(rf"{re.escape(required)}-{re.escape(key)}-\d+", name) for name in names)
+            for key in ROBOT_KEYS
+        )
+    return False
 
 
 def _fast_report_complete(report: dict[str, Any]) -> bool:
@@ -360,12 +415,11 @@ class ProjectCheck:
                 "ufactory/quality",
                 "ufactory/training/__init__.py",
                 "ufactory/training/artifacts.py",
+                "ufactory/training/asymmetric.py",
                 "ufactory/training/env_protocol.py",
-                "ufactory/training/pick_place_config.py",
-                "ufactory/training/reach_config.py",
                 "ufactory/training/recipe.py",
                 "ufactory/training/runtime.py",
-                "ufactory/training/tasks.py",
+                "ufactory/training/train_config.py",
                 "ufactory/training/wrappers.py",
                 "ufactory/grippers/__init__.py",
                 "ufactory/grippers/vacuum.py",
@@ -703,7 +757,9 @@ class ProjectCheck:
                 report = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if report.get("passed") is not True:
+            if not isinstance(report, dict):
+                continue
+            if not _evidence_report_complete(report, required):
                 continue
             if not _report_from_clean_worktree(report):
                 continue
@@ -933,7 +989,7 @@ class ProjectCheck:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="project-check")
+    parser = argparse.ArgumentParser(prog="project-check", allow_abbrev=False)
     parser.add_argument("mode", choices=CLI_MODES)
     parser.add_argument(
         "reports",

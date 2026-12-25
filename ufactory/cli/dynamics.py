@@ -243,8 +243,8 @@ def print_static_layer_summary(
     print("\n--- Static layer summary (L2/L3) ---")
     print("  L2a/L2b/L3a/L3b are diagnostics; they affect Overall only with --strict-static.")
     print(
-        "  L2a: actual_dof_force balance (Nm); L2b: pd_hold_tau vs pin_G (Nm); "
-        "L3a: mass-matrix rel Fro; L3b: pin_G vs sdk_effort model gravity (Nm)."
+        "  L2a: actual_dof_force balance (Nm); L2b: pd_hold_tau vs ref_G (Nm); "
+        "L3a: mass-matrix rel Fro; L3b: ref_G vs sdk_effort model gravity (Nm)."
     )
     for layer in STATIC_LAYERS:
         bucket = counts.get(layer, {"pass": 0, "warn": 0, "fail": 0})
@@ -849,7 +849,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         if gate.reason == "pd_tracking_saturation":
                             print(
                                 f"  [{pose.name}] Genesis PD tracking saturation at joints "
-                                f"{list(gate.tracking_limited_joints)}; pin_G(target) used for theory torque"
+                                f"{list(gate.tracking_limited_joints)}; ref_G(target) used for theory torque"
                             )
 
                         print(f"  Moving to [{pose.name}] repeat {repeat_i + 1}/{args.repeats} ...")

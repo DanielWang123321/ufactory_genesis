@@ -1,8 +1,7 @@
 """xArm6 representative subprocess smoke for public example entry points.
 
 Five-robot physical CLI evidence belongs in ``project-check sdk-sim`` (parallel by IP).
-Real-robot FK/IK/dynamics checks live in ``tests/hardware/test_real_robot.py``;
-release evidence still uses ``project-check hardware`` inventory.
+Real-robot release evidence uses ``project-check hardware --inventory`` (or individual CLIs).
 """
 
 from __future__ import annotations

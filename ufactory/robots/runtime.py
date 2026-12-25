@@ -64,11 +64,11 @@ class DynamicsValidationParams:
     # Layered static analysis (L2/L3); L1 uses abs_err_limits / l2_err_limit.
     genesis_internal_abs_limits: FloatTuple = ()
     genesis_internal_l2_limit: float = 0.8
-    pd_vs_pin_abs_limits: FloatTuple = ()
-    pd_vs_pin_l2_limit: float = 5.0
+    pd_vs_ref_abs_limits: FloatTuple = ()
+    pd_vs_ref_l2_limit: float = 5.0
     mass_rel_fro_limit_warn: float = 0.05
     mass_rel_fro_limit_fail: float = 0.15
-    pin_vs_real_abs_scale: float = 1.5
+    ref_vs_real_abs_scale: float = 1.5
 
 
 @dataclass(frozen=True)
@@ -298,8 +298,8 @@ def _dynamics_params(profile: RobotModelSpec, arm: ArmControlParams) -> Dynamics
         supports_hardware_validation=profile.key in _HARDWARE_DYNAMICS_KEYS,
         genesis_internal_abs_limits=internal_abs,
         genesis_internal_l2_limit=0.8,
-        pd_vs_pin_abs_limits=abs_limits,
-        pd_vs_pin_l2_limit=l2_limit,
+        pd_vs_ref_abs_limits=abs_limits,
+        pd_vs_ref_l2_limit=l2_limit,
     )
 
 

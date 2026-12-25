@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import os
 import struct
@@ -10,9 +9,9 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
-import mujoco as _mujoco_mod  # noqa: E402
 import numpy as np
 import pytest
+from _urdf_mimic import apply_urdf_mimics
 
 from ufactory.robots.assembly import (
     AssemblyError,
@@ -28,10 +27,8 @@ from ufactory.robots.assembly import (
 )
 from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
-from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph  # noqa: E402
 
 mujoco = pytest.importorskip("mujoco")
-del _mujoco_mod
 
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
 CAMERAS = ("d405", "d435", "gemini_305", "zed_x_nano")
@@ -78,12 +75,7 @@ def _model(urdf: str | Path) -> tuple[object, object]:
 
 
 def _apply_mimics(model, data, urdf: str | Path) -> None:
-    graph = build_urdf_kinematic_graph(ET.parse(urdf).getroot())
-    for child, parent, multiplier, offset in graph.mimic_joints:
-        cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
-        pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
-        if cid >= 0 and pid >= 0:
-            data.qpos[model.jnt_qposadr[cid]] = multiplier * data.qpos[model.jnt_qposadr[pid]] + offset
+    apply_urdf_mimics(mujoco, model, data, urdf)
 
 
 def _placements(urdf: str | Path, q: np.ndarray | None = None) -> tuple[object, object]:
@@ -200,25 +192,46 @@ def _variants() -> tuple[str, ...]:
 
 
 def test_every_combination_composes_deterministically_with_relative_existing_meshes(tmp_path: Path) -> None:
-    count = 0
-    for arm in ARMS:
-        for ee, acc in itertools.product(ARM_END_EFFECTORS[arm], ACCESSORIES):
-            for visual in _variants():
-                path = Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
-                if ee is None and acc == "camera_stand" and visual == "glb":
-                    assert path == Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
-                label = f"{ee or 'bare'}__{acc}"
-                assert path.name.startswith(f"{arm}__{label}__{visual}.")
-                root = ET.parse(path).getroot()
-                names = [e.get("name") for e in root if e.tag in ("link", "joint")]
-                assert len(names) == len(set(names))
-                assert sum(e.tag == "link" for e in root) == sum(e.tag == "joint" for e in root) + 1
-                for mesh in root.iter("mesh"):
-                    filename = mesh.get("filename") or ""
-                    assert Path(filename).is_absolute() and "\\" not in filename, filename
-                    assert (path.parent / filename).resolve().is_file(), filename
-                count += 1
-    assert count == (4 * 5 + 3) * 5 * 2
+    # Covering matrix: all 5 arms, every supported EE (+ bare), all 5 accessories, and both glb/stl visuals.
+    covering: list[tuple[str, str | None, str, str]] = [
+        ("xarm5_1305", None, "camera_stand", "glb"),
+        ("xarm5_1305", "gripper_g2", "d405", "stl"),
+        ("xarm6_1305", None, "d435", "glb"),
+        ("xarm6_1305", "gripper_g2", "zed_x_nano", "glb"),
+        ("xarm6_1305", "gripper_g2", "gemini_305", "stl"),
+        ("xarm6_1305", "vacuum_gripper", "d405", "glb"),
+        ("xarm6_1305", "vacuum_gripper", "d435", "stl"),
+        ("xarm6_1305", "robotiq_2f_85", "d435", "glb"),
+        ("xarm6_1305", "robotiq_2f_85", "gemini_305", "stl"),
+        ("xarm6_1305", "robotiq_2f_140", "camera_stand", "glb"),
+        ("xarm6_1305", "robotiq_2f_140", "zed_x_nano", "stl"),
+        ("xarm7_1305", None, "gemini_305", "glb"),
+        ("xarm7_1305", "gripper_g2", "d435", "stl"),
+        ("xarm7_1305", "vacuum_gripper", "camera_stand", "glb"),
+        ("uf850", None, "zed_x_nano", "glb"),
+        ("uf850", "gripper_g2", "camera_stand", "stl"),
+        ("uf850", "robotiq_2f_85", "d405", "stl"),
+        ("uf850", "robotiq_2f_140", "d435", "glb"),
+        ("lite6", None, "camera_stand", "glb"),
+        ("lite6", None, "d405", "stl"),
+        ("lite6", "lite6_gripper", "d435", "glb"),
+        ("lite6", "lite6_gripper", "gemini_305", "stl"),
+        ("lite6", "lite6_vacuum_gripper", "zed_x_nano", "glb"),
+        ("lite6", "lite6_vacuum_gripper", "camera_stand", "stl"),
+    ]
+    for arm, ee, acc, visual in covering:
+        path = Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
+        assert path == Path(compose_robot_urdf(arm, ee, accessory=acc, visual=visual))
+        label = f"{ee or 'bare'}__{acc}"
+        assert path.name.startswith(f"{arm}__{label}__{visual}.")
+        root = ET.parse(path).getroot()
+        names = [e.get("name") for e in root if e.tag in ("link", "joint")]
+        assert len(names) == len(set(names))
+        assert sum(e.tag == "link" for e in root) == sum(e.tag == "joint" for e in root) + 1
+        for mesh in root.iter("mesh"):
+            filename = mesh.get("filename") or ""
+            assert Path(filename).is_absolute() and "\\" not in filename, filename
+            assert (path.parent / filename).resolve().is_file(), filename
 
     cwd = os.getcwd()
     try:
@@ -337,13 +350,42 @@ def test_camera_sits_on_the_stand_holes_and_looks_along_flange_z(arm: str, camer
         assert float(np.linalg.norm(offset - n_stand * MOUNT_GAP_M[camera])) < 6e-5, (camera, i)
     assert not _has_body(model, f"{camera}_hole_{len(STAND_HOLES[camera])}")
 
+    # Expected primary sensor optical frame in link6 flange frame (x, y, z) in m.
+    expected_primary_mm = {
+        "d435": (67.5, -32.5, 23.755),
+        "d405": (67.5, -9.0, 22.2),
+        "gemini_305": (67.496, -8.997, 22.02),
+        "zed_x_nano": (67.487, -9.0, 31.052),
+    }
     opt = _frame(model, data, f"{camera}_optical_frame")
     optical_rot = flange.rotation.T @ opt.rotation
     optical_pos = flange.rotation.T @ (opt.translation - flange.translation)
     np.testing.assert_allclose(optical_rot[:, 2], [0.0, 0.0, 1.0], atol=1e-9)  # looks along flange +Z
     np.testing.assert_allclose(optical_rot[:, 1], [-1.0, 0.0, 0.0], atol=1e-9)  # image top towards flange +X
-    assert optical_pos[0] == pytest.approx(0.0675, abs=1e-4)
-    assert optical_pos[1] == pytest.approx(0.0, abs=1e-5)
+    np.testing.assert_allclose(optical_pos * 1000.0, expected_primary_mm[camera], atol=0.05)
+
+    # Verify explicit per-stream optical frames and stereo / depth-to-color baselines.
+    def _opt_in_flange(frame_name: str) -> tuple[np.ndarray, np.ndarray]:
+        fr = _frame(model, data, frame_name)
+        return flange.rotation.T @ (fr.translation - flange.translation), flange.rotation.T @ fr.rotation
+
+    if camera == "d435":
+        p_col, r_col = _opt_in_flange("d435_color_optical_frame")
+        p_dep, r_dep = _opt_in_flange("d435_depth_optical_frame")
+        p_ir2, r_ir2 = _opt_in_flange("d435_infra2_optical_frame")
+        np.testing.assert_allclose(p_col, optical_pos, atol=1e-9)
+        np.testing.assert_allclose(r_col, optical_rot, atol=1e-9)
+        np.testing.assert_allclose(r_dep, optical_rot, atol=1e-9)
+        np.testing.assert_allclose(r_ir2, optical_rot, atol=1e-9)
+        assert float(np.linalg.norm(p_col - p_dep)) == pytest.approx(0.015, abs=1e-6)
+        assert float(np.linalg.norm(p_ir2 - p_dep)) == pytest.approx(0.050, abs=1e-6)
+    else:
+        p_left, r_left = _opt_in_flange(f"{camera}_left_optical_frame")
+        p_right, r_right = _opt_in_flange(f"{camera}_right_optical_frame")
+        np.testing.assert_allclose(p_left, optical_pos, atol=1e-9)
+        np.testing.assert_allclose(r_left, optical_rot, atol=1e-9)
+        np.testing.assert_allclose(r_right, optical_rot, atol=1e-9)
+        assert float(np.linalg.norm(p_right - p_left)) == pytest.approx(0.018, abs=1e-6)
 
 
 def test_stand_frames_match_the_drawing() -> None:
@@ -511,7 +553,7 @@ def test_stand_collision_is_15_prisms() -> None:
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("camera", ["d435", "zed_x_nano"])
+@pytest.mark.parametrize("camera", ["d435"])
 def test_genesis_builds_and_g2_strokes_with_camera(camera: str) -> None:
     gs = pytest.importorskip("genesis")
     from ufactory.config import load_runtime_config

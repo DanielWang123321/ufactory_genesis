@@ -5,7 +5,20 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from ufactory.simulation.compat import GenesisCompatibilityError
+from ufactory.simulation.compat import GenesisCompatibilityError, normalize_envs_idx
+
+
+def robot_base_link(robot: Any) -> Any:
+    """Return the entity's root link for ``exclude_links`` across Genesis 1.4.2-1.7.0+.
+
+    Genesis 1.7.0 merges fixed ``link_base`` into ``world`` when
+    ``merge_fixed_links=True``, so resolving by ``robot.get_link("link_base")``
+    can fail. Using ``robot.links[0]`` reliably selects the base link to exclude.
+    """
+    links = getattr(robot, "links", None)
+    if not links:
+        raise ValueError("robot entity exposes no links")
+    return links[0]
 
 
 def _add_filtered_sensor(
@@ -113,12 +126,53 @@ def add_contact_sensor(
     )
 
 
+def contact_sensor_filter_link_ids(sensor: Any) -> tuple[int, ...]:
+    """Return non-negative counterpart link indices excluded by a Contact/ContactForce sensor.
+
+    Supports both Genesis >= 1.7.0 (``_array.filter_info.filter_links_idx`` indexed by
+    ``_idx_local``) and Genesis 1.4.2-1.6.0 (``_shared_metadata.filter_links_idx`` indexed
+    by ``_idx``).
+    """
+
+    array = getattr(sensor, "_array", None)
+    filter_info = getattr(array, "filter_info", None)
+    table = getattr(filter_info, "filter_links_idx", None)
+    if table is not None:
+        idx_local = getattr(sensor, "_idx_local", None)
+        if idx_local is None:
+            raise GenesisCompatibilityError(
+                "Genesis 1.7.0+ contact sensor exposes _array.filter_info.filter_links_idx but lacks _idx_local."
+            )
+        to_numpy = getattr(table, "to_numpy", None)
+        raw = to_numpy() if callable(to_numpy) else table
+        row = raw[int(idx_local)]
+        values = row.tolist() if hasattr(row, "tolist") else list(row)
+        return tuple(int(v) for v in values if int(v) >= 0)
+
+    metadata = getattr(sensor, "_shared_metadata", None)
+    legacy_table = getattr(metadata, "filter_links_idx", None)
+    if legacy_table is not None:
+        idx = int(getattr(sensor, "_idx", 0))
+        to_numpy = getattr(legacy_table, "to_numpy", None)
+        raw = to_numpy() if callable(to_numpy) else legacy_table
+        row = raw[idx]
+        values = row.tolist() if hasattr(row, "tolist") else list(row)
+        return tuple(int(v) for v in values if int(v) >= 0)
+
+    raise GenesisCompatibilityError(
+        "Contact sensor exposes neither Genesis 1.7.0+ _array.filter_info.filter_links_idx "
+        "nor legacy _shared_metadata.filter_links_idx."
+    )
+
+
 def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
     """Work around Genesis SimpleSensor.reset fancy-indexing copy bug on ``_cur_random_walk``.
 
-    Confirmed still present in Genesis 1.6.0 (``base_sensor.py`` writes to a copy via
-    ``_cur_random_walk[envs_idx, ...].fill_(0.0)``). Use device-side indexing to avoid
-    CUDA host-scalar synchronization on partial resets.
+    Effective on Genesis 1.4.2-1.6.0 (``base_sensor.py`` writes to a copy via
+    ``_cur_random_walk[envs_idx, ...].fill_(0.0)``). Genesis >= 1.7.0 fixed this natively
+    in ``SimpleSensorArray.reset()`` and removed ``_sensors_metadata``, so this helper is
+    a safe no-op on 1.7.0+. Use device-side indexing to avoid CUDA host-scalar
+    synchronization on partial resets.
     """
 
     metadata_map = getattr(manager, "_sensors_metadata", None)
@@ -160,27 +214,6 @@ def _clear_sensor_random_walk(sim: Any, manager: Any, envs_idx: Any) -> None:
                 cur_rw[idx] = 0.0
 
 
-def _is_bool_scalar(value: Any) -> bool:
-    return isinstance(value, bool) or (type(value).__module__ == "numpy" and type(value).__name__ in {"bool", "bool_"})
-
-
-def _normalize_envs_idx(envs_idx: Any) -> Any:
-    """Convert non-empty Python boolean sequences into ``torch.bool`` masks for Genesis."""
-
-    if (
-        isinstance(envs_idx, (list, tuple))
-        and envs_idx
-        and _is_bool_scalar(envs_idx[0])
-        and all(_is_bool_scalar(v) for v in envs_idx[1:])
-    ):
-        try:
-            import torch
-        except ImportError:
-            return envs_idx
-        return torch.tensor([bool(v) for v in envs_idx], dtype=torch.bool)
-    return envs_idx
-
-
 def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
     """Reset sensor buffers for ``envs_idx`` without invoking a full ``scene.reset()``."""
 
@@ -191,7 +224,7 @@ def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
         raise GenesisCompatibilityError(
             "Genesis scene does not expose _sim._sensor_manager.reset for partial sensor reset."
         )
-    normalized_idx = _normalize_envs_idx(envs_idx)
+    normalized_idx = normalize_envs_idx(envs_idx)
     reset_fn(envs_idx=normalized_idx)
     _clear_sensor_random_walk(sim, manager, normalized_idx)
 
@@ -199,5 +232,6 @@ def reset_scene_sensors(scene: Any, envs_idx: Any = None) -> None:
 __all__ = [
     "add_contact_force_sensor",
     "add_contact_sensor",
+    "contact_sensor_filter_link_ids",
     "reset_scene_sensors",
 ]

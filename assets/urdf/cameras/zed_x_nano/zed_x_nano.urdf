@@ -68,10 +68,23 @@
     <child link="zed_x_nano_hole_3" />
     <origin xyz="0.01 0.02057 0.025263" rpy="-1.570796327 0 0" />
   </joint>
+  <!-- Primary optical frame (OpenCV: +X right, +Y down, +Z forward) at the Left sensor origin (RGB + Depth). -->
   <link name="zed_x_nano_optical_frame" />
   <joint name="zed_x_nano_optical_frame_joint" type="fixed">
     <parent link="zed_x_nano_body" />
     <child link="zed_x_nano_optical_frame" />
-    <origin xyz="0 -0.01324 0.01525" rpy="-1.570796327 0 3.141592654" />
+    <origin xyz="0.009 -0.007482 0.01525" rpy="-1.570796327 0 3.141592654" />
+  </joint>
+  <link name="zed_x_nano_left_optical_frame" />
+  <joint name="zed_x_nano_left_optical_frame_joint" type="fixed">
+    <parent link="zed_x_nano_body" />
+    <child link="zed_x_nano_left_optical_frame" />
+    <origin xyz="0.009 -0.007482 0.01525" rpy="-1.570796327 0 3.141592654" />
+  </joint>
+  <link name="zed_x_nano_right_optical_frame" />
+  <joint name="zed_x_nano_right_optical_frame_joint" type="fixed">
+    <parent link="zed_x_nano_body" />
+    <child link="zed_x_nano_right_optical_frame" />
+    <origin xyz="-0.009 -0.007482 0.01525" rpy="-1.570796327 0 3.141592654" />
   </joint>
 </robot>

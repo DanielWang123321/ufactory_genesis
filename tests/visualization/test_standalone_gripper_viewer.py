@@ -123,6 +123,17 @@ def test_standalone_robotiq_mounting_uses_upright_floor_pose():
     assert fix.find("child").get("link") == "robotiq_mounting"
 
 
+def test_standalone_ft_sensor_ai1500_uses_upright_floor_pose():
+    spec = STANDALONE_TOOL_SPECS["ft_sensor_ai1500"]
+    assert spec.base_quat == UPRIGHT_QUAT_WXYZ
+    assert spec.base_pos == pytest.approx((0.0, 0.0, 0.005))
+    root = ET.parse(spec.urdf_loader()).getroot()
+    fix = root.find("./joint[@name='ft_sensor_ai1500_fix']")
+    assert fix is not None
+    assert fix.find("parent").get("link") == "world"
+    assert fix.find("child").get("link") == "ft_sensor_ai1500"
+
+
 @pytest.mark.parametrize(
     ("tool", "exp_pos", "exp_speed", "exp_force"),
     [
@@ -130,6 +141,7 @@ def test_standalone_robotiq_mounting_uses_upright_floor_pose():
         ("robotiq_2f_85", 0.0, 50.0, 50.0),
         ("robotiq_2f_140", 0.0, 50.0, 50.0),
         ("robotiq_mounting", None, None, None),
+        ("ft_sensor_ai1500", None, None, None),
         ("bio_gripper_g2", 71.0, 50.0, 50.0),
         ("lite6_gripper", None, None, None),
         ("vacuum_gripper", None, None, None),
@@ -156,6 +168,8 @@ def test_parse_standalone_tool_args_defaults(tool: str, exp_pos, exp_speed, exp_
         ["--tool", "vacuum_gripper", "--position-mm", "10"],
         ["--tool", "lite6_vacuum_gripper", "--speed-percent", "50"],
         ["--tool", "robotiq_mounting", "--position-mm", "10"],
+        ["--tool", "ft_sensor_ai1500", "--position-mm", "10"],
+        ["--tool", "ft_sensor_ai1500", "--speed-percent", "50"],
         ["--tool", "xarm_mounting_plate", "--position-mm", "10"],
         ["--tool", "uf850_mounting_plate", "--speed-percent", "50"],
         ["--tool", "lite6_mounting_plate", "--force-percent", "50"],
@@ -170,3 +184,71 @@ def test_parse_standalone_tool_args_defaults(tool: str, exp_pos, exp_speed, exp_
 def test_parse_standalone_tool_args_rejects_invalid_combinations(argv: list[str]):
     with pytest.raises(SystemExit):
         parse_standalone_tool_args(argv)
+
+
+def test_standalone_viewer_summary_reports_max_step_delta_mm(monkeypatch, tmp_path):
+    import sys
+
+    gaps = iter([84.0, 82.5, 81.0])
+
+    class _FakeOpts:
+        def __init__(self, **_kwargs):
+            pass
+
+    class _FakeRobot:
+        def __init__(self):
+            self._ufactory_g2_controller = SimpleNamespace(gap_mm=lambda: next(gaps))
+
+    class _FakeScene:
+        def __init__(self, **_kwargs):
+            self.robot = _FakeRobot()
+
+        def add_entity(self, morph, surface=None):
+            del morph, surface
+            return self.robot
+
+        def build(self):
+            pass
+
+        def step(self):
+            pass
+
+    fake_gs = SimpleNamespace(
+        Scene=_FakeScene,
+        options=SimpleNamespace(SimOptions=_FakeOpts, ViewerOptions=_FakeOpts),
+        morphs=SimpleNamespace(URDF=lambda **kwargs: SimpleNamespace(**kwargs)),
+    )
+    from contextlib import nullcontext
+
+    monkeypatch.setitem(sys.modules, "genesis", fake_gs)
+    monkeypatch.setattr(standalone_gripper, "make_rigid_options", lambda *_a, **_kw: None)
+    monkeypatch.setattr(standalone_gripper, "glb_pbr_surfaces", nullcontext)
+    monkeypatch.setattr(standalone_gripper, "glb_view_surface", lambda: object())
+    monkeypatch.setattr(standalone_gripper, "configure_lite6_collision_filters", lambda _r: None)
+
+    urdf = tmp_path / "g2.urdf"
+    urdf.write_text("<robot/>", encoding="utf-8")
+    result = standalone_gripper._run_standalone_viewer_in_session(
+        str(urdf),
+        controller=lambda _robot: lambda _step: None,
+        headless=True,
+        headless_steps=3,
+        calibrated_g2=True,
+        calibrated_bio_g2=False,
+        calibrated_robotiq=None,
+        base_pos=None,
+        base_quat=None,
+        position_mm=0.0,
+        speed_percent=50.0,
+        speed_mm_s=None,
+        force_percent=50.0,
+        camera_pos=(0.0, 0.0, 0.0),
+        camera_lookat=(0.0, 0.0, 0.0),
+    )
+    assert result == {
+        "min_gap_mm": 81.0,
+        "max_gap_mm": 84.0,
+        "final_gap_mm": 81.0,
+        "ticks": 3,
+        "max_step_delta_mm": pytest.approx(1.5),
+    }

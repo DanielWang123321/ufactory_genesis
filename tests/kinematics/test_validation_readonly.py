@@ -10,12 +10,21 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-
 from ufactory.cli import kinematics as kinematics_cli
-from ufactory.kinematics import validation  # noqa: E402
+from ufactory.kinematics import validation
 
 FLANGE_POSE = [300.0, 0.0, 200.0, 0.0, 0.0, 0.0]  # matches the stubbed Genesis FK below
+
+
+class _FakeTensor:
+    def __init__(self, data: np.ndarray) -> None:
+        self._data = data
+
+    def cpu(self) -> _FakeTensor:
+        return self
+
+    def numpy(self) -> np.ndarray:
+        return self._data
 
 
 @pytest.fixture
@@ -33,7 +42,7 @@ def arm(monkeypatch):
     robot = SimpleNamespace(
         links=[SimpleNamespace(name="link6", idx_local=6)],
         joints=(),
-        get_dofs_limit=lambda dofs_idx_local: (torch.full((6,), -3.0), torch.full((6,), 3.0)),
+        get_dofs_limit=lambda dofs_idx_local: (_FakeTensor(np.full((6,), -3.0)), _FakeTensor(np.full((6,), 3.0))),
     )
     monkeypatch.setattr(validation, "genesis_robot_session", lambda *_a, **_kw: nullcontext((None, robot)))
     monkeypatch.setattr(
@@ -42,6 +51,7 @@ def arm(monkeypatch):
         lambda *_a, **_kw: (np.array([0.3, 0.0, 0.2]), np.array([1.0, 0.0, 0.0, 0.0])),
     )
     monkeypatch.setitem(sys.modules, "genesis", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
     return fake
 
 

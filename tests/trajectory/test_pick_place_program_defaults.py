@@ -169,15 +169,11 @@ def test_default_pick_place_layout_matches_reference_sequence():
     assert zero_place.pose_end[2] == pytest.approx(zero_descend.pose_end[2], abs=1e-9)
 
 
-@pytest.mark.gpu
 def test_default_pick_place_program_preflight_passes_servo_j():
     pytest.importorskip("mujoco")
-    pytest.importorskip("genesis")
-    from ufactory.cli.pick_place import _arm_q_from_scene, _build_ik_scene
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
-    from ufactory.simulation import GenesisRuntimeManager
-    from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
+    from ufactory.trajectory.ik import ArmIKContext, compile_cartesian_program_to_joint_stream, solve_arm_home_q
     from ufactory.trajectory.preflight import create_safety_gate
 
     config = load_runtime_config("xarm6")
@@ -208,10 +204,9 @@ def test_default_pick_place_program_preflight_passes_servo_j():
         place_center_m=target_pos,
         relocated_stages=OBJECT_RELOCATED_STAGES,
     )
-    with GenesisRuntimeManager(config.simulation):
-        ctx = _build_ik_scene(config, calibration=None)
-        q_home = _arm_q_from_scene(ctx)
-        program = compile_cartesian_program_to_joint_stream(_build_program(config, q_home=q_home), ctx)
+    q_home = solve_arm_home_q(kinematics, _home_xyz_m(config), default_qpos_rad=config.arm.default_qpos_rad)
+    ctx = ArmIKContext(arm_controller=kinematics, robot_key=config.robot.key, robot_urdf_path=str(urdf))
+    program = compile_cartesian_program_to_joint_stream(_build_program(config, q_home=q_home), ctx)
     assert program.segments[0].kind == "movej"
     assert program.segments[0].label == "start"
     start_samples, n_start = program.segments[0].samples(program.rate)
@@ -228,6 +223,48 @@ def test_default_pick_place_program_preflight_passes_servo_j():
         urdf_path=urdf,
     )
     report = gate.preflight(program, executor="servo_j")
+    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
+
+
+@pytest.mark.parametrize(
+    ("robot", "gripper"),
+    [
+        ("xarm5", "robotiq_2f_85"),
+        ("xarm5", "robotiq_2f_140"),
+        ("xarm7", "robotiq_2f_85"),
+        ("lite6", "lite6_gripper"),
+    ],
+)
+def test_home_pose_is_program_start_point_and_passes_preflight(robot: str, gripper: str) -> None:
+    pytest.importorskip("mujoco")
+    from ufactory.cli.pick_place import _backends
+    from ufactory.safety.statistics import compute_motion_statistics
+    from ufactory.trajectory.ik import solve_arm_home_q
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    config = load_runtime_config(robot, gripper=gripper)
+    store = RepositoryAssetStore.discover()
+    urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+    kinematics, collision = _backends(config, urdf, calibrated_g2=True)
+    q_home = solve_arm_home_q(kinematics, _home_xyz_m(config), default_qpos_rad=config.arm.default_qpos_rad)
+    offset_m = np.asarray(kinematics.forward(q_home), dtype=np.float64)[:3] - _home_xyz_m(config)
+    assert np.linalg.norm(offset_m) <= 1e-5, offset_m
+
+    gate = create_safety_gate(
+        config,
+        kinematics=kinematics,
+        collision=collision,
+        urdf_path=urdf,
+        calibration_sha256="0" * 64,
+        scene_sha256="0" * 64,
+    )
+    program = _build_program(config, q_home=q_home)
+    timeline, violations = gate._build_timeline(program)
+    assert timeline is not None and not violations, violations
+    stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
+    limit = config.motion.cartesian_acceleration_m_s2
+    assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
+    report = gate.preflight(program, executor="servo_cartesian")
     assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
 
 
@@ -296,3 +333,56 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
     assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("robot", "gripper"),
+    [("lite6", "lite6"), ("xarm5", "robotiq_2f_85"), ("xarm5", "robotiq_2f_140")],
+)
+def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gripper: str) -> None:
+    from pathlib import Path
+
+    pytest.importorskip("torch")
+    gs = pytest.importorskip("genesis")
+    from ufactory.cli.pick_place import _backends, _build_ik_scene
+    from ufactory.safety.statistics import compute_motion_statistics
+    from ufactory.simulation import GenesisRuntimeManager
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    config = load_runtime_config(robot, gripper=gripper)
+    with GenesisRuntimeManager(config.simulation):
+        assert str(gs.device).startswith("cuda")
+        ctx = _build_ik_scene(config, calibration=None, calibrated_g2=True)
+        arm_idx = list(ctx.arm_dof_idx)
+        q_sim = ctx.robot.get_qpos()[0].detach().cpu().numpy().astype(np.float64)
+        q_home = np.asarray(ctx.home_qpos, dtype=np.float64)[arm_idx]
+        np.testing.assert_allclose(q_sim[arm_idx], q_home, atol=5e-3)
+        if robot == "lite6" and ctx.all_gripper_dof_idx:
+            grip_idx = list(ctx.all_gripper_dof_idx)
+            assert np.all(np.isfinite(q_sim[grip_idx]))
+            np.testing.assert_allclose(
+                q_sim[grip_idx], np.asarray(ctx.home_qpos, dtype=np.float64)[grip_idx], atol=5e-3
+            )
+
+        kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
+        offset_m = np.asarray(kinematics.forward(q_home), dtype=np.float64)[:3] - _home_xyz_m(config)
+        assert np.linalg.norm(offset_m) <= 1e-5, offset_m
+
+        gate = create_safety_gate(
+            config,
+            kinematics=kinematics,
+            collision=collision,
+            urdf_path=ctx.robot_urdf_path,
+            calibration_sha256="0" * 64,
+            scene_sha256="0" * 64,
+        )
+        program = _build_program(config, q_home=q_home)
+        timeline, violations = gate._build_timeline(program)
+        assert timeline is not None and not violations, violations
+        stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
+        limit = config.motion.cartesian_acceleration_m_s2
+        assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
+        report = gate.preflight(program, executor="servo_cartesian")
+        assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]

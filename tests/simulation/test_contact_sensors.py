@@ -10,6 +10,7 @@ from ufactory.simulation.compat import GenesisCompatibilityError
 from ufactory.simulation.contact_sensors import (
     add_contact_force_sensor,
     add_contact_sensor,
+    contact_sensor_filter_link_ids,
     reset_scene_sensors,
 )
 
@@ -180,6 +181,53 @@ def test_add_contact_sensors_falls_back_to_scene_api_without_link_add_sensor() -
             },
         ),
     ]
+
+
+def test_contact_sensor_filter_link_ids_supports_v17_and_legacy() -> None:
+    import numpy as np
+
+    # Genesis >= 1.7.0 Quadrants-style table exposing to_numpy().
+    class _FakeQdTable:
+        def __init__(self, data: np.ndarray) -> None:
+            self._data = data
+
+        def to_numpy(self) -> np.ndarray:
+            return self._data
+
+    table_v17 = _FakeQdTable(np.array([[0, 3, -1, 5], [-1, -1, -1, -1], [2, -1, 4, -1]], dtype=np.int32))
+    sensor_v17_0 = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=table_v17)), _idx_local=0
+    )
+    sensor_v17_1 = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=table_v17)), _idx_local=1
+    )
+    assert contact_sensor_filter_link_ids(sensor_v17_0) == (0, 3, 5)
+    assert contact_sensor_filter_link_ids(sensor_v17_1) == ()
+
+    # Genesis >= 1.7.0 plain Python list/ndarray table.
+    sensor_v17_list = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=[[1, -1, 2]])),
+        _idx_local=0,
+    )
+    assert contact_sensor_filter_link_ids(sensor_v17_list) == (1, 2)
+
+    # Genesis >= 1.7.0 missing _idx_local fails fast.
+    sensor_v17_missing_idx = SimpleNamespace(
+        _array=SimpleNamespace(filter_info=SimpleNamespace(filter_links_idx=table_v17))
+    )
+    with pytest.raises(GenesisCompatibilityError, match="_idx_local"):
+        contact_sensor_filter_link_ids(sensor_v17_missing_idx)
+
+    # Legacy Genesis 1.4.2-1.6.0 _shared_metadata fallback.
+    legacy_sensor = SimpleNamespace(
+        _shared_metadata=SimpleNamespace(filter_links_idx=np.array([[9, -1], [4, 7]], dtype=np.int32)),
+        _idx=1,
+    )
+    assert contact_sensor_filter_link_ids(legacy_sensor) == (4, 7)
+
+    # Neither structure available fails fast.
+    with pytest.raises(GenesisCompatibilityError, match="filter_links_idx"):
+        contact_sensor_filter_link_ids(SimpleNamespace())
 
 
 def test_reset_scene_sensors_calls_manager_or_fails_fast() -> None:
@@ -359,6 +407,71 @@ def test_reset_scene_sensors_normalizes_python_bool_sequence_mask() -> None:
     torch.testing.assert_close(rw_buf, gt_buf)
 
 
+def test_normalize_envs_idx_rejects_bool_scalars_and_mixed_sequences() -> None:
+    import numpy as np
+
+    from ufactory.simulation.compat import normalize_envs_idx
+
+    for scalar in (True, False, np.bool_(True), np.bool_(False), np.array(True), np.array(False)):
+        with pytest.raises(ValueError, match="boolean scalar"):
+            normalize_envs_idx(scalar)
+    for mixed in ([True, 0], (0, False), [np.bool_(True), 1], [np.array(True), 1]):
+        with pytest.raises(ValueError, match="cannot mix"):
+            normalize_envs_idx(mixed)
+
+    np_mask = normalize_envs_idx([np.array(True), np.array(False), np.array(True)])
+    assert np_mask.tolist() == [True, False, True]
+    assert str(np_mask.dtype) in {"torch.bool", "bool"}
+    assert normalize_envs_idx([np.array(0), np.array(2)]) == [0, 2]
+    assert normalize_envs_idx((np.array(0), 2)) == (0, 2)
+    plain = [0, 2]
+    assert normalize_envs_idx(plain) is plain
+
+    try:
+        import torch
+    except ImportError:
+        torch = None
+    if torch is not None:
+        m = torch.tensor([True, False, True])
+        for seq in (list(m), tuple(m)):
+            norm = normalize_envs_idx(seq)
+            assert isinstance(norm, torch.Tensor) and norm.dtype == torch.bool
+            assert norm.tolist() == [True, False, True]
+        with pytest.raises(ValueError, match="boolean scalar"):
+            normalize_envs_idx(torch.tensor(True))
+        for mixed_t in ([torch.tensor(True), 0], [torch.tensor(True), torch.tensor(0)]):
+            with pytest.raises(ValueError, match="cannot mix"):
+                normalize_envs_idx(mixed_t)
+        assert normalize_envs_idx(list(torch.tensor([0, 2]))) == [0, 2]
+
+        init_vals = torch.tensor([[0.2, -0.1], [-0.4, 0.3], [0.5, -0.6]], dtype=torch.float32)
+        gt_buf = init_vals.clone()
+        rw_buf = init_vals.clone()
+
+        def sanitize(envs_idx: object) -> torch.Tensor:
+            if isinstance(envs_idx, torch.Tensor) and envs_idx.dtype == torch.bool:
+                return torch.where(envs_idx)[0].to(dtype=torch.int32)
+            return torch.as_tensor(envs_idx, dtype=torch.int32).reshape(-1)
+
+        def manager_reset(*, envs_idx: object = None) -> None:
+            gt_buf[sanitize(envs_idx)] = 0.0
+
+        scene = SimpleNamespace(
+            _sim=SimpleNamespace(
+                sanitize_envs_idx=sanitize,
+                _sensor_manager=SimpleNamespace(
+                    reset=manager_reset,
+                    _sensors_metadata={"ContactForceSensor": SimpleNamespace(_cur_random_walk=rw_buf)},
+                ),
+            )
+        )
+        reset_scene_sensors(scene, list(torch.tensor([True, False, True])))
+        torch.testing.assert_close(gt_buf[0], torch.zeros(2))
+        torch.testing.assert_close(gt_buf[1], init_vals[1])
+        torch.testing.assert_close(gt_buf[2], torch.zeros(2))
+        torch.testing.assert_close(rw_buf, gt_buf)
+
+
 @pytest.mark.gpu
 def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None:
     gs = pytest.importorskip("genesis")
@@ -411,16 +524,27 @@ def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None
         ee = robot.get_link("link6")
         arm_idx = [robot.get_joint(f"joint{i}").dofs_idx_local[0] for i in range(1, 7)]
 
-        # Env 0..2 squeeze the cube cleanly; env 3 presses the gripper onto the table.
-        pos = torch.tensor(
-            [[0.30, 0.0, 0.183], [0.30, 0.0, 0.183], [0.30, 0.0, 0.183], [0.30, 0.0, 0.160]],
+        # Env 0..2 squeeze the cube cleanly; env 3 moves the cube away and presses the gripper onto the table.
+        obj.set_pos(
+            torch.tensor([[0.50, 0.40, 0.015]], device=gs.device, dtype=gs.tc_float),
+            envs_idx=[3],
+            zero_velocity=True,
+        )
+        pos_init = torch.tensor(
+            [[0.30, 0.0, 0.183], [0.30, 0.0, 0.183], [0.30, 0.0, 0.183], [0.30, 0.0, 0.178]],
+            device=gs.device,
+            dtype=gs.tc_float,
+        )
+        pos_cmd = torch.tensor(
+            [[0.30, 0.0, 0.183], [0.30, 0.0, 0.183], [0.30, 0.0, 0.183], [0.30, 0.0, 0.168]],
             device=gs.device,
             dtype=gs.tc_float,
         )
         quat = torch.tensor([[0.0, 1.0, 0.0, 0.0]], device=gs.device, dtype=gs.tc_float).expand(n_envs, 4)
-        q = robot.inverse_kinematics(link=ee, pos=pos, quat=quat, dofs_idx_local=arm_idx)
-        robot.set_dofs_position(q[:, arm_idx], arm_idx, zero_velocity=True)
-        robot.control_dofs_position(q[:, arm_idx], arm_idx)
+        q_init = robot.inverse_kinematics(link=ee, pos=pos_init, quat=quat, dofs_idx_local=arm_idx)
+        q_cmd = robot.inverse_kinematics(link=ee, pos=pos_cmd, quat=quat, dofs_idx_local=arm_idx)
+        robot.set_dofs_position(q_init[:, arm_idx], arm_idx, zero_velocity=True)
+        robot.control_dofs_position(q_cmd[:, arm_idx], arm_idx)
         robot.set_dofs_position(
             torch.full((n_envs, len(all_grip)), 0.35, device=gs.device, dtype=gs.tc_float),
             all_grip,
@@ -464,8 +588,18 @@ def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None
         assert max_norm_err < 1e-4
         assert max_normal_err < 1e-4
         assert max_support_err < 1e-5
-        # Table collision in env 3 must be filtered out on finger sensors.
+        # Verify env 3 fingers actually contacted the table before asserting the filtered sensor reads zero.
+        tc_final = table.get_contacts(with_entity=robot)
+        ta_f, tb_f = tc_final["link_a"] == table.links[0].idx, tc_final["link_b"] == table.links[0].idx
+        other_f = torch.where(ta_f, tc_final["link_b"], tc_final["link_a"])
+        table_f = torch.where(ta_f[..., None], tc_final["force_b"], tc_final["force_a"])
+        left_table_mask = tc_final["valid_mask"] & (ta_f | tb_f) & (other_f == left.idx)
+        right_table_mask = tc_final["valid_mask"] & (ta_f | tb_f) & (other_f == right.idx)
+        assert float(torch.linalg.vector_norm(table_f[3] * left_table_mask[3, ..., None], dim=-1).sum().item()) > 1.0
+        assert float(torch.linalg.vector_norm(table_f[3] * right_table_mask[3, ..., None], dim=-1).sum().item()) > 1.0
+        # Table collision in env 3 must be filtered out on both finger sensors.
         assert float(torch.linalg.vector_norm(s_left.read()[3]).item()) == 0.0
+        assert float(torch.linalg.vector_norm(s_right.read()[3]).item()) == 0.0
 
 
 @pytest.mark.gpu
@@ -534,11 +668,12 @@ def test_contact_force_sensor_delay_partial_reset_prevents_leak_gpu() -> None:
         reset_scene_sensors(scene, env0)
         assert float(torch.linalg.vector_norm(s_left.read()[0]).item()) == 0.0
 
-        scene.step()
-        # Env 0 should reflect clean contact state without stale delayed force; env 1 remains intact.
-        assert float(torch.linalg.vector_norm(s_left.read_ground_truth()[0]).item()) == 0.0
-        assert float(torch.linalg.vector_norm(s_left.read()[0]).item()) < 1.0
-        assert float(torch.linalg.vector_norm(s_left.read()[1]).item()) > 10.0
+        for _ in range(3):
+            scene.step()
+            # Env 0 should reflect clean contact state across the entire 2-step delay ring; env 1 remains intact.
+            assert float(torch.linalg.vector_norm(s_left.read_ground_truth()[0]).item()) == 0.0
+            assert float(torch.linalg.vector_norm(s_left.read()[0]).item()) < 0.5
+            assert float(torch.linalg.vector_norm(s_left.read()[1]).item()) > 10.0
 
 
 @pytest.mark.gpu
@@ -557,44 +692,72 @@ def test_contact_force_sensor_random_walk_partial_reset_gpu() -> None:
         a = scene.add_entity(gs.morphs.Box(size=(0.1,) * 3, fixed=True))
         b = scene.add_entity(gs.morphs.Box(size=(0.1,) * 3, pos=(0, 0, 0.5)))
         sensor = add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.05)
-        add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.01)
+        sensor2 = add_contact_force_sensor(scene, b.links[0], keep_entities=(a,), gs_module=gs, random_walk=0.01)
         scene.build(n_envs=3)
 
         for _ in range(4):
             scene.step()
         before = sensor.read().clone()
+        before2 = sensor2.read().clone()
         assert float(torch.linalg.vector_norm(before[0]).item()) > 0.0
         assert float(torch.linalg.vector_norm(before[1]).item()) > 0.0
         assert float(torch.linalg.vector_norm(before[2]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(before2[0]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(before2[1]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(before2[2]).item()) > 0.0
 
         reset_scene_sensors(scene, [True, False, True])
         torch.testing.assert_close(sensor.read()[0], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor.read()[1], before[1])
         torch.testing.assert_close(sensor.read()[2], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor2.read()[0], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor2.read()[1], before2[1])
+        torch.testing.assert_close(sensor2.read()[2], torch.zeros(3, device=gs.device))
 
+        # Keep the *other* sensor above gs.EPS so Genesis's shared has_any_random_walk stays True,
+        # genuinely proving _clear_sensor_random_walk zeroed _cur_random_walk in memory.
         sensor.set_random_walk(0.0)
         scene.step()
         torch.testing.assert_close(sensor.read()[0], torch.zeros(3, device=gs.device))
         torch.testing.assert_close(sensor.read()[1], before[1])
         torch.testing.assert_close(sensor.read()[2], torch.zeros(3, device=gs.device))
         torch.testing.assert_close(sensor.read_ground_truth(), torch.zeros((3, 3), device=gs.device))
+        torch.testing.assert_close(sensor2.read_ground_truth(), torch.zeros((3, 3), device=gs.device))
 
+        # Swap roles: freeze sensor2 while sensor stays at 0.05 to verify partial reset on env 1.
+        before2_step = sensor2.read().clone()
+        sensor.set_random_walk(0.05)
+        sensor2.set_random_walk(0.0)
         env1 = torch.tensor([1], device=gs.device, dtype=torch.long)
         reset_scene_sensors(scene, env1)
         scene.step()
-        torch.testing.assert_close(sensor.read(), torch.zeros((3, 3), device=gs.device))
+        torch.testing.assert_close(sensor2.read()[0], before2_step[0])
+        torch.testing.assert_close(sensor2.read()[1], torch.zeros(3, device=gs.device))
+        torch.testing.assert_close(sensor2.read()[2], before2_step[2])
 
-        sensor.set_random_walk(0.05)
+        sensor2.set_random_walk(0.01)
         for _ in range(4):
             scene.step()
         after = sensor.read()
+        after2 = sensor2.read()
         assert float(torch.linalg.vector_norm(after[0]).item()) > 0.0
         assert float(torch.linalg.vector_norm(after[1]).item()) > 0.0
         assert float(torch.linalg.vector_norm(after[2]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(after2[0]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(after2[1]).item()) > 0.0
+        assert float(torch.linalg.vector_norm(after2[2]).item()) > 0.0
 
+        # Verify full reset clears _cur_random_walk for both sensors while has_any_random_walk stays True.
         reset_scene_sensors(scene, None)
         sensor.set_random_walk(0.0)
         scene.step()
         torch.testing.assert_close(sensor.read(), torch.zeros((3, 3), device=gs.device))
+
+        reset_scene_sensors(scene, None)
+        sensor.set_random_walk(0.05)
+        sensor2.set_random_walk(0.0)
+        scene.step()
+        torch.testing.assert_close(sensor2.read(), torch.zeros((3, 3), device=gs.device))
 
 
 @pytest.mark.gpu
@@ -625,7 +788,7 @@ def test_bio_g2_mixed_filter_excludes_link_base_only_gpu() -> None:
         )
         scene.build()
 
-        filtered = set(int(i) for i in sensor._shared_metadata.filter_links_idx[0].tolist() if i >= 0)
+        filtered = set(contact_sensor_filter_link_ids(sensor))
         unfiltered = [
             link.idx
             for entity in (scene.entities[0], table, nest, robot)
@@ -639,3 +802,13 @@ def test_bio_g2_mixed_filter_excludes_link_base_only_gpu() -> None:
         right_q = robot.get_link("bio_gripper_g2_right_finger").get_quat()
         torch.testing.assert_close(left_q, base_q)
         torch.testing.assert_close(right_q, base_q)
+
+
+def test_robot_base_link_returns_root_and_rejects_empty() -> None:
+    from ufactory.simulation import robot_base_link
+
+    root = SimpleNamespace(name="world", idx=0)
+    other = SimpleNamespace(name="link1", idx=1)
+    assert robot_base_link(SimpleNamespace(links=[root, other])) is root
+    with pytest.raises(ValueError, match="no links"):
+        robot_base_link(SimpleNamespace(links=[]))

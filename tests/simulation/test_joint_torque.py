@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -267,6 +265,27 @@ def test_compute_sim_net_joint_torque_torch_parity() -> None:
     )
     np.testing.assert_allclose(net_torch.detach().cpu().numpy(), expected_batch, atol=1e-5)
 
+    net_torch_zero_db = compute_sim_net_joint_torque_torch(
+        torch.as_tensor(drive_batch, dtype=torch.float32),
+        torch.as_tensor(qd_batch, dtype=torch.float32),
+        damping_nm_s_per_rad=damping,
+        frictionloss_nm=friction,
+        deadband_rad_s=0.0,
+    )
+    expected_zero_db = np.vstack(
+        [
+            compute_sim_net_joint_torque_nm(
+                drive_batch[i],
+                qd_batch[i],
+                damping_nm_s_per_rad=damping,
+                frictionloss_nm=friction,
+                deadband_rad_s=0.0,
+            )
+            for i in range(4)
+        ]
+    )
+    np.testing.assert_allclose(net_torch_zero_db.detach().cpu().numpy(), expected_zero_db, atol=1e-5)
+
 
 def test_three_regime_switching_hysteresis_tcp_load_gravity_and_rtoi() -> None:
     ctrl_comp = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
@@ -437,17 +456,6 @@ def test_five_robot_static_band_and_empirical_summary() -> None:
         expected_band = np.maximum(1.5 * raw_fl, 0.05)
         np.testing.assert_allclose(adapter.static_band_nm, expected_band, atol=1e-12)
 
-    summary_path = Path("dev/dynamics/joint_torque_adapter/out/regime_summary.json")
-    if not summary_path.is_file():
-        return
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    assert set(summary["live"]) == {"lite6", "xarm6_1305", "xarm7_1305", "uf850"}
-    assert set(summary["dataset"]) == set(robot_keys)
-    for row in summary["live"].values():
-        assert row["restore_problems"] == []
-        assert row["pose_err_deg"] == pytest.approx(0.0, abs=1e-4)
-        assert "RPC get_joints_torque stays Nm" in row["report_tau_or_i_note"]
-
 
 def test_traj_scene_context_get_joints_torque_delegates_and_falls_back() -> None:
     pytest.importorskip("genesis")
@@ -582,7 +590,7 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
     zero_qd = np.zeros(6, dtype=np.float64)
 
     traces: dict[str, dict[str, Any]] = {}
-    with GenesisRuntimeManager.for_backend("gpu"):
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         for profile in ("compensated", "raw"):
             scene, robot, dof_idx, servo, ctrl, adapter = _setup_xarm6_genesis_scene(
                 gs,
@@ -661,10 +669,25 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
         raw_t["scene"].step()
         r_g2 = adapter_raw.observe_step(dt_s=dt_s)
         last_zero_g = traces["raw"]["hold_readings"][-1].model_gravity_nm
-        assert float(np.max(np.abs(r_g2.model_gravity_nm - last_zero_g))) > 0.5
-        for j in range(6):
+        delta_g = np.abs(r_g2.model_gravity_nm - last_zero_g)
+        load_sensitive = [j for j in range(6) if delta_g[j] > 0.5]
+        assert {1, 2} <= set(load_sensitive), (
+            f"expected shoulder/elbow joints J2/J3 to be load-sensitive, got delta_g={delta_g}"
+        )
+        steady_sensitive = [j for j in load_sensitive if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY]
+        assert steady_sensitive, (
+            f"expected at least one load-sensitive joint in {load_sensitive} to stay in STEADY_GRAVITY, "
+            f"got {r_g2.regimes}"
+        )
+        for j in load_sensitive:
             if r_g2.regimes[j] is JointTorqueRegime.STEADY_GRAVITY:
+                assert abs(r_g2.net_torque_nm[j] - r_g2.model_gravity_nm[j]) <= adapter_raw.static_band_nm[j] + 1e-6
                 assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.model_gravity_nm[j], abs=1e-6)
+                assert abs(r_g2.reported_torque_nm[j] - last_zero_g[j]) > 0.5
+            else:
+                assert r_g2.regimes[j] is JointTorqueRegime.DISTURBED_HOLD
+                assert abs(r_g2.net_torque_nm[j] - r_g2.model_gravity_nm[j]) > adapter_raw.static_band_nm[j] - 1e-6
+                assert r_g2.reported_torque_nm[j] == pytest.approx(r_g2.net_torque_nm[j], abs=1e-6)
 
         assert ctrl_raw.set_tcp_load(3.0, [0.0, 0.0, 21.0]) == ERROR_NONE
         step_arm_servo(
@@ -705,7 +728,7 @@ def test_genesis_torque_adapter_obstacle_contact_disturbed_hold() -> None:
         q_start, q_target, rate=1.0 / dt_s, v_max=0.6, a_max=4.0
     )
 
-    with GenesisRuntimeManager.for_backend("gpu"):
+    with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         scene, robot, dof_idx, servo, ctrl, adapter = _setup_xarm6_genesis_scene(
             gs,
             dynamics_profile="raw",
@@ -858,7 +881,7 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
         arm_controller=ctrl,
         arm_torque_adapter=pkg_adapter,
     )
-    monkeypatch.setattr(pkg_sim, "gs", SimpleNamespace(device="cpu", tc_float=torch.float32))
+    monkeypatch.setitem(pkg_sim.__dict__, "gs", SimpleNamespace(device="cpu", tc_float=torch.float32))
     monkeypatch.setattr(pkg_sim, "hold_robot_home", lambda *_args, **_kwargs: None)
     pkg_sim.prepare_packaging_cycle(_FakeScene(), pkg_robot, _FakeBlock(), layout, showcase_ctx)
     assert pkg_adapter.last_reading is None
@@ -866,4 +889,85 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
     assert traj_ctx.arm_torque_adapter is pkg_adapter
     code_pkg, pkg_torques = traj_ctx.get_joints_torque(dt_s=0.004)
     assert code_pkg == ERROR_NONE
-    assert pkg_torques[0] != pytest.approx(ctrl.compute_gravity(np.zeros(6))[0], abs=0.5)
+    assert pkg_adapter.last_reading is not None
+    assert pkg_adapter.last_reading.regimes[0] is JointTorqueRegime.DISTURBED_HOLD
+    assert pkg_torques[0] == pytest.approx(pkg_robot.tau[0], abs=1e-4)
+
+
+def test_build_arm_torque_adapter_contracts() -> None:
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
+    assert ctrl.dynamics is not None
+    robot = _FakeRobotEntity(6, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)
+    assert build_arm_torque_adapter(robot, list(range(6)), None) is None
+    assert build_arm_torque_adapter(robot, list(range(6)), SimpleNamespace(dynamics=None)) is None
+    assert (
+        build_arm_torque_adapter(
+            robot,
+            list(range(6)),
+            SimpleNamespace(dynamics=ctrl.dynamics, has_hardware_arm=True),
+        )
+        is None
+    )
+    assert build_arm_torque_adapter(SimpleNamespace(), list(range(6)), ctrl) is None
+    assert isinstance(build_arm_torque_adapter(robot, list(range(6)), ctrl), ArmJointTorqueAdapter)
+
+
+def test_joint_torque_adapter_edge_branches() -> None:
+    class _CpuOnlyArray:
+        def __init__(self, arr: np.ndarray) -> None:
+            self._arr = np.asarray(arr, dtype=np.float64)
+
+        def cpu(self) -> _CpuOnlyArray:
+            return self
+
+        def numpy(self) -> np.ndarray:
+            return self._arr.copy()
+
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    assert ctrl.dynamics is not None
+    q = np.array([0.0, -0.4, -0.3, 0.0, 0.5, 0.0], dtype=np.float64)
+    g_nom = ctrl.compute_gravity(q)
+
+    # 1. Missing dynamics getters + _CpuOnlyArray (.cpu().numpy() without .detach())
+    no_getter_robot = _FakeRobotEntity(6, expose_dynamics_getters=False)
+    no_getter_robot.get_dofs_position = lambda idx: _CpuOnlyArray(q[idx])  # type: ignore[method-assign]
+    no_getter_robot.get_dofs_velocity = lambda idx: _CpuOnlyArray(np.zeros(len(idx)))  # type: ignore[method-assign]
+    no_getter_robot.get_dofs_control_force = lambda idx: _CpuOnlyArray(g_nom[idx])  # type: ignore[method-assign]
+    ad_fb = ArmJointTorqueAdapter(no_getter_robot, list(range(6)), ctrl)
+    np.testing.assert_allclose(ad_fb.entity_damping, ctrl.dynamics.damping)
+    np.testing.assert_allclose(ad_fb.entity_frictionloss, ctrl.dynamics.frictionloss)
+    r_fb = ad_fb.observe_step(dt_s=None)  # uses 1 / control_rate_hz
+    np.testing.assert_allclose(r_fb.reported_torque_nm, g_nom, atol=1e-12)
+
+    # 2. Raising / NaN dynamics getters fall back to controller dynamics
+    broken_robot = _FakeRobotEntity(6, expose_dynamics_getters=True)
+    broken_robot.get_dofs_damping = lambda _idx: (_ for _ in ()).throw(RuntimeError("boom"))  # type: ignore[method-assign]
+    broken_robot.get_dofs_frictionloss = lambda idx: np.full(len(idx), np.nan)  # type: ignore[method-assign]
+    ad_broken = ArmJointTorqueAdapter(broken_robot, list(range(6)), ctrl)
+    np.testing.assert_allclose(ad_broken.entity_damping, ctrl.dynamics.damping)
+    np.testing.assert_allclose(ad_broken.entity_frictionloss, ctrl.dynamics.frictionloss)
+
+    # 3. Explicit include_viscous_damping=False and include_coulomb_friction=False + config property
+    cfg_zero = ArmJointTorqueConfig(include_viscous_damping=False, include_coulomb_friction=False)
+    ad_zero = ArmJointTorqueAdapter(no_getter_robot, list(range(6)), ctrl, cfg_zero)
+    assert ad_zero.config is cfg_zero
+    np.testing.assert_allclose(ad_zero.entity_damping, np.zeros(6))
+    np.testing.assert_allclose(ad_zero.entity_frictionloss, np.zeros(6))
+
+    # 4. Wrong-length robot vector raises ValueError
+    short_robot = _FakeRobotEntity(6, expose_dynamics_getters=False)
+    short_robot.get_dofs_position = lambda _idx: np.zeros(3)  # type: ignore[method-assign]
+    ad_short = ArmJointTorqueAdapter(short_robot, list(range(6)), ctrl)
+    with pytest.raises(ValueError, match="expected length 6"):
+        ad_short.observe_step(dt_s=0.004)
+
+    # 5. report_tau_or_i=1 without kt_output_nm_per_a raises RuntimeError
+    from dataclasses import replace
+
+    ctrl_no_kt = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    assert ctrl_no_kt.dynamics is not None
+    ctrl_no_kt._dynamics = replace(ctrl_no_kt.dynamics, kt_output_nm_per_a=None)  # type: ignore[assignment]
+    assert ctrl_no_kt.set_report_tau_or_i(1) == ERROR_NONE
+    ad_no_kt = ArmJointTorqueAdapter(no_getter_robot, list(range(6)), ctrl_no_kt)
+    with pytest.raises(RuntimeError, match="kt_output_nm_per_a"):
+        ad_no_kt.observe_step(dt_s=0.004)

@@ -43,7 +43,8 @@
 #   source, base_link, mount_joint, stl_materials: as for end_effectors; visual "stl" draws the collision boxes
 #   spacer          spacer the camera mounts on; robots and end effectors are the spacer's
 #   mount           base_link pose {xyz, rpy} in the spacer's base_link frame
-#   optical_frame   link with the OpenCV optical frame (+X right, +Y down, +Z forward), uncalibrated
+#   optical_frame   nominal primary sensor OpenCV optical frame (+X right, +Y down, +Z forward; D435: Color,
+#                   D405/Gemini 305/ZED X Nano: Left). Explicit per-stream frames also exist in each part URDF.
 #
 # mounting_plates.<name>: a mounting plate fixed below the arm's link_base (top mounting surface z = 0)
 #   source, base_link, mount_joint, stl_visuals, stl_materials: as for end_effectors

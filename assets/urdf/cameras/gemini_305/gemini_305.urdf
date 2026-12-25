@@ -50,10 +50,23 @@
     <child link="gemini_305_hole_1" />
     <origin xyz="0.028348746 0.023076703 -0.017161645" rpy="-1.570796327 0 0" />
   </joint>
+  <!-- Primary optical frame (OpenCV: +X right, +Y down, +Z forward) at the Left sensor origin (RGB + Depth). -->
   <link name="gemini_305_optical_frame" />
   <joint name="gemini_305_optical_frame_joint" type="fixed">
     <parent link="gemini_305_body" />
     <child link="gemini_305_optical_frame" />
-    <origin xyz="0.018345856 7.6704e-05 -0.017181074" rpy="-1.570796327 0 3.141592654" />
+    <origin xyz="0.027345856 0.004056704 -0.017181074" rpy="-1.570796327 0 3.141592654" />
+  </joint>
+  <link name="gemini_305_left_optical_frame" />
+  <joint name="gemini_305_left_optical_frame_joint" type="fixed">
+    <parent link="gemini_305_body" />
+    <child link="gemini_305_left_optical_frame" />
+    <origin xyz="0.027345856 0.004056704 -0.017181074" rpy="-1.570796327 0 3.141592654" />
+  </joint>
+  <link name="gemini_305_right_optical_frame" />
+  <joint name="gemini_305_right_optical_frame_joint" type="fixed">
+    <parent link="gemini_305_body" />
+    <child link="gemini_305_right_optical_frame" />
+    <origin xyz="0.009345856 0.004056704 -0.017181074" rpy="-1.570796327 0 3.141592654" />
   </joint>
 </robot>

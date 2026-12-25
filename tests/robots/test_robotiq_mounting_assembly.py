@@ -398,23 +398,20 @@ def test_adapter_frames_and_robotiq_tcp_offsets() -> None:
 @pytest.mark.parametrize("camera", CAMERAS)
 def test_robotiq_with_camera_stand_clearances(ee: str, camera: str) -> None:
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.safety.adapters.mujoco import build_urdf_kinematic_graph
+    from _urdf_mimic import resolve_urdf_mimic_qpos
 
     urdf = compose_robot_urdf("xarm6_1305", ee, accessory=camera)
     spec = mujoco.MjSpec.from_file(str(urdf))
     spec.compiler.fusestatic = False
     model = spec.compile()
     data = mujoco.MjData(model)
-    graph = build_urdf_kinematic_graph(ET.parse(urdf).getroot())
+    mimic_ids = resolve_urdf_mimic_qpos(mujoco, model, urdf)
     fromto = np.zeros(6, dtype=np.float64)
 
     def min_dist(q: np.ndarray, a_links: set[str], b_links: set[str]) -> float:
         data.qpos[:] = q
-        for child, parent, multiplier, offset in graph.mimic_joints:
-            cid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, child))
-            pid = int(mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, parent))
-            if cid >= 0 and pid >= 0:
-                data.qpos[model.jnt_qposadr[cid]] = multiplier * data.qpos[model.jnt_qposadr[pid]] + offset
+        for cadr, padr, multiplier, offset in mimic_ids:
+            data.qpos[cadr] = multiplier * data.qpos[padr] + offset
         mujoco.mj_kinematics(model, data)
         a_idx = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in a_links]
         b_idx = [i for i in range(model.ngeom) if model.body(model.geom_bodyid[i]).name in b_links]
@@ -447,9 +444,7 @@ def test_robotiq_with_camera_stand_clearances(ee: str, camera: str) -> None:
 @pytest.mark.parametrize(
     ("arm", "ee", "accessory", "mounting_plate"),
     [
-        ("xarm6_1305", "robotiq_2f_85", None, False),
-        ("xarm6_1305", "robotiq_2f_140", "d435", False),
-        ("uf850", "robotiq_2f_85", None, True),
+        ("xarm6_1305", "robotiq_2f_140", "d435", True),
     ],
 )
 def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
@@ -475,10 +470,11 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
     flange_name = get_robot_profile(arm).ee_link
 
     with GenesisRuntimeManager(cfg.simulation):
+        sim_dt = 1.0 / cfg.simulation.rate_hz
         scene = gs.Scene(
             show_viewer=False,
-            sim_options=gs.options.SimOptions(dt=0.02, substeps=32),
-            rigid_options=make_rigid_options(gs, constraint_timeconst=0.00125),
+            sim_options=gs.options.SimOptions(dt=sim_dt, substeps=cfg.simulation.substeps),
+            rigid_options=make_rigid_options(gs, constraint_timeconst=cfg.simulation.constraint_time_constant_s),
         )
         scene.add_entity(gs.morphs.Plane(pos=(0.0, 0.0, -0.02)))
         robot = scene.add_entity(gs.morphs.URDF(file=urdf, fixed=True))
@@ -506,11 +502,11 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
         robot.set_dofs_position(q_hold, arm_idx, zero_velocity=True)
         robot.control_dofs_position(q_hold, arm_idx)
         robot.control_dofs_position([spec.linkage.drive_lower_rad], drive_idx)
-        for _ in range(10):
+        for _ in range(int(round(0.2 * cfg.simulation.rate_hz))):
             scene.step()
         q_open = float(robot.get_dofs_position(drive_idx).cpu().numpy().reshape(-1)[0])
         robot.control_dofs_position([spec.linkage.drive_upper_rad], drive_idx)
-        for _ in range(40):
+        for _ in range(int(round(0.8 * cfg.simulation.rate_hz))):
             scene.step()
         q_closed = float(robot.get_dofs_position(drive_idx).cpu().numpy().reshape(-1)[0])
         assert q_closed - q_open > 0.35

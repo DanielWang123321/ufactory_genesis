@@ -8,7 +8,6 @@ MuJoCo, Genesis, Torch, or xArm SDK.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,102 +24,13 @@ from ufactory.kinematics.controller_fk import (
     matrix_rpy,
     rotation_angle,
 )
+from ufactory.kinematics.orientation import quat_xyzw_to_rotation as quat_xyzw_to_rotation
+from ufactory.kinematics.orientation import rotation_to_quat_xyzw as rotation_to_quat_xyzw
+from ufactory.kinematics.orientation import so3_log as so3_log
 from ufactory.kinematics.tcp_offset import pose_to_matrix, rpy_matrix
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.types import FloatArray
-
-
-def rotation_to_quat_xyzw(rotation: FloatArray) -> FloatArray:
-    """Convert a 3x3 proper rotation matrix to a unit quaternion ``[x, y, z, w]``."""
-
-    r = np.asarray(rotation, dtype=np.float64).reshape(3, 3)
-    trace = float(r[0, 0] + r[1, 1] + r[2, 2])
-    if trace > 0.0:
-        s = math.sqrt(trace + 1.0) * 2.0
-        w = 0.25 * s
-        x = (r[2, 1] - r[1, 2]) / s
-        y = (r[0, 2] - r[2, 0]) / s
-        z = (r[1, 0] - r[0, 1]) / s
-    elif r[0, 0] > r[1, 1] and r[0, 0] > r[2, 2]:
-        s = math.sqrt(max(1.0 + float(r[0, 0] - r[1, 1] - r[2, 2]), 0.0)) * 2.0
-        w = (r[2, 1] - r[1, 2]) / s
-        x = 0.25 * s
-        y = (r[0, 1] + r[1, 0]) / s
-        z = (r[0, 2] + r[2, 0]) / s
-    elif r[1, 1] > r[2, 2]:
-        s = math.sqrt(max(1.0 + float(r[1, 1] - r[0, 0] - r[2, 2]), 0.0)) * 2.0
-        w = (r[0, 2] - r[2, 0]) / s
-        x = (r[0, 1] + r[1, 0]) / s
-        y = 0.25 * s
-        z = (r[1, 2] + r[2, 1]) / s
-    else:
-        s = math.sqrt(max(1.0 + float(r[2, 2] - r[0, 0] - r[1, 1]), 0.0)) * 2.0
-        w = (r[1, 0] - r[0, 1]) / s
-        x = (r[0, 2] + r[2, 0]) / s
-        y = (r[1, 2] + r[2, 1]) / s
-        z = 0.25 * s
-    q = np.array([x, y, z, w], dtype=np.float64)
-    norm = float(np.linalg.norm(q))
-    if norm < 1e-15:
-        return np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float64)
-    q /= norm
-    if q[3] < 0.0:
-        q = -q
-    return q
-
-
-def quat_xyzw_to_rotation(quat_xyzw: Sequence[float] | FloatArray) -> FloatArray:
-    """Convert quaternion ``[x, y, z, w]`` to a 3x3 rotation matrix."""
-
-    q: FloatArray = np.asarray(quat_xyzw, dtype=np.float64).reshape(-1)
-    if q.shape != (4,) or not np.all(np.isfinite(q)):
-        raise ValueError("quaternion must contain 4 finite values [x, y, z, w]")
-    norm = float(np.linalg.norm(q))
-    if norm < 1e-12:
-        raise ValueError("quaternion must have non-zero norm")
-    x, y, z, w = (float(v) / norm for v in q)
-    return np.array(
-        [
-            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
-        ],
-        dtype=np.float64,
-    )
-
-
-def so3_log(rotation: FloatArray) -> FloatArray:
-    """Robust SO(3) logarithm returning the rotation vector ``omega`` (rad), valid up to pi."""
-
-    r = np.asarray(rotation, dtype=np.float64).reshape(3, 3)
-    cos_theta = float(np.clip((float(np.trace(r)) - 1.0) * 0.5, -1.0, 1.0))
-    theta = math.acos(cos_theta)
-    if theta < 1e-12:
-        return 0.5 * np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]], dtype=np.float64)
-    if math.pi - theta < 1e-5:
-        # Near pi: extract unit axis from the largest diagonal element of (R + I)/2.
-        diag = np.maximum(0.5 * (np.diag(r) + 1.0), 0.0)
-        idx = int(np.argmax(diag))
-        axis: FloatArray = np.zeros(3, dtype=np.float64)
-        axis[idx] = math.sqrt(float(diag[idx]))
-        if axis[idx] > 1e-12:
-            for j in range(3):
-                if j != idx:
-                    axis[j] = 0.5 * float(r[idx, j] + r[j, idx]) / (2.0 * axis[idx])
-        axis_norm = float(np.linalg.norm(axis))
-        if axis_norm < 1e-12:
-            axis = np.array([1.0, 0.0, 0.0], dtype=np.float64)
-        else:
-            axis /= axis_norm
-        # Fix sign using skew part when non-zero.
-        vee = np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]], dtype=np.float64)
-        if float(np.dot(axis, vee)) < 0.0:
-            axis = -axis
-        return axis * theta
-    sin_theta = math.sin(theta)
-    vee = 0.5 * np.array([r[2, 1] - r[1, 2], r[0, 2] - r[2, 0], r[1, 0] - r[0, 1]], dtype=np.float64)
-    return vee * (theta / sin_theta)
 
 
 def slerp_rotation(rot_a: FloatArray, rot_b: FloatArray, alpha: float) -> FloatArray:

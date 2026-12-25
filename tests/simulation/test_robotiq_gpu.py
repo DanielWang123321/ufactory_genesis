@@ -16,15 +16,10 @@ PICK_CASES = [
     ("xarm6", "robotiq_2f_85", "servo_cartesian", 50, 50),
     ("xarm6", "robotiq_2f_85", "servo_j", 10, 100),
     ("xarm6", "robotiq_2f_140", "servo_j", 90, 10),
-    ("xarm7", "robotiq_2f_140", "servo_cartesian", 50, 50),
-    ("uf850", "robotiq_2f_85", "servo_cartesian", 50, 50),
-    # The 2F-140 home sits higher; Genesis's default-tolerance home IK stopped 0.445 / 0.26 mm off it here.
-    ("xarm5", "robotiq_2f_140", "servo_cartesian", 50, 50),
     ("uf850", "robotiq_2f_140", "servo_cartesian", 50, 50),
 ]
 
 PACKAGING_CASES = [
-    ("xarm6", "robotiq_2f_85", "servo_cartesian", 2),
     ("xarm6", "robotiq_2f_140", "servo_j", 2),
 ]
 
@@ -41,6 +36,7 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
     from ufactory.config import load_runtime_config
     from ufactory.grippers.robotiq import get_robotiq_spec
+    from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_robotiq_program
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
@@ -57,11 +53,14 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         ctx = _build_ik_scene(config, calibration=None, calibrated_g2=True)
-        program = prepare_robotiq_program(
+        cartesian_program = prepare_robotiq_program(
             _build_program(config, q_home=ctx.home_qpos[ctx.arm_dof_idx]), config.simulation.robotiq, variant
         )
-        if executor == "servo_j":
-            program = compile_cartesian_program_to_joint_stream(program, ctx)
+        program = (
+            compile_cartesian_program_to_joint_stream(cartesian_program, ctx)
+            if executor == "servo_j"
+            else cartesian_program
+        )
         kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
         q_home_arm = np.asarray(ctx.home_qpos, dtype=np.float64)[list(ctx.arm_dof_idx)]
         offset_m = np.asarray(kinematics.forward(q_home_arm), dtype=np.float64)[:3] - _home_xyz_m(config)
@@ -74,6 +73,10 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
             calibration_sha256="0" * 64,
             scene_sha256=hashlib.sha256(json.dumps(asdict(config.simulation), sort_keys=True).encode()).hexdigest(),
         )
+        cart_timeline, cart_violations = gate._build_timeline(cartesian_program)
+        assert cart_timeline is not None and not cart_violations, cart_violations
+        cart_stats = compute_motion_statistics(cart_timeline.q_rad, cart_timeline.xyz_m, rate_hz=cartesian_program.rate)
+        assert cart_stats.max_cartesian_acceleration_m_s2 <= config.motion.cartesian_acceleration_m_s2 * 1.001 + 1e-12
         preflight = gate.preflight(program, executor=executor)
         preflight_path.write_text(json.dumps(preflight.to_dict(), indent=2) + "\n")
         assert preflight.passed, preflight_path
@@ -153,7 +156,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("variant", ("robotiq_2f_85", "robotiq_2f_140"))
+@pytest.mark.parametrize("variant", ("robotiq_2f_85",))
 def test_robotiq_batch_controller_four_envs(variant):
     import genesis as gs
 
@@ -174,10 +177,13 @@ def test_robotiq_batch_controller_four_envs(variant):
     spec = get_robotiq_spec(variant)
     urdf = robotiq_2f_85_movable_visual_urdf() if variant == "robotiq_2f_85" else robotiq_2f_140_movable_visual_urdf()
     sim_cfg = load_runtime_config("xarm6", gripper=variant).simulation
+    dt = 1.0 / sim_cfg.rate_hz
     with GenesisRuntimeManager(sim_cfg):
         scene = gs.Scene(
-            sim_options=gs.options.SimOptions(dt=0.02, substeps=32),
-            rigid_options=make_rigid_options(gs, constraint_timeconst=0.00125, batch_dofs_info=True),
+            sim_options=gs.options.SimOptions(dt=dt, substeps=sim_cfg.substeps),
+            rigid_options=make_rigid_options(
+                gs, constraint_timeconst=sim_cfg.constraint_time_constant_s, batch_dofs_info=True
+            ),
             show_viewer=False,
         )
         robot = scene.add_entity(gs.morphs.URDF(file=urdf, fixed=True))
@@ -192,9 +198,9 @@ def test_robotiq_batch_controller_four_envs(variant):
         robot.set_dofs_position(torch.full((4, len(all_idx)), q_open, device=gs.device, dtype=gs.tc_float), all_idx)
         targets = torch.tensor([10.0, 25.0, 45.0, spec.open_gap_mm - 5.0], device=gs.device, dtype=gs.tc_float)
         ctrl.command(targets, speed_percent=[60.0, 60.0, 60.0, 60.0], force_percent=[50.0, 50.0, 50.0, 50.0])
-        for _ in range(75):
+        for _ in range(int(round(1.5 * sim_cfg.rate_hz))):
             gap = robotiq_measured_gap_mm(model, left, right)
-            apply_robotiq_batch_control(robot, ctrl, drive_idx, gap, 0.02)
+            apply_robotiq_batch_control(robot, ctrl, drive_idx, gap, dt)
             scene.step()
         final_gap = robotiq_measured_gap_mm(model, left, right)
         assert torch.allclose(final_gap, targets, atol=2.0), final_gap

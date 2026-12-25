@@ -26,12 +26,21 @@ def _forbid(name: str):
     return _fail
 
 
-@pytest.mark.parametrize("gripper", ["default", "bio_gripper_g2"])
-def test_pick_place_real_requires_confirm_before_config_or_connection(monkeypatch, capsys, gripper):
-    monkeypatch.setattr(pick_place, "load_runtime_config", _forbid("load_runtime_config"))
-    monkeypatch.setattr(pick_place, "_connect", _forbid("_connect"))
+@pytest.mark.parametrize(
+    ("cli", "cli_name", "gripper", "expected_err"),
+    [
+        (pick_place, "pick_place", "default", "real pick-place motion requires --confirm-real"),
+        (pick_place, "pick_place", "bio_gripper_g2", "real pick-place motion requires --confirm-real"),
+        (packaging, "packaging", "default", "requires --confirm-real"),
+    ],
+)
+def test_real_mode_requires_confirm_before_config_or_connection(
+    monkeypatch, capsys, cli, cli_name, gripper, expected_err
+):
+    monkeypatch.setattr(cli, "load_runtime_config", _forbid(f"{cli_name}.load_runtime_config"))
+    monkeypatch.setattr(cli, "_connect", _forbid(f"{cli_name}._connect"))
     with pytest.raises(SystemExit) as exc:
-        pick_place.main(
+        cli.main(
             [
                 "--robot",
                 "xarm6",
@@ -48,7 +57,7 @@ def test_pick_place_real_requires_confirm_before_config_or_connection(monkeypatc
             ]
         )
     assert exc.value.code == 2
-    assert "real pick-place motion requires --confirm-real" in capsys.readouterr().err
+    assert expected_err in capsys.readouterr().err
 
 
 def test_sdk_evidence_goes_beside_report_without_overwriting_it():
@@ -100,13 +109,13 @@ def _fake_replay(monkeypatch) -> list[dict]:
     def _replay_bio_g2(program, ctx, *, csv_path=None, sim_report_path=None):
         summary = fake.run_bio_g2_pick_place(
             backend=ctx.backend,
-            robot=program.metadata.get("robot_name", "xarm6"),
+            robot=program.metadata["robot_name"],
             headless=ctx.headless,
-            executor=program.metadata.get("executor", "servo_cartesian"),
-            speed_mm_s=program.metadata.get("speed_mm_s", 200.0),
-            transport_speed_mm_s=program.metadata.get("transport_speed_mm_s", 250.0),
-            substeps=program.metadata.get("substeps", 2),
-            force_percent=program.metadata.get("force_percent", 50.0),
+            executor=program.metadata["executor"],
+            speed_mm_s=program.metadata["speed_mm_s"],
+            transport_speed_mm_s=program.metadata["transport_speed_mm_s"],
+            substeps=program.metadata["substeps"],
+            force_percent=program.metadata["force_percent"],
             csv_path=csv_path,
             summary_path=sim_report_path,
         )

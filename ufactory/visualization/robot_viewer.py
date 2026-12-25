@@ -774,7 +774,13 @@ def _run_glb_viewer_in_session(
             if elapsed < step_dt:
                 time.sleep(step_dt - elapsed)
     if calibrated_dynamic:
-        return {"min_gap_mm": min(g2_gaps), "max_gap_mm": max(g2_gaps), "final_gap_mm": g2_gaps[-1], "ticks": step}
+        return {
+            "min_gap_mm": min(g2_gaps),
+            "max_gap_mm": max(g2_gaps),
+            "final_gap_mm": g2_gaps[-1],
+            "ticks": step,
+            "max_step_delta_mm": max((abs(b - a) for a, b in zip(g2_gaps, g2_gaps[1:], strict=False)), default=0.0),
+        }
     return None
 
 

@@ -12,6 +12,12 @@ from functools import lru_cache
 
 from ufactory.grippers.g2 import G2LinkageGeometry
 from ufactory.robots.paths import gripper_g2_movable_visual_urdf
+from ufactory.simulation.physics import (
+    LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
+    validate_linkage_contact_substeps,
+)
+
+G2_MAX_RIGID_SUBSTEP_DT_S = LINKAGE_MAX_RIGID_SUBSTEP_DT_S
 
 G2_KP, G2_KV, G2_KI = 40.0, 5.0, 40.0
 G2_ARMATURE = 0.01
@@ -513,6 +519,19 @@ class G2Model:
 
     def motor_torque_estimate_nm(self, drive_torque_nm: float) -> float:
         return float(drive_torque_nm) / self.effective_torque_gain
+
+
+def validate_g2_contact_substeps(*, dt: float, substeps: int) -> float:
+    """Enforce the project's conservative G2 production-step policy."""
+    from ufactory.config.models import G2_PHYSICS_PROFILE
+
+    return validate_linkage_contact_substeps(
+        dt=dt,
+        substeps=substeps,
+        profile_name=G2_PHYSICS_PROFILE,
+        label="G2",
+        max_substep_dt_s=G2_MAX_RIGID_SUBSTEP_DT_S,
+    )
 
 
 def g2_physics_summary(*, simulation=None, rate_hz: float = G2_RATE_HZ) -> dict:

@@ -40,4 +40,4 @@ python examples/visualization/view_tool.py --tool uf850_mounting_plate
 
 ## Source
 
-Derived from the published UFACTORY UF850 mounting plate mechanical STEP and validated meshes in `ufactory_mujoco` (`uf850_base_plate`). This repository maintains the Draco GLB, prefixed collision hull, and URDF packaging.
+Derived from the published UFACTORY UF850 mounting plate mechanical STEP. This repository maintains the Draco GLB, prefixed collision hull, and URDF packaging.

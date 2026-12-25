@@ -6,7 +6,6 @@ from contextlib import nullcontext
 
 import numpy as np
 import pytest
-import torch
 
 from ufactory.config import RepositoryAssetStore, load_runtime_config
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
@@ -68,6 +67,7 @@ def test_pose_ik_rejects_invalid_pose_contract(pose: np.ndarray, match: str):
 
 
 def test_genesis_ik_quaternion_is_converted_from_shared_xyzw_contract():
+    torch = pytest.importorskip("torch")
     pytest.importorskip("genesis")
     from ufactory.kinematics.genesis import down_quat
 
@@ -98,6 +98,7 @@ def test_uf850_gripper_down_shadow_stays_below_joint_acceleration_limit():
 
 
 def test_solve_link6_ik_accepts_pos_world_and_rejects_large_fk_residual(monkeypatch):
+    torch = pytest.importorskip("torch")
     pytest.importorskip("genesis")
     from types import SimpleNamespace
 
@@ -152,6 +153,7 @@ def test_solve_link6_ik_accepts_pos_world_and_rejects_large_fk_residual(monkeypa
 
 
 def test_run_ik_validation_normalizes_full_dof_seed_and_passes_dofs_idx_local(monkeypatch):
+    torch = pytest.importorskip("torch")
     pytest.importorskip("genesis")
     from types import SimpleNamespace
 

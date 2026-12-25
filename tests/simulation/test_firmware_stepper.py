@@ -9,9 +9,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-torch = pytest.importorskip("torch")
-
-from ufactory.simulation.firmware_stepper import (  # noqa: E402
+from ufactory.simulation.firmware_stepper import (
     step_batched_arm_firmware_subticks,
     step_single_arm_firmware_subticks,
 )
@@ -113,6 +111,7 @@ def test_single_arm_firmware_subticks_linear_interpolation_and_decoupled_hooks()
 
 
 def test_batched_arm_firmware_subticks_lerp_and_visualizer_scheduling() -> None:
+    torch = pytest.importorskip("torch")
     pd_targets: list[torch.Tensor] = []
     step_calls: list[bool] = []
     actuator_dts: list[float] = []
@@ -186,6 +185,7 @@ def test_batched_arm_firmware_subticks_lerp_and_visualizer_scheduling() -> None:
 
 
 def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.control import ERROR_COLLISION, STATE_READY, STATE_STOP, ArmController
     from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
 
@@ -308,6 +308,7 @@ def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() 
 
 
 def test_single_arm_firmware_subticks_on_collision_trigger_fires_before_rebound() -> None:
+    torch = pytest.importorskip("torch")
     from ufactory.control import ArmController
     from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
 
@@ -399,3 +400,124 @@ def test_single_arm_firmware_subticks_on_collision_trigger_fires_before_rebound(
     assert last_out == "out-trigger"
     # After rebound finished, robot moved -0.05 rad
     assert float(robot.q[0, 0].item()) == pytest.approx(-0.01, abs=1e-5)
+
+
+def test_single_arm_firmware_subticks_none_q_target_runs_actuator_only() -> None:
+    events: list[tuple[str, float]] = []
+    scene = SimpleNamespace(step=lambda: events.append(("scene", 0.0)))
+    out = step_single_arm_firmware_subticks(
+        scene,
+        object(),
+        [0, 1],
+        q_prev=None,
+        q_target=None,
+        n_phys=3,
+        sim_dt=0.004,
+        actuator_step=lambda dt_s: events.append(("act", dt_s)) or f"a-{len(events)}",
+        post_step=lambda dt_s: events.append(("post", dt_s)),
+    )
+    assert [tag for tag, _ in events] == ["act", "scene", "post"] * 3
+    assert out == "a-7"
+
+
+def test_single_arm_firmware_subticks_default_arm_step_and_mid_subtick_stop() -> None:
+    torch = pytest.importorskip("torch")
+    from ufactory.control import ERROR_COLLISION, STATE_STOP, ArmController
+    from ufactory.simulation import CollisionMonitorError
+
+    # 1. arm_step=None, arm_servo=None routes to robot.control_dofs_position with linear interpolation
+    pd_targets: list[np.ndarray] = []
+    robot_pd = SimpleNamespace(control_dofs_position=lambda q, _idx: pd_targets.append(np.asarray(q, dtype=np.float64)))
+    scene = SimpleNamespace(step=lambda: None)
+    q_prev = np.array([0.0, 1.0], dtype=np.float64)
+    q_target = np.array([0.3, 1.6], dtype=np.float64)
+    step_single_arm_firmware_subticks(
+        scene,
+        robot_pd,
+        [0, 1],
+        q_prev=q_prev,
+        q_target=q_target,
+        n_phys=3,
+        sim_dt=0.004,
+    )
+    assert len(pd_targets) == 3
+    for idx, q_sub in enumerate(pd_targets, start=1):
+        np.testing.assert_allclose(q_sub, q_prev + (idx / 3.0) * (q_target - q_prev), atol=1e-12)
+
+    # 2. arm_step=None with fake arm_servo routes to step_arm_servo
+    servo_steps: list[tuple[np.ndarray, float]] = []
+    applied: list[str] = []
+
+    class _FakeServo:
+        num_envs = 1
+        dof = 2
+
+        def step(self, q_sub, _q_meas, _qd_meas, *, dt_s, **_kw):
+            servo_steps.append((np.asarray(q_sub, dtype=np.float64), float(dt_s)))
+            return "srv-out"
+
+        def apply(self, _robot, _idx, out):
+            applied.append(out)
+
+    robot_srv = SimpleNamespace(
+        get_dofs_position=lambda _idx: torch.zeros((1, 2)),
+        get_dofs_velocity=lambda _idx: torch.zeros((1, 2)),
+    )
+    step_single_arm_firmware_subticks(
+        scene,
+        robot_srv,
+        [0, 1],
+        q_prev=q_prev,
+        q_target=q_target,
+        n_phys=2,
+        sim_dt=0.005,
+        arm_servo=_FakeServo(),  # type: ignore[arg-type]
+    )
+    assert len(servo_steps) == 2
+    assert applied == ["srv-out", "srv-out"]
+
+    # 3. Mid-subtick stop in post_step halts before substep 3 executes
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    held: list[np.ndarray] = []
+    robot_halt = SimpleNamespace(
+        n_envs=1,
+        get_dofs_position=lambda _idx: torch.zeros((1, 6)),
+        control_dofs_position=lambda tgt, _idx: held.append(np.asarray(tgt, dtype=np.float64)),
+    )
+    counts = {"arm": 0, "act": 0, "scene": 0}
+
+    def _arm_step(*_a):
+        counts["arm"] += 1
+
+    def _act_step(_dt):
+        counts["act"] += 1
+        return f"act-{counts['act']}"
+
+    def _scene_step():
+        counts["scene"] += 1
+
+    def _post_step(_dt):
+        if counts["scene"] == 2:
+            ctrl._error_code = ERROR_COLLISION
+            ctrl._state = STATE_STOP
+
+    with pytest.raises(CollisionMonitorError) as exc_info:
+        step_single_arm_firmware_subticks(
+            SimpleNamespace(step=_scene_step),
+            robot_halt,
+            list(range(6)),
+            q_prev=np.zeros(6),
+            q_target=np.full(6, 0.1),
+            n_phys=3,
+            sim_dt=0.004,
+            arm_step=_arm_step,
+            actuator_step=_act_step,
+            post_step=_post_step,
+            arm_controller=ctrl,
+            phase="mid",
+            tick=4,
+        )
+    assert exc_info.value.substep == 2
+    assert exc_info.value.last_actuator_output == "act-2"
+    assert counts == {"arm": 2, "act": 2, "scene": 2}
+    assert len(held) == 1

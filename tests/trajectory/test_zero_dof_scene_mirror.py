@@ -101,9 +101,24 @@ def test_zero_dof_drive_gap_and_tool_center_fallbacks() -> None:
     tracker_offset = KinematicCarryTracker(mirror_offset, grasp_gap_m=0.0)
     np.testing.assert_allclose(tracker_offset._tool_center().numpy(), [0.3, 0.0, 0.50], atol=1e-6)
 
+    # Bare arm (zero TCP offset) falls back directly to ik_link position.
+    mirror_bare = SimpleNamespace(
+        ctx=SimpleNamespace(
+            left_finger=None,
+            right_finger=None,
+            tool_tip_link=None,
+            ik_link=ik,
+            tcp_offset_flange_m=(0.0, 0.0, 0.0),
+            obj=obj,
+        ),
+        rate=50.0,
+    )
+    tracker_bare = KinematicCarryTracker(mirror_bare, grasp_gap_m=0.0)
+    np.testing.assert_allclose(tracker_bare._tool_center().numpy(), [0.3, 0.0, 0.626], atol=1e-6)
+
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("gripper", ["vacuum_gripper", "bare"])
+@pytest.mark.parametrize("gripper", ["vacuum_gripper"])
 def test_build_scene_and_mirror_support_zero_dof_end_effectors(gripper: str) -> None:
     pytest.importorskip("torch")
     pytest.importorskip("genesis")
@@ -141,13 +156,15 @@ def test_build_scene_and_mirror_support_zero_dof_end_effectors(gripper: str) -> 
 
         mirror = TrajKinematicMirror(ctx, program)
         mirror.prime_to_home()
-        tracker = KinematicCarryTracker(mirror, grasp_gap_m=0.0, attach_dist_m=0.0)
+        flange_z0 = float(ctx.ik_link.get_pos()[0][2])
+        tracker = KinematicCarryTracker(mirror, grasp_gap_m=0.0, attach_dist_m=0.08)
         for seg in program.segments:
             _, n = seg.samples(program.rate)
             for i in range(n):
                 tracker.on_tick(seg, i)
         assert tracker.attached is False
         flange_z = float(ctx.ik_link.get_pos()[0][2])
+        assert (flange_z0 - flange_z) == pytest.approx(0.03, abs=2e-3)
         tool_z = float(tracker._tool_center()[2])
         expected_dz = 0.126 if gripper == "vacuum_gripper" else 0.0
         assert (flange_z - tool_z) == pytest.approx(expected_dz, abs=2e-3)

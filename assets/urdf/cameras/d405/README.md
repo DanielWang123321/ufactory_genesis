@@ -10,8 +10,11 @@ Frame: `d405_body`, from the realsense-ros mesh; the front glass faces +Z and th
 - Extents 42 × 42 × 23 mm. Collision: one box, 42.09 × 42 × 23 mm.
 - Inertia: uniform box.
 - Mount: rear 2 × M3 at 20 mm (`d405_hole_{0,1}`), on `stand_hole_20_{0,1}`. `d405_mount` is the rear-face centre with +Z out of the face.
-- Optical frame: `d405_optical_frame` (OpenCV: +X right, +Y down, +Z forward) at the front-face centre. It is a geometric estimate, not a calibration.
-- On the stand the camera looks along flange +Z with its top towards flange +X. The optical frame sits 67.5 mm off the flange axis and 26 mm above the flange face.
+- Optical frames (OpenCV: `+X` right, `+Y` down, `+Z` forward; nominal datasheet / `realsense-ros` sensor origins, not per-unit hand-eye calibration):
+  - `d405_optical_frame` / `d405_left_optical_frame` (primary = Left sensor, native RGB + Depth): `(+9.0, 0, -3.8) mm` in `d405_body`, `(67.5, -9.0, 22.2) mm` in `link6` flange.
+  - `d405_right_optical_frame` (Right IR): `(-9.0, 0, -3.8) mm` in `d405_body`, `(67.5, +9.0, 22.2) mm` in `link6` flange (`18.0 mm` stereo baseline).
+- On the stand the camera looks along flange `+Z` with its top towards flange `+X`. The 1/4-20 bottom face points toward `-X_flange` (gripper side).
+- Nominal FOV: `~87° × 58°` (16:9); ideal working range `0.07–0.50 m` (RGB derived from Left imager, zero RGB-to-Depth parallax).
 
 ## Files
 

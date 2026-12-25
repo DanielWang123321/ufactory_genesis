@@ -33,7 +33,7 @@
 
 ### 裸传感器功能验证（`xArm6`，控制器 `v2.8.2`，AI1500 `v1.1.1`）
 
-- **通过 `ufactory-ft-sensor-check`（原 `scripts/ft_sensor_check.py`）验证**：裸传感器通信、`enable`/`disable`、序列号与固件版本回读、静态置零（置零前后各读取一次外力进行核对，并非定时采样噪声测量）、导纳持位（`ft_mode=1`）以及恒力模式（`ft_mode=2`，`coord=TOOL`，`f_ref=-2 N`）。
+- **通过 `ufactory-ft-sensor-check` 验证**：裸传感器通信、`enable`/`disable`、序列号与固件版本回读、静态置零（置零前后各读取一次外力进行核对，并非定时采样噪声测量）、导纳持位（`ft_mode=1`）以及恒力模式（`ft_mode=2`，`coord=TOOL`，`f_ref=-2 N`）。
 - **通过额外真机 SDK 测试验证**：`J5 ±45°` 倾转重力符号约定（即输出面所受外力在工具坐标系下的表达，`+Z` 朝外；按重力增量反推裸传感器远端端盖等效质量约 `154 g`）与恒力闭环运动方向/增益（`f_ref=-2 N`、`kp=0.005` 时沿工具 `-Z` 轴移动约 `2.0 mm/s`）。
 - **待完成**：下游挂载工具后的负载辨识（`identify-load`，需在传感器输出端安装有效外负载）以及动力学惯量标定。
 
@@ -72,4 +72,4 @@ ft_sensor_ai1500/
 
 ## 来源
 
-通过 `dev/accessories/ai1500/export_ft_sensor_ai1500.py`（维护者本地工具，未包含在公开仓库中）从复制自 `ufactory_mujoco` 的冻结源快照（`model.glb`、`collision.json`，衍生自 `6 Axis Force Torque Sensor(AI1500)_20260413.STEP`，已通过 SHA-256 校验）导出。
+衍生自 UFACTORY 官方 STEP 模型（`6 Axis Force Torque Sensor(AI1500)_20260413.STEP`）；Draco 压缩 GLB、合并视觉 STL、凸包碰撞体与部件 URDF 由本仓库维护。

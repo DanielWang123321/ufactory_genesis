@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ufactory-genesis"
-version = "0.4.0"
+version = "0.4.1"
 description = "UFACTORY robot models and Genesis simulation utilities"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,12 +20,12 @@ keywords = ["ufactory", "xarm", "genesis", "simulation", "robotics", "urdf", "ro
 dependencies = [
     # Pre-install torch>=2.8 matching your platform before installing ufactory-genesis
     # (Python 3.14 requires >=2.9; Apple Metal requires >=2.12).
-    "genesis-world>=1.4.2",
+    "genesis-world>=1.5.1",
     "mujoco>=4.0.0",
     "numpy>=1.26",
     "packaging>=24",
     "pyyaml>=6.0",
-    "trimesh>=4.8.2",
+    "trimesh>=5.0.0",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
@@ -60,7 +60,7 @@ real = [
     "matplotlib>=3.8",
 ]
 rl = [
-    "rsl-rl-lib>=5.4.2,<6",
+    "rsl-rl-lib>=5.5.0,<7",
     "tensordict>=0.7.0",
     "stable-baselines3>=2.4,<3",
     "gymnasium>=1.0,<2",
@@ -106,7 +106,6 @@ omit = [
     "ufactory/trajectory/scene.py",
     "ufactory/trajectory/sim_executor.py",
     "ufactory/trajectory/mirror_process.py",
-    "ufactory/training/logic/*",
     "ufactory/training/rsl_rl.py",
     "ufactory/training/runner.py",
     "ufactory/training/sb3.py",
@@ -142,6 +141,8 @@ check_untyped_defs = true
 
 [[tool.mypy.overrides]]
 module = [
+    "cv2",
+    "cv2.*",
     "genesis",
     "genesis.*",
     "gymnasium",
@@ -150,8 +151,16 @@ module = [
     "matplotlib.*",
     "mujoco",
     "mujoco.*",
+    "PIL",
+    "PIL.*",
     "pyglet",
     "pyglet.*",
+    "pyorbbecsdk",
+    "pyorbbecsdk.*",
+    "pyrealsense2",
+    "pyrealsense2.*",
+    "pyzed",
+    "pyzed.*",
     "rsl_rl",
     "rsl_rl.*",
     "stable_baselines3",

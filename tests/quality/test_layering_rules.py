@@ -22,6 +22,7 @@ LAYER_RANK: dict[str, int] = {
     "grippers": 3,
     "kinematics": 3,
     "dynamics": 3,
+    "cameras": 3,
     "control": 4,
     "safety": 5,
     "hardware": 6,
@@ -132,8 +133,14 @@ class _ImportVisitor(ast.NodeVisitor):
                 for name in imported_names
                 if name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
             ]
-            if private_names:
-                self.private_imports.append((self.rel_file, lineno, target_mod, private_names))
+            target_parts = target_mod.split(".")
+            private_parts = [
+                part
+                for part in target_parts[1:]
+                if part.startswith("_") and not (part.startswith("__") and part.endswith("__"))
+            ]
+            if private_names or private_parts:
+                self.private_imports.append((self.rel_file, lineno, target_mod, private_names or private_parts))
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -141,7 +148,16 @@ class _ImportVisitor(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         target = _resolve_import_from(self.src_file, node.module, node.level)
-        self._record(target, node.lineno, [alias.name for alias in node.names])
+        if target == "ufactory":
+            for alias in node.names:
+                if alias.name in LAYER_RANK:
+                    self._record(f"ufactory.{alias.name}", node.lineno, [])
+                else:
+                    if self.src_pkg != "__root__":
+                        self.violations.add((self.rel_file, self.src_pkg, "__root__", f"ufactory.{alias.name}"))
+                    self._record(target, node.lineno, [alias.name])
+        else:
+            self._record(target, node.lineno, [alias.name for alias in node.names])
 
 
 @functools.cache
@@ -236,7 +252,20 @@ def test_flagship_layers_have_no_upward_or_cli_incoming_edges() -> None:
     assert scan["cli_incoming"] == []
     violations = scan["violations"]
     assert isinstance(violations, set)
-    clean_layers = {"config", "control", "hardware", "visualization", "manipulation", "training", "quality", "cli"}
+    clean_layers = {
+        "types",
+        "config",
+        "grippers",
+        "cameras",
+        "control",
+        "hardware",
+        "simulation",
+        "visualization",
+        "manipulation",
+        "training",
+        "quality",
+        "cli",
+    }
     dirty = sorted(item for item in violations if item[1] in clean_layers)
     assert dirty == []
 
@@ -245,7 +274,7 @@ def test_flagship_layers_have_no_upward_or_cli_incoming_edges() -> None:
     assert isinstance(top_edges, set)
     assert isinstance(discovered, set)
     sccs = _strong_components(discovered, top_edges)
-    acyclic_layers = {"cli", "grippers", "hardware", "manipulation", "quality", "training", "types"}
+    acyclic_layers = {"cli", "cameras", "grippers", "hardware", "manipulation", "quality", "training", "types"}
     for layer in sorted(acyclic_layers):
         assert all(layer not in comp for comp in sccs), f"{layer} fell back into top-level SCC: {sccs}"
 
@@ -265,3 +294,144 @@ def test_argparse_restricted_to_cli_and_quality() -> None:
         if not (path.startswith("ufactory/cli/") or path == "ufactory/quality/project_check.py")
     ]
     assert disallowed == []
+
+
+def test_import_visitor_catches_root_reexport_and_private_submodule_bypasses() -> None:
+    src = UFACTORY_ROOT / "robots" / "dummy.py"
+    code = (
+        "from ufactory import cli\n"
+        "from .. import simulation\n"
+        "from ufactory import ArmController\n"
+        "import ufactory.config._secret\n"
+    )
+    visitor = _ImportVisitor(src)
+    visitor.visit(ast.parse(code, filename=str(src)))
+    assert ("ufactory/robots/dummy.py", 1, "ufactory.cli") in visitor.cli_incoming
+    assert ("ufactory/robots/dummy.py", "robots", "cli", "ufactory.cli") in visitor.violations
+    assert ("ufactory/robots/dummy.py", "robots", "simulation", "ufactory.simulation") in visitor.violations
+    assert ("ufactory/robots/dummy.py", "robots", "__root__", "ufactory.ArmController") in visitor.violations
+    assert ("ufactory/robots/dummy.py", 4, "ufactory.config._secret", ["_secret"]) in visitor.private_imports
+
+
+def _example_sources(root: Path) -> list[Path]:
+    return sorted(path for path in root.rglob("*.py") if "__pycache__" not in path.parts)
+
+
+def test_production_package_does_not_import_examples() -> None:
+    failures = [
+        source.relative_to(PROJECT_ROOT).as_posix()
+        for source in _python_sources()
+        if "from examples" in (text := source.read_text(encoding="utf-8")) or "import examples" in text
+    ]
+    assert failures == []
+
+
+def test_public_runtime_has_no_development_imports() -> None:
+    for path in _python_sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            if isinstance(node, ast.ImportFrom):
+                assert not (node.module or "").startswith("dev."), path
+            elif isinstance(node, ast.Import):
+                assert all(not alias.name.startswith("dev.") for alias in node.names), path
+
+
+def test_public_examples_do_not_modify_python_path_or_keep_bootstraps() -> None:
+    failures = [
+        source.relative_to(PROJECT_ROOT).as_posix()
+        for source in _example_sources(PROJECT_ROOT / "examples")
+        if "sys.path" in source.read_text(encoding="utf-8") or source.name == "_bootstrap.py"
+    ]
+    assert failures == []
+
+
+def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
+    expected = {
+        "examples/visualization/view_robot.py",
+        "examples/visualization/view_tool.py",
+        "examples/kinematics/verify_robot.py",
+        "examples/kinematics/verify_fk.py",
+        "examples/kinematics/verify_ik.py",
+        "examples/simulation/README.md",
+        "examples/simulation/README_zh.md",
+        "examples/simulation/pick_place/run.py",
+        "examples/simulation/pick_place/runtime.example.yaml",
+        "examples/simulation/pick_place/README.md",
+        "examples/simulation/pick_place/README_zh.md",
+        "examples/simulation/packaging/run.py",
+        "examples/simulation/packaging/runtime.example.yaml",
+        "examples/simulation/packaging/README.md",
+        "examples/simulation/packaging/README_zh.md",
+    }
+    assert all((PROJECT_ROOT / relative).is_file() for relative in expected)
+    for removed in (
+        "examples/visualization/view_gripper_g2.py",
+        "examples/visualization/view_bio_gripper_g2.py",
+        "examples/visualization/view_lite6_gripper.py",
+    ):
+        assert not (PROJECT_ROOT / removed).exists()
+    assert not (PROJECT_ROOT / "examples" / "pick_place").exists()
+    assert not (PROJECT_ROOT / "examples" / "packaging").exists()
+    assert not (PROJECT_ROOT / "examples" / "rl").exists()
+    assert not (PROJECT_ROOT / "scripts").exists()
+
+
+def test_core_dependencies_include_simulation_and_no_pinocchio_or_coal() -> None:
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    pyproject = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    project = pyproject["project"]
+    core_names = {Requirement(spec).name.lower() for spec in project["dependencies"]}
+    for required in ("genesis-world", "mujoco", "trimesh"):
+        assert required in core_names
+    extras = project["optional-dependencies"]
+    assert set(extras) == {"dev", "real", "rl"}
+    all_names = {
+        Requirement(spec).name.lower() for spec in [*project["dependencies"], *(d for g in extras.values() for d in g)]
+    }
+    assert {"pin", "pinocchio", "coal", "hpp-fcl", "ikpy", "scipy"}.isdisjoint(all_names)
+    real_names = {Requirement(spec).name.lower() for spec in extras["real"]}
+    assert "xarm-python-sdk" in real_names
+    assert "matplotlib" in real_names
+
+
+def test_non_rl_examples_are_thin_cli_wrappers() -> None:
+    examples_root = PROJECT_ROOT / "examples"
+    forbidden_roots = {"argparse", "torch", "genesis", "numpy", "xarm", "yaml"}
+    checked: list[str] = []
+    for path in _example_sources(examples_root):
+        rel = path.relative_to(PROJECT_ROOT).as_posix()
+        if rel == "examples/__init__.py":
+            continue
+        checked.append(rel)
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        assert len(lines) <= 20, f"{rel} has {len(lines)} lines; expected a thin wrapper (<= 20)"
+        tree = ast.parse(text)
+        cli_imports: list[str] = []
+        for node in ast.walk(tree):
+            assert not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)), (
+                f"{rel} should not define classes or functions"
+            )
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert alias.name.partition(".")[0] not in forbidden_roots, f"{rel} imports {alias.name}"
+                    assert alias.name == "sys", f"{rel} unexpected import {alias.name}"
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if mod == "__future__":
+                    continue
+                assert mod.startswith("ufactory.cli."), f"{rel} must delegate to ufactory.cli.*, got {mod}"
+                cli_imports.append(mod)
+        assert len(cli_imports) == 1, f"{rel} should import one ufactory.cli entry, got {cli_imports}"
+
+    assert sorted(checked) == [
+        "examples/kinematics/verify_fk.py",
+        "examples/kinematics/verify_ik.py",
+        "examples/kinematics/verify_robot.py",
+        "examples/simulation/packaging/run.py",
+        "examples/simulation/pick_place/run.py",
+        "examples/visualization/view_robot.py",
+        "examples/visualization/view_tool.py",
+    ]

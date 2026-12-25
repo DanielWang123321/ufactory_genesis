@@ -16,7 +16,6 @@ from ufactory.simulation.linkage_collision import (
     RobotiqContactCollisionBackend as RobotiqContactCollisionBackend,
 )
 from ufactory.simulation.linkage_gripper import (
-    LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
     LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS,
     ControlOutput,
     LinkageGenesisController,
@@ -25,7 +24,6 @@ from ufactory.simulation.linkage_gripper import (
     configure_linkage_mimic_constraints,
     linkage_measured_gap_mm,
     linkage_pad_centers,
-    validate_linkage_contact_substeps,
 )
 from ufactory.simulation.robotiq_controller import RobotiqController
 from ufactory.simulation.robotiq_model import (
@@ -34,8 +32,13 @@ from ufactory.simulation.robotiq_model import (
     ROBOTIQ_KV,
     RobotiqModel,
 )
+from ufactory.simulation.robotiq_model import (
+    ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S as ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
+)
+from ufactory.simulation.robotiq_model import (
+    validate_robotiq_contact_substeps as validate_robotiq_contact_substeps,
+)
 
-ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S = LINKAGE_MAX_RIGID_SUBSTEP_DT_S
 ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS = LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS
 
 _MIMIC_SUFFIXES = (
@@ -57,17 +60,6 @@ def robotiq_mimic_equality_names(variant: str) -> frozenset[str]:
     prefix = get_robotiq_spec(variant).prefix
     drive = f"{prefix}_drive_joint"
     return frozenset(f"mimic_{prefix}_{suffix}_to_{drive}" for suffix in _MIMIC_SUFFIXES)
-
-
-def validate_robotiq_contact_substeps(*, dt: float, substeps: int, variant: str = "robotiq_2f_85") -> float:
-    """Enforce the conservative rigid substep ceiling for Robotiq mimic constraints."""
-    return validate_linkage_contact_substeps(
-        dt=dt,
-        substeps=substeps,
-        profile_name=_profile_name(variant),
-        label="Robotiq",
-        max_substep_dt_s=ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
-    )
 
 
 def configure_robotiq_mimic_constraints(robot: Any, variant: str = "robotiq_2f_85") -> int:

@@ -7,14 +7,12 @@ the xArm servo stream without adding measurable tick overrun.
 
 from __future__ import annotations
 
-import inspect
 import threading
 import time
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-import torch
 
 from ufactory.grippers.lite6 import snap_object_to_lite6_glb_grasp
 from ufactory.kinematics.genesis import solve_link6_ik
@@ -23,6 +21,9 @@ from ufactory.trajectory.ik import ik_damping_for_context
 from ufactory.trajectory.scene import TrajSceneContext, drive_for_gap_m
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.visualization.viewer import sync_rasterizer_context
+
+if TYPE_CHECKING:
+    import torch
 
 
 def gap_m_from_drive(drive: float, gripper) -> float:
@@ -239,81 +240,8 @@ def _set_kinematic_pose(
 
 def _notify_viewer_sim_step(pyrender_viewer: Any, *, advanced: bool = False) -> None:
     update_on_sim_step = getattr(pyrender_viewer, "update_on_sim_step", None)
-    if not callable(update_on_sim_step):
-        return
-    try:
-        params = inspect.signature(update_on_sim_step).parameters
-    except (TypeError, ValueError):
-        update_on_sim_step()
-        return
-    accepts_positional = "advanced" in params or any(
-        param.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
-        for param in params.values()
-    )
-    if accepts_positional:
+    if callable(update_on_sim_step):
         update_on_sim_step(advanced)
-    else:
-        update_on_sim_step()
-
-
-def _update_mirror_entities(context, entities: tuple[object, ...]) -> None:
-    """Upload only moving rigid entities to the rasterizer node buffers."""
-    visualizer = getattr(context, "visualizer", None)
-    update_visual_states = getattr(visualizer, "update_visual_states", None)
-    rigid_nodes = getattr(context, "rigid_nodes", None)
-    if not callable(update_visual_states) or rigid_nodes is None:
-        # Genesis 1.5+ replaced rigid_nodes with changelog-tracked _sync_shapes().
-        sync_rasterizer_context(context)
-        return
-
-    update_visual_states(force_render=True)
-    context._scene._bounds = None
-
-    rigid_geoms_t = getattr(context, "rigid_geoms_T", None)
-    geoms_t_cache: dict[tuple[int, bool], np.ndarray] = {}
-
-    for entity in entities:
-        if getattr(entity._morph, "enable_custom_vverts", False):
-            # Custom per-vertex geometry needs Genesis' complete update path.
-            sync_rasterizer_context(context)
-            return
-        solver = entity._solver
-        is_visual = entity.surface.vis_mode == "visual"
-        geoms = entity.vgeoms if is_visual else entity.geoms
-
-        if callable(rigid_geoms_t):
-            # Genesis 1.4.7+: shape (n_rendered_envs, n_geoms, 4, 4), already indexed
-            # by context.rendered_envs_idx.
-            cache_key = (id(solver), is_visual)
-            geoms_t = geoms_t_cache.get(cache_key)
-            if geoms_t is None:
-                geoms_t = rigid_geoms_t(solver, is_visual)
-                geoms_t_cache[cache_key] = geoms_t
-            rendered_layout = True
-        else:
-            render_attr = "_vgeoms_render_T" if is_visual else "_geoms_render_T"
-            geoms_t = getattr(solver, render_attr, None)
-            if geoms_t is None:
-                sync_rasterizer_context(context)
-                return
-            rendered_layout = False
-
-        for geom in geoms:
-            if geom.uid not in rigid_nodes:
-                continue
-            geom_envs_idx = context._get_geom_active_envs_idx(geom, context.rendered_envs_idx)
-            if len(geom_envs_idx) == 0:
-                continue
-            if rendered_layout:
-                geom_t = geoms_t[:, geom.idx]
-            elif len(geom_envs_idx) < len(context.rendered_envs_idx):
-                geom_t = geoms_t[geom.idx][context.rendered_envs_idx]
-            else:
-                geom_t = geoms_t[geom.idx][geom_envs_idx]
-            node = rigid_nodes[geom.uid]
-            node.mesh._bounds = None
-            node.mesh.primitives[0].poses = geom_t
-            context.jit.update_buffer(node, "model", np.ascontiguousarray(geom_t.transpose((0, 2, 1))))
 
 
 def update_scene_visualizer(scene, *, entities: tuple[object, ...] | None = None) -> bool:
@@ -351,10 +279,8 @@ def update_scene_visualizer(scene, *, entities: tuple[object, ...] | None = None
         if not viewer.is_alive():
             return False
         _notify_viewer_sim_step(pyrender_viewer, advanced=False)
-        if entities is None:
-            sync_rasterizer_context(context)
-        else:
-            _update_mirror_entities(context, entities)
+        del entities
+        sync_rasterizer_context(context)
         return True
     finally:
         render_lock.release()
@@ -629,6 +555,8 @@ class KinematicCarryTracker:
         vec = flange_pos.new_tensor(tuple(float(v) for v in offset_m))
         quat_getter = getattr(self.ctx.ik_link, "get_quat", None)
         if callable(quat_getter):
+            import torch
+
             q = quat_getter()[0]  # Genesis WXYZ
             qw, qv = q[0], q[1:4]
             t = 2.0 * torch.linalg.cross(qv, vec)
@@ -694,6 +622,8 @@ class KinematicCarryTracker:
         if self._spawn_freeze_pos is None:
             return False
         obj_pos = self.ctx.obj.get_pos()[0]
+        import torch
+
         return float(torch.norm(obj_pos - self._spawn_freeze_pos)) <= self.attach_dist_m
 
     def _capture_grip_freeze_pose(self) -> None:
@@ -723,6 +653,8 @@ class KinematicCarryTracker:
             return
         obj = self.ctx.obj
         obj_pos = obj.get_pos()[0]
+        import torch
+
         if float(torch.norm(obj_pos - fc)) > self.attach_dist_m:
             return
         self._latch_carry(fc)
@@ -775,6 +707,8 @@ class KinematicCarryTracker:
         elif is_grasp_close and not self._attached:
             self._restore_grip_frozen_obj()
             if tick_idx == n - 1:
+                import torch
+
                 obj_pos = self.ctx.obj.get_pos()[0]
                 if float(torch.norm(obj_pos - fc)) <= self.attach_dist_m:
                     self._latch_carry(fc)

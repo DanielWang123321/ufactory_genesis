@@ -807,7 +807,7 @@ class BioG2PickPlaceSimulation:
         self.arm_joint_names = self.runtime.arm.joint_names
         self.plate_urdf = microplate_urdf_path()
 
-        from ufactory.simulation.compat import require_genesis_runtime, require_gpu_fp64_support
+        from ufactory.simulation.compat import require_genesis_runtime
         from ufactory.simulation.runtime import GenesisRuntimeManager, configure_cache_environment
 
         configure_cache_environment()
@@ -836,8 +836,6 @@ class BioG2PickPlaceSimulation:
                 raise RuntimeError(f"Requested {backend}, got {gs.backend}/{gs.device}; refusing fallback")
             if np.dtype(gs.np_float) not in (np.dtype("float32"), np.dtype("float64")):
                 raise RuntimeError("This simulation requires Genesis precision=32 or 64")
-            if backend == "gpu" and np.dtype(gs.np_float) == np.dtype("float64"):
-                require_gpu_fp64_support("gpu", "64")
 
             import torch
 

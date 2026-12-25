@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from ufactory.quality import project_check
-from ufactory.quality.evidence_summary import summarize_report, write_evidence_summary
+from ufactory.quality.evidence_summary import build_evidence_document, summarize_report, write_evidence_summary
 
 
 def test_summarize_report_redacts_ip_and_serial() -> None:
@@ -31,9 +31,22 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
                 "name": "hardware-xarm6",
                 "status": "PASS",
                 "duration_s": 12.0,
-                "reason": "ok at 192.168.1.65 serial=ABC123",
-                "data": {"command": ["should", "not", "appear"]},
-            }
+                "reason": ("ok at 192.168.1.65 serial=ABC123 XI130504L56A13 LI100601A00001 AI1500123456 UF0850123456"),
+                "output_tail": "raw output with XI130504L56A13",
+                "data": {"serial_number": "XI130504L56A13", "command": ["should", "not", "appear"]},
+            },
+            {
+                "name": "hardware-xarm7",
+                "status": "INCOMPLETE",
+                "duration_s": 0.0,
+                "reason": "missing inventory",
+            },
+            {
+                "name": "hardware-uf850",
+                "status": "FAIL",
+                "duration_s": 1.0,
+                "reason": "boom",
+            },
         ],
     }
     summary = summarize_report(report, source="reports/project-check/v0.2.7_hardware.json")
@@ -41,8 +54,16 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
     assert summary["passed"] is True
     assert summary["environment"]["xarm_sdk_installed"] is True
     assert summary["environment"]["mujoco_installed"] is False
-    assert "command" not in summary["checks"][0]
-    assert summary["checks"][0]["reason"] == "ok at <redacted-ip> <redacted-id>"
+    first = summary["checks"][0]
+    assert "command" not in first
+    assert "data" not in first
+    assert "serial_number" not in first
+    assert "output_tail" not in first
+    assert (
+        first["reason"] == "ok at <redacted-ip> <redacted-id> <redacted-id> <redacted-id> <redacted-id> <redacted-id>"
+    )
+    assert summary["check_counts"] == {"total": 3, "pass": 1, "fail": 1, "incomplete": 1}
+    assert build_evidence_document([])["all_passed"] is False
 
 
 def test_write_evidence_summary_roundtrip(tmp_path: Path) -> None:
@@ -67,6 +88,93 @@ def test_write_evidence_summary_roundtrip(tmp_path: Path) -> None:
     loaded = json.loads(output.read_text(encoding="utf-8"))
     assert loaded["kind"] == "ufactory_genesis_release_evidence_summary"
     assert loaded["reports"][0]["mode"] == "sim"
+
+
+def test_write_evidence_summary_redacts_repo_model_and_legacy_batch_serials(tmp_path: Path) -> None:
+    serials = (
+        "FX851005TEST01",
+        "LI100307TEST01",
+        "LI100501TEST01",
+        "LI100609TEST01",
+        "XI130312TEST01",
+        "XI130412TEST01",
+        "XI130504L56A13",
+        "XI130606XXXXXX",
+        "XF130505D43A02",
+        "XS130502F56A0C",
+        "UF0850123456",
+        "AI15000626001F",
+    )
+    report_path = tmp_path / "v0.4.0_hardware.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "hardware",
+                "passed": True,
+                "generated_at_utc": "2026-12-21T00:00:00+00:00",
+                "git": {"commit": "deadbeef1234", "dirty": False},
+                "environment": {"python": "3.13.0", "platform": "Linux", "genesis": "1.6.0"},
+                "checks": [
+                    {
+                        "name": "hardware-matrix",
+                        "status": "PASS",
+                        "duration_s": 5.0,
+                        "reason": f"v0.4.0 commit=deadbeef1234 ip=192.168.1.65 units={' '.join(serials)}",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "summary.json"
+    write_evidence_summary([report_path], output)
+    raw_json = output.read_text(encoding="utf-8")
+    for sn in serials:
+        assert sn not in raw_json, f"serial leaked into summary JSON: {sn}"
+    assert "192.168.1.65" not in raw_json
+    assert "<redacted-ip>" in raw_json
+    assert "deadbeef1234" in raw_json
+    assert "v0.4.0" in raw_json
+    assert "3.13.0" in raw_json
+
+
+def test_write_evidence_summary_redacts_underscore_delimited_serial_across_fields(tmp_path: Path) -> None:
+    serial = "XI130506TEST01"
+    ip = "192.168.1.67"
+    report_path = tmp_path / f"v0.4.1_{serial}_hardware.json"
+    report_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "hardware",
+                "passed": True,
+                "generated_at_utc": "2026-12-22T00:00:00+00:00",
+                "git": {"commit": "deadbeef1234", "dirty": False},
+                "environment": {"python": "3.14.0", "platform": "Linux", "genesis": "1.7.0"},
+                "checks": [
+                    {
+                        "name": f"hardware_{serial}_pick_place",
+                        "status": "PASS",
+                        "duration_s": 5.0,
+                        "reason": f"calib failed on xarm6_1305_{serial}_a1b2c3d4e5f6_calib.urdf at lite6_{ip}_host",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "summary.json"
+    write_evidence_summary([report_path], output)
+    raw_json = output.read_text(encoding="utf-8")
+    assert serial not in raw_json
+    assert ip not in raw_json
+    assert "xarm6_1305_<redacted-id>_a1b2c3d4e5f6_calib.urdf" in raw_json
+    assert "lite6_<redacted-ip>_host" in raw_json
+    assert "hardware_<redacted-id>_pick_place" in raw_json
+    assert "v0.4.1_<redacted-id>_hardware.json" in raw_json
+    assert "deadbeef1234" in raw_json
+    assert "v0.4.1" in raw_json
 
 
 def _write_report(path: Path, *, passed: bool, mode: str = "sim") -> None:

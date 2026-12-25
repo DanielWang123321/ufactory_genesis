@@ -17,7 +17,7 @@ from ufactory.dynamics.analysis import (
     analyze_current_vs_gravity,
     analyze_genesis_internal,
     analyze_mass_matrices,
-    analyze_pin_vs_real,
+    analyze_reference_vs_real,
     build_dynamics_sample,
     build_static_pose_analysis,
     estimate_pd_residual,
@@ -93,8 +93,8 @@ def test_l2a_warns_or_fails_on_nonzero_dof_force_imbalance():
 
 def test_mass_matrix_relative_frobenius():
     m_gen = np.eye(6)
-    m_pin = np.eye(6) * 1.02
-    layer, rel = analyze_mass_matrices(m_gen, m_pin, runtime_profile=_runtime())
+    m_ref = np.eye(6) * 1.02
+    layer, rel = analyze_mass_matrices(m_gen, m_ref, runtime_profile=_runtime())
     assert layer.layer == LAYER_L3A
     assert rel > 0.0
     assert layer.severity in {"pass", "warn", "fail"}
@@ -131,12 +131,12 @@ def test_build_static_pose_analysis_with_mock_reference():
     assert LAYER_L2B in layers
     assert LAYER_L3B in layers
     assert analysis.mass_rel_fro is not None
-    # New L2b oracle: pd_hold_tau vs pin_G(q_actual). Here both are ones(6),
+    # New L2b oracle: pd_hold_tau vs ref_G(q_actual). Here both are ones(6),
     # so the L2b residual must be ~0 (pass), confirming the gravity oracle is
     # the controller output compared to G(q), not the old ~0 ``gravity_est``.
     l2b = next(layer for layer in analysis.layers if layer.layer == LAYER_L2B)
     assert l2b.l2_err < 1e-6
-    assert l2b.notes == "pd_hold_tau vs pin_G"
+    assert l2b.notes == "pd_hold_tau vs ref_G"
 
 
 def test_l1_pass_unchanged_when_l3_warns_by_default():
@@ -159,7 +159,7 @@ def test_l1_pass_unchanged_when_l3_warns_by_default():
     )
     assert sample.status == ValidationStatus.PASS
     assert any(layer.severity != "pass" for layer in sample.static_layers) or sample.static_warnings
-    # L2b compares pd_hold_tau with pin_G(q_actual). The J1 residual is above
+    # L2b compares pd_hold_tau with ref_G(q_actual). The J1 residual is above
     # the absolute error limit, so the layer must warn or fail.
     l2b = next(layer for layer in sample.static_layers if layer.layer == LAYER_L2B)
     assert l2b.severity in {"warn", "fail"}
@@ -191,18 +191,18 @@ def test_parse_strict_static_layers_counts(value, expected_count):
     assert len(parse_strict_static_layers(value)) == expected_count
 
 
-def test_analyze_pin_vs_real_uses_scaled_limits():
+def test_analyze_reference_vs_real_uses_scaled_limits():
     runtime = _runtime()
-    pin_g = np.zeros(6)
+    ref_g = np.zeros(6)
     tau_real = np.zeros(6)
-    tau_real[0] = runtime.dynamics.abs_err_limits[0] * runtime.dynamics.pin_vs_real_abs_scale + 0.01
-    layer = analyze_pin_vs_real(pin_g, tau_real, runtime_profile=runtime)
+    tau_real[0] = runtime.dynamics.abs_err_limits[0] * runtime.dynamics.ref_vs_real_abs_scale + 0.01
+    layer = analyze_reference_vs_real(ref_g, tau_real, runtime_profile=runtime)
     assert layer.layer == LAYER_L3B
     assert layer.severity in {"warn", "fail"}
 
 
 def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
-    """Regression: pose 4 saturated pd_hold_tau on J4 while pin_G stays ~1 Nm."""
+    """Regression: pose 4 saturated pd_hold_tau on J4 while ref_G stays ~1 Nm."""
     from ufactory.dynamics.analysis import (
         evaluate_pd_hold_gate,
         genesis_sample_for_torque_compare,
@@ -243,7 +243,7 @@ def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
 def test_analyze_current_vs_gravity_accepts_static_friction_band():
     """Real 2026-12-08 xArm6 P0 hold: Kt*I differs from G by up to ~6 Nm inside/near raw friction band."""
     runtime = _runtime()
-    pin_g = np.array([0.0, -8.378, -16.259, -0.130, -1.642, 0.0], dtype=np.float64)
+    ref_g = np.array([0.0, -8.378, -16.259, -0.130, -1.642, 0.0], dtype=np.float64)
     kt = np.asarray(runtime.arm.dynamics.kt_output_nm_per_a, dtype=np.float64)
     kt_i_target = np.array([-6.03, -5.61, -13.67, 1.30, -3.08, 0.34], dtype=np.float64)
     current = kt_i_target / kt
@@ -254,7 +254,7 @@ def test_analyze_current_vs_gravity_accepts_static_friction_band():
 
     band = static_friction_band_nm(runtime, 6)
     assert np.all(band > 0.0)
-    res = analyze_current_vs_gravity(tau_cur, pin_g, runtime_profile=runtime)
+    res = analyze_current_vs_gravity(tau_cur, ref_g, runtime_profile=runtime)
     assert res.passed is True
     assert res.severity == "pass"
     # J2, J3, J4, J6 lie strictly inside raw frictionloss band -> zero excess
@@ -267,12 +267,12 @@ def test_analyze_current_vs_gravity_accepts_static_friction_band():
 
 def test_analyze_current_vs_gravity_flags_out_of_band_torque():
     runtime = _runtime()
-    pin_g = np.zeros(6, dtype=np.float64)
+    ref_g = np.zeros(6, dtype=np.float64)
     band = static_friction_band_nm(runtime, 6)
     # Push J2 well past friction_band + 1.5 * abs_err_limit
     bad_tau = np.zeros(6, dtype=np.float64)
     bad_tau[1] = float(band[1] + runtime.dynamics.abs_err_limits[1] * 1.8)
-    res = analyze_current_vs_gravity(bad_tau, pin_g, runtime_profile=runtime)
+    res = analyze_current_vs_gravity(bad_tau, ref_g, runtime_profile=runtime)
     assert res.passed is False
     assert res.severity == "fail"
     assert res.excess_nm[1] > runtime.dynamics.abs_err_limits[1] * 1.5
@@ -314,3 +314,98 @@ def test_build_dynamics_sample_evaluates_current_friction_band():
     )
     assert sample_bad.tau_current_band_status == "fail"
     assert any("Kt*I friction band" in w for w in sample_bad.static_warnings)
+
+
+def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
+    from ufactory.dynamics.analysis import (
+        evaluate_pd_hold_gate,
+        genesis_sample_for_torque_compare,
+    )
+
+    runtime = get_robot_runtime_profile("xarm5")
+    limits = np.asarray(runtime.arm.effort_limits, dtype=np.float64)
+    target_q = np.zeros(5, dtype=np.float64)
+
+    # Settled & unsaturated -> ok
+    ok_sample = GenesisDynamicsSample(
+        q_actual=target_q,
+        qvel=np.zeros(5),
+        pd_hold_tau=np.zeros(5),
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=True,
+        saturated=False,
+        pos_err=0.0,
+        vel_mag=0.0,
+    )
+    ok_gate = evaluate_pd_hold_gate(ok_sample, target_q, runtime_profile=runtime, reference=None)
+    assert ok_gate.block_hardware is False
+    assert ok_gate.reason == "ok"
+
+    # Case 1: unsettled, no joint saturated
+    unsettled = GenesisDynamicsSample(
+        q_actual=target_q + 0.01,
+        qvel=np.zeros(5),
+        pd_hold_tau=np.zeros(5),
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=False,
+        saturated=False,
+        pos_err=0.01,
+        vel_mag=0.0,
+    )
+    g1 = evaluate_pd_hold_gate(unsettled, target_q, runtime_profile=runtime, reference=None)
+    assert g1.block_hardware is True and g1.reason == "not_settled"
+
+    # Case 2: saturated, reference=None
+    sat_tau = np.zeros(5, dtype=np.float64)
+    sat_tau[3] = limits[3]
+    q_err = np.zeros(5, dtype=np.float64)
+    q_err[3] = 0.08
+    saturated = GenesisDynamicsSample(
+        q_actual=q_err,
+        qvel=np.zeros(5),
+        pd_hold_tau=sat_tau,
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=True,
+        saturated=True,
+        pos_err=0.08,
+        vel_mag=0.0,
+    )
+    g2 = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=None)
+    assert g2.block_hardware is True and g2.reason == "saturated"
+
+    # Case 3: saturated, reference.gravity raises
+    bad_ref = MagicMock()
+    bad_ref.gravity.side_effect = RuntimeError("ref unavailable")
+    g3 = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=bad_ref)
+    assert g3.block_hardware is True and g3.reason == "saturated"
+
+    # Case 4a: saturated joint has high true gravity (|ref_G| >= limits * 0.25)
+    high_g_ref = MagicMock()
+    high_g = np.zeros(5, dtype=np.float64)
+    high_g[3] = limits[3] * 0.5
+    high_g_ref.gravity.return_value = high_g
+    g4a = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=high_g_ref)
+    assert g4a.block_hardware is True and g4a.reason == "saturated"
+    assert genesis_sample_for_torque_compare(saturated, g4a) is saturated
+
+    # Case 4b: saturated joint is tracking-limited, but another non-saturated joint has larger error
+    other_err = q_err.copy()
+    other_err[1] = 0.20
+    saturated_other_worst = GenesisDynamicsSample(
+        q_actual=other_err,
+        qvel=np.zeros(5),
+        pd_hold_tau=sat_tau,
+        actual_dof_force=np.zeros(5),
+        mass_matrix=np.eye(5),
+        settled=True,
+        saturated=True,
+        pos_err=0.20,
+        vel_mag=0.0,
+    )
+    low_g_ref = MagicMock()
+    low_g_ref.gravity.return_value = np.zeros(5, dtype=np.float64)
+    g4b = evaluate_pd_hold_gate(saturated_other_worst, target_q, runtime_profile=runtime, reference=low_g_ref)
+    assert g4b.block_hardware is True and g4b.reason == "saturated"

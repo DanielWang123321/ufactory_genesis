@@ -66,10 +66,16 @@ def sha256_file(path: str | Path) -> str:
 def program_sha256(program: Program) -> str:
     """Hash exact samples and metadata, independent of NumPy formatting."""
 
+    try:
+        rate = float(program.rate)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("program rate must be finite and positive") from exc
+    if not math.isfinite(rate) or rate <= 0.0:
+        raise ValueError("program rate must be finite and positive")
     digest = hashlib.sha256()
     header = {
         "schema_version": 1,
-        "rate_hz": float(program.rate),
+        "rate_hz": rate,
         "robot_key": program.robot_key,
         "metadata": program.metadata,
     }
@@ -210,7 +216,11 @@ class SafetyGate:
             return None
         pose = np.concatenate((pose_start, quat_start))
         try:
-            projected = np.asarray(self.kinematics.inverse(pose, start_q), dtype=np.float64).reshape(-1)
+            projected = np.array(
+                self.kinematics.inverse(pose, start_q.copy()),
+                dtype=np.float64,
+                copy=True,
+            ).reshape(-1)
         except Exception:
             return None
         if projected.shape != start_q.shape or not np.all(np.isfinite(projected)):
@@ -221,6 +231,13 @@ class SafetyGate:
 
     def _build_timeline(self, program: Program) -> tuple[_Timeline | None, list[SafetyViolation]]:
         violations: list[SafetyViolation] = []
+        try:
+            rate = float(program.rate)
+        except (TypeError, ValueError):
+            rate = math.nan
+        if not math.isfinite(rate) or rate <= 0.0:
+            violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
+            return None, violations
         if self.kinematics is None and self.config.safety.require_kinematics:
             violations.append(
                 _violation(ViolationType.BACKEND_UNAVAILABLE, "preflight", "kinematics backend is required")
@@ -270,7 +287,7 @@ class SafetyGate:
             stage = segment.label or segment.kind
             try:
                 samples, _ = segment.samples(program.rate)
-            except (AssertionError, TypeError, ValueError) as exc:
+            except (AssertionError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
                 violations.append(_violation(ViolationType.INVALID_INPUT, stage, str(exc)))
                 continue
             if samples.ndim != 2 or samples.shape[0] < 1 or not np.all(np.isfinite(samples)):
@@ -290,13 +307,25 @@ class SafetyGate:
                     continue
                 q_segment = samples
                 if current_q is None and segment.q_start is not None:
-                    start_q = np.asarray(segment.q_start, dtype=np.float64).reshape(-1)
+                    try:
+                        start_q = np.asarray(segment.q_start, dtype=np.float64).reshape(-1)
+                    except (TypeError, ValueError) as exc:
+                        violations.append(_violation(ViolationType.INVALID_INPUT, stage, f"invalid q_start: {exc}"))
+                        continue
+                    if start_q.shape != (self.config.robot.dof,) or not np.all(np.isfinite(start_q)):
+                        violations.append(
+                            _violation(
+                                ViolationType.INVALID_INPUT,
+                                stage,
+                                f"q_start must contain {self.config.robot.dof} finite values",
+                            )
+                        )
+                        continue
                     projected = self._project_stationary_seed(program, segment, start_q, samples)
                     if projected is not None:
                         start_q = projected
                         q_segment = np.repeat(projected[None, :], len(samples), axis=0)
-                    if start_q.shape == (self.config.robot.dof,) and np.all(np.isfinite(start_q)):
-                        q_segment = np.concatenate((start_q[None, :], q_segment), axis=0)
+                    q_segment = np.concatenate((start_q[None, :], q_segment), axis=0)
                 drive_segment: FloatArray = np.full(len(q_segment), current_drive, dtype=np.float64)
             elif segment.kind == "movel":
                 if samples.shape[1] not in (3, 7):
@@ -341,8 +370,8 @@ class SafetyGate:
                         else:
                             pose = np.concatenate((row, np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)))
                         if step_controller is not None:
-                            step_result = step_controller.solve_step(pose, seed, dt_s=step_dt, include_tcp=False)
-                            q = np.asarray(step_result.q_rad, dtype=np.float64).reshape(-1)
+                            step_result = step_controller.solve_step(pose, seed.copy(), dt_s=step_dt, include_tcp=False)
+                            q = np.array(step_result.q_rad, dtype=np.float64, copy=True).reshape(-1)
                             if bool(step_result.used_approx):
                                 approx_steps += 1
                                 max_approx_pos_err_m = max(max_approx_pos_err_m, float(step_result.position_error_m))
@@ -350,7 +379,11 @@ class SafetyGate:
                                     max_approx_rot_err_rad, float(step_result.orientation_error_rad)
                                 )
                         else:
-                            q = np.asarray(self.kinematics.inverse(pose, seed), dtype=np.float64).reshape(-1)
+                            q = np.array(
+                                self.kinematics.inverse(pose, seed.copy()),
+                                dtype=np.float64,
+                                copy=True,
+                            ).reshape(-1)
                     except Exception as exc:
                         violations.append(
                             _violation(ViolationType.INVALID_INPUT, stage, f"IK failed: {exc}", sample_index=row_index)
@@ -378,8 +411,8 @@ class SafetyGate:
                                 limit=self.config.safety.max_ik_jump_rad,
                             )
                         )
-                    shadow.append(q)
-                    seed = q
+                    shadow.append(q.copy())
+                    seed = q.copy()
                 if len(shadow) != len(samples):
                     continue
                 q_segment = np.stack(shadow)
@@ -564,15 +597,55 @@ class SafetyGate:
                     f"program robot {program.robot_key} does not match {self.config.robot.key}",
                 )
             )
-        if not math.isfinite(float(program.rate)) or float(program.rate) <= 0.0:
+        try:
+            rate = float(program.rate)
+        except (TypeError, ValueError):
+            rate = math.nan
+        if not math.isfinite(rate) or rate <= 0.0:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
-        elif not math.isclose(float(program.rate), self.config.motion.rate_hz, rel_tol=0.0, abs_tol=1e-9):
+            checks.append(
+                PreflightCheck(
+                    "timeline",
+                    False,
+                    0,
+                    0.0,
+                    {
+                        "allow_approx_motion": bool(self.config.motion.allow_approx_motion),
+                        "approx_steps": 0,
+                        "max_approx_position_error_m": 0.0,
+                        "max_approx_orientation_error_rad": 0.0,
+                    },
+                )
+            )
+            digest = hashlib.sha256(
+                f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:invalid rate".encode()
+            ).hexdigest()
+            checks.append(PreflightCheck("total", False, 0, (time.perf_counter_ns() - started) / 1e6))
+            return PreflightReport(
+                schema_version=1,
+                passed=False,
+                program_sha256=digest,
+                robot_key=self.config.robot.key,
+                executor=executor,
+                config_sha256=self.config.sha256,
+                urdf_sha256=self.urdf_sha256,
+                calibration_sha256=self.calibration_sha256,
+                scene_sha256=self.scene_sha256,
+                checks=tuple(checks),
+                violations=tuple(violations),
+                warnings=(),
+                exemption_ids=tuple(
+                    f"{item.link_a}/{item.link_b}:{item.stage}:{item.expires_version}"
+                    for item in self.config.safety.exemptions
+                ),
+            )
+        if not math.isclose(rate, self.config.motion.rate_hz, rel_tol=0.0, abs_tol=1e-9):
             violations.append(
                 _violation(
                     ViolationType.TIMING,
                     "program",
                     "program rate differs from approved runtime configuration",
-                    actual=float(program.rate),
+                    actual=rate,
                     limit=self.config.motion.rate_hz,
                 )
             )
@@ -841,7 +914,13 @@ class SafetyGate:
                     },
                 )
             )
-        digest = program_sha256(program)
+        try:
+            digest = program_sha256(program)
+        except (AssertionError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+            violations.append(_violation(ViolationType.INVALID_INPUT, "program", f"cannot hash program: {exc}"))
+            digest = hashlib.sha256(
+                f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:{exc}".encode()
+            ).hexdigest()
         checks.append(
             PreflightCheck(
                 "total",
@@ -932,6 +1011,13 @@ class SafetyGate:
         except Exception as exc:
             return _violation(ViolationType.BACKEND_UNAVAILABLE, stage, f"runtime safety check failed: {exc}")
         for result in results:
+            if not math.isfinite(result.min_distance_m):
+                return _violation(
+                    ViolationType.INVALID_INPUT,
+                    stage,
+                    f"runtime collision backend returned non-finite distance {result.link_a}/{result.link_b}",
+                    link=f"{result.link_a}/{result.link_b}",
+                )
             unsafe = result.colliding or result.min_distance_m < self.config.safety.min_collision_distance_m
             if unsafe and not self.collision_allowed(result, stage):
                 return _violation(

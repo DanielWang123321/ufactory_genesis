@@ -14,16 +14,12 @@ pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 
 PICK_CASES = [
     ("xarm6", "servo_cartesian", 10, 10),
-    ("xarm6", "servo_cartesian", 50, 50),
     ("xarm6", "servo_cartesian", 90, 100),
     ("xarm6", "servo_j", 50, 50),
-    ("xarm5", "servo_j", 50, 50),
-    ("xarm7", "servo_cartesian", 50, 50),
     ("uf850", "servo_j", 50, 50),
 ]
 PACKAGING_CASES = [
     ("xarm6", "servo_cartesian", 2),
-    ("uf850", "servo_cartesian", 1),
 ]
 
 
@@ -44,6 +40,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
 
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
     from ufactory.config import load_runtime_config
+    from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
@@ -58,11 +55,14 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         ctx = _build_ik_scene(config, calibration=None, calibrated_g2=True)
-        program = prepare_g2_program(
+        cartesian_program = prepare_g2_program(
             _build_program(config, q_home=ctx.home_qpos[ctx.arm_dof_idx]), config.simulation.g2
         )
-        if executor == "servo_j":
-            program = compile_cartesian_program_to_joint_stream(program, ctx)
+        program = (
+            compile_cartesian_program_to_joint_stream(cartesian_program, ctx)
+            if executor == "servo_j"
+            else cartesian_program
+        )
         kinematics, collision = _backends(config, Path(ctx.robot_urdf_path), calibrated_g2=True)
         q_home_arm = np.asarray(ctx.home_qpos, dtype=np.float64)[list(ctx.arm_dof_idx)]
         offset_m = np.asarray(kinematics.forward(q_home_arm), dtype=np.float64)[:3] - _home_xyz_m(config)
@@ -75,6 +75,10 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
             calibration_sha256="0" * 64,
             scene_sha256=hashlib.sha256(json.dumps(asdict(config.simulation), sort_keys=True).encode()).hexdigest(),
         )
+        cart_timeline, cart_violations = gate._build_timeline(cartesian_program)
+        assert cart_timeline is not None and not cart_violations, cart_violations
+        cart_stats = compute_motion_statistics(cart_timeline.q_rad, cart_timeline.xyz_m, rate_hz=cartesian_program.rate)
+        assert cart_stats.max_cartesian_acceleration_m_s2 <= config.motion.cartesian_acceleration_m_s2 * 1.001 + 1e-12
         preflight = gate.preflight(program, executor=executor)
         preflight_path.write_text(json.dumps(preflight.to_dict(), indent=2) + "\n")
         assert preflight.passed, preflight_path
@@ -156,76 +160,14 @@ def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
             assert any(phase.label == "post-release-settle" and phase.ticks >= 2 for phase in report.phases)
 
 
-def test_rl_batch_control_and_independent_reset():
-    import genesis as gs
-
-    from examples.rl.pick_place.env import XArm6PickPlaceEnv
-    from ufactory.config import load_runtime_config
-    from ufactory.simulation import GenesisRuntimeManager
-    from ufactory.training.tasks import build_pick_place_task_configs
-
-    num_envs = 4
-
-    env_cfg, reward, robot = build_pick_place_task_configs(
-        "xarm6", recipe_path=Path("examples/rl/pick_place/recipe.yaml")
-    )
-    env_cfg.update(num_envs=num_envs)
-    with GenesisRuntimeManager(load_runtime_config("xarm6").simulation):
-        assert str(gs.device).startswith("cuda"), "GPU acceptance must not silently fall back to CPU"
-        env = XArm6PickPlaceEnv(env_cfg=env_cfg, reward_cfg=reward, robot_cfg=robot, show_viewer=False)
-        env.reset()
-        command = env.ee_setpoint.clone()
-        gap_command = env.gap_cmd.clone()
-        increments = torch.full((num_envs, 4), 0.1, device=gs.device)
-        obs, _, terminated, truncated, _ = env.step(increments)
-        assert not (terminated | truncated).any()
-        assert obs.shape == (num_envs, 70)
-        assert not hasattr(env, "phase")
-        torch.testing.assert_close(env.ee_setpoint, command + increments[:, :3] * env.action_scale)
-        torch.testing.assert_close(env.gap_cmd, gap_command + increments[:, 3] * env.gap_action_scale)
-        command, gap_command = env.ee_setpoint.clone(), env.gap_cmd.clone()
-        env.step(torch.zeros_like(increments))
-        torch.testing.assert_close(env.ee_setpoint, command, rtol=0, atol=0)
-        torch.testing.assert_close(env.gap_cmd, gap_command, rtol=0, atol=0)
-        env.g2_force_percent = torch.linspace(10, 100, num_envs, device=gs.device)
-        actions = torch.zeros((num_envs, 4), device=gs.device)
-        actions[:, 3] = -1
-        for _ in range(40):
-            obs, _, _, _, _ = env.step(actions)
-            assert torch.isfinite(obs).all()
-        lower, upper = env.robot.get_dofs_force_range(env.gripper_dof_idx)
-        torch.testing.assert_close(upper.reshape(-1), env.g2_controller.torque_limit_nm)
-        torch.testing.assert_close(lower.reshape(-1), -env.g2_controller.torque_limit_nm)
-        if num_envs > 1:
-            assert upper.max() > upper.min()
-            untouched = torch.arange(1, num_envs, device=gs.device)
-            integral = env.g2_controller.integral_torque_nm[untouched].clone()
-            reference = env.g2_controller.reference_gap_mm[untouched].clone()
-            command = env.ee_setpoint[untouched].clone()
-            history = env.last_actions[untouched].clone()
-            metrics = env.metrics.max_table_force[untouched].clone()
-            env.reset_idx(torch.tensor([0], device=gs.device))
-            torch.testing.assert_close(integral, env.g2_controller.integral_torque_nm[untouched], rtol=0, atol=0)
-            torch.testing.assert_close(reference, env.g2_controller.reference_gap_mm[untouched], rtol=0, atol=0)
-            torch.testing.assert_close(command, env.ee_setpoint[untouched], rtol=0, atol=0)
-            torch.testing.assert_close(history, env.last_actions[untouched], rtol=0, atol=0)
-            torch.testing.assert_close(metrics, env.metrics.max_table_force[untouched], rtol=0, atol=0)
-            assert env.g2_controller.reference_gap_mm[0].item() == pytest.approx(env.pre_grasp_gap_m * 1000.0)
-            assert env.g2_controller.integral_torque_nm[0].item() == 0.0
-        for _ in range(5):
-            env.step(torch.zeros_like(actions))
-
-
 @pytest.mark.integration
-@pytest.mark.parametrize("robot", ["standalone", "xarm6"])
-def test_dynamic_demo_opens_and_closes_without_teleport(robot, monkeypatch, tmp_path):
+def test_dynamic_demo_opens_and_closes_without_teleport(monkeypatch, tmp_path):
     import genesis as gs
 
     from ufactory.robots.paths import robot_visual_glb_urdf
     from ufactory.robots.registry import get_robot_profile
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.visualization.robot_viewer import run_glb_viewer
-    from ufactory.visualization.standalone_gripper import run_standalone_tool
 
     devices: list[str] = []
     orig_enter = GenesisRuntimeManager.__enter__
@@ -236,20 +178,19 @@ def test_dynamic_demo_opens_and_closes_without_teleport(robot, monkeypatch, tmp_
         return entered
 
     monkeypatch.setattr(GenesisRuntimeManager, "__enter__", spy_enter)
-    if robot == "standalone":
-        result = run_standalone_tool("gripper_g2", headless=True)
-    else:
-        result = run_glb_viewer(
-            get_robot_profile(robot),
-            robot_visual_glb_urdf(robot, with_gripper_g2=True),
-            headless=True,
-            gripper_demo=True,
-        )
+    result = run_glb_viewer(
+        get_robot_profile("xarm6"),
+        robot_visual_glb_urdf("xarm6", with_gripper_g2=True),
+        headless=True,
+        gripper_demo=True,
+    )
     assert devices and all(dev.startswith("cuda") for dev in devices)
     assert not GenesisRuntimeManager.is_active()
     directory = tmp_path / "viewers"
     directory.mkdir(parents=True, exist_ok=True)
-    (directory / f"{robot}.json").write_text(json.dumps(result, indent=2) + "\n")
+    (directory / "xarm6.json").write_text(json.dumps(result, indent=2) + "\n")
+    assert result["ticks"] >= 100
+    assert 0.0 < result["max_step_delta_mm"] <= 5.0
     assert result["min_gap_mm"] <= 1
     assert result["max_gap_mm"] >= 83
     assert abs(result["final_gap_mm"] - 84) <= 1

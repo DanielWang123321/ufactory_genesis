@@ -5,13 +5,14 @@ readers, report comparison) and the run-config factory. It deliberately has no
 runtime dependency on the analysis/probe/cli submodules so importers can pick
 just the report types without pulling the simulation stack.
 
-Report schema version 4 (see ``DynamicsRunConfig.version``):
-* L2b is ``pd_hold_tau vs pin_G(q_actual)`` (not the legacy ``gravity_est``)
+Report schema version 5 (see ``DynamicsRunConfig.version``):
+* L2b is ``pd_hold_tau vs ref_G(q_actual)`` (neutral reference naming:
+  ``ref_G_l2`` / ``ref_G_l2_nm`` replace schema-4 ``pin_G_l2`` / ``pin_G_l2_nm``)
 * ``clamp_slack_est``/``clamp_slack_l2`` replace the old ``pd_residual_est``/
   ``gravity_est`` (kept only as a saturation diagnostic)
 * armature-aligned mass comparison (``armature`` field on the genesis sample)
 * CSV/JSONL expose human-readable torque fields with explicit units, while
-  readers remain compatible with v1/v2 reports.
+  readers remain compatible with v1–v4 reports.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ SATURATION_MARGIN = 0.995
 ABS_ERR_LIMITS = np.array((17.94445, 17.94445, 9.2, 8.1558, 3.06, 3.06), dtype=np.float64)
 L2_ERR_LIMIT = float(np.linalg.norm(ABS_ERR_LIMITS))
 REL_ERR_LIMIT = 0.15  # fraction of effort limit
-REPORT_SCHEMA_VERSION = "4"
+REPORT_SCHEMA_VERSION = "5"
 REPORT_STEM = "dyn_ver"
 
 
@@ -152,7 +153,7 @@ class DynamicsSample:
     l2b_l2_err: float | None = None
     l3a_mass_rel_fro: float | None = None
     l3b_l2_err: float | None = None
-    pin_G_l2: float | None = None
+    ref_G_l2: float | None = None
     clamp_slack_l2: float | None = None
     tau_real: np.ndarray | None = None
     tau_real_median: np.ndarray | None = None
@@ -645,7 +646,7 @@ def write_csv_report(
             "l2b_l2_err_nm",
             "l3a_mass_rel_fro",
             "l3b_l2_err_nm",
-            "pin_G_l2_nm",
+            "ref_G_l2_nm",
             "clamp_slack_l2_nm",
             "tau_current_excess_l2_nm",
             "tau_current_band_status",
@@ -695,7 +696,7 @@ def write_csv_report(
                 _csv_float(getattr(result, "l2b_l2_err", None)),
                 _csv_float(getattr(result, "l3a_mass_rel_fro", None)),
                 _csv_float(getattr(result, "l3b_l2_err", None)),
-                _csv_float(getattr(result, "pin_G_l2", None)),
+                _csv_float(getattr(result, "ref_G_l2", None)),
                 _csv_float(getattr(result, "clamp_slack_l2", None)),
                 _csv_float(getattr(result, "tau_current_excess_l2", None)),
                 getattr(result, "tau_current_band_status", "") or "",
@@ -749,7 +750,7 @@ def read_report_records(path: str | Path) -> list[dict[str, Any]]:
     records = []
     for row in rows:
         schema_version = row.get("schema_version") or "1"
-        l2_value = row.get("torque_l2_err_nm") if schema_version in {"3", "4"} else row.get("l2_err")
+        l2_value = row.get("torque_l2_err_nm") if schema_version in {"3", "4", "5"} else row.get("l2_err")
         rec: dict[str, Any] = {
             "pose": row.get("pose"),
             "status": row.get("status") or ("PASS" if row.get("passed") == "1" else "FAIL_MODEL"),

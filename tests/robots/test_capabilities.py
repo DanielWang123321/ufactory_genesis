@@ -139,6 +139,19 @@ def test_mode_gate_registry_matches_family_wrappers() -> None:
                 assert gripper_mode_error(task, robot, "default", mode) is None
                 assert gripper_mode_error(task, robot, None, mode) is None
 
+    # Explicit ground-truth policy matrix (avoids wrapper == helper tautology).
+    assert gripper_mode_error("pick_place", "xarm6", "bio_gripper_g2", "real") is None
+    assert gripper_mode_error("pick_place", "xarm6", "bio_gripper_g2", "sdk-sim") is None
+    assert gripper_mode_error("pick_place", "xarm7", "bio_gripper_g2", "real") is not None
+    assert gripper_mode_error("pick_place", "lite6", "bio_gripper_g2", "sdk-sim") is not None
+    assert gripper_mode_error("pick_place", "xarm6", "robotiq_2f_85", "real") is None
+    assert gripper_mode_error("pick_place", "xarm6", "robotiq_2f_85", "sdk-sim") is None
+    assert gripper_mode_error("pick_place", "xarm6", "robotiq_2f_140", "real") is not None
+    assert gripper_mode_error("pick_place", "xarm6", "robotiq_2f_140", "sdk-sim") is not None
+    assert gripper_mode_error("pick_place", "xarm6", "vacuum_gripper", "sim") is not None
+    assert gripper_mode_error("pick_place", "lite6", "vacuum_gripper", "real") is not None
+    assert gripper_mode_error("pick_place", "xarm6", "vacuum_gripper", "real") is None
+
 
 def test_reserved_carrier_slot_defaults_empty_and_preserves_hashes() -> None:
     assert CARRIER_CAPABILITIES == {}

@@ -10,8 +10,7 @@ import ufactory.visualization.render_patch as render_patch
 
 
 class _Viewer:
-    def __init__(self, *, offscreen: bool = False) -> None:
-        self.render_flags = {"offscreen": offscreen, "rgb": True, "depth": False, "seg": False}
+    def __init__(self) -> None:
         self.flips = 0
         self.resizes = 0
         self.visible_calls: list[bool] = []
@@ -20,7 +19,8 @@ class _Viewer:
         self._lock_depth = 0
         self._viewport_size = (800, 600)
 
-    def render(self, camera_node=None, renderer=None, normal=False):
+    def render(self, renderer, request=None):
+        del renderer, request
         return self._next_render_result
 
     def flip(self) -> str:
@@ -67,43 +67,19 @@ def test_render_wrapper_marks_hold_only_on_empty_first_pass():
     wrapped = render_patch.wrap_render_method(_Viewer.render)
 
     viewer._next_render_result = ()
-    assert wrapped(viewer) == ()
+    assert wrapped(viewer, object(), None) == ()
     assert viewer._uf_hold_present is True
     assert viewer._uf_scene_drawn is False
 
     viewer._next_render_result = None
-    assert wrapped(viewer) is None
+    assert wrapped(viewer, object()) is None
     assert viewer._uf_hold_present is False
     assert viewer._uf_scene_drawn is True
 
 
-def test_render_wrapper_ignores_offscreen_and_unrequested_passes():
-    offscreen = _Viewer(offscreen=True)
+def test_render_wrapper_ignores_offscreen_request():
+    viewer = _Viewer()
     wrapped = render_patch.wrap_render_method(_Viewer.render)
-    offscreen._next_render_result = ()
-    wrapped(offscreen)
-    assert getattr(offscreen, "_uf_hold_present", False) is False
-
-    unrequested = _Viewer()
-    unrequested.render_flags["rgb"] = False
-    unrequested._next_render_result = ()
-    wrapped(unrequested)
-    assert getattr(unrequested, "_uf_hold_present", False) is False
-
-
-def test_render_wrapper_supports_genesis_1_5_1_request_contract():
-    class _Viewer151:
-        def _render(self, renderer, request=None):
-            del renderer, request
-            return self._next_render_result
-
-    viewer = _Viewer151()
-    wrapped = render_patch.wrap_render_method(_Viewer151._render)
-
-    viewer._next_render_result = ()
-    assert wrapped(viewer, object(), None) == ()
-    assert viewer._uf_hold_present is True
-    assert viewer._uf_scene_drawn is False
 
     viewer._next_render_result = None
     assert wrapped(viewer, object()) is None
@@ -324,15 +300,9 @@ def test_install_present_hold_is_idempotent(monkeypatch):
 
 
 def test_render_wrapper_preserves_viewer_render_signature() -> None:
-    class _Viewer151:
-        def _render(self, renderer, request=None):
-            return (renderer, request)
+    wrapped = render_patch.wrap_render_method(_Viewer.render)
 
-    wrapped_legacy = render_patch.wrap_render_method(_Viewer.render)
-    wrapped_151 = render_patch.wrap_render_method(_Viewer151._render)
-
-    assert {"camera_node", "renderer"} <= set(inspect.signature(wrapped_legacy).parameters)
-    assert {"renderer", "request"} <= set(inspect.signature(wrapped_151).parameters)
+    assert {"renderer", "request"} <= set(inspect.signature(wrapped).parameters)
 
 
 def test_installed_present_hold_keeps_compat_hooks_valid() -> None:
@@ -346,3 +316,46 @@ def test_installed_present_hold_keeps_compat_hooks_valid() -> None:
     finally:
         if not was_installed:
             render_patch.uninstall_present_hold()
+
+
+def test_default_screen_falls_back_without_randr_outputs_and_keeps_primary_selection(monkeypatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    if sys.platform != "linux":
+        pytest.skip("X11 screen fallback is Linux-specific")
+    xlib = pytest.importorskip("pyglet.display.xlib")
+    from ufactory.visualization.viewer import patch_pyglet_screen
+
+    had_is_primary = "is_primary" in xlib.XlibScreen.__dict__
+    original_is_primary = xlib.XlibScreen.__dict__.get("is_primary")
+    if had_is_primary:
+        delattr(xlib.XlibScreen, "is_primary")
+    try:
+        patch_pyglet_screen()
+        assert xlib.XlibScreen.is_primary is False
+        fallback = object.__new__(xlib.XlibScreen)
+        primary = object.__new__(xlib.XlibScreenXrandr)
+        primary._is_primary = True
+        display = SimpleNamespace(_screens=[fallback])
+        display.get_screens = lambda: display._screens
+        monkeypatch.setattr(xlib, "_have_xrandr", True)
+        assert xlib.XlibDisplay.get_default_screen(display) is fallback
+        display._screens.append(primary)
+        assert xlib.XlibDisplay.get_default_screen(display) is primary
+    finally:
+        if had_is_primary:
+            xlib.XlibScreen.is_primary = original_is_primary
+        elif "is_primary" in xlib.XlibScreen.__dict__:
+            delattr(xlib.XlibScreen, "is_primary")
+
+
+def test_realtime_viewer_falls_back_from_zero_display_size(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    gs = pytest.importorskip("genesis")
+    from ufactory.visualization.viewer import resolve_default_viewer_res
+
+    monkeypatch.setattr(gs.utils, "try_get_display_size", lambda: (0, 0, 1.0), raising=False)
+    viewer_api = SimpleNamespace(default_aspect_ratio=0.75, default_height_ratio=0.5)
+    assert resolve_default_viewer_res(gs, viewer_api) == (640, 480)

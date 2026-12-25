@@ -7,4 +7,4 @@ Multi-robot Genesis physics simulation, offline trajectory/collision preflight (
 1. **[Pick-place](pick_place/README.md)**: grasp, lift, transfer, and place objects across `xarm5`, `xarm6`, `xarm7`, `uf850`, and `lite6` (Gripper G2, Bio Gripper G2 microplate, Robotiq 2F-85 / 2F-140, Vacuum Gripper, and Lite6 Gripper).
 2. **[Packaging showcase](packaging/README.md)**: YAML-configured multi-robot box packing with natural-drop contact simulation and safety preflight.
 
-For policy-trained reinforcement learning tasks, see the [RL index](../rl/README.md).
+For policy-trained reinforcement learning tasks, see [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README.md).
