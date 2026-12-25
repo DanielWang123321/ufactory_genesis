@@ -5,7 +5,7 @@ All notable changes to ufactory-genesis will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.1] — 2026-12-25
 
 ### Added
 
@@ -41,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `solve_mujoco_pose_ik_dls()` now validates joint existence/order and limit intersection and clamps `q_init` to `[lows, highs]` before convergence checks; `SafetyGate` copies IK seeds/outputs in MoveL & stationary projection and reports `ViolationType.INVALID_INPUT` for malformed `q_start` or non-numeric `rate`; `validate_sdk_simulation()` copies FK poses and rejects non-finite/inverted/one-sided joint limits; `bio_g2_collision.audit_collisions()` and `MujocoCollisionBackend.set_qpos_and_kinematics()` reject empty samples and non-finite finger/joint values; `project-check` `_collect_evidence()` verifies `schema_version`, `mode`, non-empty `PASS` checks, and mode-specific required checks.
   - `create_wrist_depth_sensor_options()` defaults `no_hit_value=0.0` and `read_wrist_depth_m()` masks missed rays before applying `ray_start_offset_m` and optical-Z cosine projection; `rectify_depth()` scales valid depths by `1 / r_src_z` when `rotation_dst_from_src` is provided and rejects back-facing rays; `RealSenseCamera` (D405) and `OrbbecCamera` (Gemini 305) retain distinct `"depth"` intrinsics with exact-key-first lookup in `CameraCalibration.stream_intrinsics()`.
   - `ArtifactOnPolicyRunner` tracks completed vs. next-start iterations separately so initial-eval saves on `rsl-rl-lib` 5.5.x do not advance resume iterations; `assert_zero_privileged_leakage()` copies policy outputs; `quat_wxyz_to_rpy()` delegates to `matrix_to_rpy(quat_wxyz_to_rotation(...))` for exact `±90°` gimbal-lock behavior; and `G2LinkageGeometry` appends `base_joint_z_m` / `pad_tip_z_m` at the end to preserve 0.4.0 7-positional-argument construction.
+- Audited and aligned all tracked documentation (`README*`, `CONTRIBUTING.md`, `ROADMAP.md`, `NOTICE`, `ufactory/dynamics/README*`, and asset `README*`) for `0.4.1` (added camera optical-alignment coverage, aligned dynamics report schema v5 headings/fields, removed stale `scripts/` / deleted-test / `0.3.x` / internal-repo references) and added regression guards in `tests/quality/test_docs_consistency.py`.
 
 ## [0.4.0] — 2026-12-18
 

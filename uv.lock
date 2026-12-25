@@ -3216,7 +3216,7 @@ wheels = [
 
 [[package]]
 name = "ufactory-genesis"
-version = "0.4.1.dev0"
+version = "0.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "genesis-world" },
