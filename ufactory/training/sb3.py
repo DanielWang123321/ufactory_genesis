@@ -86,11 +86,17 @@ def _extract_obs(obs: Any, obs_key: str | None) -> Any:
 def _to_numpy_obs(obs: Any) -> np.ndarray | dict[str, np.ndarray]:
     if isinstance(obs, Mapping):
         return {
-            str(key): value.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+            str(key): np.array(
+                value.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy(),
+                copy=True,
+            )
             for key, value in obs.items()
         }
     if isinstance(obs, torch.Tensor):
-        return obs.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        return np.array(
+            obs.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy(),
+            copy=True,
+        )
     raise TypeError(f"unsupported observation type {type(obs).__name__}; expected torch.Tensor or Mapping")
 
 
@@ -224,16 +230,17 @@ class Sb3VecEnvWrapper(VecEnv):
         self._ep_returns += rewards_f
         self._ep_lengths += 1
         dones_t = terminated_t.bool() | truncated_t.bool()
+        pure_timeouts_t = truncated_t.bool() & ~terminated_t.bool()
 
         obs_np = _to_numpy_obs(_extract_obs(obs_t, self._obs_key))
-        rewards_np = rewards_f.cpu().numpy()
-        dones_np = dones_t.detach().cpu().numpy()
+        rewards_np = np.array(rewards_f.cpu().numpy(), copy=True)
+        dones_np = np.array(dones_t.detach().cpu().numpy(), copy=True)
         infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
 
         if bool(dones_t.any()):
             done_idx = dones_t.nonzero(as_tuple=False).flatten()
             done_ids = done_idx.detach().cpu().tolist()
-            trunc_done = truncated_t[done_idx].bool().detach().cpu().tolist()
+            trunc_done = pure_timeouts_t[done_idx].detach().cpu().tolist()
             ep_ret_done = self._ep_returns[done_idx].detach().cpu().tolist()
             ep_len_done = self._ep_lengths[done_idx].detach().cpu().tolist()
             self._ep_returns[done_idx] = 0.0

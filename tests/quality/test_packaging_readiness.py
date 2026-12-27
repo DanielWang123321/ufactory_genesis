@@ -306,3 +306,61 @@ def test_packaging_inspect_wheel_sdist_and_artifact_discovery(tmp_path: Path) ->
     empty_dir.mkdir()
     with pytest.raises(FileNotFoundError, match="expected sdist"):
         find_built_artifacts(empty_dir, expected_name="ufactory-genesis", expected_version="0.3.13")
+
+
+def test_sdist_excludes_nested_forbidden_asset_directories_and_user_calibrations(tmp_path: Path) -> None:
+    import shutil
+
+    src = tmp_path / "src"
+    src.mkdir()
+    for name in ("pyproject.toml", "setup.py", "MANIFEST.in", "LICENSE", "NOTICE", "README.md", "README_zh.md"):
+        shutil.copy2(ROOT / name, src / name)
+    if (ROOT / ".gitattributes").is_file():
+        shutil.copy2(ROOT / ".gitattributes", src / ".gitattributes")
+
+    (src / "ufactory").mkdir()
+    (src / "ufactory" / "__init__.py").write_text('"""stub"""\n', encoding="utf-8")
+    shutil.copy2(ROOT / "ufactory" / "py.typed", src / "ufactory" / "py.typed")
+
+    (src / "assets" / "urdf" / "robots").mkdir(parents=True)
+    shutil.copy2(ROOT / "assets" / "manifest.json", src / "assets" / "manifest.json")
+    shutil.copy2(ROOT / "assets" / "urdf" / "robots" / "LICENSE", src / "assets" / "urdf" / "robots" / "LICENSE")
+
+    # Insert synthetic forbidden nested artifacts that previously bypassed MANIFEST.in.
+    forbidden_rel_paths = (
+        "assets/urdf/robots/xarm6_1305/visual_glb_raw/mesh.tmp",
+        "assets/urdf/robots/xarm6_1305/visual_glb_src/nested/mesh.tmp",
+        "assets/urdf/robots/xarm6_1305/kinematics/user/dummy.yaml",
+        "assets/urdf/cameras/gemini_305/mesh.stl",
+        "assets/urdf/cameras/zed_x_nano/mesh.stl",
+        "assets/urdf/robots/xarm6_1305/xarm6_calib.urdf",
+        "assets/urdf/robots/xarm6_1305/relocalize_metrics.json",
+    )
+    for rel in forbidden_rel_paths:
+        target = src / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("synthetic sentinel\n", encoding="utf-8")
+
+    out_dir = tmp_path / "dist"
+    out_dir.mkdir()
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-B",
+            "-c",
+            "import sys, setuptools.build_meta as b; b.build_sdist(sys.argv[1])",
+            str(out_dir),
+        ],
+        cwd=src,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+    sdist_path = next(out_dir.glob("*.tar.gz"))
+    info = inspect_sdist(sdist_path)
+    assert info["entry_count"] > 0
+    with tarfile.open(sdist_path, "r:gz") as tf:
+        names = tf.getnames()
+    for rel in forbidden_rel_paths:
+        assert not any(name.endswith(rel) for name in names), f"forbidden path leaked into sdist: {rel}"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import fields, is_dataclass
+from dataclasses import fields, is_dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Mapping, cast
@@ -104,6 +104,20 @@ def _positive(value: Any, *, field: str, allow_zero: bool = False) -> float:
     return number
 
 
+def _strict_bool(value: Any, *, field: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{field} must be a boolean")
+    return value
+
+
+def _strict_optional_bool(value: Any, *, field: str) -> bool | None:
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise ConfigError(f"{field} must be a boolean or null")
+    return value
+
+
 def _plain(value: Any) -> Any:
     if is_dataclass(value):
         return {item.name: _plain(getattr(value, item.name)) for item in fields(value)}
@@ -139,6 +153,17 @@ def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[s
 def config_sha256(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
     return hashlib.sha256(encoded).hexdigest()
+
+
+def replace_runtime_config(config: ResolvedRuntimeConfig, **changes: Any) -> ResolvedRuntimeConfig:
+    """Return a copy of ``config`` with updated fields and a recomputed canonical ``sha256``."""
+    if "sha256" in changes:
+        raise ValueError("sha256 is computed automatically and cannot be overridden directly")
+    updated = replace(config, **changes)
+    digest = config_sha256(_canonical_payload(updated))
+    if digest == updated.sha256:
+        return updated
+    return replace(updated, sha256=digest)
 
 
 def _parse_joint_dynamics_values(raw: Any, *, field: str, dof: int) -> JointDynamicsValues:
@@ -293,9 +318,9 @@ def _build_resolved(
             force_upper_n=float(gripper_data["force_upper_n"]),
             damping=float(gripper_data["damping"]),
             frictionloss=float(gripper_data["frictionloss"]),
-            real_command=bool(gripper_data["real_command"]),
-            feedback=bool(gripper_data["feedback"]),
-            closed_loop=bool(gripper_data["closed_loop"]),
+            real_command=_strict_bool(gripper_data["real_command"], field="gripper.real_command"),
+            feedback=_strict_bool(gripper_data["feedback"], field="gripper.feedback"),
+            closed_loop=_strict_bool(gripper_data["closed_loop"], field="gripper.closed_loop"),
             allowed_contact_links=frozenset(map(str, gripper_data["allowed_contact_links"])),
             tool_tip_offset_z_m=float(gripper_data["tool_tip_offset_z_m"]),
             finger_pad_below_center_m=float(gripper_data["finger_pad_below_center_m"]),
@@ -472,9 +497,7 @@ def _build_resolved(
         allowed_contacts=task_data["allowed_contacts"],
     )
     motion_data = data["motion"]
-    raw_allow_approx = motion_data.get("allow_approx_motion", False)
-    if not isinstance(raw_allow_approx, bool):
-        raise ConfigError("motion.allow_approx_motion must be a boolean")
+    raw_allow_approx = _strict_bool(motion_data.get("allow_approx_motion", False), field="motion.allow_approx_motion")
     motion = MotionConfig(
         rate_hz=_positive(motion_data["rate_hz"], field="motion.rate_hz"),
         joint_speed_rad_s=_positive(motion_data["joint_speed_rad_s"], field="motion.joint_speed_rad_s"),
@@ -526,10 +549,10 @@ def _build_resolved(
             simulation_data["constraint_time_constant_s"],
             field="simulation.constraint_time_constant_s",
         ),
-        use_gjk_collision=(
-            None if simulation_data["use_gjk_collision"] is None else bool(simulation_data["use_gjk_collision"])
+        use_gjk_collision=_strict_optional_bool(
+            simulation_data["use_gjk_collision"], field="simulation.use_gjk_collision"
         ),
-        show_viewer=bool(simulation_data.get("show_viewer", False)),
+        show_viewer=_strict_bool(simulation_data.get("show_viewer", False), field="simulation.show_viewer"),
         g2=G2SimulationConfig(**simulation_data["g2"]),
         robotiq=RobotiqSimulationConfig(**simulation_data["robotiq"]),
         rate_hz=simulation_rate_hz,
@@ -560,8 +583,8 @@ def _build_resolved(
         minor_lateness_ratio=float(safety_data["minor_lateness_ratio"]),
         minor_lateness_limit_per_s=int(safety_data["minor_lateness_limit_per_s"]),
         feedback_stale_periods=float(safety_data["feedback_stale_periods"]),
-        require_kinematics=bool(safety_data["require_kinematics"]),
-        require_collision=bool(safety_data["require_collision"]),
+        require_kinematics=_strict_bool(safety_data["require_kinematics"], field="safety.require_kinematics"),
+        require_collision=_strict_bool(safety_data["require_collision"], field="safety.require_collision"),
         exemptions=exemptions,
     )
     provisional = ResolvedRuntimeConfig(

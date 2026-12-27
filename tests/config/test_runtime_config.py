@@ -477,3 +477,69 @@ def test_resolve_runtime_config_sources_handles_builtin_and_absolute_overlay(tmp
     assert overlay.resolve() in resolved
     assert len(resolved) == len(set(resolved))
     assert all(p.is_file() for p in resolved)
+
+
+@pytest.mark.parametrize(
+    ("dotted", "yaml_section", "yaml_key"),
+    [
+        ("gripper.real_command", "gripper", "real_command"),
+        ("gripper.feedback", "gripper", "feedback"),
+        ("gripper.closed_loop", "gripper", "closed_loop"),
+        ("motion.allow_approx_motion", "motion", "allow_approx_motion"),
+        ("simulation.show_viewer", "simulation", "show_viewer"),
+        ("safety.require_kinematics", "safety", "require_kinematics"),
+        ("safety.require_collision", "safety", "require_collision"),
+    ],
+)
+def test_boolean_config_switches_reject_non_bool_in_yaml_and_overrides(
+    tmp_path: Path,
+    dotted: str,
+    yaml_section: str,
+    yaml_key: str,
+) -> None:
+    from ufactory.manipulation.workflow import real_gripper_error
+
+    for bad_value in ("false", "true", "0", 0, 1, None):
+        with pytest.raises(ConfigError, match=dotted.replace(".", r"\.")):
+            load_runtime_config("xarm6", overrides={dotted: bad_value})
+
+    bad_yaml = tmp_path / f"bad_{yaml_section}_{yaml_key}.yaml"
+    bad_yaml.write_text(f'schema_version: 1\n{yaml_section}:\n  {yaml_key}: "false"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match=dotted.replace(".", r"\.")):
+        load_runtime_config("xarm6", config_path=bad_yaml)
+
+    good_yaml = tmp_path / f"good_{yaml_section}_{yaml_key}.yaml"
+    good_yaml.write_text(f"schema_version: 1\n{yaml_section}:\n  {yaml_key}: false\n", encoding="utf-8")
+    cfg = load_runtime_config("xarm6", config_path=good_yaml)
+    if dotted == "gripper.real_command":
+        assert cfg.gripper is not None and cfg.gripper.real_command is False
+        assert real_gripper_error(cfg, task_label="pick-place") is not None
+
+
+def test_optional_boolean_and_direct_model_constructors_reject_non_bool() -> None:
+    from dataclasses import replace
+
+    from ufactory.config.safety_policy import SafetyPolicy
+
+    cfg = load_runtime_config("xarm6")
+    assert cfg.gripper is not None
+    assert (
+        load_runtime_config("xarm6", overrides={"simulation.use_gjk_collision": None}).simulation.use_gjk_collision
+        is None
+    )
+    assert (
+        load_runtime_config("xarm6", overrides={"simulation.use_gjk_collision": True}).simulation.use_gjk_collision
+        is True
+    )
+    for bad in ("false", "true", 0, 1):
+        with pytest.raises(ConfigError, match=r"simulation\.use_gjk_collision"):
+            load_runtime_config("xarm6", overrides={"simulation.use_gjk_collision": bad})
+
+    with pytest.raises(ValueError, match=r"gripper\.real_command must be a boolean"):
+        replace(cfg.gripper, real_command="false")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"simulation\.show_viewer must be a boolean"):
+        replace(cfg.simulation, show_viewer=1)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"simulation\.use_gjk_collision must be a boolean or None"):
+        replace(cfg.simulation, use_gjk_collision="false")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match=r"safety\.require_collision must be a boolean"):
+        SafetyPolicy(require_collision="false")  # type: ignore[arg-type]

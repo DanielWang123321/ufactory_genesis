@@ -638,3 +638,142 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     reloaded.learn(total_timesteps=8, reset_num_timesteps=False, callback=resume_cb)
     assert (run_dir / "resumed" / "model_2.zip").is_file()
     _ = PPO  # keep import symmetry explicit
+
+
+def test_sb3_wrapper_snapshots_reused_cpu_obs_and_reward_buffers_for_ppo_and_sac() -> None:
+    pytest.importorskip("stable_baselines3")
+    from stable_baselines3 import PPO, SAC
+
+    from ufactory.training.sb3 import Sb3VecEnvWrapper
+
+    class _ReusingCounterEnv:
+        num_envs, num_actions, num_obs, max_episode_length = 1, 1, 1, 20
+        cfg: dict[str, Any] = {}
+        device = "cpu"
+
+        def __init__(self, *, reuse: bool, dict_obs: bool = False) -> None:
+            self.reuse = reuse
+            self.dict_obs = dict_obs
+            self.obs_buf = torch.zeros(1, 1, dtype=torch.float32)
+            self.aux_buf = torch.zeros(1, 1, dtype=torch.float32)
+            self.rew_buf = torch.zeros(1, dtype=torch.float32)
+            self.episode_length_buf = torch.zeros(1, dtype=torch.long)
+
+        def get_observations(self) -> Any:
+            o = self.obs_buf if self.reuse else self.obs_buf.clone()
+            if self.dict_obs:
+                a = self.aux_buf if self.reuse else self.aux_buf.clone()
+                return {"policy": o, "aux": a}
+            return o
+
+        def reset(self) -> tuple[Any, dict[str, Any]]:
+            self.obs_buf.zero_()
+            self.aux_buf.zero_()
+            self.rew_buf.zero_()
+            self.episode_length_buf.zero_()
+            return self.get_observations(), {}
+
+        def step(self, actions: torch.Tensor) -> tuple[Any, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+            del actions
+            self.obs_buf.add_(1.0)
+            self.aux_buf.add_(10.0)
+            self.rew_buf.copy_(self.obs_buf.reshape(-1))
+            self.episode_length_buf.add_(1)
+            done = torch.zeros(1, dtype=torch.bool)
+            rew = self.rew_buf if self.reuse else self.rew_buf.clone()
+            return self.get_observations(), rew, done, done.clone(), {}
+
+    # 1. PPO rollout buffer: reused CPU tensor must record [0.0, 1.0] (never shifted [1.0, 2.0]) and rewards [1.0, 2.0].
+    def _run_ppo(reuse: bool) -> tuple[list[float], list[float]]:
+        env = Sb3VecEnvWrapper(_ReusingCounterEnv(reuse=reuse))
+        model = PPO("MlpPolicy", env, n_steps=2, n_epochs=1, batch_size=2, device="cpu", seed=1, verbose=0)
+        model.learn(total_timesteps=2)
+        return (
+            model.rollout_buffer.observations.ravel().tolist(),
+            model.rollout_buffer.rewards.ravel().tolist(),
+        )
+
+    obs_fresh, rew_fresh = _run_ppo(reuse=False)
+    obs_reused, rew_reused = _run_ppo(reuse=True)
+    assert obs_fresh == [0.0, 1.0]
+    assert obs_reused == obs_fresh
+    assert rew_fresh == [1.0, 2.0]
+    assert rew_reused == rew_fresh
+
+    # 2. SAC replay buffer: reused obs/reward buffers produce identical stored transitions.
+    def _run_sac(reuse: bool) -> tuple[list[float], list[float], list[float]]:
+        env = Sb3VecEnvWrapper(_ReusingCounterEnv(reuse=reuse))
+        model = SAC("MlpPolicy", env, buffer_size=16, learning_starts=10, device="cpu", seed=1, verbose=0)
+        model.learn(total_timesteps=3)
+        rb = model.replay_buffer
+        return (
+            rb.observations[:3].ravel().tolist(),
+            rb.next_observations[:3].ravel().tolist(),
+            rb.rewards[:3].ravel().tolist(),
+        )
+
+    assert _run_sac(reuse=True) == _run_sac(reuse=False) == ([0.0, 1.0, 2.0], [1.0, 2.0, 3.0], [1.0, 2.0, 3.0])
+
+    # 3. Dict observations: mutating env leaf tensors in-place does not mutate prior snapshots.
+    raw_dict = _ReusingCounterEnv(reuse=True, dict_obs=True)
+    dict_env = Sb3VecEnvWrapper(raw_dict)
+    snap0 = dict_env.reset()
+    assert isinstance(snap0, dict)
+    snap1, rew1, _dones, _infos = dict_env.step(np.zeros((1, 1), dtype=np.float32))
+    assert isinstance(snap1, dict)
+    raw_dict.obs_buf.fill_(99.0)
+    raw_dict.aux_buf.fill_(999.0)
+    raw_dict.rew_buf.fill_(77.0)
+    assert float(snap0["policy"][0, 0]) == 0.0 and float(snap0["aux"][0, 0]) == 0.0
+    assert float(snap1["policy"][0, 0]) == 1.0 and float(snap1["aux"][0, 0]) == 10.0
+    assert float(rew1[0]) == 1.0
+
+
+def test_wrappers_mask_timeout_when_terminated_and_truncated_both_true() -> None:
+    pytest.importorskip("stable_baselines3")
+    pytest.importorskip("rsl_rl")
+    from ufactory.training.rsl_rl import RslRlVecEnvWrapper
+    from ufactory.training.sb3 import Sb3VecEnvWrapper
+
+    class _FourCaseEnv:
+        num_envs, num_actions, num_obs, max_episode_length = 4, 1, 2, 10
+        cfg: dict[str, Any] = {}
+        device = "cpu"
+
+        def __init__(self) -> None:
+            self.obs = torch.zeros(4, 2, dtype=torch.float32)
+            self.episode_length_buf = torch.zeros(4, dtype=torch.long)
+
+        def get_observations(self) -> torch.Tensor:
+            return self.obs.clone()
+
+        def reset(self) -> tuple[torch.Tensor, dict[str, Any]]:
+            self.obs.zero_()
+            return self.get_observations(), {}
+
+        def step(
+            self, actions: torch.Tensor
+        ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
+            del actions
+            # Envs: 0=(F,F), 1=(T,F), 2=(F,T), 3=(T,T)
+            terminated = torch.tensor([False, True, False, True], dtype=torch.bool)
+            truncated = torch.tensor([False, False, True, True], dtype=torch.bool)
+            term_obs = torch.full((4, 2), 5.0, dtype=torch.float32)
+            return self.get_observations(), torch.ones(4), terminated, truncated, {"terminal_observations": term_obs}
+
+    sb3_env = Sb3VecEnvWrapper(_FourCaseEnv())
+    sb3_env.reset()
+    _obs, _rew, dones, infos = sb3_env.step(np.zeros((4, 1), dtype=np.float32))
+    assert dones.tolist() == [False, True, True, True]
+    assert infos[0] == {}
+    assert infos[1]["TimeLimit.truncated"] is False
+    assert infos[2]["TimeLimit.truncated"] is True
+    assert infos[3]["TimeLimit.truncated"] is False
+    assert np.allclose(infos[2]["terminal_observation"], 5.0)
+    assert np.allclose(infos[3]["terminal_observation"], 5.0)
+
+    rsl_env = RslRlVecEnvWrapper(_FourCaseEnv())
+    rsl_env.reset()
+    _td, _r, rsl_dones, rsl_extras = rsl_env.step(torch.zeros(4, 1))
+    assert rsl_dones.tolist() == [False, True, True, True]
+    assert rsl_extras["time_outs"].tolist() == [0.0, 0.0, 1.0, 0.0]

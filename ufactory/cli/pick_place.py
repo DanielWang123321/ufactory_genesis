@@ -119,6 +119,7 @@ from ufactory.trajectory.planner import (
     plan_mixed_waypoints,
 )
 from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.types import FloatArray
 
 G2_GRIP_SETTLE_S = 0.5
 LITE6_GRIPPER_DURATION_S = 0.5
@@ -164,7 +165,7 @@ def _backends(config: Any, urdf: Path, *, calibrated_g2: bool = False) -> tuple[
     )
 
 
-def _build_program(config: Any, kinematics: Any | None = None, *, q_home: np.ndarray | None = None) -> Any:
+def _build_program(config: Any, kinematics: Any | None = None, *, q_home: FloatArray | None = None) -> Any:
     """Build the v0.2.4-style pick-place program starting at Cartesian home.
 
     ``start_xyz`` is always the flange position above the pick point at ``home_z``
@@ -272,7 +273,7 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: np.nda
         CartesianWaypoint(place_top, label="transit"),
         *place_tail,
     ]
-    start_q = None
+    start_q: FloatArray | None = None
     if q_home is not None:
         q_home_arr = np.asarray(q_home, dtype=np.float64).reshape(-1)
         waypoints.insert(0, JointWaypoint(q_home_arr, label="start"))
@@ -293,7 +294,7 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: np.nda
     )
 
 
-def _home_xyz_m(config: Any) -> np.ndarray:
+def _home_xyz_m(config: Any) -> FloatArray:
     params = config.task.parameters
     object_pos = np.asarray(params["fixed_object_position_m"], dtype=np.float64)
     tool_tcp = resolve_tool_tcp_spec(config)
@@ -309,7 +310,7 @@ def _home_xyz_m(config: Any) -> np.ndarray:
     return np.asarray([float(flange_xy[0]), float(flange_xy[1]), home_z], dtype=np.float64)
 
 
-def _arm_q_from_scene(ctx: Any) -> np.ndarray:
+def _arm_q_from_scene(ctx: Any) -> FloatArray:
     q_full = np.asarray(ctx.home_qpos, dtype=np.float64).reshape(-1)
     arm_idx = list(ctx.arm_dof_idx)
     return q_full[arm_idx].copy()
@@ -394,7 +395,7 @@ def _compile_servo_j_offline(
     urdf: Path,
     calibration: Path | None = None,
     serial: str | None = None,
-) -> tuple[Any, np.ndarray]:
+) -> tuple[Any, FloatArray]:
     """Compile the Cartesian pick-place program to a joint stream without starting Genesis."""
 
     q_home = solve_arm_home_q(

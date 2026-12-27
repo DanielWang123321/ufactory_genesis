@@ -44,6 +44,16 @@ _STATIONARY_SEED_MAX_PROJECTION_RAD = 1e-3
 
 
 @dataclass(frozen=True)
+class ShadowTimeline:
+    """Host IK joint stream, stage labels, and planned gripper drive per sample."""
+
+    q_rad: FloatArray
+    stages: tuple[str, ...]
+    gripper_drive: FloatArray
+    has_actuated_gripper: bool
+
+
+@dataclass(frozen=True)
 class _Timeline:
     q_rad: FloatArray
     xyz_m: FloatArray
@@ -308,7 +318,7 @@ class SafetyGate:
                 q_segment = samples
                 if current_q is None and segment.q_start is not None:
                     try:
-                        start_q = np.asarray(segment.q_start, dtype=np.float64).reshape(-1)
+                        start_q: FloatArray = np.asarray(segment.q_start, dtype=np.float64).reshape(-1)
                     except (TypeError, ValueError) as exc:
                         violations.append(_violation(ViolationType.INVALID_INPUT, stage, f"invalid q_start: {exc}"))
                         continue
@@ -652,6 +662,14 @@ class SafetyGate:
         build_started = time.perf_counter_ns()
         timeline, build_violations = self._build_timeline(program)
         violations.extend(build_violations)
+        if executor == "servo_j" and any(segment.kind == "movel" for segment in program.segments):
+            violations.append(
+                _violation(
+                    ViolationType.INVALID_INPUT,
+                    "program",
+                    "servo_j executor does not allow MoveL segments; compile to MoveJ first",
+                )
+            )
         warnings: list[str] = []
         timeline_details = {
             "allow_approx_motion": bool(self.config.motion.allow_approx_motion),
@@ -948,14 +966,25 @@ class SafetyGate:
             ),
         )
 
-    def shadow_joint_stream(self, program: Program) -> tuple[FloatArray, tuple[str, ...]]:
-        """Return the exact host IK joint stream used by this SafetyGate."""
+    def shadow_timeline(self, program: Program) -> ShadowTimeline:
+        """Return the exact host IK joint stream, stages, and planned gripper drives."""
 
         timeline, violations = self._build_timeline(program)
         if timeline is None or violations:
             messages = "; ".join(item.message for item in violations)
             raise ValueError(f"cannot build shadow joint stream: {messages}")
-        return timeline.q_rad.copy(), timeline.stages
+        return ShadowTimeline(
+            q_rad=timeline.q_rad.copy(),
+            stages=timeline.stages,
+            gripper_drive=timeline.gripper_drive.copy(),
+            has_actuated_gripper=bool(self.config.gripper is not None and self.config.gripper.has_actuated_joints),
+        )
+
+    def shadow_joint_stream(self, program: Program) -> tuple[FloatArray, tuple[str, ...]]:
+        """Return the exact host IK joint stream used by this SafetyGate."""
+
+        timeline = self.shadow_timeline(program)
+        return timeline.q_rad, timeline.stages
 
     def runtime_monitor(
         self,
@@ -1075,7 +1104,13 @@ class SafetyGate:
             stale = [name for name, (actual, current) in evidence_expected.items() if actual != current]
             if stale:
                 raise ValueError(f"SDK simulation evidence is stale or mismatched: {', '.join(stale)}")
-        return issue_approved_program(program, report, expected_serial_number.strip())
+        return issue_approved_program(
+            program,
+            report,
+            expected_serial_number.strip(),
+            safety_policy=self.config.safety,
+            expected_dof=self.config.robot.dof,
+        )
 
     def approve_simulation(self, program: Program, report: PreflightReport) -> ApprovedProgram:
         """Issue a hash-bound approval for offline simulation only.
@@ -1097,4 +1132,10 @@ class SafetyGate:
             raise ValueError(f"cannot approve simulation: changed bindings: {', '.join(mismatches)}")
         if report.robot_key != self.config.robot.key or not report.passed:
             raise ValueError("cannot approve a failed or cross-robot simulation preflight")
-        return issue_approved_program(program, report, f"SIMULATED-{self.config.robot.key}")
+        return issue_approved_program(
+            program,
+            report,
+            f"SIMULATED-{self.config.robot.key}",
+            safety_policy=self.config.safety,
+            expected_dof=self.config.robot.dof,
+        )

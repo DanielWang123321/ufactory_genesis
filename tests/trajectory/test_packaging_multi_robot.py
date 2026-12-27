@@ -400,6 +400,6 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_preflight(gr
         scene_sha256=packaging_scene_sha256(ft_config),
         urdf_path=urdf,
     )
-    report = gate.preflight(program, executor="servo_j")
+    report = gate.preflight(program, executor="servo_cartesian")
     assert report.passed, [violation.message for violation in report.violations[:10]]
     assert report.violations == ()

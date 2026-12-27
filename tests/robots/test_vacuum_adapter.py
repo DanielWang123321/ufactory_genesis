@@ -138,6 +138,12 @@ def test_vacuum_profile_adapter_deduplicates_and_shuts_down(version: int) -> Non
     assert arm.set_vacuum_gripper.call_count == 4
     assert arm._arm.arm_cmd.tgpio_set_digital.call_count == 2
 
+    # When paused/stopped and raw TGPIO fallback is unavailable, shutdown_real fails closed (non-zero).
+    arm._arm = None
+    assert adapter.shutdown_real(arm) != 0
+    arm.state = 4
+    assert adapter.shutdown_real(arm) != 0
+
 
 def test_vacuum_controller_mode_error_matrix() -> None:
     for robot in ("xarm5", "xarm6", "xarm7", "uf850"):

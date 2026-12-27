@@ -376,3 +376,151 @@ def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_l
     )
     assert not ev_one_sided.passed
     assert any("must both be provided" in f for f in ev_one_sided.failures)
+
+
+def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_preflight_geometry():
+    from ufactory.cli.pick_place import _build_program
+    from ufactory.manipulation.commands import build_manipulation_backends
+    from ufactory.robots.assembly import resolve_robot_urdf
+    from ufactory.safety.adapters import EnvironmentObstacle
+    from ufactory.trajectory.preflight import create_safety_gate
+
+    recorded_drives: list[float | None] = []
+
+    class _DriveRecordingCollision:
+        def check_all(self, q, *, stage, gripper_drive=None):
+            del q, stage
+            recorded_drives.append(gripper_drive)
+            return (CollisionResult(False, 0.05, "left_finger", "object", environment=True),)
+
+    config6 = load_runtime_config("xarm6")
+    drives = np.asarray([0.05, 0.66, 0.05], dtype=np.float64)
+    ev = validate_sdk_simulation(
+        robot_key=config6.robot.key,
+        serial_number="XS130502XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config6.sha256,
+        shadow_joint_stream_rad=np.zeros((3, 6)),
+        firmware_joint_stream_rad=np.zeros((3, 6)),
+        stages=("approach", "grip", "release"),
+        policy=config6.safety,
+        kinematics=SelfMotionKin(),
+        collision=_DriveRecordingCollision(),
+        gripper_drives=drives,
+    )
+    assert ev.passed, ev.failures
+    assert recorded_drives == pytest.approx([0.05, 0.66, 0.05])
+
+    # Length mismatch and non-finite drives fail closed.
+    ev_bad_len = validate_sdk_simulation(
+        robot_key=config6.robot.key,
+        serial_number="XS130502XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config6.sha256,
+        shadow_joint_stream_rad=np.zeros((3, 6)),
+        firmware_joint_stream_rad=np.zeros((3, 6)),
+        stages=("a", "b", "c"),
+        policy=config6.safety,
+        kinematics=SelfMotionKin(),
+        collision=Clear(),
+        gripper_drives=[0.05, 0.66],
+    )
+    assert not ev_bad_len.passed
+    assert any("gripper_drives timeline" in f for f in ev_bad_len.failures)
+
+    ev_nan_drive = validate_sdk_simulation(
+        robot_key=config6.robot.key,
+        serial_number="XS130502XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config6.sha256,
+        shadow_joint_stream_rad=np.zeros((2, 6)),
+        firmware_joint_stream_rad=np.zeros((2, 6)),
+        stages=("a", "b"),
+        policy=config6.safety,
+        kinematics=SelfMotionKin(),
+        collision=Clear(),
+        gripper_drives=[0.05, math.nan],
+    )
+    assert not ev_nan_drive.passed
+    assert any("non-finite" in f for f in ev_nan_drive.failures)
+
+    # 0-DOF gripper passes None without raising in backends that forbid gripper_drive.
+    class _ZeroDofCollision:
+        def check_all(self, q, *, stage, gripper_drive=None):
+            del q, stage
+            if gripper_drive is not None:
+                raise ValueError("0-DOF gripper must not receive gripper_drive")
+            return (CollisionResult(False, 0.05, "vacuum", "table", environment=True),)
+
+    ev_zero_dof = validate_sdk_simulation(
+        robot_key=config6.robot.key,
+        serial_number="XS130502XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config6.sha256,
+        shadow_joint_stream_rad=np.zeros((2, 6)),
+        firmware_joint_stream_rad=np.zeros((2, 6)),
+        stages=("a", "b"),
+        policy=config6.safety,
+        kinematics=SelfMotionKin(),
+        collision=_ZeroDofCollision(),
+        gripper_drives=[None, None],
+    )
+    assert ev_zero_dof.passed, ev_zero_dof.failures
+
+    # Real MuJoCo check on xArm6 + G2: last grip sample receives the exact planned gripper_drive
+    # and matches preflight finger-object signed distance.
+    urdf = resolve_robot_urdf(config6.robot.key, config6.robot.urdf, assets_dir=config6.robot.assets_dir)
+    params = config6.task.parameters
+    obj_size = tuple(float(v) for v in params["object_size_m"])
+    spawn_pos = tuple(float(v) for v in params["fixed_object_position_m"])
+    place_pos = tuple(float(v) for v in params["fixed_target_position_m"])
+    obstacles = (
+        EnvironmentObstacle("table", (2.0, 2.0, 0.10), (0.0, 0.0, -0.05)),
+        EnvironmentObstacle("object", obj_size, spawn_pos),
+    )
+    kin, collision = build_manipulation_backends(
+        config6,
+        urdf,
+        obstacles=obstacles,
+        spawn_center_m=spawn_pos,
+        place_center_m=place_pos,
+        relocated_stages=("place-descend", "place-settle", "release", "retreat", "return-home"),
+        object_width_m=obj_size[1],
+    )
+    prog = _build_program(config6, kin)
+    gate = create_safety_gate(
+        config6,
+        kinematics=kin,
+        collision=collision,
+        calibration_sha256="a" * 64,
+        scene_sha256="b" * 64,
+        urdf_path=urdf,
+    )
+    tl = gate.shadow_timeline(prog)
+    assert tl.has_actuated_gripper is True
+    grip_idx = max(i for i, stage in enumerate(tl.stages) if stage == "grip")
+    q_grip = tl.q_rad[grip_idx : grip_idx + 1]
+    drive_grip = tl.gripper_drive[grip_idx : grip_idx + 1]
+    assert float(drive_grip[0]) > 0.5  # closed around the cube, not open_drive (~0.057)
+
+    preflight_results = collision.check_all(q_grip[0], stage="grip", gripper_drive=float(drive_grip[0]))
+    preflight_min_dist = min(float(r.min_distance_m) for r in preflight_results)
+
+    ev_mujoco = validate_sdk_simulation(
+        robot_key=config6.robot.key,
+        serial_number="XI130506XXXXXX",
+        program_sha256="p" * 64,
+        config_sha256=config6.sha256,
+        shadow_joint_stream_rad=q_grip,
+        firmware_joint_stream_rad=q_grip,
+        stages=("grip",),
+        policy=config6.safety,
+        kinematics=kin,
+        collision=collision,
+        allowed_collision=gate.collision_allowed,
+        joint_lower_rad=gate.joint_lower_rad,
+        joint_upper_rad=gate.joint_upper_rad,
+        gripper_drives=drive_grip,
+    )
+    assert ev_mujoco.passed, ev_mujoco.failures
+    assert ev_mujoco.min_distance_m == pytest.approx(preflight_min_dist, abs=1e-9)

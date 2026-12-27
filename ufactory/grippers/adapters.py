@@ -376,7 +376,8 @@ class VacuumProfileAdapter(ConfiguredGripperAdapter):
                 if code == 0:
                     self._last_suction_on = False
                 return code
-            return 0
+            # Cannot verify valve release while paused/stopped without raw TGPIO access.
+            return -1
         code = self._vacuum.send_real_suction(arm, False)
         if code == 0:
             self._last_suction_on = False

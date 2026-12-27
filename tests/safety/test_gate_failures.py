@@ -1283,3 +1283,26 @@ def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rat
         assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
         with pytest.raises(ValueError, match="program rate must be finite and positive"):
             program_sha256(replace(base_prog, rate=bad_rate))  # type: ignore[arg-type]
+
+
+def test_safety_gate_rejects_movel_segments_under_servo_j_executor() -> None:
+    mixed = program(samples=np.zeros((1, 6)))
+    mixed.segments.append(
+        Segment(
+            "movel",
+            0.02,
+            0.1,
+            0.2,
+            "line",
+            pose_samples=np.array([[0.3, 0.0, 0.3]], dtype=np.float64),
+            samples_count=1,
+        )
+    )
+    joint_report = gate().preflight(mixed, executor="servo_j")
+    assert not joint_report.passed
+    assert any(
+        v.type is ViolationType.INVALID_INPUT and "servo_j executor does not allow MoveL" in v.message
+        for v in joint_report.violations
+    )
+    cart_report = gate().preflight(mixed, executor="servo_cartesian")
+    assert cart_report.passed, cart_report.violations

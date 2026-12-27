@@ -14,6 +14,7 @@ from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.robots.assembly import ft_sensors
 from ufactory.safety.adapters import EnvironmentObstacle
 from ufactory.trajectory.planner import CartesianWaypoint, JointWaypoint, TrajectoryPlannerConfig, plan_mixed_waypoints
+from ufactory.types import FloatArray
 
 PACKAGING_TASK_NAME = "packaging_showcase"
 OBJECT_RELOCATED_STAGES = ("post-release-settle", "return-transit", "return-home")
@@ -225,7 +226,7 @@ def packaging_obstacles(layout: PackagingLayout) -> tuple[EnvironmentObstacle, .
 def build_packaging_program(
     config: ResolvedRuntimeConfig,
     *,
-    q_home: np.ndarray | None = None,
+    q_home: FloatArray | None = None,
     kinematics: Any | None = None,
     cartesian_xy_offset_m: tuple[float, float] = (0.0, 0.0),
     place_xy_offset_m: tuple[float, float] | None = None,

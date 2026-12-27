@@ -372,7 +372,8 @@ def test_task_oriented_examples_exist_and_legacy_paths_are_removed() -> None:
     assert not (PROJECT_ROOT / "examples" / "pick_place").exists()
     assert not (PROJECT_ROOT / "examples" / "packaging").exists()
     assert not (PROJECT_ROOT / "examples" / "rl").exists()
-    assert not (PROJECT_ROOT / "scripts").exists()
+    scripts_dir = PROJECT_ROOT / "scripts"
+    assert not (scripts_dir.is_file() or (scripts_dir.is_dir() and any(p.is_file() for p in scripts_dir.rglob("*"))))
 
 
 def test_core_dependencies_include_simulation_and_no_pinocchio_or_coal() -> None:

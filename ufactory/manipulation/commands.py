@@ -41,7 +41,7 @@ from ufactory.hardware.xarm import (
 )
 from ufactory.kinematics import build_calibrated_urdf, load_kinematics_calibration
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
-from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, read_tcp_offset
+from ufactory.kinematics.tcp_offset import flange_target_to_tcp_pose, read_tcp_offset
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
@@ -55,7 +55,7 @@ def build_arm_controller(
     config: Any,
     urdf: Path,
     *,
-    tcp_offset: Sequence[float] | np.ndarray | None = None,
+    tcp_offset: Sequence[float] | FloatArray | None = None,
 ) -> ArmController:
     """Construct the unified pure-NumPy ArmController for runtime config + URDF."""
 
@@ -314,7 +314,7 @@ def connect(ip: str) -> Any:
     return arm
 
 
-def read_q(arm: Any, dof: int) -> np.ndarray:
+def read_q(arm: Any, dof: int) -> FloatArray:
     code, values = arm.get_servo_angle(is_radian=True)
     q = np.asarray(values, dtype=np.float64).reshape(-1)[:dof]
     if code != 0 or q.shape != (dof,) or not np.all(np.isfinite(q)):
@@ -323,12 +323,12 @@ def read_q(arm: Any, dof: int) -> np.ndarray:
 
 
 def _check_expected_joint_drift(
-    current_q: Sequence[float] | np.ndarray,
-    expected_q: Sequence[float] | np.ndarray,
+    current_q: Sequence[float] | FloatArray,
+    expected_q: Sequence[float] | FloatArray,
     *,
     expected_dof: int | None = None,
     max_drift_rad: float,
-) -> np.ndarray:
+) -> FloatArray:
     """Verify the physical arm has not drifted since ingress preflight."""
 
     current = np.asarray(current_q, dtype=np.float64).reshape(-1)
@@ -352,16 +352,51 @@ def _check_expected_joint_drift(
 
 def ensure_program_start(
     transport: XArmTransport,
-    q_start: np.ndarray,
+    q_start: FloatArray,
     *,
     allow_preposition: bool,
-    speed_rad_s: float = 0.35,
-    mvacc_rad_s2: float = 2.0,
-    tolerance_rad: float = 0.02,
-    expected_current_q: np.ndarray | None = None,
+    speed_rad_s: float | None = None,
+    mvacc_rad_s2: float | None = None,
+    tolerance_rad: float | None = None,
+    expected_current_q: FloatArray | None = None,
     max_drift_rad: float = 0.01,
-) -> np.ndarray:
+    ingress_plan: IngressPlan | None = None,
+) -> FloatArray:
     """Require the arm at the planned joint start; optionally preposition with set_servo_angle."""
+
+    eff_speed = (
+        float(speed_rad_s)
+        if speed_rad_s is not None
+        else (
+            float(ingress_plan.joint_speed_rad_s)
+            if ingress_plan is not None and ingress_plan.joint_speed_rad_s is not None
+            else 0.35
+        )
+    )
+    eff_mvacc = (
+        float(mvacc_rad_s2)
+        if mvacc_rad_s2 is not None
+        else (
+            float(ingress_plan.joint_mvacc_rad_s2)
+            if ingress_plan is not None and ingress_plan.joint_mvacc_rad_s2 is not None
+            else 2.0
+        )
+    )
+    eff_tol = (
+        float(tolerance_rad)
+        if tolerance_rad is not None
+        else (
+            float(ingress_plan.joint_tolerance_rad)
+            if ingress_plan is not None and ingress_plan.joint_tolerance_rad is not None
+            else 0.02
+        )
+    )
+    if expected_current_q is None and ingress_plan is not None:
+        expected_current_q = ingress_plan.measured_q
+    if not (math.isfinite(eff_speed) and eff_speed > 0.0 and math.isfinite(eff_mvacc) and eff_mvacc > 0.0):
+        raise ValueError("preposition joint speed_rad_s and mvacc_rad_s2 must be finite and positive")
+    if not (math.isfinite(eff_tol) and eff_tol >= 0.0):
+        raise ValueError("preposition joint tolerance_rad must be finite and non-negative")
 
     current = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
     target = np.asarray(q_start, dtype=np.float64).reshape(-1)
@@ -375,19 +410,19 @@ def ensure_program_start(
             max_drift_rad=max_drift_rad,
         )
     err = float(np.max(np.abs(current[: target.size] - target)))
-    if err <= tolerance_rad:
+    if err <= eff_tol:
         print(f"  [preposition] already at program start max_err={err:.4f}rad")
         return current[: target.size].copy()
     if not allow_preposition:
         raise RuntimeError(
-            f"arm is {err:.4f} rad from program start (limit {tolerance_rad:.4f} rad); "
+            f"arm is {err:.4f} rad from program start (limit {eff_tol:.4f} rad); "
             "move there manually or pass --confirm-real to allow MODE_POSITION set_servo_angle preposition"
         )
     reached_err = transport.preposition_joints(
         target,
-        speed_rad_s=speed_rad_s,
-        mvacc_rad_s2=mvacc_rad_s2,
-        tolerance_rad=tolerance_rad,
+        speed_rad_s=eff_speed,
+        mvacc_rad_s2=eff_mvacc,
+        tolerance_rad=eff_tol,
     )
     print(f"  [preposition] mode=0 joint target reached max_err={reached_err:.4f}rad")
     return transport.read_state().q_rad[: target.size].copy()
@@ -395,21 +430,65 @@ def ensure_program_start(
 
 def ensure_cartesian_program_start(
     transport: XArmTransport,
-    xyz_m: np.ndarray,
+    xyz_m: FloatArray,
     *,
     allow_preposition: bool,
-    speed_mm_s: float = 100.0,
-    mvacc_mm_s2: float = 500.0,
-    tolerance_mm: float = 2.0,
-    orient_tolerance_rad: float = 0.05,
-    expected_current_q: np.ndarray | None = None,
+    speed_mm_s: float | None = None,
+    mvacc_mm_s2: float | None = None,
+    tolerance_mm: float | None = None,
+    orient_tolerance_rad: float | None = None,
+    expected_current_q: FloatArray | None = None,
     max_drift_rad: float = 0.01,
+    ingress_plan: IngressPlan | None = None,
 ) -> None:
     """Require the arm at Cartesian home (gripper-down); optionally preposition with set_position.
 
     ``xyz_m`` is the flange position; it is compared with the controller TCP
     feedback after applying ``transport.tcp_offset``.
     """
+
+    eff_speed = (
+        float(speed_mm_s)
+        if speed_mm_s is not None
+        else (
+            float(ingress_plan.cartesian_speed_mm_s)
+            if ingress_plan is not None and ingress_plan.cartesian_speed_mm_s is not None
+            else 100.0
+        )
+    )
+    eff_mvacc = (
+        float(mvacc_mm_s2)
+        if mvacc_mm_s2 is not None
+        else (
+            float(ingress_plan.cartesian_mvacc_mm_s2)
+            if ingress_plan is not None and ingress_plan.cartesian_mvacc_mm_s2 is not None
+            else 500.0
+        )
+    )
+    eff_tol = (
+        float(tolerance_mm)
+        if tolerance_mm is not None
+        else (
+            float(ingress_plan.cartesian_tolerance_mm)
+            if ingress_plan is not None and ingress_plan.cartesian_tolerance_mm is not None
+            else 2.0
+        )
+    )
+    eff_orient_tol = (
+        float(orient_tolerance_rad)
+        if orient_tolerance_rad is not None
+        else (
+            float(ingress_plan.orient_tolerance_rad)
+            if ingress_plan is not None and ingress_plan.orient_tolerance_rad is not None
+            else 0.05
+        )
+    )
+    if expected_current_q is None and ingress_plan is not None:
+        expected_current_q = ingress_plan.measured_q
+    if not (math.isfinite(eff_speed) and eff_speed > 0.0 and math.isfinite(eff_mvacc) and eff_mvacc > 0.0):
+        raise ValueError("preposition Cartesian speed_mm_s and mvacc_mm_s2 must be finite and positive")
+    if not (math.isfinite(eff_tol) and eff_tol >= 0.0 and math.isfinite(eff_orient_tol) and eff_orient_tol >= 0.0):
+        raise ValueError("preposition Cartesian tolerances must be finite and non-negative")
 
     if expected_current_q is not None:
         _check_expected_joint_drift(
@@ -427,28 +506,35 @@ def ensure_cartesian_program_start(
         raise RuntimeError("invalid Cartesian feedback before program start")
     xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
     rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
-    if xyz_err <= tolerance_mm and rpy_err <= orient_tolerance_rad:
+    if xyz_err <= eff_tol and rpy_err <= eff_orient_tol:
         print(f"  [preposition] already at Cartesian home xyz_err={xyz_err:.2f}mm rpy_err={rpy_err:.4f}rad")
         return
     if not allow_preposition:
         raise RuntimeError(
             f"arm is {xyz_err:.2f} mm / {rpy_err:.4f} rad from Cartesian home "
-            f"(limits {tolerance_mm:.2f} mm / {orient_tolerance_rad:.4f} rad); "
+            f"(limits {eff_tol:.2f} mm / {eff_orient_tol:.4f} rad); "
             "move there manually or pass --confirm-real to allow MODE_POSITION set_position preposition"
         )
     xyz_err, rpy_err = transport.preposition_cartesian(
         target,
-        speed_mm_s=speed_mm_s,
-        mvacc_mm_s2=mvacc_mm_s2,
-        tolerance_mm=tolerance_mm,
-        orient_tolerance_rad=orient_tolerance_rad,
+        speed_mm_s=eff_speed,
+        mvacc_mm_s2=eff_mvacc,
+        tolerance_mm=eff_tol,
+        orient_tolerance_rad=eff_orient_tol,
     )
     print(f"  [preposition] mode=0 Cartesian home reached xyz_err={xyz_err:.2f}mm rpy_err={rpy_err:.4f}rad")
 
 
 @dataclass(frozen=True)
 class IngressPlan:
-    """Checked ingress motion plan constructed from the arm's measured start pose."""
+    """Checked ingress motion plan constructed from the arm's measured start pose.
+
+    Binds the exact effective speed, acceleration, tolerance, and target values
+    used by ingress preflight so hardware prepositioning never falls back to
+    wider defaults. Note that controller ``MODE_POSITION`` moves re-interpolate
+    between endpoints; callers requiring guaranteed per-sample clearance along
+    large joint/Cartesian sweeps should verify the physical envelope separately.
+    """
 
     required: bool
     measured_q: FloatArray
@@ -456,6 +542,14 @@ class IngressPlan:
     program: Program | None = None
     target_q: FloatArray | None = None
     target_flange_xyz_m: FloatArray | None = None
+    executor: str | None = None
+    joint_speed_rad_s: float | None = None
+    joint_mvacc_rad_s2: float | None = None
+    joint_tolerance_rad: float | None = None
+    cartesian_speed_mm_s: float | None = None
+    cartesian_mvacc_mm_s2: float | None = None
+    cartesian_tolerance_mm: float | None = None
+    orient_tolerance_rad: float | None = None
 
 
 def plan_ingress_program(
@@ -491,17 +585,22 @@ def plan_ingress_program(
         target_q = np.asarray(q_home, dtype=np.float64).reshape(-1)
         if target_q.shape != (dof,) or not np.all(np.isfinite(target_q)):
             raise RuntimeError("servo_j q_home shape or finiteness is invalid")
-        if float(np.max(np.abs(measured_q - target_q))) <= float(joint_tolerance_rad):
+        v_j = min(float(joint_speed_rad_s), float(getattr(motion_cfg, "joint_speed_rad_s", joint_speed_rad_s)))
+        a_j = min(
+            float(joint_mvacc_rad_s2), float(getattr(motion_cfg, "joint_acceleration_rad_s2", joint_mvacc_rad_s2))
+        )
+        eff_joint_tol = float(joint_tolerance_rad)
+        if float(np.max(np.abs(measured_q - target_q))) <= eff_joint_tol:
             return IngressPlan(
                 required=False,
                 measured_q=measured_q,
                 expected_start_q=measured_q.copy(),
                 target_q=target_q.copy(),
+                executor="servo_j",
+                joint_speed_rad_s=v_j,
+                joint_mvacc_rad_s2=a_j,
+                joint_tolerance_rad=eff_joint_tol,
             )
-        v_j = min(float(joint_speed_rad_s), float(getattr(motion_cfg, "joint_speed_rad_s", joint_speed_rad_s)))
-        a_j = min(
-            float(joint_mvacc_rad_s2), float(getattr(motion_cfg, "joint_acceleration_rad_s2", joint_mvacc_rad_s2))
-        )
         seg = make_movej(
             measured_q,
             target_q,
@@ -521,15 +620,36 @@ def plan_ingress_program(
             expected_start_q=target_q.copy(),
             program=prog,
             target_q=target_q.copy(),
+            executor="servo_j",
+            joint_speed_rad_s=v_j,
+            joint_mvacc_rad_s2=a_j,
+            joint_tolerance_rad=eff_joint_tol,
         )
 
     target_xyz: FloatArray = np.asarray(home_xyz_m, dtype=np.float64).reshape(3)
+    v_lin = min(
+        float(cartesian_speed_mm_s) / 1000.0,
+        float(getattr(motion_cfg, "cartesian_speed_m_s", float(cartesian_speed_mm_s) / 1000.0)),
+    )
+    a_lin = min(
+        float(cartesian_mvacc_mm_s2) / 1000.0,
+        float(getattr(motion_cfg, "cartesian_acceleration_m_s2", float(cartesian_mvacc_mm_s2) / 1000.0)),
+    )
+    eff_cart_speed_mm_s = v_lin * 1000.0
+    eff_cart_mvacc_mm_s2 = a_lin * 1000.0
+    eff_cart_tol_mm = float(cartesian_tolerance_mm)
+    eff_orient_tol_rad = float(orient_tolerance_rad)
     if not hasattr(transport, "arm") or not callable(getattr(kinematics, "forward", None)):
         return IngressPlan(
             required=False,
             measured_q=measured_q,
             expected_start_q=measured_q.copy(),
             target_flange_xyz_m=target_xyz.copy(),
+            executor="servo_cartesian",
+            cartesian_speed_mm_s=eff_cart_speed_mm_s,
+            cartesian_mvacc_mm_s2=eff_cart_mvacc_mm_s2,
+            cartesian_tolerance_mm=eff_cart_tol_mm,
+            orient_tolerance_rad=eff_orient_tol_rad,
         )
 
     code, reported = transport.arm.get_position(is_radian=True)
@@ -541,12 +661,17 @@ def plan_ingress_program(
         raise RuntimeError("invalid Cartesian feedback before program start")
     xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
     rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
-    if xyz_err <= float(cartesian_tolerance_mm) and rpy_err <= float(orient_tolerance_rad):
+    if xyz_err <= eff_cart_tol_mm and rpy_err <= eff_orient_tol_rad:
         return IngressPlan(
             required=False,
             measured_q=measured_q,
             expected_start_q=measured_q.copy(),
             target_flange_xyz_m=target_xyz.copy(),
+            executor="servo_cartesian",
+            cartesian_speed_mm_s=eff_cart_speed_mm_s,
+            cartesian_mvacc_mm_s2=eff_cart_mvacc_mm_s2,
+            cartesian_tolerance_mm=eff_cart_tol_mm,
+            orient_tolerance_rad=eff_orient_tol_rad,
         )
 
     fk = np.asarray(kinematics.forward(measured_q), dtype=np.float64).reshape(-1)
@@ -565,11 +690,6 @@ def plan_ingress_program(
     vec = target_xyz - start_xyz
     length = float(np.linalg.norm(vec))
 
-    v_lin = min(float(cartesian_speed_mm_s) / 1000.0, float(getattr(motion_cfg, "cartesian_speed_m_s", 0.10)))
-    a_lin = min(
-        float(cartesian_mvacc_mm_s2) / 1000.0,
-        float(getattr(motion_cfg, "cartesian_acceleration_m_s2", 0.50)),
-    )
     rot_v_max = min(0.35, float(getattr(motion_cfg, "joint_speed_rad_s", 0.35)) * 0.8)
     rot_a_max = min(1.5, float(getattr(motion_cfg, "joint_acceleration_rad_s2", 1.5)) * 0.8)
     pos_dur = lspb_duration(length, v_lin, a_lin) if length >= LSPB_EPS else 0.0
@@ -631,6 +751,11 @@ def plan_ingress_program(
         expected_start_q=measured_q.copy(),
         program=prog,
         target_flange_xyz_m=target_xyz.copy(),
+        executor="servo_cartesian",
+        cartesian_speed_mm_s=eff_cart_speed_mm_s,
+        cartesian_mvacc_mm_s2=eff_cart_mvacc_mm_s2,
+        cartesian_tolerance_mm=eff_cart_tol_mm,
+        orient_tolerance_rad=eff_orient_tol_rad,
     )
 
 
@@ -638,11 +763,11 @@ def sdk_sim_feedback(
     arm: Any,
     program: Any,
     config: Any,
-    expected_start_q: np.ndarray,
+    expected_start_q: FloatArray,
     *,
-    tcp_offset: Sequence[float] | np.ndarray | None = None,
+    tcp_offset: Sequence[float] | FloatArray | None = None,
     allow_approx_motion: bool | None = None,
-) -> np.ndarray:
+) -> FloatArray:
     """Replay against the controller's virtual robot from the approved start.
 
     The virtual preposition happens only after SDK simulation mode is enabled.
@@ -733,8 +858,7 @@ def sdk_sim_feedback(
                 if segment.kind == "movej":
                     code = arm.set_servo_angle_j(angles=target.tolist(), speed=0, mvacc=0, mvtime=0, is_radian=True)
                 elif segment.kind == "movel":
-                    flange_pose = [*(target * 1000.0).tolist(), *orientation]
-                    pose = pose_flange_to_tcp(flange_pose, offset).tolist()
+                    pose = flange_target_to_tcp_pose(target, offset, default_rpy_rad=orientation)
                     code = arm.set_servo_cartesian(mvpose=pose, speed=0, mvacc=0, mvtime=0, is_radian=True)
                 else:
                     code = 0

@@ -167,13 +167,60 @@ def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
     )
 
 
-def _best_effort_stop(transport: Any) -> None:
-    stop = getattr(transport, "stop", None)
-    if callable(stop):
+def _stop_on_abort(transport: Any, cause: BaseException) -> Any | None:
+    """Request and confirm a real-arm STOP during abnormal exit without masking ``cause``."""
+
+    if not callable(getattr(transport, "stop", None)):
+        return None
+    message = (
+        f"real execution aborted ({type(cause).__name__}: {cause})"
+        if str(cause)
+        else f"real execution aborted ({type(cause).__name__})"
+    )
+    try:
+        return stop_with_fault_report(
+            transport,
+            message,
+            sample_index=0,
+            sent_samples=0,
+            cause=cause,
+        )
+    except Exception:
         try:
-            stop()
+            transport.stop()
         except Exception:
             pass
+        return None
+
+
+def _run_gripper_shutdown(
+    hooks: ManipulationWorkflowHooks,
+    arm: Any,
+    gripper_config: Any,
+    *,
+    hardware_version: int,
+) -> tuple[int, Exception | None]:
+    """Run real end-effector shutdown and return ``(status_code, exception)`` without masking callers."""
+
+    try:
+        raw_code = hooks.shutdown_real_gripper(
+            arm,
+            gripper_config,
+            hardware_version=hardware_version,
+        )
+        return int(raw_code), None
+    except Exception as exc:
+        return 1, exc
+
+
+def _report_gripper_shutdown_issue(shutdown_code: int, shutdown_error: Exception | None) -> None:
+    if shutdown_error is not None:
+        print(
+            f"warning=real gripper shutdown raised {type(shutdown_error).__name__}: {shutdown_error}; "
+            "end-effector release state unconfirmed"
+        )
+    elif shutdown_code != 0:
+        print(f"warning=real gripper shutdown failed with code {shutdown_code}; end-effector release state unconfirmed")
 
 
 def _resolve_real_start_pose(
@@ -190,11 +237,22 @@ def _resolve_real_start_pose(
         if q_home is None:
             raise RuntimeError("servo_j real workflow requires q_home from compiled program")
         extra_kwargs: dict[str, Any] = {}
-        if ingress_plan is not None and _accepts_kwarg(hooks.ensure_program_start, "expected_current_q"):
-            extra_kwargs = {
-                "expected_current_q": ingress_plan.measured_q,
-                "max_drift_rad": request.max_start_drift_rad,
-            }
+        if ingress_plan is not None:
+            if _accepts_kwarg(hooks.ensure_program_start, "expected_current_q"):
+                extra_kwargs["expected_current_q"] = ingress_plan.measured_q
+                extra_kwargs["max_drift_rad"] = request.max_start_drift_rad
+            if ingress_plan.joint_speed_rad_s is not None and _accepts_kwarg(hooks.ensure_program_start, "speed_rad_s"):
+                extra_kwargs["speed_rad_s"] = ingress_plan.joint_speed_rad_s
+            if ingress_plan.joint_mvacc_rad_s2 is not None and _accepts_kwarg(
+                hooks.ensure_program_start, "mvacc_rad_s2"
+            ):
+                extra_kwargs["mvacc_rad_s2"] = ingress_plan.joint_mvacc_rad_s2
+            if ingress_plan.joint_tolerance_rad is not None and _accepts_kwarg(
+                hooks.ensure_program_start, "tolerance_rad"
+            ):
+                extra_kwargs["tolerance_rad"] = ingress_plan.joint_tolerance_rad
+            if _accepts_kwarg(hooks.ensure_program_start, "ingress_plan"):
+                extra_kwargs["ingress_plan"] = ingress_plan
         return hooks.ensure_program_start(
             transport,
             q_home,
@@ -202,11 +260,28 @@ def _resolve_real_start_pose(
             **extra_kwargs,
         )
     extra_kwargs = {}
-    if ingress_plan is not None and _accepts_kwarg(hooks.ensure_cartesian_program_start, "expected_current_q"):
-        extra_kwargs = {
-            "expected_current_q": ingress_plan.measured_q,
-            "max_drift_rad": request.max_start_drift_rad,
-        }
+    if ingress_plan is not None:
+        if _accepts_kwarg(hooks.ensure_cartesian_program_start, "expected_current_q"):
+            extra_kwargs["expected_current_q"] = ingress_plan.measured_q
+            extra_kwargs["max_drift_rad"] = request.max_start_drift_rad
+        if ingress_plan.cartesian_speed_mm_s is not None and _accepts_kwarg(
+            hooks.ensure_cartesian_program_start, "speed_mm_s"
+        ):
+            extra_kwargs["speed_mm_s"] = ingress_plan.cartesian_speed_mm_s
+        if ingress_plan.cartesian_mvacc_mm_s2 is not None and _accepts_kwarg(
+            hooks.ensure_cartesian_program_start, "mvacc_mm_s2"
+        ):
+            extra_kwargs["mvacc_mm_s2"] = ingress_plan.cartesian_mvacc_mm_s2
+        if ingress_plan.cartesian_tolerance_mm is not None and _accepts_kwarg(
+            hooks.ensure_cartesian_program_start, "tolerance_mm"
+        ):
+            extra_kwargs["tolerance_mm"] = ingress_plan.cartesian_tolerance_mm
+        if ingress_plan.orient_tolerance_rad is not None and _accepts_kwarg(
+            hooks.ensure_cartesian_program_start, "orient_tolerance_rad"
+        ):
+            extra_kwargs["orient_tolerance_rad"] = ingress_plan.orient_tolerance_rad
+        if _accepts_kwarg(hooks.ensure_cartesian_program_start, "ingress_plan"):
+            extra_kwargs["ingress_plan"] = ingress_plan
     hooks.ensure_cartesian_program_start(
         transport,
         np.asarray(hooks.home_xyz_m(config), dtype=np.float64),
@@ -275,6 +350,7 @@ def _approve_and_execute_real(
 
     mirror_session: RealMirrorSession | None = None
     servo_active = False
+    gripper_prepared = False
     try:
         if request.visual:
             if hooks.start_mirror is None:
@@ -317,6 +393,7 @@ def _approve_and_execute_real(
             config.gripper,
             hardware_version=int(request.vacuum_hardware_version),
         )
+        gripper_prepared = True
         switch_ctx = (
             kinematics.sync_hardware_switches(arm)
             if request.executor == "servo_cartesian"
@@ -324,44 +401,57 @@ def _approve_and_execute_real(
             and callable(getattr(arm, "set_allow_approx_motion", None))
             else nullcontext()
         )
-        try:
-            with switch_ctx:
-                execution = hooks.execute_real(
-                    approved,
-                    transport=transport,
-                    bindings=ExecutionBindings(
-                        robot_key=config.robot.key,
-                        serial_number=serial,
-                        config_sha256=config.sha256,
-                        urdf_sha256=urdf_hash,
-                        calibration_sha256=calibration_hash,
-                        scene_sha256=scene_hash,
-                    ),
-                    confirm_real=True,
-                    runtime_monitor=lambda q, stage: gate.runtime_monitor(
-                        q,
-                        stage,
-                        gripper_drive=current_drive[0],
-                        include_collision=False,
-                    ),
-                    gripper_sender=gripper_sender,
-                    on_tick=mirror_session.on_tick if mirror_session is not None else None,
-                    not_ready_codes=frozenset((9,)),
-                )
+        with switch_ctx:
+            execution = hooks.execute_real(
+                approved,
+                transport=transport,
+                bindings=ExecutionBindings(
+                    robot_key=config.robot.key,
+                    serial_number=serial,
+                    config_sha256=config.sha256,
+                    urdf_sha256=urdf_hash,
+                    calibration_sha256=calibration_hash,
+                    scene_sha256=scene_hash,
+                ),
+                confirm_real=True,
+                runtime_monitor=lambda q, stage: gate.runtime_monitor(
+                    q,
+                    stage,
+                    gripper_drive=current_drive[0],
+                    include_collision=False,
+                ),
+                gripper_sender=gripper_sender,
+                on_tick=mirror_session.on_tick if mirror_session is not None else None,
+                not_ready_codes=frozenset((9,)),
+            )
+        servo_active = False
+        shutdown_code, shutdown_error = _run_gripper_shutdown(
+            hooks,
+            arm,
+            config.gripper,
+            hardware_version=int(request.vacuum_hardware_version),
+        )
+        gripper_prepared = False
+        hooks.print_real_execution_summary(execution)
+        _report_gripper_shutdown_issue(shutdown_code, shutdown_error)
+        if mirror_session is not None:
+            mirror_session.hold_after_execution()
+        return 0 if (execution.completed and shutdown_error is None and shutdown_code == 0) else 1
+    except BaseException as exc:
+        if servo_active:
             servo_active = False
-        finally:
-            hooks.shutdown_real_gripper(
+            stop_report = _stop_on_abort(transport, exc)
+            if stop_report is not None:
+                hooks.print_real_execution_summary(stop_report)
+        if gripper_prepared:
+            gripper_prepared = False
+            shutdown_code, shutdown_error = _run_gripper_shutdown(
+                hooks,
                 arm,
                 config.gripper,
                 hardware_version=int(request.vacuum_hardware_version),
             )
-        hooks.print_real_execution_summary(execution)
-        if mirror_session is not None:
-            mirror_session.hold_after_execution()
-        return 0 if execution.completed else 1
-    except Exception:
-        if servo_active:
-            _best_effort_stop(transport)
+            _report_gripper_shutdown_issue(shutdown_code, shutdown_error)
         raise
     finally:
         if mirror_session is not None:
@@ -456,10 +546,21 @@ def run_manipulation_workflow(
 
         shadow: Any = None
         stages: Any = None
+        shadow_drives: Any = None
+
+        def _extract_shadow(target_program: Any) -> tuple[FloatArray, tuple[str, ...], FloatArray | None]:
+            shadow_tl_fn = getattr(gate, "shadow_timeline", None)
+            if callable(shadow_tl_fn):
+                tl = shadow_tl_fn(target_program)
+                drives = tl.gripper_drive if bool(getattr(tl, "has_actuated_gripper", False)) else None
+                return tl.q_rad, tl.stages, drives
+            q_stream, stgs = gate.shadow_joint_stream(target_program)
+            return q_stream, stgs, None
+
         ingress_plan: IngressPlan | None = None
         ingress_preflight: Any = None
         if request.mode == "sdk-sim":
-            shadow, stages = gate.shadow_joint_stream(program)
+            shadow, stages, shadow_drives = _extract_shadow(program)
             start_q: FloatArray = shadow[0].copy()
         else:
             home_xyz = np.asarray(hooks.home_xyz_m(config), dtype=np.float64)
@@ -499,6 +600,10 @@ def run_manipulation_workflow(
                     if ingress_plan.target_flange_xyz_m is None
                     else np.asarray(ingress_plan.target_flange_xyz_m, dtype=np.float64).tolist()
                 ),
+                "joint_speed_rad_s": ingress_plan.joint_speed_rad_s,
+                "joint_mvacc_rad_s2": ingress_plan.joint_mvacc_rad_s2,
+                "cartesian_speed_mm_s": ingress_plan.cartesian_speed_mm_s,
+                "cartesian_mvacc_mm_s2": ingress_plan.cartesian_mvacc_mm_s2,
                 "program_sha256": None if ingress_preflight is None else ingress_preflight.program_sha256,
                 "passed": ingress_passed,
                 "preflight": None if ingress_preflight is None else ingress_preflight.to_dict(),
@@ -515,7 +620,7 @@ def run_manipulation_workflow(
         evidence: Any = None
         if request.executor == "servo_cartesian" or request.mode == "sdk-sim":
             if shadow is None or stages is None:
-                shadow, stages = gate.shadow_joint_stream(program)
+                shadow, stages, shadow_drives = _extract_shadow(program)
             firmware = hooks.sdk_sim_feedback(
                 arm,
                 program,
@@ -524,6 +629,9 @@ def run_manipulation_workflow(
                 tcp_offset=tcp_offset,
                 allow_approx_motion=config.motion.allow_approx_motion,
             )
+            sdk_val_kwargs: dict[str, Any] = {}
+            if _accepts_kwarg(hooks.validate_sdk_simulation, "gripper_drives"):
+                sdk_val_kwargs["gripper_drives"] = shadow_drives
             evidence = hooks.validate_sdk_simulation(
                 robot_key=config.robot.key,
                 serial_number=serial,
@@ -538,6 +646,7 @@ def run_manipulation_workflow(
                 allowed_collision=gate.collision_allowed,
                 joint_lower_rad=gate.joint_lower_rad,
                 joint_upper_rad=gate.joint_upper_rad,
+                **sdk_val_kwargs,
             )
             evidence_path = hooks.resolve_sdk_evidence_path(
                 request.report,
@@ -592,7 +701,7 @@ def run_manipulation_workflow(
             ingress_preflight=ingress_preflight,
             on_ingress_error=_record_ingress_failure,
         )
-    except Exception:
+    except BaseException:
         if preflight is not None and not report_written:
             hooks.write_json(request.report, preflight.to_dict())
         raise

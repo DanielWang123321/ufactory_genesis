@@ -52,6 +52,7 @@ from ufactory.kinematics.controller_fk import (
 from ufactory.kinematics.tcp_offset import read_tcp_offset
 from ufactory.robots.paths import kinematics_user_dir
 from ufactory.robots.registry import get_robot_profile, joint_names, robot_name_for_controller
+from ufactory.types import FloatArray
 
 
 def _validate_robot_ipv4(value: str, *, parser: argparse.ArgumentParser) -> str:
@@ -64,7 +65,7 @@ def _validate_robot_ipv4(value: str, *, parser: argparse.ArgumentParser) -> str:
     return str(address)
 
 
-def _read_world_offset(arm: Any, timeout_s: float = 2.0, poll_s: float = 0.05) -> np.ndarray:
+def _read_world_offset(arm: Any, timeout_s: float = 2.0, poll_s: float = 0.05) -> FloatArray:
     """``arm.world_offset`` once the rich report has delivered it (all-zero until then)."""
     deadline = time.monotonic() + timeout_s
     offset = np.zeros(6)

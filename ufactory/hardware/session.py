@@ -27,6 +27,7 @@ from ufactory.hardware.xarm import (
 from ufactory.kinematics.tcp_offset import read_tcp_offset
 from ufactory.robots.registry import get_robot_profile
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
+from ufactory.types import FloatArray
 
 DEFAULT_GRAVITY_DIRECTION = [0.0, 0.0, -1.0]
 MOVE_STRATEGY_AXIS_SEQUENTIAL = "axis-sequential"
@@ -164,7 +165,7 @@ def sdk_path_z_reasons(
     return reasons
 
 
-def read_session_q_for_path(session: Any, dof: int) -> tuple[np.ndarray | None, str | None]:
+def read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
     """Read joint angles for path preflight, failing closed with a reason on malformed or non-finite values."""
     try:
         raw = session.get_joint_states()
@@ -233,11 +234,11 @@ def controller_tool_z_issues(
 @dataclass
 class HoldTimeSeriesSample:
     t_s: float
-    q: np.ndarray
-    qvel: np.ndarray
-    tau: np.ndarray
-    current: np.ndarray
-    tau_direct: np.ndarray | None = None
+    q: FloatArray
+    qvel: FloatArray
+    tau: FloatArray
+    current: FloatArray
+    tau_direct: FloatArray | None = None
 
 
 @dataclass
@@ -251,21 +252,21 @@ class RealRobotSample:
     evaluate physical motor torque ``Kt * I`` against the static friction band.
     """
 
-    q: np.ndarray
-    qvel: np.ndarray
-    tau: np.ndarray
+    q: FloatArray
+    qvel: FloatArray
+    tau: FloatArray
     settled: bool
-    tau_median: np.ndarray | None = None
-    tau_std: np.ndarray | None = None
-    tau_min: np.ndarray | None = None
-    tau_max: np.ndarray | None = None
-    tau_direct: np.ndarray | None = None
-    tau_direct_std: np.ndarray | None = None
-    current: np.ndarray | None = None
-    current_median: np.ndarray | None = None
-    current_std: np.ndarray | None = None
-    current_min: np.ndarray | None = None
-    current_max: np.ndarray | None = None
+    tau_median: FloatArray | None = None
+    tau_std: FloatArray | None = None
+    tau_min: FloatArray | None = None
+    tau_max: FloatArray | None = None
+    tau_direct: FloatArray | None = None
+    tau_direct_std: FloatArray | None = None
+    current: FloatArray | None = None
+    current_median: FloatArray | None = None
+    current_std: FloatArray | None = None
+    current_min: FloatArray | None = None
+    current_max: FloatArray | None = None
     n_samples: int = 1
     duration_s: float = 0.0
 
@@ -284,7 +285,7 @@ def _validate_joint_vector(
     dof: int,
     exact_length: bool,
     label: str,
-) -> np.ndarray:
+) -> FloatArray:
     """Validate and copy a joint-space vector of at least (or exact) ``dof`` finite floats."""
     if values is None or isinstance(values, (str, bytes)):
         raise RuntimeError(f"invalid {label}: {type(values).__name__}")
@@ -331,7 +332,7 @@ def build_axis_sequential_waypoints(
     target_q: Sequence[float] | npt.NDArray[Any],
     *,
     atol: float = 1e-9,
-) -> list[np.ndarray]:
+) -> list[FloatArray]:
     """Build waypoints that move J1..Jn one axis at a time."""
     start = np.asarray(start_q, dtype=np.float64).reshape(-1)
     target = np.asarray(target_q, dtype=np.float64).reshape(-1)
@@ -339,7 +340,7 @@ def build_axis_sequential_waypoints(
         raise ValueError(f"start_q shape {start.shape} does not match target_q shape {target.shape}")
 
     current = start.copy()
-    waypoints: list[np.ndarray] = []
+    waypoints: list[FloatArray] = []
     for idx in range(target.size):
         if abs(float(current[idx] - target[idx])) <= atol:
             continue
@@ -354,7 +355,7 @@ def build_motion_waypoints(
     target_q: Sequence[float] | npt.NDArray[Any],
     *,
     strategy: str = MOVE_STRATEGY_DIRECT,
-) -> list[np.ndarray]:
+) -> list[FloatArray]:
     """Build real-robot motion waypoints for a named movement strategy."""
     target = np.asarray(target_q, dtype=np.float64).reshape(-1)
     if strategy == MOVE_STRATEGY_AXIS_SEQUENTIAL:
@@ -518,7 +519,7 @@ class RealRobotSession:
         if code == 0:
             print(f"report_tau_or_i: {tau_or_i} (0=torque Nm)")
 
-    def get_joint_states(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def get_joint_states(self) -> tuple[FloatArray, FloatArray, FloatArray]:
         raw = self.arm.get_joint_states(is_radian=True, num=3)
         if not isinstance(raw, tuple) or len(raw) != 2:
             raise RuntimeError(f"invalid get_joint_states response: {type(raw).__name__}")
@@ -534,7 +535,7 @@ class RealRobotSession:
         effort = _validate_joint_vector(states[2], dof=self.dof, exact_length=False, label="joint efforts")
         return pos, vel, effort
 
-    def get_joints_torque(self) -> np.ndarray | None:
+    def get_joints_torque(self) -> FloatArray | None:
         """Read direct joint torque API when available.
 
         Some firmware/SDK combinations expose both ``get_joint_states(...,
@@ -549,11 +550,11 @@ class RealRobotSession:
             return None
         return np.asarray(tau[: self.dof], dtype=np.float64)
 
-    def get_joint_currents(self) -> np.ndarray:
+    def get_joint_currents(self) -> FloatArray:
         """Read per-joint servo current (A) from the SDK report stream."""
         return np.asarray(self.arm.currents[: self.dof], dtype=np.float64)
 
-    def get_joint_currents_optional(self) -> np.ndarray | None:
+    def get_joint_currents_optional(self) -> FloatArray | None:
         """Read per-joint servo current (A) when the SDK report stream exposes valid floats."""
         raw = getattr(self.arm, "currents", None)
         if raw is None or isinstance(raw, (str, bytes)):
@@ -596,11 +597,11 @@ class RealRobotSession:
     ) -> RealRobotSample:
         """Collect multiple steady-state samples and return robust statistics."""
         deadline = time.monotonic() + max(0.0, duration_s)
-        qs: list[np.ndarray] = []
-        qvels: list[np.ndarray] = []
-        efforts: list[np.ndarray] = []
-        direct_torques: list[np.ndarray] = []
-        currents: list[np.ndarray] = []
+        qs: list[FloatArray] = []
+        qvels: list[FloatArray] = []
+        efforts: list[FloatArray] = []
+        direct_torques: list[FloatArray] = []
+        currents: list[FloatArray] = []
 
         while True:
             q, qvel, tau = self.get_joint_states()

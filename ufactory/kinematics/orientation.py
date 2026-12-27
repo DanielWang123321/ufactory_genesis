@@ -25,7 +25,7 @@ def wrap_angle_deg(angle_deg: float) -> float:
     return (float(angle_deg) + 180.0) % 360.0 - 180.0
 
 
-def wrap_rpy_diff_rad(diff: Sequence[float] | np.ndarray) -> np.ndarray:
+def wrap_rpy_diff_rad(diff: Sequence[float] | FloatArray) -> FloatArray:
     """Wrap element-wise Euler angle differences (rad) into ``[-pi, pi)``."""
     arr = np.asarray(diff, dtype=np.float64)
     return (arr + math.pi) % (2.0 * math.pi) - math.pi

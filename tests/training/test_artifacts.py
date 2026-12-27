@@ -333,3 +333,69 @@ def test_validated_rsl_loader_rejects_config_before_deserialization(
     with pytest.raises(ArtifactError, match="training config hash mismatch"):
         validate_and_load_rsl_checkpoint(checkpoint, config_path)
     assert called is False
+
+
+@pytest.mark.parametrize("action_dim", [4, 7])
+def test_checkpoint_manifest_separates_robot_dof_from_action_dim(tmp_path: Path, action_dim: int) -> None:
+    config_path = tmp_path / f"config_{action_dim}.yaml"
+    write_training_config(
+        config_path,
+        task="push_box",
+        robot_key="xarm6_1305",
+        env={"num_obs": 32, "num_actions": action_dim},
+        reward={},
+        robot={"joint_names": [f"joint{i}" for i in range(1, 7)]},
+        train={},
+    )
+    checkpoint = tmp_path / f"model_{action_dim}.pt"
+    checkpoint.write_bytes(b"checkpoint fixture")
+    artifact = load_training_config(config_path)
+    manifest_path = write_checkpoint_manifest(
+        checkpoint,
+        training_config=artifact,
+        executor_action_contract="cartesian_delta",
+    )
+    _cfg, manifest = validate_checkpoint_artifacts(checkpoint, config_path)
+    assert manifest.dof == 6
+    assert manifest.action_dim == action_dim
+
+    # Tampering manifest dof to action_dim (when action_dim != 6) must fail validation.
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["dof"] = action_dim
+    manifest_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    with pytest.raises(ArtifactError, match="robot dof"):
+        validate_checkpoint_artifacts(checkpoint, config_path)
+
+
+def test_checkpoint_manifest_rejects_inconsistent_or_missing_robot_dof(tmp_path: Path) -> None:
+    # Conflicting robot.dof vs len(robot.joint_names)
+    bad_conflict = tmp_path / "conflict.yaml"
+    write_training_config(
+        bad_conflict,
+        task="custom",
+        robot_key="xarm6_1305",
+        env={"num_obs": 12, "num_actions": 4},
+        reward={},
+        robot={"dof": 7, "joint_names": [f"joint{i}" for i in range(1, 7)]},
+        train={},
+    )
+    ckpt = tmp_path / "m.pt"
+    ckpt.write_bytes(b"ckpt")
+    with pytest.raises(ArtifactError, match="does not match len"):
+        write_checkpoint_manifest(
+            ckpt, training_config=load_training_config(bad_conflict), executor_action_contract="a"
+        )
+
+    # Unknown robot_key with no robot.dof or robot.joint_names cannot silently fall back to num_actions.
+    bad_missing = tmp_path / "missing.yaml"
+    write_training_config(
+        bad_missing,
+        task="custom",
+        robot_key="unknown_custom_arm",
+        env={"num_obs": 12, "num_actions": 4},
+        reward={},
+        robot={},
+        train={},
+    )
+    with pytest.raises(ArtifactError, match="cannot determine robot physical dof"):
+        write_checkpoint_manifest(ckpt, training_config=load_training_config(bad_missing), executor_action_contract="a")

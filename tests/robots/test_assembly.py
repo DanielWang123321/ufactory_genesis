@@ -415,7 +415,12 @@ def test_mesh_resolution_and_canonical_bytes_follow_retargeted_symlink(tmp_path:
     first.write_bytes(b"first")
     second.write_bytes(b"second")
     link = tmp_path / "shared.stl"
-    link.symlink_to(first)
+    try:
+        link.symlink_to(first)
+    except OSError as exc:
+        if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symlink privilege unavailable")
+        raise
     urdf = tmp_path / "sample.urdf"
     urdf.write_text(
         '<robot name="sample"><link name="base"><visual><geometry>'

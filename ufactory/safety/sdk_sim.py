@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Callable
@@ -69,6 +70,7 @@ def validate_sdk_simulation(
     allowed_collision: Callable[[CollisionResult, str], bool] | None = None,
     joint_lower_rad: FloatArray | None = None,
     joint_upper_rad: FloatArray | None = None,
+    gripper_drives: Sequence[float | None] | FloatArray | None = None,
     created_at_unix_s: float | None = None,
 ) -> SdkSimulationEvidence:
     """Compare host shadow and firmware feedback and recheck every sample.
@@ -89,6 +91,24 @@ def validate_sdk_simulation(
         failures.append("shadow, firmware, and stage timelines must have identical dimensions")
     if not np.all(np.isfinite(shadow)) or not np.all(np.isfinite(firmware)):
         failures.append("SDK simulation streams contain NaN or infinity")
+    resolved_drives: list[float | None] | None = None
+    if gripper_drives is not None:
+        raw_drives = list(gripper_drives)
+        if shadow.ndim != 2 or len(raw_drives) != len(shadow):
+            failures.append("gripper_drives timeline must match shadow stream length")
+        else:
+            parsed_drives: list[float | None] = []
+            for idx, item in enumerate(raw_drives):
+                if item is None:
+                    parsed_drives.append(None)
+                else:
+                    val = float(item)
+                    if not math.isfinite(val):
+                        failures.append(f"gripper_drives contains non-finite value at sample {idx}")
+                        break
+                    parsed_drives.append(val)
+            else:
+                resolved_drives = parsed_drives
     self_motion_allowed = shadow.ndim == 2 and shadow.shape[1] > TASK_SPACE_DOF
     max_joint_error = math.inf
     max_ee_error = math.inf
@@ -176,12 +196,20 @@ def validate_sdk_simulation(
                                 rotation_errors.append(_quaternion_angle(host_quat, fw_quat))
                         else:
                             orientation_missing = True
+            drive = resolved_drives[index] if resolved_drives is not None else None
             check_all = getattr(collision, "check_all", None)
-            results = (
-                tuple(check_all(firmware_q, stage=stage))
-                if check_all is not None
-                else (collision.check(firmware_q, stage=stage),)
-            )
+            if drive is not None:
+                results = (
+                    tuple(check_all(firmware_q, stage=stage, gripper_drive=drive))
+                    if check_all is not None
+                    else (collision.check(firmware_q, stage=stage, gripper_drive=drive),)
+                )
+            else:
+                results = (
+                    tuple(check_all(firmware_q, stage=stage))
+                    if check_all is not None
+                    else (collision.check(firmware_q, stage=stage),)
+                )
             for result in results:
                 distance_m = float(result.min_distance_m)
                 if not math.isfinite(distance_m):

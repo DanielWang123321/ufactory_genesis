@@ -23,8 +23,9 @@ from ufactory.hardware.xarm import (
     verify_stationary_ready,
 )
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
-from ufactory.kinematics.tcp_offset import pose_flange_to_tcp
+from ufactory.kinematics.tcp_offset import flange_target_to_tcp_pose, pose_flange_to_tcp
 from ufactory.safety.interfaces import ArmState
+from ufactory.types import FloatArray
 
 
 class XArmTransport:
@@ -45,7 +46,7 @@ class XArmTransport:
         cartesian_orientation_rpy_rad: tuple[float, float, float] = GRIPPER_DOWN_RPY_RAD,
         speed: float = 0.0,
         acceleration: float = 0.0,
-        tcp_offset: Sequence[float] | np.ndarray | None = None,
+        tcp_offset: Sequence[float] | FloatArray | None = None,
     ) -> None:
         self.arm = arm
         self.robot_key = robot_key
@@ -74,10 +75,17 @@ class XArmTransport:
         return [float(v) for v in pose_flange_to_tcp(flange, self.tcp_offset)]
 
     def read_state(self) -> ArmState:
+        """Read joint angles and controller status.
+
+        Note: ``monotonic_ns`` records host-side completion time when the SDK
+        call returns, because ``xarm-python-sdk`` does not expose a controller
+        acquisition timestamp for telemetry packets.
+        """
         code, angles = self.arm.get_servo_angle(is_radian=True)
         axis = int(getattr(self.arm, "axis", 0) or 0)
+        q: FloatArray
         if code != 0:
-            q = np.full(max(axis, 1), np.nan)
+            q = np.full(max(axis, 1), np.nan, dtype=np.float64)
         else:
             # xArm SDK often returns a padded 7-vector even for 6-axis arms.
             q = np.asarray(angles, dtype=np.float64).reshape(-1)
@@ -96,7 +104,7 @@ class XArmTransport:
             robot_key=self.robot_key,
         )
 
-    def send_joint_target(self, q_rad: np.ndarray) -> int:
+    def send_joint_target(self, q_rad: FloatArray) -> int:
         q = np.asarray(q_rad, dtype=np.float64).reshape(-1)
         return int(
             self.arm.set_servo_angle_j(
@@ -108,14 +116,12 @@ class XArmTransport:
             )
         )
 
-    def send_cartesian_target(self, pose: np.ndarray) -> int:
-        target = np.asarray(pose, dtype=np.float64).reshape(-1)
-        if target.size == 3:
-            command = self.flange_to_command_pose(target)
-        elif target.size == 6:
-            command = self.flange_to_command_pose(target[:3], target[3:])
-        else:
-            raise ValueError("Cartesian target must contain xyz or xyz+rpy")
+    def send_cartesian_target(self, pose: FloatArray) -> int:
+        command = flange_target_to_tcp_pose(
+            pose,
+            self.tcp_offset,
+            default_rpy_rad=self.cartesian_orientation_rpy_rad,
+        )
         return int(
             self.arm.set_servo_cartesian(
                 mvpose=command,
@@ -190,7 +196,7 @@ class XArmTransport:
 
     def preposition_joints(
         self,
-        q_rad: np.ndarray,
+        q_rad: FloatArray,
         *,
         speed_rad_s: float = 0.35,
         mvacc_rad_s2: float = 2.0,
@@ -230,7 +236,7 @@ class XArmTransport:
 
     def preposition_cartesian(
         self,
-        xyz_m: np.ndarray,
+        xyz_m: FloatArray,
         *,
         rpy_rad: tuple[float, float, float] | None = None,
         speed_mm_s: float = 100.0,
@@ -293,7 +299,7 @@ class XArmTransport:
         if int(mode) == MODE_SERVO and int(getattr(self.arm, "mode", MODE_SERVO)) != MODE_SERVO:
             raise RuntimeError(f"controller did not report MODE_SERVO ({MODE_SERVO}) after 0.5 s settle")
 
-    def prime_joint_stream(self, q_rad: np.ndarray, *, stop_on_error: bool = True) -> None:
+    def prime_joint_stream(self, q_rad: FloatArray, *, stop_on_error: bool = True) -> None:
         """Prime MODE_SERVO with the first joint target before timed streaming."""
 
         if (

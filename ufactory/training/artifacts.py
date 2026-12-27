@@ -17,6 +17,7 @@ from typing import Any
 
 import yaml
 
+from ufactory.robots.registry import get_robot_profile
 from ufactory.training.env_protocol import SUPPORTED_FRAMEWORKS, normalize_framework_name
 
 
@@ -273,6 +274,44 @@ def _code_version() -> str:
         return "unknown"
 
 
+def _resolve_robot_dof(training_config: Mapping[str, Any]) -> int:
+    """Resolve physical robot DOF independently from policy ``num_actions``."""
+
+    robot = training_config["robot"]
+    raw_dof = robot.get("dof")
+    raw_joints = robot.get("joint_names")
+    explicit_dof: int | None = None
+    if raw_dof is not None:
+        if isinstance(raw_dof, bool) or not isinstance(raw_dof, int) or raw_dof < 1:
+            raise ArtifactError(f"training config robot.dof must be a positive integer, got {raw_dof!r}")
+        explicit_dof = int(raw_dof)
+    joints_dof: int | None = None
+    if raw_joints is not None:
+        if not isinstance(raw_joints, list | tuple) or not all(
+            isinstance(name, str) and name.strip() for name in raw_joints
+        ):
+            raise ArtifactError("training config robot.joint_names must be a sequence of non-empty strings")
+        if len(raw_joints) > 0:
+            joints_dof = len(raw_joints)
+    if explicit_dof is not None and joints_dof is not None and explicit_dof != joints_dof:
+        raise ArtifactError(
+            f"training config robot.dof ({explicit_dof}) does not match len(robot.joint_names) ({joints_dof})"
+        )
+    if explicit_dof is not None:
+        return explicit_dof
+    if joints_dof is not None:
+        return joints_dof
+    robot_key = str(training_config.get("robot_key", "")).strip()
+    if robot_key:
+        try:
+            return int(get_robot_profile(robot_key).dof)
+        except KeyError:
+            pass
+    raise ArtifactError(
+        "cannot determine robot physical dof: provide robot.dof, non-empty robot.joint_names, or a known robot_key"
+    )
+
+
 def write_checkpoint_manifest(
     checkpoint_path: str | Path,
     *,
@@ -299,12 +338,11 @@ def write_checkpoint_manifest(
         vec_norm_sha = _file_sha256(vec_norm)
 
     env = training_config["env"]
-    robot = training_config["robot"]
     manifest = CheckpointManifest(
         schema_version=1,
         task=str(training_config["task"]),
         robot_key=str(training_config["robot_key"]),
-        dof=int(env.get("num_actions", len(robot.get("joint_names", ())))),
+        dof=_resolve_robot_dof(training_config),
         observation_dim=int(env["num_obs"]),
         action_dim=int(env["num_actions"]),
         executor_action_contract=str(executor_action_contract),
@@ -472,6 +510,9 @@ def validate_checkpoint_artifacts(
             failures.append(f"runtime config body ({', '.join(mismatched_keys)})")
     if int(env["num_obs"]) != manifest.observation_dim or int(env["num_actions"]) != manifest.action_dim:
         failures.append("observation/action dimensions")
+    expected_dof = _resolve_robot_dof(config)
+    if manifest.dof != expected_dof:
+        failures.append("robot dof")
     if failures:
         raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
     return config, manifest

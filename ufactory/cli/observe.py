@@ -53,6 +53,7 @@ from ufactory.kinematics.calibration import (
 )
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.types import FloatArray
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -95,14 +96,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_session_q_for_path(session: Any, dof: int) -> tuple[np.ndarray | None, str | None]:
+def _read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
     return read_session_q_for_path(session, dof)
 
 
 def _sdk_path_z_reasons_observe(
     session: Any,
-    start_q: np.ndarray,
-    target_q: np.ndarray,
+    start_q: FloatArray,
+    target_q: FloatArray,
     *,
     z_min_mm: float,
     steps: int = 10,
@@ -112,14 +113,14 @@ def _sdk_path_z_reasons_observe(
 
 def _check_observe_segment_path(
     session: Any,
-    start_q: np.ndarray,
-    target_q: np.ndarray,
+    start_q: FloatArray,
+    target_q: FloatArray,
     *,
     phase: str,
     from_pose: str,
     to_pose: str,
-    joint_lower: np.ndarray,
-    joint_upper: np.ndarray,
+    joint_lower: FloatArray,
+    joint_upper: FloatArray,
     z_min_mm: float,
 ) -> dict[str, Any]:
     waypoints = build_motion_waypoints(start_q, target_q, strategy=MOVE_STRATEGY_DIRECT)
@@ -191,7 +192,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     json_path = Path(args.summary_json) if args.summary_json else csv_path.with_suffix(".summary.json")
 
     # Every joint target this run can command, checked before anything is configured or moved.
-    targets: list[tuple[str, np.ndarray]] = [("home", np.asarray(runtime.arm.home_qpos, dtype=np.float64))]
+    targets: list[tuple[str, FloatArray]] = [("home", np.asarray(runtime.arm.home_qpos, dtype=np.float64))]
     for pose_name in pose_names:
         targets.append((pose_name, select_pose_q(configs, pose_name)))
         if "chain" in contexts:

@@ -19,8 +19,11 @@ from typing import Any
 
 import numpy as np
 
+from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
 from ufactory.kinematics.orientation import matrix_to_rpy as matrix_to_rpy
+from ufactory.kinematics.orientation import quat_xyzw_to_rotation as quat_xyzw_to_rotation
 from ufactory.kinematics.orientation import rpy_matrix as rpy_matrix
+from ufactory.types import FloatArray
 
 _TCP_OFFSET_LEN = 6
 
@@ -120,7 +123,7 @@ def ensure_tcp_offset_reported(
     _raise_if_tcp_offset_unreported(arm, sdk_version=sdk_version, sync_rpc=sync_rpc)
 
 
-def _as_pose6(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarray:
+def _as_pose6(values: Sequence[float] | FloatArray, *, name: str) -> FloatArray:
     arr = np.asarray(values, dtype=np.float64).reshape(-1)
     if arr.size != _TCP_OFFSET_LEN:
         raise ValueError(f"{name} must have length {_TCP_OFFSET_LEN}, got {arr.size}")
@@ -129,7 +132,7 @@ def _as_pose6(values: Sequence[float] | np.ndarray, *, name: str) -> np.ndarray:
     return arr.copy()
 
 
-def pose_to_matrix(pose_mm_rpy: Sequence[float] | np.ndarray) -> np.ndarray:
+def pose_to_matrix(pose_mm_rpy: Sequence[float] | FloatArray) -> FloatArray:
     """Build a 4x4 transform from ``[x_mm, y_mm, z_mm, roll, pitch, yaw]``."""
     pose = _as_pose6(pose_mm_rpy, name="pose")
     matrix = np.eye(4, dtype=np.float64)
@@ -138,7 +141,7 @@ def pose_to_matrix(pose_mm_rpy: Sequence[float] | np.ndarray) -> np.ndarray:
     return matrix
 
 
-def matrix_to_pose(matrix: np.ndarray) -> np.ndarray:
+def matrix_to_pose(matrix: FloatArray) -> FloatArray:
     """Convert a 4x4 transform to ``[x_mm, y_mm, z_mm, roll, pitch, yaw]``."""
     t = np.asarray(matrix, dtype=np.float64).reshape(4, 4)
     roll, pitch, yaw = matrix_to_rpy(t[:3, :3])
@@ -146,18 +149,45 @@ def matrix_to_pose(matrix: np.ndarray) -> np.ndarray:
 
 
 def pose_flange_to_tcp(
-    pose_flange_mm_rpy: Sequence[float] | np.ndarray,
-    tcp_offset: Sequence[float] | np.ndarray,
-) -> np.ndarray:
+    pose_flange_mm_rpy: Sequence[float] | FloatArray,
+    tcp_offset: Sequence[float] | FloatArray,
+) -> FloatArray:
     """Apply firmware TCP offset: ``T_tcp = T_flange @ T_offset``."""
     offset = _as_pose6(tcp_offset, name="tcp_offset")
     return matrix_to_pose(pose_to_matrix(pose_flange_mm_rpy) @ pose_to_matrix(offset))
 
 
+def flange_target_to_tcp_pose(
+    target: Sequence[float] | FloatArray,
+    tcp_offset: Sequence[float] | FloatArray,
+    *,
+    default_rpy_rad: Sequence[float] = GRIPPER_DOWN_RPY_RAD,
+) -> list[float]:
+    """Convert a flange target (``xyz``, ``xyz+rpy``, or ``xyz+quat_xyzw`` in meters) to controller TCP pose.
+
+    Returns ``[x_mm, y_mm, z_mm, roll_rad, pitch_rad, yaw_rad]`` in the controller TCP frame.
+    """
+    arr = np.asarray(target, dtype=np.float64).reshape(-1)
+    if arr.size not in (3, 6, 7):
+        raise ValueError("Cartesian target must contain 3 (xyz), 6 (xyz+rpy), or 7 (xyz+quat_xyzw) values")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("Cartesian target must contain only finite values")
+    if arr.size == 3:
+        rpy = tuple(float(v) for v in default_rpy_rad)
+        if len(rpy) != 3 or not all(np.isfinite(rpy)):
+            raise ValueError("default_rpy_rad must contain 3 finite values")
+    elif arr.size == 6:
+        rpy = (float(arr[3]), float(arr[4]), float(arr[5]))
+    else:
+        rpy = matrix_to_rpy(quat_xyzw_to_rotation(arr[3:7]))
+    flange = [*(arr[:3] * 1000.0).tolist(), *rpy]
+    return [float(v) for v in pose_flange_to_tcp(flange, tcp_offset)]
+
+
 def pose_tcp_to_flange(
-    pose_tcp_mm_rpy: Sequence[float] | np.ndarray,
-    tcp_offset: Sequence[float] | np.ndarray,
-) -> np.ndarray:
+    pose_tcp_mm_rpy: Sequence[float] | FloatArray,
+    tcp_offset: Sequence[float] | FloatArray,
+) -> FloatArray:
     """Remove firmware TCP offset: ``T_flange = T_tcp @ inv(T_offset)``."""
     offset = _as_pose6(tcp_offset, name="tcp_offset")
     return matrix_to_pose(pose_to_matrix(pose_tcp_mm_rpy) @ np.linalg.inv(pose_to_matrix(offset)))
@@ -169,7 +199,7 @@ def read_tcp_offset(
     timeout_s: float = 2.0,
     poll_s: float = 0.05,
     sdk_version: str | None = None,
-) -> np.ndarray:
+) -> FloatArray:
     """Read ``arm.tcp_offset`` after waiting for the controller report to sync.
 
     Immediately after connect the SDK may report an all-zero offset before the

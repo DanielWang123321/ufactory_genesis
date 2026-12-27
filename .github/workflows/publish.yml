@@ -13,17 +13,24 @@ on:
         options:
           - testpypi
           - pypi
+      evidence_summary_path:
+        description: Optional repository-relative sanitized evidence summary JSON to verify
+        required: false
+        type: string
+        default: ""
 
 jobs:
   build-and-verify:
     name: Build and verify distributions
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -31,26 +38,38 @@ jobs:
           python-version: "3.13"
           cache: pip
 
-      - name: Install package and build tools
+      - name: Install package, dev tools, and build tools
         run: |
           python -m pip install --upgrade pip
-          pip install -e .
+          pip install -e ".[dev]"
           pip install build twine
 
       - name: Verify release tag matches pyproject.toml version
-        if: github.event_name == 'release'
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
         run: |
           python - <<'EOF'
           import os
+          import subprocess
           import tomllib
 
           with open("pyproject.toml", "rb") as fh:
               version = tomllib.load(fh)["project"]["version"]
-          tag = os.environ["GITHUB_REF_NAME"]
           expected = f"v{version}"
-          if tag != expected:
-              raise SystemExit(f"Release tag {tag!r} does not match pyproject.toml version {expected!r}")
+          event = os.environ["GITHUB_EVENT_NAME"]
+          if event == "release":
+              tag = os.environ["GITHUB_REF_NAME"]
+              if tag != expected:
+                  raise SystemExit(f"Release tag {tag!r} does not match pyproject.toml version {expected!r}")
+          else:
+              tags = subprocess.check_output(["git", "tag", "--points-at", "HEAD"], text=True).splitlines()
+              if expected not in {t.strip() for t in tags}:
+                  raise SystemExit(
+                      f"Manual PyPI publish requires HEAD to be tagged {expected!r}; found tags: {tags}"
+                  )
           EOF
+
+      - name: Run project-check fast
+        run: python -m ufactory.quality.project_check fast --report reports/project-check/publish_fast.json
 
       - name: Build sdist and wheel
         run: python -m build --outdir dist
@@ -58,18 +77,87 @@ jobs:
       - name: Verify distributions
         run: python -m ufactory.quality.project_check packaging --dist-dir dist --report reports/project-check/publish_packaging.json
 
+      - name: Build and verify sanitized publish evidence summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVIDENCE_SUMMARY_PATH: ${{ inputs.evidence_summary_path }}
+        run: |
+          python - <<'EOF'
+          import json
+          import os
+          import tomllib
+          import urllib.request
+          from pathlib import Path
+
+          from ufactory.quality.evidence_summary import verify_evidence_summary, write_evidence_summary
+
+          with open("pyproject.toml", "rb") as fh:
+              version = tomllib.load(fh)["project"]["version"]
+          commit = os.environ["GITHUB_SHA"]
+          summary_out = Path("reports/project-check/publish_evidence_summary.json")
+          write_evidence_summary(
+              [
+                  Path("reports/project-check/publish_fast.json"),
+                  Path("reports/project-check/publish_packaging.json"),
+              ],
+              summary_out,
+              release_version=version,
+          )
+          verify_evidence_summary(
+              summary_out,
+              expected_commit=commit,
+              expected_version=version,
+              required_modes=("fast", "packaging"),
+          )
+
+          manual_path = os.environ.get("EVIDENCE_SUMMARY_PATH", "").strip()
+          if manual_path:
+              verify_evidence_summary(
+                  Path(manual_path),
+                  expected_commit=commit,
+                  expected_version=version,
+              )
+
+          if os.environ.get("GITHUB_EVENT_NAME") == "release":
+              event_path = Path(os.environ["GITHUB_EVENT_PATH"])
+              release_assets = json.loads(event_path.read_text(encoding="utf-8")).get("release", {}).get("assets", [])
+              summary_assets = [
+                  asset
+                  for asset in release_assets
+                  if isinstance(asset, dict)
+                  and "evidence_summary" in str(asset.get("name", ""))
+                  and str(asset.get("name", "")).endswith(".json")
+              ]
+              for asset in summary_assets:
+                  url = asset.get("browser_download_url")
+                  if not url:
+                      continue
+                  req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}"})
+                  downloaded = Path("reports/project-check") / f"release_asset_{Path(asset['name']).name}"
+                  with urllib.request.urlopen(req, timeout=30) as resp:
+                      downloaded.write_bytes(resp.read())
+                  verify_evidence_summary(
+                      downloaded,
+                      expected_commit=commit,
+                      expected_version=version,
+                  )
+          EOF
+
       - name: Upload distribution artifacts
         uses: actions/upload-artifact@v4
         with:
           name: python-package-distributions
           path: dist/
 
-      - name: Upload packaging verification report
+      - name: Upload publish verification reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: publish-packaging-report
-          path: reports/project-check/publish_packaging.json
+          name: publish-verification-reports
+          path: |
+            reports/project-check/publish_fast.json
+            reports/project-check/publish_packaging.json
+            reports/project-check/publish_evidence_summary.json
 
   publish-testpypi:
     name: Publish to TestPyPI

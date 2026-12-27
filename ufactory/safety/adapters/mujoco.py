@@ -552,6 +552,11 @@ class StageAwareObjectCollisionBackend:
     at the target, but a spawn-only model falsely flags the return-to-home path
     (especially the legacy y+ place layout). Stages listed in
     ``relocated_stages`` use ``place_center_m``; all others use ``spawn_center_m``.
+
+    Scope boundary: this static stage switch checks clearance against the resting
+    object at spawn/place and does **not** model the swept volume of a carried
+    payload attached to the end effector during transit. Transit payload clearance
+    must be verified with a tool-attached payload envelope or dynamic simulation.
     """
 
     def __init__(

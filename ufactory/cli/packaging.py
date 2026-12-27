@@ -99,6 +99,7 @@ from ufactory.simulation import override_simulation_backend
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.execution import execute_real
 from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.types import FloatArray
 
 
 def _run_sim(args: argparse.Namespace, config: Any) -> int:
@@ -218,7 +219,7 @@ def _compile_packaging_program(
     return CompiledManipulationProgram(program=build_packaging_program(config, kinematics=kinematics))
 
 
-def _packaging_home_xyz_m(config: Any) -> np.ndarray:
+def _packaging_home_xyz_m(config: Any) -> FloatArray:
     return np.asarray(packaging_layout(config).home_position_m, dtype=np.float64)
 
 

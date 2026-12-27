@@ -8,7 +8,7 @@ from typing import Callable, Literal, TypeVar
 
 import numpy as np
 
-from ufactory.safety import ApprovedProgram, ArmTransport, Clock, FaultClass, SafetyViolation, SystemClock
+from ufactory.safety import ApprovedProgram, ArmState, ArmTransport, Clock, FaultClass, SafetyViolation, SystemClock
 from ufactory.safety.gate import program_sha256
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
@@ -32,7 +32,7 @@ class ExecutionFault:
     message: str
     sample_index: int
     state_confirmed: bool
-    cause: Exception | None = None
+    cause: BaseException | None = None
 
 
 @dataclass(frozen=True)
@@ -139,7 +139,7 @@ def _fault_report(
     sent_samples: int,
     minor_lateness_count: int,
     max_lateness_ns: int,
-    cause: Exception | None = None,
+    cause: BaseException | None = None,
 ) -> ExecutionReport:
     confirmed = _confirm_fault_state(transport, clock, fault_class)
     warnings: list[str] = []
@@ -168,7 +168,7 @@ def stop_with_fault_report(
     *,
     sample_index: int = 0,
     sent_samples: int = 0,
-    cause: Exception | None = None,
+    cause: BaseException | None = None,
     clock: Clock | None = None,
 ) -> ExecutionReport:
     """Request a real-arm STOP and return a structured uncompleted ExecutionReport."""
@@ -184,6 +184,57 @@ def stop_with_fault_report(
         max_lateness_ns=0,
         cause=cause,
     )
+
+
+def _infer_expected_dof(approved: ApprovedProgram, commands: tuple[_Command, ...]) -> int | None:
+    if approved.expected_dof is not None:
+        return int(approved.expected_dof)
+    for command in commands:
+        if command.kind == "joint":
+            return int(command.target.reshape(-1).size)
+    return None
+
+
+def _validate_command_contract(
+    approved: ApprovedProgram,
+    commands: tuple[_Command, ...],
+    *,
+    gripper_sender: Callable[[float], int] | None,
+) -> None:
+    if approved.report.executor == "servo_j" and any(command.kind == "cartesian" for command in commands):
+        raise ExecutionRejected("servo_j approval cannot execute Cartesian (MoveL) commands")
+    if any(command.kind == "gripper" for command in commands) and gripper_sender is None:
+        raise ExecutionRejected("approved program contains gripper commands but no gripper_sender was provided")
+    for command in commands:
+        if command.kind != "cartesian":
+            continue
+        target = np.asarray(command.target, dtype=np.float64).reshape(-1)
+        if target.size not in (3, 6, 7):
+            raise ExecutionRejected(
+                f"unsupported Cartesian target dimension {target.size}; expected 3 (xyz), 6 (xyz+rpy), or 7 (xyz+quat_xyzw)"
+            )
+        if target.size == 7 and np.all(np.isfinite(target)) and float(np.linalg.norm(target[3:7])) < 1e-12:
+            raise ExecutionRejected("Cartesian quaternion target must have nonzero norm")
+
+
+def _validate_feedback_state(
+    state: ArmState,
+    *,
+    now_ns: int,
+    expected_dof: int | None,
+    feedback_stale_ns: int,
+) -> tuple[FloatArray | None, str | None]:
+    feedback_q = np.asarray(state.q_rad, dtype=np.float64).reshape(-1)
+    if feedback_q.size == 0 or not np.all(np.isfinite(feedback_q)):
+        return None, "feedback contains NaN or infinity"
+    if expected_dof is not None and feedback_q.shape != (expected_dof,):
+        return (
+            None,
+            f"feedback joint vector length {feedback_q.size} does not match expected dof {expected_dof}",
+        )
+    if state.monotonic_ns > now_ns or now_ns - state.monotonic_ns > feedback_stale_ns:
+        return None, "feedback is stale or has an invalid timestamp"
+    return feedback_q, None
 
 
 def execute_real(
@@ -215,6 +266,15 @@ def execute_real(
     if not confirm_real:
         raise ExecutionRejected("real motion requires explicit --confirm-real")
     _validate_bindings(approved, bindings)
+    commands = _commands(approved)
+    _validate_command_contract(approved, commands, gripper_sender=gripper_sender)
+    expected_dof = _infer_expected_dof(approved, commands)
+    policy = approved.safety_policy
+    dt_ns = int(round(1_000_000_000.0 / approved.program.rate))
+    minor_threshold_ns = int(round(dt_ns * float(policy.minor_lateness_ratio)))
+    minor_limit_per_s = int(policy.minor_lateness_limit_per_s)
+    feedback_stale_ns = int(round(dt_ns * float(policy.feedback_stale_periods)))
+
     timing = clock or SystemClock()
     try:
         initial = transport.read_state()
@@ -238,11 +298,24 @@ def execute_real(
         raise ExecutionRejected(f"robot has an existing error: {initial.error_code}")
     if not initial.ready:
         raise ExecutionRejected("robot is not ready before motion enable")
+    _initial_q, initial_error = _validate_feedback_state(
+        initial,
+        now_ns=timing.monotonic_ns(),
+        expected_dof=expected_dof,
+        feedback_stale_ns=feedback_stale_ns,
+    )
+    if initial_error is not None:
+        return _fault_report(
+            transport,
+            timing,
+            FaultClass.STOP,
+            f"initial {initial_error}",
+            sample_index=0,
+            sent_samples=0,
+            minor_lateness_count=0,
+            max_lateness_ns=0,
+        )
 
-    commands = _commands(approved)
-    dt_ns = int(round(1_000_000_000.0 / approved.program.rate))
-    minor_threshold_ns = int(round(dt_ns * 0.25))
-    feedback_stale_ns = dt_ns * 2
     minor_window: deque[int] = deque()
     sent = 0
     minor_total = 0
@@ -269,7 +342,8 @@ def execute_real(
                 elif command.kind == "cartesian":
                     rc = transport.send_cartesian_target(command.target)
                 else:
-                    rc = 0 if gripper_sender is None else int(gripper_sender(float(command.target.reshape(-1)[0])))
+                    assert gripper_sender is not None
+                    rc = int(gripper_sender(float(command.target.reshape(-1)[0])))
             except Exception as exc:
                 return _fault_report(
                     transport,
@@ -325,24 +399,18 @@ def execute_real(
                 cause=exc,
             )
         now = timing.monotonic_ns()
-        feedback_q = np.asarray(state.q_rad, dtype=np.float64).reshape(-1)
-        if not np.all(np.isfinite(feedback_q)):
+        feedback_q, feedback_error_msg = _validate_feedback_state(
+            state,
+            now_ns=now,
+            expected_dof=expected_dof,
+            feedback_stale_ns=feedback_stale_ns,
+        )
+        if feedback_error_msg is not None or feedback_q is None:
             return _fault_report(
                 transport,
                 timing,
                 FaultClass.STOP,
-                "feedback contains NaN or infinity",
-                sample_index=index,
-                sent_samples=sent,
-                minor_lateness_count=minor_total,
-                max_lateness_ns=max_lateness,
-            )
-        if state.monotonic_ns > now or now - state.monotonic_ns > feedback_stale_ns:
-            return _fault_report(
-                transport,
-                timing,
-                FaultClass.STOP,
-                "feedback is stale or has an invalid timestamp",
+                feedback_error_msg or "invalid feedback state",
                 sample_index=index,
                 sent_samples=sent,
                 minor_lateness_count=minor_total,
@@ -359,7 +427,18 @@ def execute_real(
                 minor_lateness_count=minor_total,
                 max_lateness_ns=max_lateness,
             )
-        if command.kind == "joint" and feedback_q.shape == command.target.shape:
+        if command.kind == "joint":
+            if feedback_q.shape != command.target.shape:
+                return _fault_report(
+                    transport,
+                    timing,
+                    FaultClass.STOP,
+                    f"joint feedback shape {feedback_q.shape} does not match command shape {command.target.shape}",
+                    sample_index=index,
+                    sent_samples=sent,
+                    minor_lateness_count=minor_total,
+                    max_lateness_ns=max_lateness,
+                )
             feedback_error = float(np.max(np.abs(feedback_q - command.target), initial=0.0))
             if feedback_error > max_joint_feedback_error_rad:
                 return _fault_report(
@@ -435,12 +514,12 @@ def execute_real(
             cutoff = now - 1_000_000_000
             while minor_window and minor_window[0] < cutoff:
                 minor_window.popleft()
-            if len(minor_window) >= 3:
+            if len(minor_window) >= minor_limit_per_s:
                 return _fault_report(
                     transport,
                     timing,
                     FaultClass.PAUSE,
-                    "three minor deadline misses occurred within one second",
+                    f"{minor_limit_per_s} minor deadline misses occurred within one second",
                     sample_index=index,
                     sent_samples=sent,
                     minor_lateness_count=minor_total,

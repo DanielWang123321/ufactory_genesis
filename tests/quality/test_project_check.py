@@ -128,7 +128,7 @@ def test_compare_lock_to_installed_reports_drift_and_missing() -> None:
 
 
 def test_compare_lock_to_installed_respects_false_markers() -> None:
-    lines = ["only-windows==1.0.0 ; sys_platform == 'win32'"]
+    lines = ["only-never-os==1.0.0 ; sys_platform == 'never_os'"]
     with patch(
         "ufactory.quality.project_check.importlib.metadata.version",
         side_effect=AssertionError("should not query inactive markers"),
@@ -723,3 +723,198 @@ def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_repo
     valid_hw = evidence / "valid_hardware.json"
     valid_hw.write_text(json.dumps(_valid_evidence_report("hardware", commit)), encoding="utf-8")
     assert checker._collect_evidence("hardware") == [str(valid_hw)]
+
+
+def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import yaml
+
+    from ufactory.quality.project_check import ROBOT_KEYS, CheckResult, ProjectCheck
+
+    # 1. Duplicate serial number across distinct robot keys must fail before running any command.
+    dup_sn_inv = tmp_path / "dup_sn.yaml"
+    dup_sn_inv.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "robots": [
+                    {
+                        "robot_key": key,
+                        "serial_number": "SHARED000001" if idx < 2 else f"UNIQUE00000{idx}",
+                        "sdk-sim_commands": [["echo", key]],
+                    }
+                    for idx, key in enumerate(ROBOT_KEYS)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    executed: list[list[str]] = []
+    checker_sn = ProjectCheck(tmp_path, "sdk-sim")
+    monkeypatch.setattr(
+        checker_sn,
+        "command",
+        lambda name, cmd, **_kw: executed.append(list(cmd)) or CheckResult(name, "PASS", 0.0),
+    )
+    checker_sn._inventory(dup_sn_inv, "sdk-sim", confirm_real=False)
+    assert executed == []
+    assert any(
+        r.name == "sdk-sim-inventory-conflict" and r.status == "FAIL" and "duplicate serial_number" in r.reason
+        for r in checker_sn.results
+    )
+
+    # 2. Duplicate controller IP across distinct robot keys must fail before running any command.
+    dup_ip_inv = tmp_path / "dup_ip.yaml"
+    dup_ip_inv.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "robots": [
+                    {
+                        "robot_key": key,
+                        "serial_number": f"UNIQUE00000{idx}",
+                        "sdk-sim_commands": [["cmd", "--ip", "192.168.1.60" if idx < 2 else f"192.168.1.{70 + idx}"]],
+                    }
+                    for idx, key in enumerate(ROBOT_KEYS)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    checker_ip = ProjectCheck(tmp_path, "sdk-sim")
+    monkeypatch.setattr(
+        checker_ip,
+        "command",
+        lambda name, cmd, **_kw: executed.append(list(cmd)) or CheckResult(name, "PASS", 0.0),
+    )
+    checker_ip._inventory(dup_ip_inv, "sdk-sim", confirm_real=False)
+    assert executed == []
+    assert any(
+        r.name == "sdk-sim-inventory-conflict" and r.status == "FAIL" and "duplicate controller IP" in r.reason
+        for r in checker_ip.results
+    )
+
+    # 3. Failing first command on one robot aborts remaining commands on that robot only.
+    abort_inv = tmp_path / "abort.yaml"
+    abort_inv.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "robots": [
+                    {
+                        "robot_key": key,
+                        "serial_number": f"UNIQUE00000{idx}",
+                        "sdk-sim_commands": [
+                            ["step0", key, "--ip", f"192.168.1.{70 + idx}"],
+                            ["step1", key, "--ip", f"192.168.1.{70 + idx}"],
+                            ["step2", key, "--ip", f"192.168.1.{70 + idx}"],
+                        ],
+                    }
+                    for idx, key in enumerate(ROBOT_KEYS)
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    ran_cmds: list[str] = []
+    checker_abort = ProjectCheck(tmp_path, "sdk-sim")
+
+    def _fake_cmd(name: str, cmd: list[str], **_kw: object) -> CheckResult:
+        ran_cmds.append(name)
+        status = "FAIL" if name == "sdk-sim-xarm6_1305-0" else "PASS"
+        return CheckResult(name, status, 0.0, command=list(cmd))
+
+    monkeypatch.setattr(checker_abort, "command", _fake_cmd)
+    checker_abort._inventory(abort_inv, "sdk-sim", confirm_real=False)
+
+    assert "sdk-sim-xarm6_1305-0" in ran_cmds
+    assert "sdk-sim-xarm6_1305-1" not in ran_cmds
+    assert "sdk-sim-xarm6_1305-2" not in ran_cmds
+    assert "sdk-sim-lite6-2" in ran_cmds
+    by_name = {r.name: r for r in checker_abort.results}
+    assert by_name["sdk-sim-xarm6_1305-0"].status == "FAIL"
+    assert by_name["sdk-sim-xarm6_1305-1"].status == "INCOMPLETE"
+    assert "aborted after failure in sdk-sim-xarm6_1305-0" in by_name["sdk-sim-xarm6_1305-1"].reason
+    assert by_name["sdk-sim-xarm6_1305-2"].status == "INCOMPLETE"
+    assert by_name["sdk-sim-lite6-2"].status == "PASS"
+
+
+def test_verify_evidence_summary_and_publish_workflow_guards(tmp_path: Path) -> None:
+    import json
+
+    import yaml
+
+    from ufactory.quality.evidence_summary import verify_evidence_summary, write_evidence_summary
+
+    commit = "a" * 40
+    fast_path = tmp_path / "fast.json"
+    pkg_path = tmp_path / "packaging.json"
+    fast_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "fast",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [{"name": "ruff-check", "status": "PASS", "duration_s": 0.1, "reason": ""}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    pkg_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "packaging",
+                "passed": True,
+                "git": {"commit": commit, "dirty": False},
+                "checks": [{"name": "twine-check", "status": "PASS", "duration_s": 0.1, "reason": ""}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary_path = tmp_path / "summary.json"
+    write_evidence_summary([fast_path, pkg_path], summary_path, release_version="0.4.2")
+
+    verified = verify_evidence_summary(
+        summary_path,
+        expected_commit=commit,
+        expected_version="0.4.2",
+        required_modes=("fast", "packaging"),
+    )
+    assert verified["release_version"] == "0.4.2"
+
+    with pytest.raises(ValueError, match="does not match expected"):
+        verify_evidence_summary(summary_path, expected_commit="b" * 40)
+    with pytest.raises(ValueError, match="release_version"):
+        verify_evidence_summary(summary_path, expected_version="0.4.1")
+    with pytest.raises(ValueError, match="missing required modes"):
+        verify_evidence_summary(summary_path, required_modes=("fast", "hardware"))
+
+    dirty_path = tmp_path / "dirty.json"
+    dirty_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mode": "fast",
+                "passed": True,
+                "git": {"commit": commit, "dirty": True},
+                "checks": [{"name": "ruff-check", "status": "PASS", "duration_s": 0.1, "reason": ""}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    dirty_summary = tmp_path / "dirty_summary.json"
+    write_evidence_summary([dirty_path], dirty_summary, release_version="0.4.2")
+    with pytest.raises(ValueError, match="clean worktree"):
+        verify_evidence_summary(dirty_summary, expected_commit=commit)
+
+    publish_yml = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "publish.yml"
+    wf = yaml.safe_load(publish_yml.read_text(encoding="utf-8"))
+    steps = wf["jobs"]["build-and-verify"]["steps"]
+    tag_step = next(s for s in steps if s.get("name") == "Verify release tag matches pyproject.toml version")
+    assert "workflow_dispatch" in tag_step["if"] and "pypi" in tag_step["if"]
+    assert any("project_check fast" in str(s.get("run", "")) for s in steps)
+    assert any("verify_evidence_summary" in str(s.get("run", "")) for s in steps)

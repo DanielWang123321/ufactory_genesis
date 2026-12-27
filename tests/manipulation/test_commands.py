@@ -589,3 +589,186 @@ def test_sdk_sim_feedback_restores_approx_motion_and_reports_cleanup_failures(mo
     assert "pause failed with code 11" in msg
     assert "disable mode failed with code 12" in msg
     assert "simulation mode is active" in msg
+
+
+@pytest.mark.parametrize(
+    (
+        "joint_speed",
+        "joint_acc",
+        "expected_j_speed",
+        "expected_j_acc",
+        "cart_speed",
+        "cart_acc",
+        "expected_c_speed",
+        "expected_c_acc",
+    ),
+    [
+        (0.10, 0.40, 0.10, 0.40, 0.04, 0.20, 40.0, 200.0),
+        (0.35, 2.00, 0.35, 2.00, 0.10, 0.50, 100.0, 500.0),
+        (1.20, 6.00, 0.35, 2.00, 0.25, 1.50, 100.0, 500.0),
+    ],
+)
+def test_ingress_plan_propagates_effective_limits_to_preposition(
+    joint_speed: float,
+    joint_acc: float,
+    expected_j_speed: float,
+    expected_j_acc: float,
+    cart_speed: float,
+    cart_acc: float,
+    expected_c_speed: float,
+    expected_c_acc: float,
+) -> None:
+    from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
+
+    cfg = load_runtime_config(
+        "xarm6",
+        overrides={
+            "motion.joint_speed_rad_s": joint_speed,
+            "motion.joint_acceleration_rad_s2": joint_acc,
+            "motion.cartesian_speed_m_s": cart_speed,
+            "motion.cartesian_acceleration_m_s2": cart_acc,
+        },
+    )
+    dummy_prog = Program([], rate=50.0, robot_key=cfg.robot.key)
+    q_start = np.zeros(6, dtype=np.float64)
+    q_goal = np.full(6, 0.08, dtype=np.float64)
+    home_xyz = np.asarray([0.32, 0.0, 0.30], dtype=np.float64)
+
+    arm_j = _FakeArm(q_start)
+    transport_j = XArmTransport(arm_j, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    plan_j = _plan_ingress_program(
+        transport_j,
+        config=cfg,
+        kinematics=None,
+        main_program=dummy_prog,
+        executor="servo_j",
+        q_home=q_goal,
+        home_xyz_m=home_xyz,
+    )
+    assert plan_j.required is True
+    assert plan_j.program is not None
+    assert plan_j.joint_speed_rad_s == pytest.approx(expected_j_speed)
+    assert plan_j.joint_mvacc_rad_s2 == pytest.approx(expected_j_acc)
+    assert plan_j.program.segments[0].v_max == pytest.approx(expected_j_speed)
+    assert plan_j.program.segments[0].a_max == pytest.approx(expected_j_acc)
+    _ensure_program_start(transport_j, q_goal, allow_preposition=True, ingress_plan=plan_j)
+    servo_call = next(call for call in arm_j.calls if call[0] == "set_servo_angle")
+    assert servo_call[2] == pytest.approx(expected_j_speed)
+    assert servo_call[3] == pytest.approx(expected_j_acc)
+
+    arm_c = _FakeArm(q_start, xyz_mm=np.asarray([200.0, 0.0, 200.0]))
+    transport_c = XArmTransport(arm_c, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    kin = SimpleNamespace(forward=lambda _q: np.asarray([0.20, 0.0, 0.20, *GRIPPER_DOWN_QUAT_XYZW]))
+    plan_c = _plan_ingress_program(
+        transport_c,
+        config=cfg,
+        kinematics=kin,
+        main_program=dummy_prog,
+        executor="servo_cartesian",
+        q_home=q_goal,
+        home_xyz_m=home_xyz,
+    )
+    assert plan_c.required is True
+    assert plan_c.program is not None
+    assert plan_c.cartesian_speed_mm_s == pytest.approx(expected_c_speed)
+    assert plan_c.cartesian_mvacc_mm_s2 == pytest.approx(expected_c_acc)
+    assert plan_c.program.segments[-1].v_max * 1000.0 == pytest.approx(expected_c_speed)
+    assert plan_c.program.segments[-1].a_max * 1000.0 == pytest.approx(expected_c_acc)
+    _ensure_cartesian_program_start(transport_c, home_xyz, allow_preposition=True, ingress_plan=plan_c)
+    pos_call = next(call for call in arm_c.calls if call[0] == "set_position")
+    assert pos_call[2] == pytest.approx(expected_c_speed)
+    assert pos_call[3] == pytest.approx(expected_c_acc)
+
+
+def test_cartesian_7col_pose_matches_across_transport_and_sdk_sim(monkeypatch) -> None:
+    from ufactory.kinematics.orientation import matrix_to_rpy, quat_xyzw_to_rotation
+    from ufactory.kinematics.tcp_offset import flange_target_to_tcp_pose
+
+    monkeypatch.setattr("ufactory.manipulation.commands.time.sleep", lambda _s: None)
+    cfg = load_runtime_config("xarm6")
+    tcp_offset = np.asarray([0.0, 0.0, 173.5, 0.0, 0.0, 0.0], dtype=np.float64)
+    # 90 deg yaw about gripper-down orientation as [x, y, z, w]
+    rot_q = np.asarray([0.70710678, 0.70710678, 0.0, 0.0], dtype=np.float64)
+    pose7 = np.asarray([0.31, -0.04, 0.28, *rot_q], dtype=np.float64)
+
+    expected_tcp = flange_target_to_tcp_pose(pose7, tcp_offset)
+    rpy_from_q = matrix_to_rpy(quat_xyzw_to_rotation(rot_q))
+    pose6 = np.asarray([0.31, -0.04, 0.28, *rpy_from_q], dtype=np.float64)
+    np.testing.assert_allclose(expected_tcp, flange_target_to_tcp_pose(pose6, tcp_offset), atol=1e-9)
+
+    # 1. XArmTransport.send_cartesian_target accepts 7-column xyz+xyzw and sends identical pose
+    sent_transport: list[list[float]] = []
+    arm = _FakeArm(np.zeros(6, dtype=np.float64))
+    arm.set_servo_cartesian = lambda *, mvpose, **_kw: sent_transport.append(list(mvpose)) or 0
+    transport = XArmTransport(arm, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX", tcp_offset=tcp_offset)
+    assert transport.send_cartesian_target(pose7) == 0
+    np.testing.assert_allclose(sent_transport[0], expected_tcp, atol=1e-9)
+
+    with pytest.raises(ValueError, match="3 \\(xyz\\), 6 \\(xyz\\+rpy\\), or 7"):
+        transport.send_cartesian_target(np.zeros(5, dtype=np.float64))
+    with pytest.raises(ValueError, match="non-zero norm"):
+        transport.send_cartesian_target(np.asarray([0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0], dtype=np.float64))
+
+    # 2. sdk_sim_feedback converts 7-column MoveL samples identically
+    sent_sdk_sim: list[list[float]] = []
+
+    class _CartSdkArm:
+        def __init__(self) -> None:
+            self.q = np.zeros(6, dtype=np.float64)
+            self.is_simulation_robot = False
+            self.mode = 0
+            self.state = 2
+            self.error_code = 0
+            self.warn_code = 0
+
+        def motion_enable(self, enable: bool = True) -> int:
+            del enable
+            return 0
+
+        def set_simulation_robot(self, on_off: bool) -> int:
+            self.is_simulation_robot = bool(on_off)
+            return 0
+
+        def set_mode(self, mode: int) -> int:
+            self.mode = int(mode)
+            return 0
+
+        def set_state(self, state: int) -> int:
+            self.state = int(state)
+            return 0
+
+        def get_state(self) -> tuple[int, int]:
+            return 0, 2
+
+        def set_servo_angle(self, *, angle, **_kw) -> int:
+            self.q = np.asarray(angle, dtype=np.float64)
+            return 0
+
+        def get_servo_angle(self, is_radian: bool = True) -> tuple[int, list[float]]:
+            del is_radian
+            return 0, self.q.tolist()
+
+        def set_servo_cartesian(self, *, mvpose, **_kw) -> int:
+            sent_sdk_sim.append(list(mvpose))
+            return 0
+
+    prog = Program(
+        [
+            Segment(
+                kind="movel",
+                duration=0.02,
+                v_max=0.1,
+                a_max=0.2,
+                label="tilt",
+                pose_start=pose7[:3],
+                pose_end=pose7[:3],
+                pose_samples=pose7[None, :],
+                samples_count=1,
+            )
+        ],
+        rate=50.0,
+        robot_key=cfg.robot.key,
+    )
+    _sdk_sim_feedback(_CartSdkArm(), prog, cfg, np.zeros(6, dtype=np.float64), tcp_offset=tcp_offset)
+    assert len(sent_sdk_sim) == 1
+    np.testing.assert_allclose(sent_sdk_sim[0], expected_tcp, atol=1e-9)

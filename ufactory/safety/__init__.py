@@ -40,7 +40,7 @@ from ufactory.safety.sdk_sim import (
 )
 
 if TYPE_CHECKING:
-    from ufactory.safety.gate import SafetyGate
+    from ufactory.safety.gate import SafetyGate, ShadowTimeline
 
 
 def __getattr__(name: str) -> Any:
@@ -48,6 +48,10 @@ def __getattr__(name: str) -> Any:
         from ufactory.safety.gate import SafetyGate
 
         return SafetyGate
+    if name == "ShadowTimeline":
+        from ufactory.safety.gate import ShadowTimeline
+
+        return ShadowTimeline
     raise AttributeError(name)
 
 
@@ -72,6 +76,7 @@ __all__ = [
     "SafetyPolicy",
     "SafetyViolation",
     "SdkSimulationEvidence",
+    "ShadowTimeline",
     "SystemClock",
     "ViolationType",
     "check_blended_corner_clearance",

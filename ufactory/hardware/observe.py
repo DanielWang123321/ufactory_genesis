@@ -20,6 +20,7 @@ from ufactory.hardware.session import (
     RealRobotSession,
     RobotMotionError,
 )
+from ufactory.types import FloatArray
 
 
 @dataclass
@@ -58,7 +59,7 @@ class HoldObserveSummary:
     interpretation: str
 
 
-def select_pose_q(configs: Sequence[tuple[str, np.ndarray]], name: str) -> np.ndarray:
+def select_pose_q(configs: Sequence[tuple[str, FloatArray]], name: str) -> FloatArray:
     for pose_name, q in configs:
         if pose_name == name:
             return np.asarray(q, dtype=np.float64)
@@ -66,10 +67,10 @@ def select_pose_q(configs: Sequence[tuple[str, np.ndarray]], name: str) -> np.nd
 
 
 def chain_poses_up_to(
-    configs: Sequence[tuple[str, np.ndarray]],
+    configs: Sequence[tuple[str, FloatArray]],
     stop_at: str,
-) -> list[tuple[str, np.ndarray]]:
-    chain: list[tuple[str, np.ndarray]] = []
+) -> list[tuple[str, FloatArray]]:
+    chain: list[tuple[str, FloatArray]] = []
     for name, q in configs:
         chain.append((name, np.asarray(q, dtype=np.float64)))
         if name == stop_at:
@@ -79,7 +80,7 @@ def chain_poses_up_to(
     return chain
 
 
-def _pearson(x: np.ndarray, y: np.ndarray) -> float | None:
+def _pearson(x: FloatArray, y: FloatArray) -> float | None:
     if x.size < 2 or y.size < 2:
         return None
     if float(np.std(x)) < 1e-12 or float(np.std(y)) < 1e-12:
@@ -129,7 +130,7 @@ def _segment_stats(
     )
 
 
-def _count_zero_crossings(values: np.ndarray) -> int:
+def _count_zero_crossings(values: FloatArray) -> int:
     if values.size < 2:
         return 0
     centered = values - float(values.mean())
@@ -138,7 +139,7 @@ def _count_zero_crossings(values: np.ndarray) -> int:
     return int(np.sum(signs[1:] * signs[:-1] < 0))
 
 
-def _count_local_peaks(values: np.ndarray) -> int:
+def _count_local_peaks(values: FloatArray) -> int:
     if values.size < 3:
         return 0
     count = 0
@@ -290,13 +291,13 @@ def run_hold_context(
     *,
     context: str,
     pose_name: str,
-    target_q: np.ndarray,
-    chain: Sequence[tuple[str, np.ndarray]] | None,
+    target_q: FloatArray,
+    chain: Sequence[tuple[str, FloatArray]] | None,
     speed_rad_s: float,
     post_move_wait_s: float,
     duration_s: float,
     poll_s: float,
-    expected_start_q: Sequence[float] | np.ndarray | None = None,
+    expected_start_q: Sequence[float] | FloatArray | None = None,
     max_start_drift_rad: float = DEFAULT_MAX_START_DRIFT_RAD,
 ) -> list[HoldTimeSeriesSample]:
     if context == "direct":

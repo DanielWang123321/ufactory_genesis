@@ -20,6 +20,7 @@ from ufactory.hardware.xarm import (
 )
 from ufactory.robots.assembly import supports_ft_sensor
 from ufactory.robots.registry import get_profile_key_for_robot_name
+from ufactory.types import FloatArray
 
 # F/T controller application modes (XArmAPI.set_ft_sensor_mode).
 FT_MODE_OFF = 0
@@ -305,8 +306,8 @@ class FTSensorReading:
     def any_overload(self) -> bool:
         return any(self.overload)
 
-    def as_array(self) -> np.ndarray:
-        arr: np.ndarray = np.asarray(self.wrench, dtype=np.float64)
+    def as_array(self) -> FloatArray:
+        arr: FloatArray = np.asarray(self.wrench, dtype=np.float64)
         return arr
 
 

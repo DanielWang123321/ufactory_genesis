@@ -62,12 +62,14 @@ class GenesisRuntimeError(RuntimeError):
 
 
 def override_simulation_backend(config: ResolvedRuntimeConfig, backend: str) -> ResolvedRuntimeConfig:
-    """Return config with simulation.backend replaced (cli/overlay override)."""
+    """Return config with simulation.backend replaced and canonical sha256 recomputed."""
     if backend not in {"cpu", "gpu"}:
         raise ValueError("simulation backend must be cpu or gpu")
     if config.simulation.backend == backend:
         return config
-    return replace(config, simulation=replace(config.simulation, backend=backend))
+    from ufactory.config.loader import replace_runtime_config
+
+    return replace_runtime_config(config, simulation=replace(config.simulation, backend=backend))
 
 
 def genesis_backend_constant(gs_module: object, backend: str) -> object:

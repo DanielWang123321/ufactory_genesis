@@ -72,8 +72,13 @@ class SafetyPolicy:
             raise ValueError("joint margin and collision distance cannot be negative")
         if not 0.0 <= self.minor_lateness_ratio <= 1.0:
             raise ValueError("minor_lateness_ratio must be in [0, 1]")
-        if self.minor_lateness_limit_per_s < 1 or self.feedback_stale_periods <= 0.0:
+        if isinstance(self.minor_lateness_limit_per_s, bool) or self.minor_lateness_limit_per_s < 1:
             raise ValueError("timing thresholds must be positive")
+        if self.feedback_stale_periods <= 0.0:
+            raise ValueError("timing thresholds must be positive")
+        for flag_name in ("require_kinematics", "require_collision"):
+            if not isinstance(getattr(self, flag_name), bool):
+                raise ValueError(f"safety.{flag_name} must be a boolean")
 
 
 __all__ = ["CollisionExemption", "SafetyPolicy"]

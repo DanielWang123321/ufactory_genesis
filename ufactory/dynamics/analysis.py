@@ -41,6 +41,7 @@ from ufactory.dynamics.report import (
     abs_err_limits_for_runtime,
     effort_limits_for_runtime,
 )
+from ufactory.types import FloatArray
 
 if TYPE_CHECKING:
     from ufactory.robots.runtime import RobotRuntimeProfile
@@ -61,12 +62,12 @@ class PdHoldGateDecision:
     block_hardware: bool
     reason: str
     tracking_limited_joints: tuple[int, ...] = ()
-    ref_gravity_theory: np.ndarray | None = None
+    ref_gravity_theory: FloatArray | None = None
 
 
 def evaluate_pd_hold_gate(
     genesis_sample: GenesisDynamicsSample,
-    target_q: np.ndarray,
+    target_q: FloatArray,
     *,
     runtime_profile: RobotRuntimeProfile,
     reference: Any | None = None,
@@ -140,8 +141,8 @@ class StaticLayerResult:
     passed: bool
     severity: str  # pass | warn | fail
     l2_err: float
-    abs_err: np.ndarray
-    signed_err: np.ndarray
+    abs_err: FloatArray
+    signed_err: FloatArray
     notes: str = ""
 
 
@@ -151,11 +152,11 @@ class CurrentFrictionBandResult:
 
     passed: bool
     severity: str  # pass | warn | fail
-    tau_current_nm: np.ndarray
-    reference_gravity_nm: np.ndarray
-    friction_band_nm: np.ndarray
-    signed_delta_nm: np.ndarray
-    excess_nm: np.ndarray
+    tau_current_nm: FloatArray
+    reference_gravity_nm: FloatArray
+    friction_band_nm: FloatArray
+    signed_delta_nm: FloatArray
+    excess_nm: FloatArray
     excess_l2_nm: float
     notes: str = ""
 
@@ -164,9 +165,9 @@ class CurrentFrictionBandResult:
 class StaticPoseAnalysis:
     pose: str
     layers: list[StaticLayerResult] = field(default_factory=list)
-    clamp_slack_est: np.ndarray | None = None
-    armature: np.ndarray | None = None
-    reference_mass_matrix: np.ndarray | None = None
+    clamp_slack_est: FloatArray | None = None
+    armature: FloatArray | None = None
+    reference_mass_matrix: FloatArray | None = None
     mass_rel_fro: float | None = None
     warnings: list[str] = field(default_factory=list)
 
@@ -205,7 +206,7 @@ def estimate_pd_residual(
     *,
     kp: Sequence[float] | npt.NDArray[Any],
     kv: Sequence[float] | npt.NDArray[Any],
-) -> np.ndarray:
+) -> FloatArray:
     """Estimate PD feedback torque: Kp*(q* - q) + Kv*(0 - qdot)."""
     target = np.asarray(q_target, dtype=np.float64).reshape(-1)
     actual = np.asarray(q_actual, dtype=np.float64).reshape(-1)
@@ -218,12 +219,12 @@ def estimate_pd_residual(
 
 def _layer_result(
     layer: str,
-    signed_err: np.ndarray,
+    signed_err: FloatArray,
     *,
-    abs_limits: np.ndarray,
+    abs_limits: FloatArray,
     l2_limit: float,
     rel_limit: float,
-    effort_limits: np.ndarray,
+    effort_limits: FloatArray,
     warn_scale: float = 1.0,
     fail_scale: float = 1.0,
     notes: str = "",
@@ -282,7 +283,7 @@ def analyze_genesis_internal(
 
 
 def analyze_pd_vs_reference(
-    pd_hold_tau: np.ndarray,
+    pd_hold_tau: FloatArray,
     q_actual: Sequence[float] | npt.NDArray[Any],
     *,
     reference: Any,
@@ -312,11 +313,11 @@ def analyze_pd_vs_reference(
 
 
 def analyze_mass_matrices(
-    mass_genesis: np.ndarray,
-    mass_ref: np.ndarray,
+    mass_genesis: FloatArray,
+    mass_ref: FloatArray,
     *,
     runtime_profile: Any,
-    armature: Sequence[float] | np.ndarray | None = None,
+    armature: Sequence[float] | FloatArray | None = None,
 ) -> tuple[StaticLayerResult, float]:
     m_gen = np.asarray(mass_genesis, dtype=np.float64)
     m_ref = np.asarray(mass_ref, dtype=np.float64)
@@ -357,8 +358,8 @@ def analyze_mass_matrices(
 
 
 def analyze_reference_vs_real(
-    ref_gravity: np.ndarray,
-    tau_real: np.ndarray,
+    ref_gravity: FloatArray,
+    tau_real: FloatArray,
     *,
     runtime_profile: Any,
 ) -> StaticLayerResult:
@@ -390,9 +391,9 @@ def analyze_reference_vs_real(
 
 
 def motor_current_to_torque(
-    current_a: Sequence[float] | np.ndarray,
+    current_a: Sequence[float] | FloatArray,
     runtime_profile: Any,
-) -> np.ndarray | None:
+) -> FloatArray | None:
     """Convert per-joint servo currents (A) to output-shaft torque ``Kt * I`` (Nm)."""
     arm_dyn = getattr(getattr(runtime_profile, "arm", None), "dynamics", None)
     if arm_dyn is None:
@@ -404,7 +405,7 @@ def motor_current_to_torque(
     return cur * kt
 
 
-def static_friction_band_nm(runtime_profile: Any, dof: int) -> np.ndarray:
+def static_friction_band_nm(runtime_profile: Any, dof: int) -> FloatArray:
     """Return physical static dry-friction half-band (Nm) from the robot's ``raw`` profile."""
     arm_dyn = getattr(getattr(runtime_profile, "arm", None), "dynamics", None)
     if arm_dyn is not None and getattr(arm_dyn, "raw", None) is not None:
@@ -415,11 +416,11 @@ def static_friction_band_nm(runtime_profile: Any, dof: int) -> np.ndarray:
 
 
 def analyze_current_vs_gravity(
-    tau_current_nm: Sequence[float] | np.ndarray,
-    reference_gravity_nm: Sequence[float] | np.ndarray,
+    tau_current_nm: Sequence[float] | FloatArray,
+    reference_gravity_nm: Sequence[float] | FloatArray,
     *,
     runtime_profile: Any,
-    friction_band_nm: Sequence[float] | np.ndarray | None = None,
+    friction_band_nm: Sequence[float] | FloatArray | None = None,
 ) -> CurrentFrictionBandResult:
     """Evaluate physical static-hold motor torque ``Kt * I`` against ``G ± friction_band``.
 
@@ -431,8 +432,8 @@ def analyze_current_vs_gravity(
     ``excess = max(0, |Kt * I - G| - friction_band)`` against the model-error
     tolerances (``abs_err_limits``, ``l2_err_limit``, ``rel_err_limit``).
     """
-    tau_cur = np.asarray(tau_current_nm, dtype=np.float64).reshape(-1)
-    ref_g = np.asarray(reference_gravity_nm, dtype=np.float64).reshape(-1)
+    tau_cur: FloatArray = np.asarray(tau_current_nm, dtype=np.float64).reshape(-1)
+    ref_g: FloatArray = np.asarray(reference_gravity_nm, dtype=np.float64).reshape(-1)
     n = min(len(tau_cur), len(ref_g))
     tau_cur = tau_cur[:n]
     ref_g = ref_g[:n]
@@ -492,7 +493,7 @@ def build_static_pose_analysis(
     *,
     runtime_profile: Any,
     reference: Any | None = None,
-    tau_real: np.ndarray | None = None,
+    tau_real: FloatArray | None = None,
 ) -> StaticPoseAnalysis:
     analysis = StaticPoseAnalysis(pose=pose_name)
     pd_residual = estimate_pd_residual(
@@ -581,15 +582,15 @@ def static_layer_l2(analysis: StaticPoseAnalysis, layer_id: str) -> float | None
 
 
 def compare_torques(
-    tau_genesis: np.ndarray,
-    tau_real: np.ndarray,
+    tau_genesis: FloatArray,
+    tau_real: FloatArray,
     *,
     runtime_profile: RobotRuntimeProfile | None = None,
-    effort_limits: np.ndarray | None = None,
-    abs_limits: np.ndarray | None = None,
+    effort_limits: FloatArray | None = None,
+    abs_limits: FloatArray | None = None,
     l2_limit: float = L2_ERR_LIMIT,
     rel_limit: float = REL_ERR_LIMIT,
-) -> tuple[np.ndarray, np.ndarray, float, bool]:
+) -> tuple[FloatArray, FloatArray, float, bool]:
     runtime = runtime_profile or xarm6_runtime()
     limits = effort_limits if effort_limits is not None else effort_limits_for_runtime(runtime)
     abs_lims = abs_limits if abs_limits is not None else abs_err_limits_for_runtime(runtime)
@@ -607,12 +608,12 @@ def classify_torque_result(
     *,
     settled: bool,
     saturated: bool,
-    tau_real: np.ndarray | None,
-    abs_err: np.ndarray | None = None,
-    rel_err: np.ndarray | None = None,
+    tau_real: FloatArray | None,
+    abs_err: FloatArray | None = None,
+    rel_err: FloatArray | None = None,
     l2_err: float | None = None,
     runtime_profile: RobotRuntimeProfile | None = None,
-    abs_limits: np.ndarray | None = None,
+    abs_limits: FloatArray | None = None,
     l2_limit: float = L2_ERR_LIMIT,
     rel_limit: float = REL_ERR_LIMIT,
 ) -> ValidationStatus:
@@ -639,7 +640,7 @@ def _apply_static_analysis_fields(
     sample: DynamicsSample,
     analysis: StaticPoseAnalysis,
     *,
-    reference_gravity_tau: np.ndarray | None = None,
+    reference_gravity_tau: FloatArray | None = None,
 ) -> None:
     sample.clamp_slack_est = analysis.clamp_slack_est
     sample.armature = analysis.armature
@@ -664,19 +665,19 @@ def build_dynamics_sample(
     genesis_sample: GenesisDynamicsSample,
     *,
     runtime_profile: RobotRuntimeProfile | None = None,
-    tau_real: np.ndarray | None = None,
-    tau_real_median: np.ndarray | None = None,
-    tau_real_std: np.ndarray | None = None,
-    tau_real_min: np.ndarray | None = None,
-    tau_real_max: np.ndarray | None = None,
-    tau_direct: np.ndarray | None = None,
-    current_real: np.ndarray | None = None,
-    current_real_median: np.ndarray | None = None,
-    current_real_std: np.ndarray | None = None,
-    current_real_min: np.ndarray | None = None,
-    current_real_max: np.ndarray | None = None,
+    tau_real: FloatArray | None = None,
+    tau_real_median: FloatArray | None = None,
+    tau_real_std: FloatArray | None = None,
+    tau_real_min: FloatArray | None = None,
+    tau_real_max: FloatArray | None = None,
+    tau_direct: FloatArray | None = None,
+    current_real: FloatArray | None = None,
+    current_real_median: FloatArray | None = None,
+    current_real_std: FloatArray | None = None,
+    current_real_min: FloatArray | None = None,
+    current_real_max: FloatArray | None = None,
     n_real_samples: int = 0,
-    reference_gravity_tau: np.ndarray | None = None,
+    reference_gravity_tau: FloatArray | None = None,
     reference: Any | None = None,
     skip_reason: str = "",
     notes: list[str] | None = None,

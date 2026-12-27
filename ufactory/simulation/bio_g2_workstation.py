@@ -84,8 +84,8 @@ class BioG2TaskFrames:
 
     runtime: RobotRuntimeProfile
     urdf_path: Path
-    flange_to_gripper: np.ndarray
-    flange_to_tcp: np.ndarray
+    flange_to_gripper: FloatArray
+    flange_to_tcp: FloatArray
     ft_sensor: str | None = None
 
     @classmethod
@@ -156,7 +156,7 @@ class BioG2TaskFrames:
         return cls(runtime, path, mounting, mounting @ offset, ft_sensor=resolved_ft_sensor)
 
     @property
-    def ik_seed(self) -> np.ndarray:
+    def ik_seed(self) -> FloatArray:
         if self.runtime.model.robot_name == "xarm7":
             return np.array([0, 0, 0, 0.5, -math.pi, -0.5, math.pi])
         return np.asarray(self.runtime.arm.default_qpos, dtype=np.float64)

@@ -12,11 +12,29 @@ BUNDLED_ASSET_SUBDIR: Final[str] = "_bundled"
 WHEEL_EXCLUDED_CAMERAS: Final[frozenset[str]] = frozenset({"gemini_305", "zed_x_nano"})
 
 
+def _is_ufactory_repository_root(root: Path, *, package_dir: Path | None = None) -> bool:
+    """Return True when ``root`` is a UFACTORY source checkout (pure stat checks, zero file reads)."""
+    if not ((root / "pyproject.toml").is_file() and (root / "assets" / "manifest.json").is_file()):
+        return False
+    if package_dir is not None:
+        return (root / "ufactory").is_dir() and (root / "ufactory").resolve() == package_dir
+    return True
+
+
 def find_repository_root(start: Path | None = None) -> Path | None:
-    """Return the enclosing source checkout root containing ``pyproject.toml`` and ``assets/``, if any."""
-    candidate = (start or Path(__file__).resolve()).resolve()
+    """Return the enclosing UFACTORY source checkout root, if any.
+
+    When ``start`` is omitted, checks only the direct parent of the imported
+    ``ufactory`` package so an installed wheel inside a host project's ``.venv``
+    cannot walk up into the host's unrelated ``pyproject.toml`` / ``assets/``.
+    """
+    if start is None:
+        package_dir = Path(__file__).resolve().parents[1]
+        repo_root = package_dir.parent
+        return repo_root if _is_ufactory_repository_root(repo_root, package_dir=package_dir) else None
+    candidate = start.resolve()
     for root in (candidate, *candidate.parents):
-        if (root / "pyproject.toml").is_file() and (root / "assets").is_dir():
+        if _is_ufactory_repository_root(root):
             return root
     return None
 
@@ -30,14 +48,14 @@ def find_bundled_asset_root() -> Path | None:
 
 
 def discover_asset_root(start: Path | None = None) -> Path:
-    """Locate the active asset root: source checkout first, then wheel-bundled ``ufactory/_bundled``."""
-    repo = find_repository_root(start=start)
-    if repo is not None:
-        return repo
+    """Locate the active asset root: wheel-bundled ``ufactory/_bundled`` first when present, else source checkout."""
     if start is None:
         bundled = find_bundled_asset_root()
         if bundled is not None:
             return bundled
+    repo = find_repository_root(start=start)
+    if repo is not None:
+        return repo
     raise FileNotFoundError("UFACTORY assets were not found in a source checkout or installed package bundle.")
 
 

@@ -109,8 +109,9 @@ class RslRlVecEnvWrapper(RslVecEnv):  # type: ignore[misc]
             )
         obs, rewards, terminated, truncated, extras = result
         dones = terminated.bool() | truncated.bool()
+        pure_timeouts = truncated.bool() & ~terminated.bool()
         rsl_extras = dict(extras)
-        rsl_extras["time_outs"] = truncated.to(dtype=rewards.dtype)
+        rsl_extras["time_outs"] = pure_timeouts.to(dtype=rewards.dtype)
         return self._pack_observations(obs), rewards, dones, rsl_extras
 
     def training_state_dict(self) -> dict[str, Any]:

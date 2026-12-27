@@ -35,18 +35,19 @@ from ufactory.control.lspb import (
     lspb_velocity,
     sample_grid,
 )
+from ufactory.types import FloatArray
 
 DEFAULT_LINK_LINEAR_REACH_M = 0.4
 
 
 def joint_lspb_samples(
-    q0: np.ndarray,
-    q1: np.ndarray,
+    q0: FloatArray,
+    q1: FloatArray,
     *,
     rate: float,
     v_max: float,
     a_max: float,
-) -> tuple[np.ndarray, int, float]:
+) -> tuple[FloatArray, int, float]:
     """Synchronized multi-DOF LSPB joint trajectory sampled at ``rate``.
 
     All DOFs share one duration (the bottleneck DOF), so joint endpoints are
@@ -58,13 +59,13 @@ def joint_lspb_samples(
 
 
 def linear_cartesian_samples(
-    p0: np.ndarray,
-    p1: np.ndarray,
+    p0: FloatArray,
+    p1: FloatArray,
     *,
     rate: float,
     v_max: float,
     a_max: float,
-) -> tuple[np.ndarray, int, float]:
+) -> tuple[FloatArray, int, float]:
     """Cartesian straight-line LSPB profile (EE xyz in robot base frame).
 
     Path is the straight segment ``p0 -> p1``; scalar progress along the line
@@ -98,7 +99,7 @@ def gap_lspb_samples(
     rate: float,
     duration_s: float,
     a_max: float = 0.5,
-) -> tuple[np.ndarray, int, float]:
+) -> tuple[FloatArray, int, float]:
     """Gripper G2 gap interpolation (m) as a parabolic-blend profile.
 
     Returns gap targets (m) sampled at ``rate`` over ``duration_s``. The gap

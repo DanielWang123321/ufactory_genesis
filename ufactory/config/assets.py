@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Iterable, Protocol, cast, runtime_checkable
 
 from ufactory.robots.asset_root import find_bundled_asset_root, find_repository_root
@@ -34,10 +34,29 @@ class AssetStore(Protocol):
 
 
 def _validate_relative_asset_path(relative_path: str | Path) -> Path:
+    raw = str(relative_path)
     relative = Path(relative_path)
-    if relative.is_absolute() or ".." in relative.parts:
+    pure_win = PureWindowsPath(raw)
+    if (
+        not raw.strip()
+        or relative.is_absolute()
+        or bool(relative.drive)
+        or bool(relative.root)
+        or bool(pure_win.drive)
+        or bool(pure_win.root)
+        or ".." in relative.parts
+        or ".." in pure_win.parts
+    ):
         raise AssetLayoutError(f"asset path must be repository-relative: {relative}")
     return relative
+
+
+def _resolve_within_root(root: Path, relative: Path) -> Path:
+    root_resolved = root.resolve()
+    path = (root_resolved / relative).resolve()
+    if not path.is_relative_to(root_resolved):
+        raise AssetLayoutError(f"asset path must be repository-relative: {relative}")
+    return path
 
 
 def _load_and_validate_manifest(
@@ -86,7 +105,7 @@ class RepositoryAssetStore:
 
     def require(self, relative_path: str | Path) -> Path:
         relative = _validate_relative_asset_path(relative_path)
-        path = (self.root / relative).resolve()
+        path = _resolve_within_root(self.root, relative)
         if not path.is_file():
             raise AssetLayoutError(
                 f"required repository asset is missing: {relative}. "
@@ -125,7 +144,7 @@ class PackageAssetStore:
 
     def require(self, relative_path: str | Path) -> Path:
         relative = _validate_relative_asset_path(relative_path)
-        path = (self.root / relative).resolve()
+        path = _resolve_within_root(self.root, relative)
         if not path.is_file():
             raise AssetLayoutError(
                 f"required packaged asset is missing: {relative}. "
@@ -138,14 +157,14 @@ class PackageAssetStore:
 
 
 def discover_asset_store(start: Path | None = None) -> AssetStore:
-    """Find a source checkout or bundled wheel asset store, or fail closed."""
-    repo = RepositoryAssetStore.try_discover(start=start)
-    if repo is not None:
-        return repo
+    """Find a bundled wheel or source checkout asset store, or fail closed."""
     if start is None:
         bundled = PackageAssetStore.try_discover()
         if bundled is not None:
             return bundled
+    repo = RepositoryAssetStore.try_discover(start=start)
+    if repo is not None:
+        return repo
     raise AssetLayoutError(
         "UFACTORY runtime assets were not found in a source checkout or installed wheel (`ufactory-genesis`)."
     )

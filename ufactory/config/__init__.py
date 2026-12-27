@@ -12,6 +12,7 @@ from ufactory.config.loader import (
     dump_runtime_config,
     load_arm_dynamics_spec,
     load_runtime_config,
+    replace_runtime_config,
     resolve_runtime_config_sources,
     runtime_config_dict,
 )
@@ -76,6 +77,7 @@ __all__ = [
     "dump_runtime_config",
     "load_arm_dynamics_spec",
     "load_runtime_config",
+    "replace_runtime_config",
     "resolve_runtime_config_sources",
     "runtime_config_dict",
     "resolve_firmware_control_rate_hz",

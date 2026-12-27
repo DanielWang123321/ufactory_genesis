@@ -76,12 +76,13 @@ from ufactory.dynamics.report import (
 )
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.types import FloatArray
 
 
 def _select_poses(
-    configs: Sequence[tuple[str, np.ndarray]],
+    configs: Sequence[tuple[str, FloatArray]],
     names_csv: str | None,
-) -> tuple[list[tuple[str, np.ndarray]], set[str]]:
+) -> tuple[list[tuple[str, FloatArray]], set[str]]:
     if not names_csv:
         return list(configs), set()
     wanted = {p.strip() for p in names_csv.split(",") if p.strip()}
@@ -299,7 +300,7 @@ def _run_genesis_samples(
     return out
 
 
-def _read_session_q_for_path(session: Any, dof: int) -> tuple[np.ndarray | None, str | None]:
+def _read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
     from ufactory.hardware.session import read_session_q_for_path
 
     return read_session_q_for_path(session, dof)
@@ -1243,7 +1244,7 @@ class SimCollisionResult:
 
 def run_sim_collision_chain(
     session: Any,
-    poses: Sequence[tuple[str, np.ndarray]],
+    poses: Sequence[tuple[str, FloatArray]],
     *,
     speed_rad_s: float,
     move_strategy: str,

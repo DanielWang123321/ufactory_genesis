@@ -382,3 +382,164 @@ def test_pick_place_real_rejects_unconfigured_real_gripper_before_connect(
     assert exc.value.code == 2
     assert "has no enabled real gripper" in capsys.readouterr().err
     assert connected is False
+
+
+@pytest.mark.parametrize("exc_cls", [KeyboardInterrupt, RuntimeError])
+def test_workflow_abort_stops_before_gripper_shutdown_and_disconnect(
+    exc_cls: type[BaseException],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    events: list[str] = []
+    hooks, _ = _stub_hooks(events)
+
+    def _abort(*_a: Any, **_kw: Any) -> Any:
+        events.append("execute_real.active")
+        raise exc_cls("injected abort")
+
+    hooks = replace(hooks, execute_real=_abort)
+    with pytest.raises(exc_cls):
+        run_manipulation_workflow(
+            _base_request(mode="real", executor="servo_j", confirm_real=True, visual=True),
+            hooks,
+        )
+
+    assert "transport.stop" in events
+    assert "shutdown_real_gripper" in events
+    assert events.index("execute_real.active") < events.index("transport.stop")
+    assert events.index("transport.stop") < events.index("shutdown_real_gripper")
+    assert events.index("shutdown_real_gripper") < events.index("mirror.close")
+    assert events.index("mirror.close") < events.index("arm.disconnect")
+    assert "print_real_execution_summary" in events
+    _ = capsys.readouterr()
+
+
+def test_workflow_nonzero_or_failing_gripper_shutdown_returns_1(capsys: pytest.CaptureFixture[str]) -> None:
+    events: list[str] = []
+    hooks, _ = _stub_hooks(events)
+    hooks = replace(hooks, shutdown_real_gripper=lambda *_a, **_kw: events.append("shutdown_real_gripper") or 7)
+    rc = run_manipulation_workflow(_base_request(mode="real", executor="servo_j", confirm_real=True), hooks)
+    out = capsys.readouterr().out
+    assert rc == 1
+    assert "shutdown failed with code 7" in out
+    assert "unconfirmed" in out.lower()
+
+    events_exc: list[str] = []
+    hooks_exc, _ = _stub_hooks(events_exc)
+
+    def _boom_shutdown(*_a: Any, **_kw: Any) -> int:
+        events_exc.append("shutdown_real_gripper")
+        raise OSError("tgpio timeout")
+
+    hooks_exc = replace(hooks_exc, shutdown_real_gripper=_boom_shutdown)
+    rc_exc = run_manipulation_workflow(_base_request(mode="real", executor="servo_j", confirm_real=True), hooks_exc)
+    out_exc = capsys.readouterr().out
+    assert rc_exc == 1
+    assert "tgpio timeout" in out_exc
+    assert "unconfirmed" in out_exc.lower()
+
+
+def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Path) -> None:
+    from ufactory.manipulation.commands import IngressPlan
+    from ufactory.safety.gate import ShadowTimeline
+
+    events: list[str] = []
+    captured_start_kwargs: dict[str, Any] = {}
+    captured_sdk_kwargs: dict[str, Any] = {}
+    hooks, written = _stub_hooks(events)
+    q0 = np.zeros(6, dtype=np.float64)
+    q1 = np.full(6, 0.08, dtype=np.float64)
+
+    class _TimelineGate:
+        collision_allowed = frozenset()
+        joint_lower_rad = (-1.0,) * 6
+        joint_upper_rad = (1.0,) * 6
+
+        def preflight(self, program: Any, *, executor: str) -> Any:
+            del program
+            return SimpleNamespace(passed=True, program_sha256="prog-sha", to_dict=lambda: {"passed": True})
+
+        def shadow_timeline(self, program: Any) -> ShadowTimeline:
+            del program
+            return ShadowTimeline(
+                q_rad=np.zeros((2, 6), dtype=np.float64),
+                stages=("start", "grip"),
+                gripper_drive=np.asarray([0.05, 0.66], dtype=np.float64),
+                has_actuated_gripper=True,
+            )
+
+        def approve(self, program: Any, *_a: Any, **_kw: Any) -> Any:
+            return SimpleNamespace(program=program)
+
+        def runtime_monitor(self, *_a: Any, **_kw: Any) -> None:
+            return None
+
+    def _plan_ingress(*_a: Any, **_kw: Any) -> IngressPlan:
+        return IngressPlan(
+            required=True,
+            measured_q=q0.copy(),
+            expected_start_q=q1.copy(),
+            program=None,
+            target_q=q1.copy(),
+            executor="servo_j",
+            joint_speed_rad_s=0.10,
+            joint_mvacc_rad_s2=0.40,
+            joint_tolerance_rad=0.015,
+        )
+
+    def _capture_ensure_start(
+        _transport: Any,
+        _target: Any,
+        *,
+        allow_preposition: bool,
+        speed_rad_s: float | None = None,
+        mvacc_rad_s2: float | None = None,
+        tolerance_rad: float | None = None,
+        expected_current_q: Any = None,
+        max_drift_rad: float = 0.01,
+        ingress_plan: Any = None,
+    ) -> np.ndarray:
+        captured_start_kwargs.update(
+            allow_preposition=allow_preposition,
+            speed_rad_s=speed_rad_s,
+            mvacc_rad_s2=mvacc_rad_s2,
+            tolerance_rad=tolerance_rad,
+            expected_current_q=expected_current_q,
+            max_drift_rad=max_drift_rad,
+            ingress_plan=ingress_plan,
+        )
+        return q1.copy()
+
+    report_path = tmp_path / "preflight.json"
+    hooks_j = replace(
+        hooks,
+        create_safety_gate=lambda *_a, **_kw: _TimelineGate(),
+        plan_ingress_program=_plan_ingress,
+        ensure_program_start=_capture_ensure_start,
+    )
+    rc_j = run_manipulation_workflow(
+        _base_request(mode="real", executor="servo_j", confirm_real=True, report=report_path),
+        hooks_j,
+    )
+    assert rc_j == 0
+    assert captured_start_kwargs["speed_rad_s"] == pytest.approx(0.10)
+    assert captured_start_kwargs["mvacc_rad_s2"] == pytest.approx(0.40)
+    assert captured_start_kwargs["tolerance_rad"] == pytest.approx(0.015)
+    assert written[report_path]["ingress"]["joint_speed_rad_s"] == pytest.approx(0.10)
+    assert written[report_path]["ingress"]["joint_mvacc_rad_s2"] == pytest.approx(0.40)
+
+    @dataclass
+    class _PassEvidence:
+        passed: bool = True
+
+    def _capture_validate_sdk(**kw: Any) -> Any:
+        captured_sdk_kwargs.update(kw)
+        return _PassEvidence()
+
+    hooks_c = replace(
+        hooks,
+        create_safety_gate=lambda *_a, **_kw: _TimelineGate(),
+        validate_sdk_simulation=_capture_validate_sdk,
+    )
+    rc_c = run_manipulation_workflow(_base_request(mode="sdk-sim", executor="servo_cartesian"), hooks_c)
+    assert rc_c == 0
+    np.testing.assert_allclose(captured_sdk_kwargs["gripper_drives"], [0.05, 0.66])

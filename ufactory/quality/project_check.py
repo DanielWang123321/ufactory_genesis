@@ -571,6 +571,29 @@ class ProjectCheck:
         result.data.update(robot_key=robot_key, serial_number=serial_number)
         return result
 
+    @staticmethod
+    def _extract_inventory_ips(row: dict[str, Any], commands: Sequence[Sequence[str]]) -> set[str]:
+        ips: set[str] = set()
+        raw_ip = row.get("ip")
+        if isinstance(raw_ip, str) and raw_ip.strip():
+            ips.add(raw_ip.strip())
+        for argv in commands:
+            idx = 0
+            while idx < len(argv):
+                token = argv[idx]
+                if token == "--ip" and idx + 1 < len(argv):
+                    val = argv[idx + 1].strip()
+                    if val:
+                        ips.add(val)
+                    idx += 2
+                    continue
+                if token.startswith("--ip="):
+                    val = token.split("=", 1)[1].strip()
+                    if val:
+                        ips.add(val)
+                idx += 1
+        return ips
+
     def _inventory(self, path: Path | None, mode: str, *, confirm_real: bool) -> None:
         if path is None or not path.is_file():
             self.incomplete(f"{mode}-inventory", "an operator-maintained --inventory YAML is required")
@@ -583,7 +606,25 @@ class ProjectCheck:
         if not isinstance(robots, list):
             self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason="robots must be a list"))
             return
-        by_key = {str(item.get("robot_key")): item for item in robots if isinstance(item, dict)}
+        by_key: dict[str, dict[str, Any]] = {}
+        duplicate_keys: list[str] = []
+        for item in robots:
+            if not isinstance(item, dict):
+                continue
+            rkey = str(item.get("robot_key"))
+            if rkey in by_key:
+                duplicate_keys.append(rkey)
+            by_key[rkey] = item
+        if duplicate_keys:
+            self.results.append(
+                CheckResult(
+                    f"{mode}-inventory",
+                    "FAIL",
+                    0.0,
+                    reason=f"duplicate robot_key entries: {sorted(set(duplicate_keys))}",
+                )
+            )
+            return
         missing = sorted(set(ROBOT_KEYS) - set(by_key))
         if missing:
             self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason=f"missing robots: {missing}"))
@@ -592,15 +633,20 @@ class ProjectCheck:
             self.results.append(CheckResult("hardware-confirmation", "FAIL", 0.0, reason="--confirm-real is required"))
             return
 
-        # Validate rows first, then run one robot's command matrix per worker so
-        # distinct IPs proceed in parallel while the same robot stays serial.
+        # Validate rows and physical device uniqueness first, then run one robot's
+        # command matrix per worker so distinct physical robots proceed in parallel
+        # while the same physical robot stays serial and stops on first failure.
         jobs: list[tuple[str, str, list[list[str]]]] = []
+        serial_owners: dict[str, list[str]] = {}
+        ip_owners: dict[str, list[str]] = {}
         for key in ROBOT_KEYS:
-            serial = str(by_key[key].get("serial_number", "")).strip()
+            row = by_key[key]
+            serial = str(row.get("serial_number", "")).strip()
             if len(serial) < 8 or serial == "REQUIRED":
                 self.incomplete(f"{mode}-{key}-identity", "inventory requires the complete robot serial number")
                 continue
-            commands = by_key[key].get(f"{mode}_commands")
+            serial_owners.setdefault(serial.upper(), []).append(key)
+            commands = row.get(f"{mode}_commands")
             if not isinstance(commands, list) or not commands:
                 self.incomplete(f"{mode}-{key}", "inventory has no approved command matrix")
                 continue
@@ -615,7 +661,27 @@ class ProjectCheck:
                     break
                 normalized.append(list(command))
             if not invalid:
+                for ip in self._extract_inventory_ips(row, normalized):
+                    ip_owners.setdefault(ip, []).append(key)
                 jobs.append((key, serial, normalized))
+
+        conflicts: list[str] = []
+        for serial_key, owners in sorted(serial_owners.items()):
+            if len(owners) > 1:
+                conflicts.append(f"duplicate serial_number {serial_key} shared by {owners}")
+        for ip, owners in sorted(ip_owners.items()):
+            if len(owners) > 1:
+                conflicts.append(f"duplicate controller IP {ip} shared by {owners}")
+        if conflicts:
+            self.results.append(
+                CheckResult(
+                    f"{mode}-inventory-conflict",
+                    "FAIL",
+                    0.0,
+                    reason="; ".join(conflicts),
+                )
+            )
+            return
 
         if not jobs:
             return
@@ -623,15 +689,30 @@ class ProjectCheck:
         def _robot_job(item: tuple[str, str, list[list[str]]]) -> list[CheckResult]:
             key, serial, commands = item
             robot_results: list[CheckResult] = []
+            failed_command: str | None = None
             for index, command in enumerate(commands):
-                robot_results.append(
-                    self._run_inventory_command(
-                        f"{mode}-{key}-{index}",
-                        command,
-                        robot_key=key,
-                        serial_number=serial,
+                cmd_name = f"{mode}-{key}-{index}"
+                if failed_command is not None:
+                    robot_results.append(
+                        CheckResult(
+                            cmd_name,
+                            "INCOMPLETE",
+                            0.0,
+                            command=list(command),
+                            reason=f"aborted after failure in {failed_command}",
+                            data={"robot_key": key, "serial_number": serial},
+                        )
                     )
+                    continue
+                res = self._run_inventory_command(
+                    cmd_name,
+                    command,
+                    robot_key=key,
+                    serial_number=serial,
                 )
+                robot_results.append(res)
+                if res.status != "PASS":
+                    failed_command = cmd_name
             return robot_results
 
         # Cap workers at robot count; hardware/sdk-sim use distinct IPs per key.

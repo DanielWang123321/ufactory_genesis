@@ -222,6 +222,9 @@ class GripperProfile:
     def __post_init__(self) -> None:
         if not self.adapter:
             raise ValueError("gripper adapter is required")
+        for flag_name in ("real_command", "feedback", "closed_loop"):
+            if not isinstance(getattr(self, flag_name), bool):
+                raise ValueError(f"gripper.{flag_name} must be a boolean")
         is_zero_dof = not self.drive_joint and not self.all_joint_names
         if not is_zero_dof and not self.drive_joint:
             raise ValueError("gripper adapter and drive joint are required")
@@ -434,6 +437,10 @@ class SimulationConfig:
             raise ValueError("simulation iteration counts are invalid")
         if self.constraint_time_constant_s <= 0.0:
             raise ValueError("simulation constraint time constant must be positive")
+        if self.use_gjk_collision is not None and not isinstance(self.use_gjk_collision, bool):
+            raise ValueError("simulation.use_gjk_collision must be a boolean or None")
+        if not isinstance(self.show_viewer, bool):
+            raise ValueError("simulation.show_viewer must be a boolean")
         validate_rigid_physics(
             constraint_solver=self.constraint_solver,
             friction_cone=self.friction_cone,

@@ -26,12 +26,22 @@ from ufactory.training.runtime import configure_runtime as configure_training_ru
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_override_simulation_backend_cpu() -> None:
+def test_override_simulation_backend_cpu(tmp_path: Path) -> None:
+    from ufactory.trajectory.mirror_process import effective_config_sha256
+
     config = load_runtime_config("xarm6")
     assert config.simulation.backend == "gpu"
     overridden = override_simulation_backend(config, "cpu")
     assert overridden.simulation.backend == "cpu"
     assert config.simulation.backend == "gpu"
+    assert overridden.sha256 != config.sha256
+    assert overridden.sha256 == effective_config_sha256(overridden)
+
+    via_override = load_runtime_config("xarm6", overrides={"simulation.backend": "cpu"})
+    yaml_cfg = tmp_path / "cpu.yaml"
+    yaml_cfg.write_text("schema_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
+    via_yaml = load_runtime_config("xarm6", config_path=yaml_cfg)
+    assert overridden.sha256 == via_override.sha256 == via_yaml.sha256
 
 
 def test_override_simulation_backend_noop() -> None:
@@ -107,6 +117,7 @@ def test_runtime_manager_for_backend_options_and_gpu_fallback_rejection(
         init=lambda **kw: init_calls.append(kw),
         destroy=lambda: destroy_calls.append(True),
     )
+    monkeypatch.delenv("UFACTORY_CACHE_DIR", raising=False)
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
     for var, _ in SIMULATION_CACHE_ENV_VARS:
         monkeypatch.delenv(var, raising=False)

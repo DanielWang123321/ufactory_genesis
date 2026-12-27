@@ -22,6 +22,7 @@ from ufactory.dynamics.report import SafePose
 from ufactory.robots.paths import DYNAMICS_VALIDATION_POSES_YAML
 from ufactory.robots.registry import get_robot_profile
 from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.types import FloatArray
 
 if TYPE_CHECKING:
     from ufactory.robots.runtime import RobotRuntimeProfile
@@ -45,7 +46,7 @@ def _yaml_robot_key(robot_key: str) -> str:
     return profile.robot_name
 
 
-def _lerp_deg(a_deg: Sequence[float], b_deg: Sequence[float], t: float) -> np.ndarray:
+def _lerp_deg(a_deg: Sequence[float], b_deg: Sequence[float], t: float) -> FloatArray:
     a = np.deg2rad(np.asarray(a_deg, dtype=np.float64))
     b = np.deg2rad(np.asarray(b_deg, dtype=np.float64))
     return np.asarray(a + float(t) * (b - a), dtype=np.float64)
@@ -56,14 +57,14 @@ def expand_round_trip(
     end_deg: Sequence[float],
     *,
     segments: int = SEGMENTS_PER_LEG,
-) -> list[np.ndarray]:
+) -> list[FloatArray]:
     """Expand one home-endpoint round trip into ``2 * segments`` poses (radians).
 
     Forward: t = 1/segments … 1 (endpoint). Return: t = (segments-1)/segments … 0 (home).
     """
     if segments < 1:
         raise ValueError(f"segments must be >= 1, got {segments}")
-    out: list[np.ndarray] = []
+    out: list[FloatArray] = []
     for k in range(1, segments + 1):
         out.append(_lerp_deg(home_deg, end_deg, k / segments))
     for k in range(segments - 1, -1, -1):
@@ -108,7 +109,7 @@ def load_dynamics_pose_lists(
     robot_key: str,
     *,
     yaml_path: Path | None = None,
-) -> tuple[list[np.ndarray], list[np.ndarray]]:
+) -> tuple[list[FloatArray], list[FloatArray]]:
     """Return ``(default_qs, stress_qs)`` for ``robot_key``."""
     key = _resolve_robot_key(robot_key)
     yaml_key = _yaml_robot_key(key)
@@ -121,7 +122,7 @@ def load_dynamics_pose_lists(
     home_a, end_a, home_b, end_b, home_c = anchors
     if home_a != home_b or home_a != home_c:
         raise ValueError(f"{yaml_key}.points: all home anchors must match")
-    default: list[np.ndarray] = []
+    default: list[FloatArray] = []
     default.extend(expand_round_trip(home_a, end_a))
     default.extend(expand_round_trip(home_a, end_b))
     return default, []
@@ -132,10 +133,10 @@ def dynamics_pose_tuples(
     *,
     include_stress: bool = False,
     yaml_path: Path | None = None,
-) -> list[tuple[str, np.ndarray]]:
+) -> list[tuple[str, FloatArray]]:
     """Named poses with auto-generated index names ``"0"`` … ``"N"``."""
     default, stress = load_dynamics_pose_lists(robot_key, yaml_path=yaml_path)
-    configs: list[tuple[str, np.ndarray]] = [(str(i), q) for i, q in enumerate(default)]
+    configs: list[tuple[str, FloatArray]] = [(str(i), q) for i, q in enumerate(default)]
     if include_stress:
         base = len(default)
         configs.extend((str(base + j), q) for j, q in enumerate(stress))
@@ -178,11 +179,11 @@ def __getattr__(name: str) -> Any:
 
 
 def merge_test_configs(
-    base_configs: Sequence[tuple[str, np.ndarray]],
-    extra_configs: Sequence[tuple[str, np.ndarray]] | None = None,
-) -> list[tuple[str, np.ndarray]]:
+    base_configs: Sequence[tuple[str, FloatArray]],
+    extra_configs: Sequence[tuple[str, FloatArray]] | None = None,
+) -> list[tuple[str, FloatArray]]:
     """Merge config lists, deduplicating by name (first wins)."""
-    merged: list[tuple[str, np.ndarray]] = []
+    merged: list[tuple[str, FloatArray]] = []
     seen: set[str] = set()
     for configs in (base_configs, extra_configs or ()):
         for name, q in configs:
@@ -193,7 +194,7 @@ def merge_test_configs(
     return merged
 
 
-def xarm6_default_dynamics_configs(*, include_stress: bool = False) -> list[tuple[str, np.ndarray]]:
+def xarm6_default_dynamics_configs(*, include_stress: bool = False) -> list[tuple[str, FloatArray]]:
     return dynamics_pose_tuples("xarm6", include_stress=include_stress)
 
 
@@ -201,7 +202,7 @@ def dynamics_default_configs(
     robot_key: str = "xarm6",
     *,
     include_stress: bool = False,
-) -> list[tuple[str, np.ndarray]]:
+) -> list[tuple[str, FloatArray]]:
     runtime = get_robot_runtime_profile(robot_key)
     configs = [(name, np.asarray(q, dtype=np.float64)) for name, q in runtime.dynamics.default_configs]
     if include_stress:
@@ -211,7 +212,7 @@ def dynamics_default_configs(
 
 
 def filter_safe_configs(
-    configs: Sequence[tuple[str, np.ndarray]],
+    configs: Sequence[tuple[str, FloatArray]],
     ee_z_mm_by_name: dict[str, float],
     z_min_mm: float,
 ) -> tuple[list[SafePose], list[tuple[str, float]]]:
@@ -231,7 +232,7 @@ def filter_safe_configs(
 
 def parse_joint_limits(
     urdf_path: str | Path, joint_names: Sequence[str] = JOINT_NAMES
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[FloatArray, FloatArray]:
     root = ET.parse(str(urdf_path)).getroot()
     lower = np.full(len(joint_names), -np.inf, dtype=np.float64)
     upper = np.full(len(joint_names), np.inf, dtype=np.float64)

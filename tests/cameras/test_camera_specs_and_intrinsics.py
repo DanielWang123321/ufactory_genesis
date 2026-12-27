@@ -1029,6 +1029,10 @@ def test_d405_and_orbbec_preserve_distinct_depth_intrinsics(
                 rgb_intrinsic=ob_c, rgb_distortion=ob_dist, depth_intrinsic=ob_d, depth_distortion=ob_dist
             )
 
+        def wait_for_frames(self, _timeout_ms: int) -> Any:
+            depth = types.SimpleNamespace(get_depth_scale=lambda: 0.1)
+            return types.SimpleNamespace(get_depth_frame=lambda: depth)
+
     ob_info = types.SimpleNamespace(get_name=lambda: "Gemini 305", get_serial_number=lambda: "OBTEST001")
     ob_dev = types.SimpleNamespace(get_device_info=lambda: ob_info)
     ob_list = types.SimpleNamespace(get_count=lambda: 1, get_device_by_index=lambda _i: ob_dev)
@@ -1044,3 +1048,99 @@ def test_d405_and_orbbec_preserve_distinct_depth_intrinsics(
         got_d = ob_prof.stream_intrinsics("depth")
         assert got_c is not None and got_c.res == color_res and got_c.fx == pytest.approx(color_f)
         assert got_d is not None and got_d.res == depth_res and got_d.fx == pytest.approx(depth_f)
+
+
+def test_orbbec_depth_scale_stability_across_scales_missing_frames_and_reopen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from ufactory.hardware.cameras import OrbbecCamera
+
+    intr = types.SimpleNamespace(width=2, height=2, fx=1.0, fy=1.0, cx=0.5, cy=0.5)
+    dist = types.SimpleNamespace(model="OBCameraDistortionModel.NONE")
+    params = types.SimpleNamespace(rgb_intrinsic=intr, rgb_distortion=dist, depth_intrinsic=intr, depth_distortion=dist)
+    color = types.SimpleNamespace(get_width=lambda: 2, get_height=lambda: 2, get_data=lambda: bytes(12))
+
+    # 1. Variable scale (1.0 mm/unit -> 0.001 m): profile before read_frame matches frame and post-read profile.
+    def _make_frameset(scale_mm: float | None, raw_val: int = 500) -> Any:
+        depth = (
+            None
+            if scale_mm is None
+            else types.SimpleNamespace(
+                get_width=lambda: 2,
+                get_height=lambda: 2,
+                get_depth_scale=lambda: scale_mm,
+                get_data=lambda: np.full((2, 2), raw_val, dtype=np.uint16).tobytes(),
+            )
+        )
+        return types.SimpleNamespace(get_color_frame=lambda: color, get_depth_frame=lambda: depth)
+
+    ob_direct = OrbbecCamera()
+    ob_direct._active_serial = "DIRECT-TEST"
+    ob_direct._pipeline = types.SimpleNamespace(
+        get_camera_param=lambda: params,
+        wait_for_frames=lambda _t: _make_frameset(1.0, raw_val=500),
+        stop=lambda: None,
+    )
+    before = ob_direct.get_calibration_profile()
+    frame = ob_direct.read_frame(align_to_color=False)
+    after = ob_direct.get_calibration_profile()
+    assert before.depth_scale_m == pytest.approx(0.001, abs=1e-9)
+    assert after.depth_scale_m == pytest.approx(0.001, abs=1e-9)
+    assert frame.depth_m is not None and float(frame.depth_m[0, 0]) == pytest.approx(0.5, abs=1e-6)
+    ob_direct.close()
+    assert ob_direct._depth_scale is None
+
+    # 2. Missing depth frame fails closed instead of exporting a guessed 0.0001 m scale.
+    ob_missing = OrbbecCamera()
+    ob_missing._active_serial = "MISSING-DEPTH"
+    ob_missing._pipeline = types.SimpleNamespace(
+        get_camera_param=lambda: params,
+        wait_for_frames=lambda _t: _make_frameset(None),
+        stop=lambda: None,
+    )
+    with pytest.raises(RuntimeError, match="depth scale is unknown"):
+        ob_missing.get_calibration_profile()
+    ob_missing.close()
+
+    # 3. Reopening camera with a different scale resets prior scale cleanly via open()/close().
+    active_scale = [1.0]
+    fake_ob: Any = types.ModuleType("pyorbbecsdk")
+    fake_ob.OBSensorType = types.SimpleNamespace(COLOR_SENSOR="c", DEPTH_SENSOR="d")
+    fake_ob.OBFormat = types.SimpleNamespace(RGB="rgb", Y16="y16")
+    fake_ob.OBStreamType = types.SimpleNamespace(COLOR_STREAM="c")
+
+    class _DynamicPipe:
+        def __init__(self, _dev: Any) -> None:
+            pass
+
+        def get_stream_profile_list(self, _t: str) -> Any:
+            return types.SimpleNamespace(get_video_stream_profile=lambda *a: object())
+
+        def start(self, _c: Any) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def get_camera_param(self) -> Any:
+            return params
+
+        def wait_for_frames(self, _t: int) -> Any:
+            return _make_frameset(active_scale[0])
+
+    ob_info = types.SimpleNamespace(get_name=lambda: "Gemini 305", get_serial_number=lambda: "OB-REOPEN")
+    ob_dev = types.SimpleNamespace(get_device_info=lambda: ob_info)
+    ob_list = types.SimpleNamespace(get_count=lambda: 1, get_device_by_index=lambda _i: ob_dev)
+    fake_ob.Context = lambda: types.SimpleNamespace(query_devices=lambda: ob_list)
+    fake_ob.Pipeline = _DynamicPipe
+    fake_ob.Config = lambda: types.SimpleNamespace(enable_stream=lambda *_: None)
+    fake_ob.AlignFilter = lambda align_to_stream: types.SimpleNamespace(process=lambda fs: fs)
+    monkeypatch.setitem(sys.modules, "pyorbbecsdk", fake_ob)
+
+    cam = OrbbecCamera(serial="OB-REOPEN")
+    with cam:
+        assert cam.get_calibration_profile().depth_scale_m == pytest.approx(0.001, abs=1e-9)
+    assert cam._depth_scale is None
+    active_scale[0] = 0.1
+    with cam:
+        assert cam.get_calibration_profile().depth_scale_m == pytest.approx(0.0001, abs=1e-9)

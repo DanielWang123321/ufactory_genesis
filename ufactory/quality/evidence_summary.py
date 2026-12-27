@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -68,23 +69,99 @@ def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
     }
 
 
-def build_evidence_document(report_paths: list[Path]) -> dict[str, Any]:
+def build_evidence_document(
+    report_paths: list[Path],
+    *,
+    release_version: str | None = None,
+) -> dict[str, Any]:
     summaries: list[dict[str, Any]] = []
     for path in report_paths:
         payload = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict):
             raise ValueError(f"report must be a JSON object: {path}")
         summaries.append(summarize_report(payload, source=str(path)))
-    return {
+    doc: dict[str, Any] = {
         "schema_version": 1,
         "kind": "ufactory_genesis_release_evidence_summary",
         "all_passed": bool(summaries) and all(item.get("passed") is True for item in summaries),
         "reports": summaries,
     }
+    if release_version is not None:
+        ver = str(release_version).strip()
+        if not ver:
+            raise ValueError("release_version must be non-empty when provided")
+        doc["release_version"] = ver
+    return doc
 
 
-def write_evidence_summary(report_paths: list[Path], output: Path) -> dict[str, Any]:
-    document = build_evidence_document(report_paths)
+def write_evidence_summary(
+    report_paths: list[Path],
+    output: Path,
+    *,
+    release_version: str | None = None,
+) -> dict[str, Any]:
+    document = build_evidence_document(report_paths, release_version=release_version)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return document
+
+
+def verify_evidence_summary(
+    path: str | Path,
+    *,
+    expected_commit: str | None = None,
+    expected_version: str | None = None,
+    required_modes: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Validate a sanitized release evidence summary against commit, version, and modes."""
+    source = Path(path)
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"cannot read evidence summary {source}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError("evidence summary root must be a JSON object")
+    if data.get("schema_version") != 1:
+        raise ValueError(f"unsupported evidence summary schema_version: {data.get('schema_version')!r}")
+    if data.get("kind") != "ufactory_genesis_release_evidence_summary":
+        raise ValueError(f"unexpected evidence summary kind: {data.get('kind')!r}")
+    if data.get("all_passed") is not True:
+        raise ValueError("evidence summary all_passed is not True")
+    if expected_version is not None:
+        recorded_ver = data.get("release_version")
+        if recorded_ver is not None and str(recorded_ver).strip() != str(expected_version).strip():
+            raise ValueError(
+                f"evidence summary release_version {recorded_ver!r} does not match expected {expected_version!r}"
+            )
+    reports = data.get("reports")
+    if not isinstance(reports, list) or not reports:
+        raise ValueError("evidence summary must contain a non-empty reports list")
+    seen_modes: set[str] = set()
+    for idx, report in enumerate(reports):
+        if not isinstance(report, dict):
+            raise ValueError(f"evidence summary report[{idx}] must be an object")
+        if report.get("schema_version") != 1 or report.get("passed") is not True:
+            raise ValueError(f"evidence summary report[{idx}] did not pass with schema_version=1")
+        git_info = report.get("git")
+        if not isinstance(git_info, dict) or git_info.get("dirty") is not False:
+            raise ValueError(f"evidence summary report[{idx}] must come from a clean worktree")
+        commit = git_info.get("commit")
+        if not isinstance(commit, str) or not commit.strip() or commit == "unknown":
+            raise ValueError(f"evidence summary report[{idx}] has an invalid git commit")
+        if expected_commit is not None and commit.strip() != expected_commit.strip():
+            raise ValueError(
+                f"evidence summary report[{idx}] commit {commit!r} does not match expected {expected_commit!r}"
+            )
+        checks = report.get("checks")
+        if not isinstance(checks, list) or not checks:
+            raise ValueError(f"evidence summary report[{idx}] has no check entries")
+        for chk in checks:
+            if not isinstance(chk, dict) or chk.get("status") != "PASS":
+                raise ValueError(f"evidence summary report[{idx}] contains non-PASS check: {chk!r}")
+        mode = report.get("mode")
+        if isinstance(mode, str) and mode:
+            seen_modes.add(mode)
+    missing_modes = sorted(set(required_modes) - seen_modes)
+    if missing_modes:
+        raise ValueError(f"evidence summary missing required modes: {missing_modes}")
+    return data

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from setuptools import setup
 from setuptools.command.build_py import build_py
+from setuptools.command.sdist import sdist
 
 _REPO_ROOT = Path(__file__).resolve().parent
 _ASSETS_DIR = _REPO_ROOT / "assets"
@@ -32,6 +33,19 @@ _EXCLUDED_FILE_PATTERNS = (
 )
 
 
+def _is_excluded_rel(rel: Path) -> bool:
+    """Return True when repo-relative ``rel`` must be excluded from both sdist and wheel."""
+    parts = rel.parts
+    if any(part in _EXCLUDED_DIR_PARTS for part in parts):
+        return True
+    # Exclude per-user calibration YAMLs under assets/urdf/*/*/kinematics/user/*.yaml
+    if len(parts) >= 3 and parts[-3:-1] == ("kinematics", "user") and rel.suffix == ".yaml":
+        return True
+    if any(fnmatch(rel.name, pat) for pat in _EXCLUDED_FILE_PATTERNS):
+        return True
+    return False
+
+
 def _iter_distributable_assets() -> Iterator[tuple[Path, Path]]:
     """Yield ``(src_file, rel_to_repo)`` pairs eligible for wheel bundling."""
     if not _ASSETS_DIR.is_dir():
@@ -40,13 +54,7 @@ def _iter_distributable_assets() -> Iterator[tuple[Path, Path]]:
         if not path.is_file():
             continue
         rel = path.relative_to(_REPO_ROOT)
-        parts = rel.parts
-        if any(part in _EXCLUDED_DIR_PARTS for part in parts):
-            continue
-        # Exclude per-user calibration YAMLs under assets/urdf/*/*/kinematics/user/*.yaml
-        if len(parts) >= 3 and parts[-3:-1] == ("kinematics", "user") and path.suffix == ".yaml":
-            continue
-        if any(fnmatch(path.name, pat) for pat in _EXCLUDED_FILE_PATTERNS):
+        if _is_excluded_rel(rel):
             continue
         yield path, rel
 
@@ -76,4 +84,17 @@ class BuildPyWithBundledAssets(build_py):
         return outputs
 
 
-setup(cmdclass={"build_py": BuildPyWithBundledAssets})
+class SdistWithFilteredAssets(sdist):
+    """Prune excluded asset directories/files from sdist using the same rules as wheel builds."""
+
+    def get_file_list(self) -> None:
+        super().get_file_list()
+        self.filelist.files = [path for path in self.filelist.files if not _is_excluded_rel(Path(path))]
+
+    def make_release_tree(self, base_dir: str, files: list[str]) -> None:
+        filtered = [path for path in files if not _is_excluded_rel(Path(path))]
+        self.filelist.files = filtered
+        super().make_release_tree(base_dir, filtered)
+
+
+setup(cmdclass={"build_py": BuildPyWithBundledAssets, "sdist": SdistWithFilteredAssets})

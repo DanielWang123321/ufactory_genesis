@@ -312,7 +312,7 @@ class OrbbecCamera:
         self._pipeline: Any = None
         self._align_filter: Any = None
         self._active_serial = ""
-        self._depth_scale = 0.0001
+        self._depth_scale: float | None = None
 
     @staticmethod
     def list_devices() -> list[dict[str, str]]:
@@ -356,6 +356,25 @@ class OrbbecCamera:
         pipeline.start(config)
         self._pipeline = pipeline
         self._align_filter = ob.AlignFilter(align_to_stream=ob.OBStreamType.COLOR_STREAM)
+        self._depth_scale = None
+        self._probe_depth_scale()
+
+    def _probe_depth_scale(self, *, timeout_ms: int = 5000, max_attempts: int = 3) -> float | None:
+        if self._pipeline is None:
+            return None
+        wait_fn = getattr(self._pipeline, "wait_for_frames", None)
+        if not callable(wait_fn):
+            return None
+        for _ in range(max_attempts):
+            frameset = wait_fn(timeout_ms)
+            if frameset is None:
+                break
+            depth_frame = frameset.get_depth_frame()
+            if depth_frame is not None:
+                scale = _orbbec_depth_scale_m(depth_frame)
+                self._depth_scale = scale
+                return scale
+        return None
 
     def close(self) -> None:
         if self._pipeline is not None:
@@ -364,6 +383,11 @@ class OrbbecCamera:
             finally:
                 self._pipeline = None
                 self._align_filter = None
+                self._depth_scale = None
+                self._active_serial = ""
+        else:
+            self._depth_scale = None
+            self._active_serial = ""
 
     def __enter__(self) -> OrbbecCamera:
         self.open()
@@ -375,6 +399,13 @@ class OrbbecCamera:
     def get_calibration_profile(self) -> CameraCalibration:
         if self._pipeline is None:
             raise RuntimeError("OrbbecCamera is not open.")
+        if self._depth_scale is None:
+            self._probe_depth_scale()
+        if self._depth_scale is None:
+            raise RuntimeError(
+                "OrbbecCamera depth scale is unknown until a valid depth frame is received; "
+                "verify the depth stream before exporting calibration."
+            )
         param = self._pipeline.get_camera_param()
         left_intr = _ob_intrinsics_to_model(param.rgb_intrinsic, param.rgb_distortion)
         streams: dict[str, CameraIntrinsics] = {"left": left_intr}
