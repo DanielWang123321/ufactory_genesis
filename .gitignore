@@ -37,6 +37,7 @@ AGENTS.md
 .cache
 .venv
 worklog.md
+worklog/
 release_checklist.md
 prd.md
 .vscode

@@ -6,5 +6,6 @@ prune assets/urdf/robots/*/visual_glb_raw
 prune assets/urdf/robots/*/visual_glb_src
 prune assets/urdf/*/*/visual_glb_raw
 prune assets/urdf/*/*/visual_glb_src
+prune worklog
 recursive-exclude assets/urdf/robots/*/kinematics/user *.yaml
 global-exclude __pycache__ *.py[cod] .DS_Store Thumbs.db *_calib.urdf relocalize_metrics.json
