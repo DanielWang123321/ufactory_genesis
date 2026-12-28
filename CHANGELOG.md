@@ -5,6 +5,12 @@ All notable changes to ufactory-genesis will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking (`xarm-python-sdk>=1.18.20` Minimum Floor):** Raised the `[real]` optional dependency floor to `xarm-python-sdk>=1.18.20` (and updated `uv.lock` from `1.18.4` to `1.18.20`), removing the `<1.18.15` controller error 1–17 `tcp_offset` freeze workaround and runtime SDK version-gating logic (`ufactory.kinematics.ensure_tcp_offset_reported`, `ufactory.kinematics.tcp_offset.tcp_offset_unreported_error`, and the `sdk_version` keyword arguments on `read_tcp_offset` and `controller_tool_z_issues`).
+
 ## [0.4.1] — 2026-12-25
 
 ### Added

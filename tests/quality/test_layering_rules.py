@@ -392,9 +392,12 @@ def test_core_dependencies_include_simulation_and_no_pinocchio_or_coal() -> None
         Requirement(spec).name.lower() for spec in [*project["dependencies"], *(d for g in extras.values() for d in g)]
     }
     assert {"pin", "pinocchio", "coal", "hpp-fcl", "ikpy", "scipy"}.isdisjoint(all_names)
-    real_names = {Requirement(spec).name.lower() for spec in extras["real"]}
-    assert "xarm-python-sdk" in real_names
-    assert "matplotlib" in real_names
+    real_reqs = {Requirement(spec).name.lower(): Requirement(spec) for spec in extras["real"]}
+    assert "xarm-python-sdk" in real_reqs
+    assert "matplotlib" in real_reqs
+    assert not real_reqs["xarm-python-sdk"].specifier.contains("1.18.4")
+    assert not real_reqs["xarm-python-sdk"].specifier.contains("1.18.19")
+    assert real_reqs["xarm-python-sdk"].specifier.contains("1.18.20")
 
 
 def test_non_rl_examples_are_thin_cli_wrappers() -> None:

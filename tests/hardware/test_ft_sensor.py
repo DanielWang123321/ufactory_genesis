@@ -220,7 +220,7 @@ def test_read_methods_and_fail_closed_errors() -> None:
     with pytest.raises(RuntimeError, match="Invalid F/T sensor serial number"):
         ft.read_serial_number()
 
-    # Fallback to arm._arm for xarm-python-sdk 1.18.4 where XArmAPI omits SN/version wrappers.
+    # Fallback to arm._arm for xarm-python-sdk 1.18.x where XArmAPI omits SN/version wrappers.
     inner = SimpleNamespace(
         get_ft_sensor_sn=lambda: (0, "AI15000626001F"),
         get_ft_sensor_version=lambda: (0, "1.1.1"),

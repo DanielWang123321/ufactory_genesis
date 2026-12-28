@@ -56,7 +56,7 @@ dev = [
     "types-PyYAML",
 ]
 real = [
-    "xarm-python-sdk",
+    "xarm-python-sdk>=1.18.20",
     "matplotlib>=3.8",
 ]
 rl = [

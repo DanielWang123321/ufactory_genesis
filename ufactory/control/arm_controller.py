@@ -68,7 +68,6 @@ from ufactory.control.solvers import (
     solve_cartesian_step,
     solve_exact_ik,
 )
-from ufactory.kinematics.tcp_offset import ensure_tcp_offset_reported
 from ufactory.robots.assembly import FT_SENSOR_PREFIX, resolve_robot_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 from ufactory.types import FloatArray
@@ -165,7 +164,7 @@ def _resolve_robot_urdf_path(
 
 
 def _extract_sdk_code(raw: Any) -> int:
-    """Normalize xArm SDK return codes (handles list/tuple replies such as ``[0]`` in SDK 1.18.4)."""
+    """Normalize xArm SDK return codes (handles list/tuple replies such as ``[0]``)."""
 
     if isinstance(raw, (list, tuple)):
         if not raw:
@@ -628,7 +627,6 @@ class ArmController:
                     raise RuntimeError(f"get_tcp_offset failed with SDK code {code}")
                 raw_offset = val
             elif self._hardware_rich_report_available() and hasattr(hw, "tcp_offset"):
-                ensure_tcp_offset_reported(hw, sync_rpc=True)
                 raw_offset = hw.tcp_offset
                 from_rich_report = True
             if raw_offset is not None:

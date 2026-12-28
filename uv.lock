@@ -3270,7 +3270,7 @@ requires-dist = [
     { name = "tensordict", marker = "extra == 'rl'", specifier = ">=0.7.0" },
     { name = "trimesh", specifier = ">=5.0.0" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
-    { name = "xarm-python-sdk", marker = "extra == 'real'" },
+    { name = "xarm-python-sdk", marker = "extra == 'real'", specifier = ">=1.18.20" },
 ]
 provides-extras = ["dev", "real", "rl"]
 
@@ -3508,11 +3508,11 @@ wheels = [
 
 [[package]]
 name = "xarm-python-sdk"
-version = "1.18.4"
+version = "1.18.20"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e3/f1/5dcf5ed5bfd009b226a9656c1401df1782f7f86c7292696bb753366c9267/xarm_python_sdk-1.18.4.tar.gz", hash = "sha256:75acad469c106e1cb7074762015980372564e88a6d62b64ebaea1c7c580332d5", size = 230108, upload-time = "2026-05-21T04:08:48.871Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/d8/35d5cf465872527da1f76d15cbe67eb737a51ea0862956be638816480d4b/xarm_python_sdk-1.18.20.tar.gz", hash = "sha256:9a27161181cc275834814c86b9e9f3cd9c3dc0f538bb208dbd80ce56d8a95398", size = 241714, upload-time = "2026-12-28T03:06:36.277Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0f/25/ad2814469965e765dcf86c12276505a8aadd3d00c387aed82519f6c45434/xarm_python_sdk-1.18.4-py3-none-any.whl", hash = "sha256:943ce66308bc49619386d6eaf428a2783bcd202c1fbe3fe79de87d5f89647989", size = 193152, upload-time = "2026-05-21T04:08:47.281Z" },
+    { url = "https://files.pythonhosted.org/packages/70/97/64aa488b9626cdd24323e4ebab62e0574edbcb224cd722a029acd8bb4ffb/xarm_python_sdk-1.18.20-py3-none-any.whl", hash = "sha256:a5c271b17f1bea2bbf1109e62042d53c1ee22bbca2c8712f4107e896ee72311a", size = 194286, upload-time = "2026-12-28T03:06:35.412Z" },
 ]
 
 [[package]]

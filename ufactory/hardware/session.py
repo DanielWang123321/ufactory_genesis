@@ -186,18 +186,16 @@ def controller_tool_z_issues(
     *,
     timeout_s: float = 2.0,
     poll_s: float = 0.05,
-    sdk_version: str | None = None,
 ) -> list[str]:
     """Return targets whose controller-FK TCP is at or below the mounting surface (z <= 0).
 
     Only meaningful when the controller ``tcp_offset`` is set: a bare flange returns no issues.
-    Reads ``tcp_offset`` via :func:`read_tcp_offset` (waits for report sync and checks controller
-    error 1-17 via synchronous RPC on ``xarm-python-sdk < 1.18.15``), returning a blocking issue if
-    the offset cannot be trusted.
+    Reads ``tcp_offset`` via :func:`read_tcp_offset` (waits for report sync), returning a blocking
+    issue if the offset cannot be read or validated.
     """
     try:
-        tcp_offset = read_tcp_offset(arm, timeout_s=timeout_s, poll_s=poll_s, sdk_version=sdk_version)
-    except RuntimeError as exc:
+        tcp_offset = read_tcp_offset(arm, timeout_s=timeout_s, poll_s=poll_s)
+    except (RuntimeError, ValueError) as exc:
         return [str(exc)]
     if not any(abs(float(v)) > 1e-6 for v in tcp_offset):
         return []

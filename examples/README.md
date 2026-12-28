@@ -232,7 +232,7 @@ Task-level RL and Sim2Real examples (`Reach`, `Pick & Place`, `Sim2Real Pick & P
 
 > [!CAUTION]
 > **Safety Requirements**:
-> 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes `xarm-python-sdk` and `matplotlib`).
+> 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes `xarm-python-sdk>=1.18.20` and `matplotlib`).
 > 2. Physical motion carries collision and equipment damage risks. Every physical motion command, as well as `dynamics-hardware-check` (including read-only `--hold-current-only`), requires `--confirm-real`.
 > 3. **Pick-place and packaging**: both `sdk-sim` and `real` modes require exact per-unit kinematics calibration (`--calibration`) and run MuJoCo `SafetyGate` collision preflight; omitting `--calibration`, or omitting `--confirm-real` in `real`, rejects before connection. Real pick-place and packaging commands are strictly capped at **1 cycle**.
 > 4. **Dynamics verification (`dynamics-hardware-check`)**: does not take `--calibration` (auto-resolves per-unit kinematics YAML from the controller serial number or accepts `--nominal-urdf`) and uses URDF/path/tool-z checks instead of `SafetyGate`; it supports multiple poses (`--poses`, `--include-stress`) and repetitions (`--repeats`).
@@ -241,7 +241,7 @@ Per-unit calibration (`--calibration`): `ufactory-gen-kinematics-params --ip <ip
 
 ### 1. Inspection Commands (Joints Do Not Move)
 
-FK/IK verification is read-only: it only queries the controller and leaves its state, mode, and settings unchanged. On `xarm-python-sdk < 1.18.15`, it refuses while the controller reports error 1–17 because older SDK versions stop updating `tcp_offset`.
+FK/IK verification is read-only: it only queries the controller and leaves its state, mode, and settings unchanged.
 
 ```bash
 # xArm6: compare Genesis URDF FK against physical controller SDK

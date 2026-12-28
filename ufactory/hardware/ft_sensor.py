@@ -43,7 +43,7 @@ AI1500_RESOLUTION: tuple[float, float, float, float, float, float] = (0.4, 0.4, 
 AI1500_RANGE: tuple[float, float, float, float, float, float] = (400.0, 400.0, 400.0, 20.0, 20.0, 20.0)
 AI1500_OVERLOAD: tuple[float, float, float, float, float, float] = (600.0, 600.0, 600.0, 30.0, 30.0, 30.0)
 
-# xArm Python SDK (v1.18.4) parameter bounds.
+# xArm Python SDK (>=1.18.20) parameter bounds.
 ADMITTANCE_M_LINEAR_BOUNDS: tuple[float, float] = (0.02, 1.0)
 ADMITTANCE_M_ANGULAR_BOUNDS: tuple[float, float] = (0.0001, 0.01)
 ADMITTANCE_K_LINEAR_BOUNDS: tuple[float, float] = (0.0, 2000.0)
@@ -557,7 +557,7 @@ class XArmFTSensor:
     def _resolve_sdk_method(self, name: str) -> Any:
         """Resolve an F/T SDK method on ``self.arm`` or fallback to ``self.arm._arm``.
 
-        ``xarm-python-sdk`` 1.18.4 implements ``get_ft_sensor_sn`` and
+        ``xarm-python-sdk`` 1.18.x implements ``get_ft_sensor_sn`` and
         ``get_ft_sensor_version`` on the underlying ``XArm`` instance (``arm._arm``)
         without forwarding them on ``XArmAPI``.
         """
@@ -675,8 +675,8 @@ class XArmFTSensor:
     def set_load_offset(self, offset: FTLoadOffset, *, update_tcp_load: bool = False) -> None:
         """Write identified F/T load/zero offset to the controller.
 
-        Note: ``xarm-python-sdk`` 1.18.4's ``association_setting_tcp_load=True`` uses
-        hardcoded legacy-sensor mass/CoM defaults (0.270 kg) with mixed m/mm units; for
+        Note: ``xarm-python-sdk``'s ``association_setting_tcp_load=True`` uses
+        hardcoded legacy-sensor mass/CoM defaults (0.270 kg, [-17, 9, 11.8] mm); for
         AI1500 keep ``update_tcp_load=False`` and configure controller TCP load/offset
         explicitly.
         """

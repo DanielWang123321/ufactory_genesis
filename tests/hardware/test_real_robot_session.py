@@ -364,26 +364,13 @@ def test_collect_hold_samples_ignores_unavailable_currents(monkeypatch, make_joi
     assert sample.tau.tolist() == pytest.approx([1.0] * 6)
 
 
-def test_controller_tool_z_issues_fails_closed_while_controller_error_hides_tcp_offset():
+def test_controller_tool_z_issues_fails_closed_on_malformed_tcp_offset():
     arm = MagicMock()
-    arm.error_code = 2
-    arm.tcp_offset = [0, 0, 0, 0, 0, 0]
+    arm.tcp_offset = [0.0, 0.0, float("nan"), 0.0, 0.0, 0.0]
 
-    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)], sdk_version="1.18.4")
+    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)])
 
-    assert len(issues) == 1 and "error code 2" in issues[0]
-    arm.get_forward_kinematics.assert_not_called()
-
-
-def test_controller_tool_z_issues_catches_error_via_sync_rpc_before_first_report():
-    arm = MagicMock()
-    arm.error_code = 0
-    arm.tcp_offset = [0, 0, 0, 0, 0, 0]
-    arm.get_err_warn_code.return_value = (0, [2, 0])
-
-    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)], sdk_version="1.18.4")
-
-    assert len(issues) == 1 and "error code 2" in issues[0]
+    assert len(issues) == 1 and "finite" in issues[0]
     arm.get_forward_kinematics.assert_not_called()
 
 
@@ -535,7 +522,7 @@ def test_controller_tool_z_issues_fails_closed_on_bad_fk(fk_response, expected_s
     arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
     arm.get_forward_kinematics.return_value = fk_response
 
-    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)], sdk_version="1.18.4")
+    issues = controller_tool_z_issues(arm, [("home", [0.0] * 6)])
 
     assert len(issues) == 1
     assert expected_substr in issues[0]

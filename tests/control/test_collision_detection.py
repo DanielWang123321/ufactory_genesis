@@ -448,7 +448,7 @@ def test_sdk1184_list_return_atomic_rollback_and_fault_latch() -> None:
     ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, collision_rebound=False, hardware_arm=hw)
     assert ctrl.has_hardware_arm is True
 
-    # SDK 1.18.4 set_collision_rebound returns [0]; must unwrap cleanly without TypeError
+    # xarm-python-sdk set_collision_rebound returns [0]; must unwrap cleanly without TypeError
     assert ctrl.set_collision_rebound(True) == ERROR_NONE
     assert ctrl.collision_rebound is True
 
@@ -825,7 +825,7 @@ def test_stale_rich_report_does_not_overwrite_sensitivity_rebound_or_clear_credi
 
         def set_collision_sensitivity(self, value: int, *, wait: bool = True) -> int:
             del value, wait
-            # Mirrors XArmAPI 1.18.4: RPC succeeds before rich report refreshes (~100 ms later)
+            # Mirrors XArmAPI: RPC succeeds before rich report refreshes (~100 ms later)
             return 0
 
         def set_collision_rebound(self, on: bool) -> list[int]:
@@ -879,11 +879,10 @@ def test_stale_rich_report_does_not_overwrite_sensitivity_rebound_or_clear_credi
     assert ctrl.get_collision_rebound() == (ERROR_NONE, 0)
 
 
-def test_hardware_tcp_offset_freeze_guard_and_dynamics_sync_with_settle_window(
+def test_hardware_tcp_offset_and_dynamics_sync_with_settle_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import ufactory.control.arm_controller as arm_ctrl_mod
-    import ufactory.kinematics.tcp_offset as tcp_offset_mod
 
     class _SyncRichReportArm:
         def __init__(self) -> None:
@@ -906,9 +905,7 @@ def test_hardware_tcp_offset_freeze_guard_and_dynamics_sync_with_settle_window(
             return 0
 
     clock = [100.0]
-    sdk_ver = ["1.18.4"]
     monkeypatch.setattr(arm_ctrl_mod.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(tcp_offset_mod, "_installed_xarm_sdk_version", lambda: sdk_ver[0])
 
     hw = _SyncRichReportArm()
     ctrl_baseline = ArmController.from_robot("xarm6_1305")
@@ -916,16 +913,10 @@ def test_hardware_tcp_offset_freeze_guard_and_dynamics_sync_with_settle_window(
     q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
     g_default = ctrl_baseline.compute_gravity(q)
 
-    # 1. SDK < 1.18.15 refuses frozen zero tcp_offset during error 1-17 without blocking
-    with pytest.raises(RuntimeError, match="error code 2"):
-        _ = ctrl.tcp_offset
-
-    # SDK >= 1.18.15 permits read; once cleared on < 1.18.15, degrees convert and sync to chain
-    sdk_ver[0] = "1.18.15"
+    # 1. Rich report tcp_offset reads directly (even during error 1-17 on SDK >= 1.18.20),
+    # converts degrees when default_is_radian=False, and syncs to local chain
     np.testing.assert_allclose(ctrl.tcp_offset, np.zeros(6))
 
-    sdk_ver[0] = "1.18.4"
-    hw.error_code = 0
     hw.default_is_radian = False
     hw.tcp_offset = [1.0, 2.0, 3.0, 90.0, 0.0, -90.0]
     np.testing.assert_allclose(ctrl.tcp_offset, [1.0, 2.0, 3.0, math.pi / 2, 0.0, -math.pi / 2])
