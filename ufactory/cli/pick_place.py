@@ -181,12 +181,9 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: FloatA
     object_pos = np.asarray(params["fixed_object_position_m"], dtype=np.float64)
     target_pos = np.asarray(params["fixed_target_position_m"], dtype=np.float64)
     tool_tcp = resolve_tool_tcp_spec(config)
-    grasp_tcp_z = tool_tcp.grasp_tcp_z_m
     place_clearance_m = float(params.get("place_object_bottom_clearance_m", 0.001))
-    grasp_flange = tool_tcp.tcp_to_flange_xyz([float(object_pos[0]), float(object_pos[1]), grasp_tcp_z])
-    place_flange = tool_tcp.tcp_to_flange_xyz(
-        [float(target_pos[0]), float(target_pos[1]), grasp_tcp_z + place_clearance_m]
-    )
+    grasp_flange = tool_tcp.grasp_flange_xyz(object_pos[:2])
+    place_flange = tool_tcp.grasp_flange_xyz(target_pos[:2], clearance_extra_m=place_clearance_m)
     is_lite6 = str(getattr(config.gripper, "adapter", "")) == "lite6"
     obj_x, obj_y = float(grasp_flange[0]), float(grasp_flange[1])
     place_x, place_y = float(place_flange[0]), float(place_flange[1])
@@ -301,9 +298,7 @@ def _home_xyz_m(config: Any) -> FloatArray:
     flange_xy = tool_tcp.tcp_to_flange_xyz([float(object_pos[0]), float(object_pos[1]), 0.0])[:2]
     default_ee_z = float(params["default_ee_position_m"][2])
     if bool(getattr(config.robot, "has_ft_sensor", False)):
-        grasp_z = float(
-            tool_tcp.tcp_to_flange_xyz([float(object_pos[0]), float(object_pos[1]), tool_tcp.grasp_tcp_z_m])[2]
-        )
+        grasp_z = float(tool_tcp.grasp_flange_xyz(object_pos[:2])[2])
         home_z = max(default_ee_z, grasp_z + 0.10)
     else:
         home_z = default_ee_z
@@ -330,43 +325,16 @@ def _build_ik_scene(
 ) -> Any:
     from ufactory.trajectory.scene import build_scene
 
-    gripper_name = config.gripper.adapter if config.gripper is not None else None
-    tool_tcp = resolve_tool_tcp_spec(config)
-    has_xy_offset = any(abs(v) > 1e-9 for v in tool_tcp.tcp_offset_flange_m[:2])
-    home_xy = _home_xyz_m(config)
-    home_xy_base = (float(home_xy[0]), float(home_xy[1])) if has_xy_offset else None
     return build_scene(
-        robot_key=config.robot.key,
-        rate=config.simulation.rate_hz,
+        runtime_config=config,
         show_viewer=show_viewer,
-        substeps=config.simulation.substeps,
-        constraint_solver=config.simulation.constraint_solver,
-        solver_iterations=config.simulation.solver_iterations,
-        noslip_iterations=config.simulation.noslip_iterations,
-        friction_cone=config.simulation.friction_cone,
-        contact_resolution=config.simulation.contact_resolution,
-        constraint_timeconst=config.simulation.constraint_time_constant_s,
-        use_gjk_collision=config.simulation.use_gjk_collision,
         kinematics_yaml=str(calibration) if calibration is not None else None,
         calibrated_g2=calibrated_g2,
-        g2_settings=config.simulation.g2,
-        robotiq_settings=config.simulation.robotiq,
-        gripper=gripper_name,
-        excluded_geometry_pairs=config.gripper.excluded_geometry_pairs if config.gripper is not None else (),
         arm_controller=arm_controller,
-        home_xy_base=home_xy_base,
         arm_servo_delay=arm_servo_delay,
         arm_feedforward=arm_feedforward,
-        dynamics_profile=getattr(getattr(config, "arm", None), "dynamics_profile", None),
-        servo_rate_hz=float(config.motion.rate_hz),
-        allow_approx_motion=bool(getattr(config.motion, "allow_approx_motion", False)),
         collision_sensitivity=collision_sensitivity,
         collision_rebound=collision_rebound,
-        home_z=float(home_xy[2]),
-        lift_z=float(home_xy[2]),
-        ft_sensor=getattr(config.robot, "ft_sensor", None),
-        runtime_config=config,
-        **_scene_layout_kwargs(config),
     )
 
 

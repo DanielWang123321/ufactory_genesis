@@ -4,11 +4,11 @@
   "lite6 bio_gripper_g2 pick_place": "unsupported",
   "lite6 bio_gripper_g2 reach": "unsupported",
   "lite6 default packaging_showcase": {
-   "config": "aeecfed5e99a1fc84280475c9f9216f09b016b88b2a557dbb85b5842d9fc998d",
+   "config": "b5d18c9a9282ac066db43947900c747cefb05b27966561e2a42b3a39d650c723",
    "urdf": "3c558df95c872bbb12ba9c0627c401f271a1d7c7be32c352b125f6a7a19a2ca2"
   },
   "lite6 default pick_place": {
-   "config": "346a988a4673b506ea721402c230ac037f795ed659724db151609c9ae0bcee07",
+   "config": "c3a91851a1112807b1e68029aee8511c39f80f403761906a4696cbb9e1e50eeb",
    "urdf": "3c558df95c872bbb12ba9c0627c401f271a1d7c7be32c352b125f6a7a19a2ca2"
   },
   "lite6 default reach": {
@@ -19,11 +19,11 @@
   "lite6 g2 pick_place": "unsupported",
   "lite6 g2 reach": "unsupported",
   "lite6 lite6 packaging_showcase": {
-   "config": "aeecfed5e99a1fc84280475c9f9216f09b016b88b2a557dbb85b5842d9fc998d",
+   "config": "b5d18c9a9282ac066db43947900c747cefb05b27966561e2a42b3a39d650c723",
    "urdf": "3c558df95c872bbb12ba9c0627c401f271a1d7c7be32c352b125f6a7a19a2ca2"
   },
   "lite6 lite6 pick_place": {
-   "config": "346a988a4673b506ea721402c230ac037f795ed659724db151609c9ae0bcee07",
+   "config": "c3a91851a1112807b1e68029aee8511c39f80f403761906a4696cbb9e1e50eeb",
    "urdf": "3c558df95c872bbb12ba9c0627c401f271a1d7c7be32c352b125f6a7a19a2ca2"
   },
   "lite6 lite6 reach": "unsupported",
@@ -38,16 +38,16 @@
   "lite6 vacuum_gripper reach": "unsupported",
   "uf850 bio_gripper_g2 packaging_showcase": "unsupported",
   "uf850 bio_gripper_g2 pick_place": {
-   "config": "afdd07327daa9013cc35d8294c143a191853df1684f7da98be7367e0df76976d",
+   "config": "0c7b273c39a5e936e4f60beb7690717b67a42d406edf4fdf689450d3de963ff8",
    "urdf": "e79661f9eb1926ec6725727fa1486e3532e29c4bb4c68feed5ae4f75af41f3a9"
   },
   "uf850 bio_gripper_g2 reach": "unsupported",
   "uf850 default packaging_showcase": {
-   "config": "fffaf45dec788a2180eac7a141634173cf0b6876493af66ac217da6b332531e1",
+   "config": "2c553b4c44bbfd13d0323cfbc51d7400e1ff1c509d8c330e0984acc70750ab49",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 default pick_place": {
-   "config": "38e646ae5c8fb261b7251dac00b740a3b506dee9a07ed6ee234d9920191df586",
+   "config": "4d3732dc30fb640097779d062b99d27b89e1ec9bca2f15b332ea55a92fcc85b2",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 default reach": {
@@ -55,11 +55,11 @@
    "urdf": "f54921cbcdcf9068251c913771186c9ab0d0998a8ab6e73a7f0889427d9f8ea0"
   },
   "uf850 g2 packaging_showcase": {
-   "config": "fffaf45dec788a2180eac7a141634173cf0b6876493af66ac217da6b332531e1",
+   "config": "2c553b4c44bbfd13d0323cfbc51d7400e1ff1c509d8c330e0984acc70750ab49",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 g2 pick_place": {
-   "config": "38e646ae5c8fb261b7251dac00b740a3b506dee9a07ed6ee234d9920191df586",
+   "config": "4d3732dc30fb640097779d062b99d27b89e1ec9bca2f15b332ea55a92fcc85b2",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 g2 reach": "unsupported",
@@ -67,41 +67,41 @@
   "uf850 lite6 pick_place": "unsupported",
   "uf850 lite6 reach": "unsupported",
   "uf850 robotiq_2f_140 packaging_showcase": {
-   "config": "10077fbe3951eb1b6f05fa0707f5f5c1f7955c4b93886c69a17b4dea39662a04",
+   "config": "7369a6bcb4dd47c5b6dee2657d41e00a75e755c4dd1fd848e3f2495decf393c7",
    "urdf": "59dc8924005e6b7045020b2af1520fc2dfedf5851411d8626e2c56bb1fc8d0cf"
   },
   "uf850 robotiq_2f_140 pick_place": {
-   "config": "28c3e092137cbf73f189b13e7d7169afbb34dc8f2a52854b6ee3c1f11418e681",
+   "config": "cdb8dcb30856a2273b8ce681ce1034baeceb15895fca882b01930b928711f812",
    "urdf": "59dc8924005e6b7045020b2af1520fc2dfedf5851411d8626e2c56bb1fc8d0cf"
   },
   "uf850 robotiq_2f_140 reach": "unsupported",
   "uf850 robotiq_2f_85 packaging_showcase": {
-   "config": "17098e7bd51f067784498c9d44561eb2acf8eede7ddf732fc530e6450c87b591",
+   "config": "cb3e9ad258db9845510b2403c0d4d2ec1ae522a0fbe6050862469edb8fee2980",
    "urdf": "83957aa4b8ad134d082ba66ec90d46f7cca90531bcae29560d6cde86ee71a3a5"
   },
   "uf850 robotiq_2f_85 pick_place": {
-   "config": "8c2de34088c2a183a04a6ef91c31410c7edf5532fe654a179f8388de7a41ccba",
+   "config": "5b720165ec247787b333c96c805602fe67a4a282b6dbd24f947ce1e5ad375a63",
    "urdf": "83957aa4b8ad134d082ba66ec90d46f7cca90531bcae29560d6cde86ee71a3a5"
   },
   "uf850 robotiq_2f_85 reach": "unsupported",
   "uf850 vacuum_gripper packaging_showcase": "unsupported",
   "uf850 vacuum_gripper pick_place": {
-   "config": "5627085e18ba2ec74449774094ca9a24aa519850d9e7dcd2136235e736a6ae9c",
+   "config": "e5d295ae41cb454f34082d5fdaeab795aaaf01bf660bcd3a65a8ab7e2dcb5f71",
    "urdf": "cd07ed955bdef67392ce5921aeb42c46105ee05291075c9c1edf4a06a3e499be"
   },
   "uf850 vacuum_gripper reach": "unsupported",
   "xarm5 bio_gripper_g2 packaging_showcase": "unsupported",
   "xarm5 bio_gripper_g2 pick_place": {
-   "config": "e63e86c2db2eeffc5e1ccc58d648f70ae59e85719088cace9a3481b498bdef31",
+   "config": "c7c9bda77e8c13ffac07a46b19ce303d7f3527b7dff7864a94861f9d324e9635",
    "urdf": "ec9df6b2617ee4948a24710e7bc487eca0ee510e4660135a49946d145961c938"
   },
   "xarm5 bio_gripper_g2 reach": "unsupported",
   "xarm5 default packaging_showcase": {
-   "config": "2f065799710360a9d68a044531945fae51aca452121647e296608b863a135b7e",
+   "config": "1ac469e06fbd7556b3d6295e20ad67ca9e853f994c29470a9304c2b3b409a3f9",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 default pick_place": {
-   "config": "8042b83235c884a034d6ebfd3a2d073ab3baf754d995cb2172e9ce4839adb608",
+   "config": "9ab4ef5ad30b30721ee4bea93752aa885a0bd4acd55018470d30bff775388d6c",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 default reach": {
@@ -109,11 +109,11 @@
    "urdf": "452aa5a52fdd3b05ae9e39dd513f93f7364d83dec8ce204fb7ceff88d43bcd17"
   },
   "xarm5 g2 packaging_showcase": {
-   "config": "2f065799710360a9d68a044531945fae51aca452121647e296608b863a135b7e",
+   "config": "1ac469e06fbd7556b3d6295e20ad67ca9e853f994c29470a9304c2b3b409a3f9",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 g2 pick_place": {
-   "config": "8042b83235c884a034d6ebfd3a2d073ab3baf754d995cb2172e9ce4839adb608",
+   "config": "9ab4ef5ad30b30721ee4bea93752aa885a0bd4acd55018470d30bff775388d6c",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 g2 reach": "unsupported",
@@ -121,41 +121,41 @@
   "xarm5 lite6 pick_place": "unsupported",
   "xarm5 lite6 reach": "unsupported",
   "xarm5 robotiq_2f_140 packaging_showcase": {
-   "config": "115bb746503490554c0127c0fb386fa84dff29f781217ab3637e402b1079f286",
+   "config": "799bc8ab0863ca8505fbe6031ffd2533cf4c65dbac0f52e5e51ec257b6e1e5c0",
    "urdf": "5cccb6070ccc28bd26583d9c2a5126def47b67fad20b02f83a8555ce4cedc5a2"
   },
   "xarm5 robotiq_2f_140 pick_place": {
-   "config": "1ef1e5aa170c6b5170982a07676fce6717ade3aee83b17f574464c13f5753b6e",
+   "config": "0a835ca88a3956a05a8932c007bef1e5a663227c851945ced6a58f71181deec1",
    "urdf": "5cccb6070ccc28bd26583d9c2a5126def47b67fad20b02f83a8555ce4cedc5a2"
   },
   "xarm5 robotiq_2f_140 reach": "unsupported",
   "xarm5 robotiq_2f_85 packaging_showcase": {
-   "config": "3f76348dae37c7b94b4a2553c012e5d2039ef4d330454c2ae6b095ac2a78837b",
+   "config": "76aabadcdc04ea83211e9ae755c215df821927b3ee65f76ce94bb827e6a025d7",
    "urdf": "3cae4156eec78cdf2806be7edfae3e4b43ad62ada43d8e07ccaeb282b5837b99"
   },
   "xarm5 robotiq_2f_85 pick_place": {
-   "config": "ec1ae7c8db7d3d299f813be2e946a615831cc96330d035b08baae22b4c980648",
+   "config": "61e1c82dcf5c73003bf9fc6e4ffb184c1736efeb8eb61c7c02cb20c855b4a344",
    "urdf": "3cae4156eec78cdf2806be7edfae3e4b43ad62ada43d8e07ccaeb282b5837b99"
   },
   "xarm5 robotiq_2f_85 reach": "unsupported",
   "xarm5 vacuum_gripper packaging_showcase": "unsupported",
   "xarm5 vacuum_gripper pick_place": {
-   "config": "4aa4e690927b2748d5cb91ca7f201090d2cbb1a25173aeb48a55d02cd9bddea0",
+   "config": "0ec41de014c80643efe2a1bcb904a5641cc6986b8cc5830ef1fb0d1d78d6e423",
    "urdf": "06aa7d2270fa767419cb98376cd0d18e0cb7b795d987f7393d36d365d9c1b856"
   },
   "xarm5 vacuum_gripper reach": "unsupported",
   "xarm6 bio_gripper_g2 packaging_showcase": "unsupported",
   "xarm6 bio_gripper_g2 pick_place": {
-   "config": "8ad1988cbfcb1412644029502fcb89228fa9292357c0bb5de4bd2106492b5b7a",
+   "config": "5bd118b5cff5ef9b1db465575f9312781ba226ad60558fb81c8ce6fbdbbb4fc3",
    "urdf": "ce1a7874fe52cf7b1488a3ac09ea5b6dbf053ade62269469b238325372aff8f2"
   },
   "xarm6 bio_gripper_g2 reach": "unsupported",
   "xarm6 default packaging_showcase": {
-   "config": "4b4e2ab45453cab37e46144a611d56bee3cea0bf422d765dd85eaf0810d599d1",
+   "config": "412c4b97755a94d1f27b438adf7050bcc41458e68684017b00dc1aa1a21ddf16",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 default pick_place": {
-   "config": "794e7f3731106026c0c95f3b09376f3f3d55dd95028119e4bdf61b12f5f9ff1b",
+   "config": "751b43396458efd89657c689841c2cafb72490e21f8d23de4948c616dc7386fe",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 default reach": {
@@ -163,11 +163,11 @@
    "urdf": "43d4a0a3f6781f14a6baf6dfca9a27dca1499e77a60c833608fa9463b8622db6"
   },
   "xarm6 g2 packaging_showcase": {
-   "config": "4b4e2ab45453cab37e46144a611d56bee3cea0bf422d765dd85eaf0810d599d1",
+   "config": "412c4b97755a94d1f27b438adf7050bcc41458e68684017b00dc1aa1a21ddf16",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 g2 pick_place": {
-   "config": "794e7f3731106026c0c95f3b09376f3f3d55dd95028119e4bdf61b12f5f9ff1b",
+   "config": "751b43396458efd89657c689841c2cafb72490e21f8d23de4948c616dc7386fe",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 g2 reach": "unsupported",
@@ -175,41 +175,41 @@
   "xarm6 lite6 pick_place": "unsupported",
   "xarm6 lite6 reach": "unsupported",
   "xarm6 robotiq_2f_140 packaging_showcase": {
-   "config": "f57932015f9dce764ad9eabd3eabdc0a1a7d2542493a4f3ce3795f76d0f45a1b",
+   "config": "436b3732f78cdcfe4a048969874ae71cf4e8128d4c54897786cdef22dbc6df49",
    "urdf": "b76f80bddce41071ed800a3511778c94d6e2ed59100b206261e79141357ff012"
   },
   "xarm6 robotiq_2f_140 pick_place": {
-   "config": "d6faee01be557024b8dfe155350ba02eb9660abb4bc5d753b2918493e26c7afc",
+   "config": "8259738da81ccc9a6fcce0c9aeb523e06f8bc0da6bdbc4335df47a82204063f9",
    "urdf": "b76f80bddce41071ed800a3511778c94d6e2ed59100b206261e79141357ff012"
   },
   "xarm6 robotiq_2f_140 reach": "unsupported",
   "xarm6 robotiq_2f_85 packaging_showcase": {
-   "config": "a4cba83c57c3b647b9b045d2f4da5fa0f73cbe50be960b94f5d42ff12a788901",
+   "config": "8d09fc2dc4ae6779fb7883f654d274cedc7da857c9b8aa07da5fd78053d85c20",
    "urdf": "c4789f89ec93618b8ea3b60374409c1bced34184bd09cf8e5e9e886cb4d9fc68"
   },
   "xarm6 robotiq_2f_85 pick_place": {
-   "config": "402ec4e70cfdadb0c94e115f1ea9d5995057b70f4c1933d12a064b3d7ea543c3",
+   "config": "4f893e365d68dd19304615fba048222965ba2b0deaede33a0e3349a225581db8",
    "urdf": "c4789f89ec93618b8ea3b60374409c1bced34184bd09cf8e5e9e886cb4d9fc68"
   },
   "xarm6 robotiq_2f_85 reach": "unsupported",
   "xarm6 vacuum_gripper packaging_showcase": "unsupported",
   "xarm6 vacuum_gripper pick_place": {
-   "config": "d1199fe48022c4f82186d8b7f35757f77bc6e56c4dd57e8f5aed6ace19860df4",
+   "config": "668fedff82b8fc2d6e6315758434a7417f0a9fb743bce7dac5a0781952844d6f",
    "urdf": "0f932ebab996b929506792a927b6ea760737458d3cda4d84a4bb0c9d35ca187c"
   },
   "xarm6 vacuum_gripper reach": "unsupported",
   "xarm7 bio_gripper_g2 packaging_showcase": "unsupported",
   "xarm7 bio_gripper_g2 pick_place": {
-   "config": "1c0306a8e204a04cb2acc806e81d39af4b9069b870c837133b793059c97cf296",
+   "config": "83ff80907fccf5b6ddb88c473fd039ea571d8e645393e4af332768c79de530f4",
    "urdf": "5f786b143cf921e3d24075a0c36a2a8a75a627b8ca4d950162ac12a7ff504b52"
   },
   "xarm7 bio_gripper_g2 reach": "unsupported",
   "xarm7 default packaging_showcase": {
-   "config": "693d27f7c1307566bfe45e3ea55ae1495e0fdf6fe78c646021c92b692e0fc102",
+   "config": "7f213f3f8eacb32a8cc5f68e51b74321b6484a82b2114c4b805452ac68e3ffef",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 default pick_place": {
-   "config": "53272746df39fd0d6de6df555a3bb473232daca54d015afc0f696d020263e193",
+   "config": "14e9f394715ecb526bc1729452249ff1ad2c16d9ad990134dfd16a3c4067fc69",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 default reach": {
@@ -217,11 +217,11 @@
    "urdf": "57b8f07c51676557ea0d26e13c3e1c13b40dade2eec9ffe7b0b87f0eefb49454"
   },
   "xarm7 g2 packaging_showcase": {
-   "config": "693d27f7c1307566bfe45e3ea55ae1495e0fdf6fe78c646021c92b692e0fc102",
+   "config": "7f213f3f8eacb32a8cc5f68e51b74321b6484a82b2114c4b805452ac68e3ffef",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 g2 pick_place": {
-   "config": "53272746df39fd0d6de6df555a3bb473232daca54d015afc0f696d020263e193",
+   "config": "14e9f394715ecb526bc1729452249ff1ad2c16d9ad990134dfd16a3c4067fc69",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 g2 reach": "unsupported",
@@ -229,26 +229,26 @@
   "xarm7 lite6 pick_place": "unsupported",
   "xarm7 lite6 reach": "unsupported",
   "xarm7 robotiq_2f_140 packaging_showcase": {
-   "config": "308ff7e667e3b7d440484fcc16bc994367ffb44f6891a9edb0e0e3d81c097c37",
+   "config": "38fda5dd4fb51a859a9f61b627812188f707ae9c56c730271c21ba19249b54a7",
    "urdf": "ebc72eaac4006353160c67082b3108052ec246e888d2456224a3d6e4b62f49a6"
   },
   "xarm7 robotiq_2f_140 pick_place": {
-   "config": "c120148b1695097c41283eb4d010325dcd63f8f64de1197607b6815d0e86090d",
+   "config": "e85e0af73e80175a066523737ddc6205a0a86f87e1e8373641e8ed2a4088483f",
    "urdf": "ebc72eaac4006353160c67082b3108052ec246e888d2456224a3d6e4b62f49a6"
   },
   "xarm7 robotiq_2f_140 reach": "unsupported",
   "xarm7 robotiq_2f_85 packaging_showcase": {
-   "config": "206985617fef7ecef71f82434d6bb3c18471bb4ff90928e8a6599d675c5a4a40",
+   "config": "e469844f04f1c68b73cd62b8be72cee3ab9effcf3f6c8418f9a024584fd504cc",
    "urdf": "68c0f7f54e1ddd8a12aa3c143724b53de4361c234cb26e2b70797cc1221f7865"
   },
   "xarm7 robotiq_2f_85 pick_place": {
-   "config": "eb34c2e904bc77df249c3abf83924c280c65625d1c25fc87175c80acc5410741",
+   "config": "ce54fb88a4f69ec9ee95655a439cd1b9e99acf745fae407e9dff817247054b63",
    "urdf": "68c0f7f54e1ddd8a12aa3c143724b53de4361c234cb26e2b70797cc1221f7865"
   },
   "xarm7 robotiq_2f_85 reach": "unsupported",
   "xarm7 vacuum_gripper packaging_showcase": "unsupported",
   "xarm7 vacuum_gripper pick_place": {
-   "config": "d846aea7a7ad877d80d8d67e7348f24c673d3a394f347bb58ad012ccdb18ae99",
+   "config": "3673548d3c3f7b7d95cb2c4725842b6ed21947e347620a11db74ef64b94247b2",
    "urdf": "2877f230ce6629a3da21463f196f121aa3ea190d52a0d944cd981c59c270c06b"
   },
   "xarm7 vacuum_gripper reach": "unsupported"

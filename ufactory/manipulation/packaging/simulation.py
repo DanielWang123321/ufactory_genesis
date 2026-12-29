@@ -350,7 +350,7 @@ def init_showcase_robot(
     is_g2 = bool(calibrated_g2 and backend_kind == "g2")
     is_robotiq = bool(calibrated_g2 and backend_kind == "robotiq")
     if is_g2:
-        open_drive = G2Model.load().linkage.drive_for_gap_m(0.084)
+        open_drive = G2Model.load().linkage.drive_for_gap_m(gripper.open_gap_m)
     elif is_robotiq:
         open_drive = RobotiqModel.load(gripper.adapter).linkage.drive_for_gap_m(gripper.open_gap_m)
     else:
@@ -766,6 +766,7 @@ def trajectory_context(
         arm_feedforward=bool(getattr(ctx, "arm_feedforward", False)),
         arm_collision_monitor=getattr(ctx, "arm_collision_monitor", None),
         arm_torque_adapter=arm_torque_adapter,
+        tcp_offset_flange_m=task_layout.tcp_offset_flange_m,
         left_contact_sensor=getattr(ctx, "left_contact_sensor", None),
         right_contact_sensor=getattr(ctx, "right_contact_sensor", None),
     )

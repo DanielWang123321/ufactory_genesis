@@ -11,7 +11,7 @@ import numpy as np
 
 from ufactory.config import ResolvedRuntimeConfig, resolve_manipulation_object_spec
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
-from ufactory.robots.assembly import ft_sensors
+from ufactory.manipulation.tcp import ToolTcpSpec, resolve_tool_tcp_spec
 from ufactory.safety.adapters import EnvironmentObstacle
 from ufactory.trajectory.planner import CartesianWaypoint, JointWaypoint, TrajectoryPlannerConfig, plan_mixed_waypoints
 from ufactory.types import FloatArray
@@ -59,11 +59,21 @@ class PackagingLayout:
     simulation_home_settle_s: float
     lift_success_clearance_m: float
     home_success_distance_m: float
-    tool_tip_offset_z_m: float
-    finger_pad_below_center_m: float
-    finger_close_descent_m: float
+    tcp_offset_mm_deg: tuple[float, float, float, float, float, float]
     grasp_table_clearance_m: float
     grasp_height_extra_m: float
+
+    @property
+    def tool_tcp(self) -> ToolTcpSpec:
+        return ToolTcpSpec(
+            tcp_offset_mm_deg=self.tcp_offset_mm_deg,
+            grasp_table_clearance_m=self.grasp_table_clearance_m,
+            grasp_height_extra_m=self.grasp_height_extra_m,
+        )
+
+    @property
+    def tcp_offset_flange_m(self) -> tuple[float, float, float]:
+        return self.tool_tcp.tcp_offset_flange_m
 
     @property
     def table_top_z_m(self) -> float:
@@ -86,13 +96,11 @@ class PackagingLayout:
 
     @property
     def grasp_link6_z_m(self) -> float:
-        return (
-            self.object_support_z_m
-            + self.grasp_table_clearance_m
-            + self.finger_close_descent_m
-            + self.finger_pad_below_center_m
-            + self.tool_tip_offset_z_m
-            + self.grasp_height_extra_m
+        return float(
+            self.tool_tcp.grasp_flange_xyz(
+                self.object_position_m[:2],
+                support_z_m=self.object_support_z_m,
+            )[2]
         )
 
     @property
@@ -118,33 +126,18 @@ def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
     obj = resolve_manipulation_object_spec(config)
     if config.gripper is None:
         raise ValueError("packaging showcase requires a configured gripper")
-    gripper = config.gripper
     object_position_m = _vec3(p["fixed_object_position_m"])
     home_position_m = _vec3(p["default_ee_position_m"])
     pregrasp_clearance_m = float(p["pregrasp_clearance_m"])
+    tool_tcp = resolve_tool_tcp_spec(config)
 
-    ft_sensor_name = getattr(config.robot, "ft_sensor", None)
-    ft_lift_m = 0.0
-    if ft_sensor_name:
-        sensor_spec = ft_sensors().get(str(ft_sensor_name))
-        if sensor_spec is not None:
-            ft_lift_m = float(sensor_spec.tool_lift_m)
-
-    tool_tip_offset_z_m = float(gripper.tool_tip_offset_z_m) + ft_lift_m
-    finger_pad_below_center_m = float(gripper.finger_pad_below_center_m)
-    finger_close_descent_m = float(gripper.finger_close_descent_m)
-    grasp_table_clearance_m = float(gripper.grasp_table_clearance_m)
-    grasp_height_extra_m = float(gripper.grasp_height_extra_m)
-
-    if bool(getattr(config.robot, "has_ft_sensor", False)) or ft_lift_m > 0.0:
+    if bool(getattr(config.robot, "has_ft_sensor", False)):
         object_support_z_m = object_position_m[2] - obj.size_m[2] / 2.0
-        grasp_link6_z_m = (
-            object_support_z_m
-            + grasp_table_clearance_m
-            + finger_close_descent_m
-            + finger_pad_below_center_m
-            + tool_tip_offset_z_m
-            + grasp_height_extra_m
+        grasp_link6_z_m = float(
+            tool_tcp.grasp_flange_xyz(
+                object_position_m[:2],
+                support_z_m=object_support_z_m,
+            )[2]
         )
         home_position_m = (
             home_position_m[0],
@@ -176,11 +169,9 @@ def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
         simulation_home_settle_s=float(p["simulation_home_settle_s"]),
         lift_success_clearance_m=float(p["lift_success_clearance_m"]),
         home_success_distance_m=float(p["home_success_distance_m"]),
-        tool_tip_offset_z_m=tool_tip_offset_z_m,
-        finger_pad_below_center_m=finger_pad_below_center_m,
-        finger_close_descent_m=finger_close_descent_m,
-        grasp_table_clearance_m=grasp_table_clearance_m,
-        grasp_height_extra_m=grasp_height_extra_m,
+        tcp_offset_mm_deg=tool_tcp.tcp_offset_mm_deg,
+        grasp_table_clearance_m=tool_tcp.grasp_table_clearance_m,
+        grasp_height_extra_m=tool_tcp.grasp_height_extra_m,
     )
 
 
@@ -250,14 +241,23 @@ def build_packaging_program(
     box_y = layout.target_position_m[1] + place_offset_y
     home = np.asarray(layout.home_position_m, dtype=np.float64)
     home[:2] += offset
-    grasp_z = layout.grasp_link6_z_m
-    release_z = layout.release_link6_z_m
+    grasp_flange = layout.tool_tcp.grasp_flange_xyz(
+        [obj_x, obj_y],
+        support_z_m=layout.object_support_z_m,
+    )
+    release_flange = layout.tool_tcp.grasp_flange_xyz(
+        [box_x, box_y],
+        support_z_m=layout.box_rim_z_m,
+        clearance_extra_m=layout.release_object_bottom_clearance_m,
+    )
+    pick_x, pick_y, grasp_z = float(grasp_flange[0]), float(grasp_flange[1]), float(grasp_flange[2])
+    drop_x, drop_y, release_z = float(release_flange[0]), float(release_flange[1]), float(release_flange[2])
     open_gap = float(config.gripper.open_gap_m)
     close_gap = layout.grasp_gap_m
 
     waypoints: list[Any] = [
-        CartesianWaypoint([obj_x, obj_y, grasp_z + layout.pregrasp_clearance_m], label="home->pregrasp"),
-        CartesianWaypoint([obj_x, obj_y, grasp_z], label="descend"),
+        CartesianWaypoint([pick_x, pick_y, grasp_z + layout.pregrasp_clearance_m], label="home->pregrasp"),
+        CartesianWaypoint([pick_x, pick_y, grasp_z], label="descend"),
         {
             "type": "gripper",
             "gap_start": open_gap,
@@ -272,8 +272,8 @@ def build_packaging_program(
             "duration": layout.grasp_settle_s,
             "label": "grip-settle",
         },
-        CartesianWaypoint([obj_x, obj_y, release_z], label="lift"),
-        CartesianWaypoint([box_x, box_y, release_z], label="transit"),
+        CartesianWaypoint([pick_x, pick_y, release_z], label="lift"),
+        CartesianWaypoint([drop_x, drop_y, release_z], label="transit"),
         {
             "type": "gripper",
             "gap_start": close_gap,

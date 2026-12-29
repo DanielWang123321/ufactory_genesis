@@ -204,9 +204,6 @@ class GripperProfile:
     feedback: bool
     closed_loop: bool
     allowed_contact_links: frozenset[str]
-    tool_tip_offset_z_m: float
-    finger_pad_below_center_m: float
-    finger_close_descent_m: float
     grasp_table_clearance_m: float
     grasp_height_extra_m: float
     # URDF collision geometries (``<link>_<collision index>``) whose mutual contact Genesis physics ignores.
@@ -248,18 +245,12 @@ class GripperProfile:
                 raise ValueError("gripper open_gap_m cannot be below closed_gap_m")
             if self.force_lower_n > self.force_upper_n:
                 raise ValueError("gripper force_lower_n cannot exceed force_upper_n")
-            if not math.isfinite(float(self.tool_tip_offset_z_m)) or self.tool_tip_offset_z_m < 0.0:
-                raise ValueError("gripper tool_tip_offset_z_m must be finite and non-negative")
         else:
             if self.open_gap_m <= self.closed_gap_m:
                 raise ValueError("gripper open_gap_m must be greater than closed_gap_m")
             if self.force_lower_n >= self.force_upper_n:
                 raise ValueError("gripper force_lower_n must be below force_upper_n")
-            if self.tool_tip_offset_z_m <= 0.0:
-                raise ValueError("gripper tool_tip_offset_z_m must be positive")
         for name in (
-            "finger_pad_below_center_m",
-            "finger_close_descent_m",
             "grasp_table_clearance_m",
             "grasp_height_extra_m",
         ):

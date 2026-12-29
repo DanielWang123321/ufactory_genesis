@@ -178,11 +178,9 @@ def _bio_g2_test_profile():
         feedback=True,
         closed_loop=False,
         allowed_contact_links=frozenset({"bio_gripper_g2_left_finger", "bio_gripper_g2_right_finger"}),
-        tool_tip_offset_z_m=0.0595,
-        finger_pad_below_center_m=0.0,
-        finger_close_descent_m=0.0,
         grasp_table_clearance_m=0.05,
         grasp_height_extra_m=0.0,
+        tcp_offset=(157.64, 0.0, 59.5, 0.0, 0.0, 0.0),
     )
 
 

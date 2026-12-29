@@ -23,9 +23,6 @@ gripper:
   # Genesis physics only: the finger-root boxes (URDF collision index 0; index 1 is the pad) meet when the gripper
   # closes fully, so contact between them is disabled. Safety preflight skips every pair below the flange anyway.
   excluded_geometry_pairs: [[uflite_finger1_0, uflite_finger2_0]]
-  tool_tip_offset_z_m: 0.0543
-  finger_pad_below_center_m: 0.021
-  finger_close_descent_m: 0.0
   grasp_table_clearance_m: 0.006
   grasp_height_extra_m: 0.015
   tcp_offset: [0.0, 0.0, 75.3, 0.0, 0.0, 0.0]

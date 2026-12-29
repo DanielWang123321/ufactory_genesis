@@ -15,14 +15,14 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
+from ufactory.config import load_runtime_config, resolve_manipulation_object_spec
 from ufactory.config.models import resolve_firmware_control_rate_hz
 from ufactory.kinematics.calibration import prepare_robot_model_for_verification
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
 from ufactory.robots.assembly import compose_robot_urdf, get_ft_sensor, supports_ft_sensor
 from ufactory.robots.capabilities import find_end_effector_capability
-from ufactory.robots.registry import joint_names
+from ufactory.robots.registry import get_profile_key_for_robot_name, joint_names
 from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
 from ufactory.simulation import (
     DEFAULT_CONSTRAINT_SOLVER,
@@ -78,6 +78,7 @@ RIGID_CONSTRAINT_TIMECONST = DEFAULT_CONSTRAINT_TIMECONST
 # shared pick-place runtime configuration; contact stiffness remains code policy.
 OBJ_FRICTION = 1.0
 FINGER_FRICTION = 1.2
+_UNSET: Any = object()
 
 
 @dataclass
@@ -246,81 +247,141 @@ def _resolve_ft_sensor_lift_m(robot_key: str, ft_sensor: str | None) -> float:
     return float(get_ft_sensor(ft_sensor).tool_lift_m)
 
 
-def _robot_defaults(robot_key: str, *, gripper: str | None = None, ft_sensor: str | None = None) -> dict:
-    """Per-robot default scene geometry (object/place xy, key heights)."""
-    from ufactory.manipulation.tcp import resolve_tool_tcp_spec
+def _resolve_runtime_selections(
+    robot_key: str | None,
+    *,
+    gripper: str | None = None,
+    ft_sensor: str | None = None,
+    runtime_config: Any | None = None,
+) -> tuple[str, str | None, str | None]:
+    """Resolve ``(robot_key, gripper, ft_sensor)`` consistently with an optional ``runtime_config``."""
+    if runtime_config is None:
+        return ("xarm6" if robot_key is None else robot_key, gripper, ft_sensor)
 
-    runtime = get_robot_runtime_profile(robot_key, gripper=gripper)
-    sensor_lift_m = _resolve_ft_sensor_lift_m(runtime.model.key, ft_sensor)
-    is_zero_dof_choice = gripper in {"bare", "vacuum_gripper", "lite6_vacuum_gripper"}
-    config = load_runtime_config(runtime.model.key, gripper=None if is_zero_dof_choice else gripper)
+    cfg_robot_key = str(runtime_config.robot.key)
+    if robot_key is not None:
+        canonical = get_profile_key_for_robot_name(robot_key)
+        if canonical != cfg_robot_key:
+            raise ValueError(f"robot_key ({robot_key!r}) conflicts with runtime_config.robot.key ({cfg_robot_key!r})")
+    resolved_robot_key = cfg_robot_key
+
+    cfg_gripper = getattr(runtime_config, "gripper", None)
+    cfg_gripper_name = str(cfg_gripper.adapter) if cfg_gripper is not None else "bare"
+    if gripper in (None, "default"):
+        resolved_gripper_name: str | None = cfg_gripper_name
+    elif gripper == "bare":
+        resolved_gripper_name = "bare"
+    else:
+        if cfg_gripper is not None:
+            arg_cap = find_end_effector_capability(gripper)
+            cfg_cap = find_end_effector_capability(cfg_gripper.adapter)
+            if arg_cap is not None and cfg_cap is not None:
+                if arg_cap is not cfg_cap:
+                    raise ValueError(
+                        f"gripper ({gripper!r}) conflicts with runtime_config.gripper ({cfg_gripper.adapter!r})"
+                    )
+            elif str(gripper) != str(cfg_gripper.adapter):
+                raise ValueError(
+                    f"gripper ({gripper!r}) conflicts with runtime_config.gripper ({cfg_gripper.adapter!r})"
+                )
+        resolved_gripper_name = gripper
+
+    cfg_ft = getattr(runtime_config.robot, "ft_sensor", None)
+    if ft_sensor is not None and cfg_ft is not None and str(ft_sensor) != str(cfg_ft):
+        raise ValueError(f"ft_sensor ({ft_sensor!r}) conflicts with runtime_config.robot.ft_sensor ({cfg_ft!r})")
+    resolved_ft_sensor = str(ft_sensor) if ft_sensor is not None else cfg_ft
+    return resolved_robot_key, resolved_gripper_name, resolved_ft_sensor
+
+
+def _robot_defaults(
+    robot_key: str,
+    *,
+    gripper: str | None = None,
+    ft_sensor: str | None = None,
+    runtime_config: Any | None = None,
+) -> dict:
+    """Per-robot default scene geometry (object/place xy, TCP offset, key heights).
+
+    When ``runtime_config`` is supplied, all task, arm, and gripper geometry
+    values are read directly from it without reloading YAML defaults.
+    """
+    from ufactory.manipulation.tcp import ToolTcpSpec, resolve_tool_tcp_spec
+
+    resolved_robot_key, resolved_gripper_name, resolved_ft_sensor = _resolve_runtime_selections(
+        robot_key,
+        gripper=gripper,
+        ft_sensor=ft_sensor,
+        runtime_config=runtime_config,
+    )
+    runtime = get_robot_runtime_profile(resolved_robot_key, gripper=resolved_gripper_name)
+    is_bare = resolved_gripper_name == "bare" or (runtime_config is not None and runtime_config.gripper is None)
+    if runtime_config is not None:
+        config = runtime_config
+    else:
+        config = load_runtime_config(runtime.model.key, gripper=None if is_bare else resolved_gripper_name)
+    cfg_ft_sensor = getattr(config.robot, "ft_sensor", None)
+    sensor_lift_m = _resolve_ft_sensor_lift_m(runtime.model.key, resolved_ft_sensor)
     params = config.task.parameters
-    object_spec = resolve_pick_place_object_spec(config)
+    object_spec = resolve_manipulation_object_spec(config)
     obj_pos_base = tuple(float(value) for value in params["fixed_object_position_m"])
     place_pos_base = tuple(float(value) for value in params["fixed_target_position_m"])
     default_ee = tuple(float(value) for value in params["default_ee_position_m"])
     is_lite6 = runtime.model.key == "lite6"
-    if is_zero_dof_choice:
-        tool_tcp = resolve_tool_tcp_spec(runtime.gripper)
-        tcp_flange = tool_tcp.tcp_offset_flange_m
-        tcp_offset_flange_m = (tcp_flange[0], tcp_flange[1], tcp_flange[2] + sensor_lift_m)
-        tool_tip_offset_z_m = float(tcp_offset_flange_m[2])
-        grasp_link6_z = 0.010 + tool_tip_offset_z_m
-        raised_z = max(default_ee[2], grasp_link6_z + 0.10) if ft_sensor is not None else default_ee[2]
-        return {
-            "base_pos": DEFAULT_ROBOT_BASE_POS,
-            "obj_xy": obj_pos_base[:2],
-            "place_xy": place_pos_base[:2],
-            "obj_pos_base": obj_pos_base,
-            "place_pos_base": place_pos_base,
-            "obj_size": object_spec.size_m,
-            "obj_mass_kg": object_spec.mass_kg,
-            "lift_z": raised_z,
-            "home_z": raised_z,
-            "grasp_gap_m": 0.0,
-            "tool_tip_offset_z_m": tool_tip_offset_z_m,
-            "finger_pad_below_center_m": 0.0,
-            "finger_close_descent_m": 0.0,
-            "grasp_table_clearance_m": 0.010,
-            "grasp_height_extra_m": 0.0,
-            "excluded_geometry_pairs": (),
-            "default_qpos_rad": config.arm.default_qpos_rad,
-            "tcp_offset_flange_m": tcp_offset_flange_m,
-        }
-    gripper_profile = config.gripper
-    if gripper_profile is None:
-        raise ValueError(f"{runtime.model.key} has no configured gripper geometry")
-    tool_tcp = resolve_tool_tcp_spec(config)
-    tcp_flange = tool_tcp.tcp_offset_flange_m
-    tcp_offset_flange_m = (tcp_flange[0], tcp_flange[1], tcp_flange[2] + sensor_lift_m)
-    tool_tip_offset_z_m = float(gripper_profile.tool_tip_offset_z_m) + sensor_lift_m
-    grasp_link6_z = (
-        float(gripper_profile.grasp_table_clearance_m)
-        + float(gripper_profile.finger_close_descent_m)
-        + float(gripper_profile.finger_pad_below_center_m)
-        + tool_tip_offset_z_m
-        + float(gripper_profile.grasp_height_extra_m)
-    )
-    raised_z = max(default_ee[2], grasp_link6_z + 0.10) if ft_sensor is not None else default_ee[2]
+
+    if is_bare:
+        tool_tcp = ToolTcpSpec(
+            tcp_offset_mm_deg=(0.0, 0.0, sensor_lift_m * 1000.0, 0.0, 0.0, 0.0),
+            grasp_table_clearance_m=0.010,
+            grasp_height_extra_m=0.0,
+        )
+        grasp_gap_m = 0.0
+        excluded_geometry_pairs: tuple[tuple[str, str], ...] = ()
+    else:
+        gripper_profile = config.gripper
+        if gripper_profile is None:
+            raise ValueError(f"{runtime.model.key} has no configured gripper geometry")
+        tool_tcp = resolve_tool_tcp_spec(config)
+        # resolve_tool_tcp_spec(config) already adds ft_sensor tool lift when
+        # config.robot.ft_sensor is set; only add sensor_lift_m when ft_sensor
+        # was supplied explicitly without being present in config.
+        if cfg_ft_sensor is None and sensor_lift_m > 0.0:
+            x_mm, y_mm, z_mm, r_deg, p_deg, yaw_deg = tool_tcp.tcp_offset_mm_deg
+            tool_tcp = ToolTcpSpec(
+                tcp_offset_mm_deg=(x_mm, y_mm, z_mm + sensor_lift_m * 1000.0, r_deg, p_deg, yaw_deg),
+                tool_tip_link=tool_tcp.tool_tip_link,
+                grasp_table_clearance_m=tool_tcp.grasp_table_clearance_m,
+                grasp_height_extra_m=tool_tcp.grasp_height_extra_m,
+            )
+        grasp_gap_m = (
+            0.0
+            if not gripper_profile.has_actuated_joints
+            else (LITE6_DEFAULT_GRIPPER_GRASP_GAP_M if is_lite6 else DEFAULT_GRIPPER_GRASP_GAP_M)
+        )
+        excluded_geometry_pairs = gripper_profile.excluded_geometry_pairs
+
+    grasp_flange = tool_tcp.grasp_flange_xyz(obj_pos_base[:2])
+    grasp_link6_z = float(grasp_flange[2])
+    home_flange_xy = tuple(float(v) for v in tool_tcp.tcp_to_flange_xyz([obj_pos_base[0], obj_pos_base[1], 0.0])[:2])
+    raised_z = max(default_ee[2], grasp_link6_z + 0.10) if resolved_ft_sensor is not None else default_ee[2]
     return {
         "base_pos": DEFAULT_ROBOT_BASE_POS,
         "obj_xy": obj_pos_base[:2],
         "place_xy": place_pos_base[:2],
+        "home_xy": home_flange_xy,
         "obj_pos_base": obj_pos_base,
         "place_pos_base": place_pos_base,
         "obj_size": object_spec.size_m,
         "obj_mass_kg": object_spec.mass_kg,
         "lift_z": raised_z,
         "home_z": raised_z,
-        "grasp_gap_m": LITE6_DEFAULT_GRIPPER_GRASP_GAP_M if is_lite6 else DEFAULT_GRIPPER_GRASP_GAP_M,
-        "tool_tip_offset_z_m": tool_tip_offset_z_m,
-        "finger_pad_below_center_m": gripper_profile.finger_pad_below_center_m,
-        "finger_close_descent_m": gripper_profile.finger_close_descent_m,
-        "grasp_table_clearance_m": gripper_profile.grasp_table_clearance_m,
-        "grasp_height_extra_m": gripper_profile.grasp_height_extra_m,
-        "excluded_geometry_pairs": gripper_profile.excluded_geometry_pairs,
+        "grasp_gap_m": grasp_gap_m,
+        "grasp_link6_z": grasp_link6_z,
+        "grasp_table_clearance_m": tool_tcp.grasp_table_clearance_m,
+        "grasp_height_extra_m": tool_tcp.grasp_height_extra_m,
+        "excluded_geometry_pairs": excluded_geometry_pairs,
         "default_qpos_rad": config.arm.default_qpos_rad,
-        "tcp_offset_flange_m": tcp_offset_flange_m,
+        "tcp_offset_flange_m": tool_tcp.tcp_offset_flange_m,
+        "tool_tcp": tool_tcp,
     }
 
 
@@ -328,11 +389,11 @@ def _robot_defaults(robot_key: str, *, gripper: str | None = None, ft_sensor: st
 class DryHeights:
     """Off-sim height/geometry estimate for the real-path dry-run/mirror flow.
 
-    Mirrors the physically-derived constants :func:`build_scene` measures at
-    runtime (finger offset, key link6 heights) without needing a live Genesis
-    scene. The real arm uses per-unit calibrated forward kinematics at deploy
-    time, so these base-frame heights match the sim plan up to the per-arm
-    kinematics offset.
+    Mirrors the physically-derived constants :func:`build_scene` resolves at
+    runtime (flange-to-TCP Z offset, key link6 heights) without needing a live
+    Genesis scene. The real arm uses per-unit calibrated forward kinematics at
+    deploy time, so these base-frame heights match the sim plan up to the
+    per-arm kinematics offset.
     """
 
     finger_z_offset: float
@@ -345,23 +406,37 @@ class DryHeights:
     gripper: GripperControlParams | None
 
 
-def dry_heights(robot_key: str, *, gripper: str | None = None, ft_sensor: str | None = None) -> DryHeights:
-    """Build a :class:`DryHeights` for ``robot_key`` without a Genesis scene."""
-    runtime = get_robot_runtime_profile(robot_key, gripper=gripper)
-    resolved_gripper = runtime.gripper
-    if resolved_gripper is None and gripper != "bare":
+def dry_heights(
+    robot_key: str | None = None,
+    *,
+    gripper: str | None = None,
+    ft_sensor: str | None = None,
+    runtime_config: Any | None = None,
+) -> DryHeights:
+    """Build a :class:`DryHeights` for ``robot_key`` or ``runtime_config`` without a Genesis scene."""
+    resolved_robot_key, resolved_gripper_name, resolved_ft_sensor = _resolve_runtime_selections(
+        robot_key,
+        gripper=gripper,
+        ft_sensor=ft_sensor,
+        runtime_config=runtime_config,
+    )
+    runtime = get_robot_runtime_profile(resolved_robot_key, gripper=resolved_gripper_name)
+    resolved_gripper = resolve_gripper_control_params(runtime.gripper, runtime_config)
+    if resolved_gripper is None and resolved_gripper_name != "bare":
         raise ValueError(f"{runtime.model.key} has no supported gripper for the trajectory scene")
-    defaults = _robot_defaults(runtime.model.key, gripper=gripper, ft_sensor=ft_sensor)
+    defaults = _robot_defaults(
+        runtime.model.key,
+        gripper=resolved_gripper_name,
+        ft_sensor=resolved_ft_sensor,
+        runtime_config=runtime_config,
+    )
     obj_xy = defaults["obj_xy"]
-    finger_z_offset = float(defaults["tool_tip_offset_z_m"])
-    pad_below_fc = float(defaults["finger_pad_below_center_m"])
-    close_descent = float(defaults["finger_close_descent_m"])
-    table_clearance = float(defaults["grasp_table_clearance_m"])
-    grasp_extra = float(defaults["grasp_height_extra_m"])
-    grasp_link6_z = table_clearance + close_descent + pad_below_fc + finger_z_offset + grasp_extra
+    home_xy = defaults["home_xy"]
+    finger_z_offset = float(defaults["tcp_offset_flange_m"][2])
+    grasp_link6_z = float(defaults["grasp_link6_z"])
     return DryHeights(
         finger_z_offset=finger_z_offset,
-        home_pos_base=[obj_xy[0], obj_xy[1], defaults["home_z"]],
+        home_pos_base=[home_xy[0], home_xy[1], defaults["home_z"]],
         obj_xy=tuple(obj_xy),
         place_xy=tuple(defaults["place_xy"]),
         grasp_link6_z=grasp_link6_z,
@@ -375,8 +450,8 @@ def resolve_gripper_control_params(
     base: GripperControlParams | None,
     runtime_config: Any | None,
 ) -> GripperControlParams | None:
-    """Overlay configured YAML gripper drive parameters onto ``base`` for actuated grippers."""
-    if base is None or not base.has_actuated_joints or runtime_config is None:
+    """Overlay configured YAML gripper parameters onto ``base``."""
+    if base is None or runtime_config is None:
         return base
     cfg_gripper = getattr(runtime_config, "gripper", None)
     if cfg_gripper is None:
@@ -407,17 +482,17 @@ def resolve_gripper_control_params(
 
 def build_scene(
     *,
-    robot_key: str = "xarm6",
+    robot_key: str | None = None,
     rate: float | None = None,
-    show_viewer: bool = False,
-    substeps: int = 2,
-    constraint_solver: str = DEFAULT_CONSTRAINT_SOLVER,
-    solver_iterations: int = RIGID_SOLVER_ITERATIONS,
-    noslip_iterations: int = RIGID_NOSLIP_ITERATIONS,
-    friction_cone: str = DEFAULT_FRICTION_CONE,
-    contact_resolution: str = DEFAULT_CONTACT_RESOLUTION,
+    show_viewer: bool | None = None,
+    substeps: int | None = None,
+    constraint_solver: str | None = None,
+    solver_iterations: int | None = None,
+    noslip_iterations: int | None = None,
+    friction_cone: str | None = None,
+    contact_resolution: str | None = None,
     constraint_timeconst: float | None = None,
-    use_gjk_collision: bool | None = True,
+    use_gjk_collision: bool | None = _UNSET,
     contact_sol_params: tuple[float, float, float, float, float, float, float] | None = None,
     base_pos: tuple[float, float, float] | None = None,
     visual_model: Literal["glb", "stl"] = "glb",
@@ -444,20 +519,29 @@ def build_scene(
     arm_feedforward: bool = False,
     dynamics_profile: str | None = None,
     servo_rate_hz: float | None = None,
-    allow_approx_motion: bool = False,
+    allow_approx_motion: bool | None = None,
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
     ft_sensor: str | None = None,
     runtime_config: Any | None = None,
 ) -> TrajSceneContext:
-    """Build the single-env Genesis scene and configure PD gains + finger offsets.
+    """Build the single-env Genesis scene and configure PD gains + TCP/grasp heights.
 
-    ``robot_key`` selects the arm profile (``xarm5``/``xarm6``/``xarm7``/``lite6``/``uf850``);
-    the gripper is resolved from that robot's runtime profile or explicit ``gripper`` overlay.
-    Full base-frame object positions are preferred. Legacy ``obj_xy``/``place_xy`` inputs
-    remain supported and use half the configured object height as their table-resting z coordinate.
+    When ``runtime_config`` is provided, every unset parameter (robot, gripper,
+    F/T sensor, simulation options, arm/gripper gains, task layout, TCP offset,
+    grasp height, and collision exclusion pairs) is derived directly from it
+    without reloading YAML defaults; explicit keyword arguments act as local
+    overrides. Full base-frame object positions are preferred; legacy
+    ``obj_xy``/``place_xy`` inputs remain supported and use half the configured
+    object height as their table-resting z coordinate.
     """
-    runtime = get_robot_runtime_profile(robot_key, gripper=gripper)
+    resolved_robot_key, resolved_gripper_name, resolved_ft_sensor = _resolve_runtime_selections(
+        robot_key,
+        gripper=gripper,
+        ft_sensor=ft_sensor,
+        runtime_config=runtime_config,
+    )
+    runtime = get_robot_runtime_profile(resolved_robot_key, gripper=resolved_gripper_name)
     if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
         raise ValueError("collision_sensitivity must be an integer in [0, 5]")
     if not (0 <= collision_sensitivity <= 5):
@@ -470,64 +554,151 @@ def build_scene(
     )
     profile = runtime.model
     resolved_gripper = runtime.gripper
-    if resolved_gripper is None and gripper != "bare":
+    if resolved_gripper is None and resolved_gripper_name != "bare":
         raise ValueError(f"{profile.key} has no supported gripper for the trajectory scene")
-    defaults = _robot_defaults(profile.key, gripper=gripper, ft_sensor=ft_sensor)
+    defaults = _robot_defaults(
+        profile.key,
+        gripper=resolved_gripper_name,
+        ft_sensor=resolved_ft_sensor,
+        runtime_config=runtime_config,
+    )
     gripper_spec = resolve_gripper_control_params(resolved_gripper, runtime_config)
     gripper_family = gripper_spec.family if gripper_spec is not None else None
-    # Keep local name ``gripper`` bound cleanly below.
 
-    resolved_rate = (
-        resolve_firmware_control_rate_hz(has_ft_sensor=ft_sensor is not None) if rate is None else float(rate)
+    cfg_sim = runtime_config.simulation if runtime_config is not None else None
+    cfg_motion = runtime_config.motion if runtime_config is not None else None
+    resolved_show_viewer = (
+        bool(cfg_sim.show_viewer) if show_viewer is None and cfg_sim is not None else bool(show_viewer)
     )
+    resolved_substeps = (
+        int(cfg_sim.substeps) if substeps is None and cfg_sim is not None else int(2 if substeps is None else substeps)
+    )
+    resolved_constraint_solver = (
+        str(cfg_sim.constraint_solver)
+        if constraint_solver is None and cfg_sim is not None
+        else str(DEFAULT_CONSTRAINT_SOLVER if constraint_solver is None else constraint_solver)
+    )
+    resolved_solver_iterations = (
+        int(cfg_sim.solver_iterations)
+        if solver_iterations is None and cfg_sim is not None
+        else int(RIGID_SOLVER_ITERATIONS if solver_iterations is None else solver_iterations)
+    )
+    resolved_noslip_iterations = (
+        int(cfg_sim.noslip_iterations)
+        if noslip_iterations is None and cfg_sim is not None
+        else int(RIGID_NOSLIP_ITERATIONS if noslip_iterations is None else noslip_iterations)
+    )
+    resolved_friction_cone = (
+        str(cfg_sim.friction_cone)
+        if friction_cone is None and cfg_sim is not None
+        else str(DEFAULT_FRICTION_CONE if friction_cone is None else friction_cone)
+    )
+    resolved_contact_resolution = (
+        str(cfg_sim.contact_resolution)
+        if contact_resolution is None and cfg_sim is not None
+        else str(DEFAULT_CONTACT_RESOLUTION if contact_resolution is None else contact_resolution)
+    )
+    resolved_constraint_timeconst = (
+        float(cfg_sim.constraint_time_constant_s)
+        if constraint_timeconst is None and cfg_sim is not None
+        else float(RIGID_CONSTRAINT_TIMECONST if constraint_timeconst is None else constraint_timeconst)
+    )
+    resolved_use_gjk: bool | None = (
+        cfg_sim.use_gjk_collision
+        if use_gjk_collision is _UNSET and cfg_sim is not None
+        else (True if use_gjk_collision is _UNSET else use_gjk_collision)
+    )
+    resolved_g2_settings = cfg_sim.g2 if g2_settings is None and cfg_sim is not None else g2_settings
+    resolved_robotiq_settings = (
+        cfg_sim.robotiq if robotiq_settings is None and cfg_sim is not None else robotiq_settings
+    )
+    resolved_rate = (
+        float(cfg_sim.rate_hz)
+        if rate is None and cfg_sim is not None
+        else (
+            resolve_firmware_control_rate_hz(has_ft_sensor=resolved_ft_sensor is not None)
+            if rate is None
+            else float(rate)
+        )
+    )
+    resolved_servo_rate_hz = (
+        float(cfg_motion.rate_hz)
+        if servo_rate_hz is None and cfg_motion is not None
+        else (None if servo_rate_hz is None else float(servo_rate_hz))
+    )
+    resolved_allow_approx_motion = (
+        bool(cfg_motion.allow_approx_motion)
+        if allow_approx_motion is None and cfg_motion is not None
+        else bool(allow_approx_motion)
+    )
+
     if not math.isfinite(resolved_rate) or resolved_rate <= 0.0:
         raise ValueError(f"rate must be finite and positive, got {resolved_rate}")
     dt = 1.0 / resolved_rate
     if gripper_family == "g2":
-        validate_g2_contact_substeps(dt=dt, substeps=substeps)
+        validate_g2_contact_substeps(dt=dt, substeps=resolved_substeps)
     elif gripper_family in {"robotiq_2f_85", "robotiq_2f_140"}:
-        validate_robotiq_contact_substeps(dt=dt, substeps=substeps, variant=gripper_family)
-    substeps = int(substeps)
+        validate_robotiq_contact_substeps(dt=dt, substeps=resolved_substeps, variant=gripper_family)
 
-    robot_base = tuple(float(v) for v in (base_pos if base_pos is not None else defaults["base_pos"]))
-    obj_size = tuple(float(value) for value in (obj_size if obj_size is not None else defaults["obj_size"]))
-    if len(obj_size) != 3 or any(not math.isfinite(value) or value <= 0.0 for value in obj_size):
+    raw_base = tuple(float(v) for v in (base_pos if base_pos is not None else defaults["base_pos"]))
+    if len(raw_base) != 3 or not all(math.isfinite(value) for value in raw_base):
+        raise ValueError("base_pos must contain three finite values")
+    robot_base: tuple[float, float, float] = (raw_base[0], raw_base[1], raw_base[2])
+    explicit_obj_size = obj_size is not None
+    raw_obj_size = tuple(float(value) for value in (obj_size if obj_size is not None else defaults["obj_size"]))
+    if len(raw_obj_size) != 3 or any(not math.isfinite(value) or value <= 0.0 for value in raw_obj_size):
         raise ValueError("obj_size must contain three positive finite values")
+    resolved_obj_size: tuple[float, float, float] = (raw_obj_size[0], raw_obj_size[1], raw_obj_size[2])
     if obj_pos_base is not None and obj_xy is not None:
         raise ValueError("obj_pos_base and obj_xy are mutually exclusive")
     if place_pos_base is not None and place_xy is not None:
         raise ValueError("place_pos_base and place_xy are mutually exclusive")
-    rest_center_z = obj_size[2] / 2.0
+    rest_center_z = resolved_obj_size[2] / 2.0
     if obj_pos_base is None:
-        selected_xy = tuple(obj_xy) if obj_xy is not None else defaults["obj_xy"]
-        obj_pos_base = (float(selected_xy[0]), float(selected_xy[1]), rest_center_z)
+        if obj_xy is not None:
+            raw_obj_pos: tuple[float, ...] = (float(obj_xy[0]), float(obj_xy[1]), rest_center_z)
+        elif explicit_obj_size:
+            default_obj = defaults["obj_pos_base"]
+            raw_obj_pos = (float(default_obj[0]), float(default_obj[1]), rest_center_z)
+        else:
+            default_obj = defaults["obj_pos_base"]
+            raw_obj_pos = (float(default_obj[0]), float(default_obj[1]), float(default_obj[2]))
     else:
-        obj_pos_base = tuple(float(value) for value in obj_pos_base)
+        raw_obj_pos = tuple(float(value) for value in obj_pos_base)
     if place_pos_base is None:
-        selected_xy = tuple(place_xy) if place_xy is not None else defaults["place_xy"]
-        place_pos_base = (float(selected_xy[0]), float(selected_xy[1]), rest_center_z)
+        if place_xy is not None:
+            raw_place_pos: tuple[float, ...] = (float(place_xy[0]), float(place_xy[1]), rest_center_z)
+        elif explicit_obj_size:
+            default_place = defaults["place_pos_base"]
+            raw_place_pos = (float(default_place[0]), float(default_place[1]), rest_center_z)
+        else:
+            default_place = defaults["place_pos_base"]
+            raw_place_pos = (float(default_place[0]), float(default_place[1]), float(default_place[2]))
     else:
-        place_pos_base = tuple(float(value) for value in place_pos_base)
-    if len(obj_pos_base) != 3 or not all(math.isfinite(value) for value in obj_pos_base):
+        raw_place_pos = tuple(float(value) for value in place_pos_base)
+    if len(raw_obj_pos) != 3 or not all(math.isfinite(value) for value in raw_obj_pos):
         raise ValueError("obj_pos_base must contain three finite values")
-    if len(place_pos_base) != 3 or not all(math.isfinite(value) for value in place_pos_base):
+    if len(raw_place_pos) != 3 or not all(math.isfinite(value) for value in raw_place_pos):
         raise ValueError("place_pos_base must contain three finite values")
-    obj_mass_kg = float(defaults["obj_mass_kg"] if obj_mass_kg is None else obj_mass_kg)
-    if not math.isfinite(obj_mass_kg) or obj_mass_kg <= 0.0:
+    resolved_obj_pos: tuple[float, float, float] = (raw_obj_pos[0], raw_obj_pos[1], raw_obj_pos[2])
+    resolved_place_pos: tuple[float, float, float] = (raw_place_pos[0], raw_place_pos[1], raw_place_pos[2])
+    resolved_obj_mass_kg = float(defaults["obj_mass_kg"] if obj_mass_kg is None else obj_mass_kg)
+    if not math.isfinite(resolved_obj_mass_kg) or resolved_obj_mass_kg <= 0.0:
         raise ValueError("obj_mass_kg must be finite and positive")
-    obj_xy = obj_pos_base[:2]
-    place_xy = place_pos_base[:2]
+    resolved_obj_xy = resolved_obj_pos[:2]
+    resolved_place_xy = resolved_place_pos[:2]
     if home_xy_base is not None:
         if len(home_xy_base) != 2 or not all(math.isfinite(float(value)) for value in home_xy_base):
             raise ValueError("home_xy_base must contain two finite values")
         resolved_home_xy = (float(home_xy_base[0]), float(home_xy_base[1]))
     else:
-        resolved_home_xy = obj_xy
-    lift_z = float(lift_z) if lift_z is not None else defaults["lift_z"]
-    home_z = float(home_z) if home_z is not None else defaults["home_z"]
+        flange_xy = defaults["tool_tcp"].tcp_to_flange_xyz([resolved_obj_xy[0], resolved_obj_xy[1], 0.0])[:2]
+        resolved_home_xy = (float(flange_xy[0]), float(flange_xy[1]))
+    resolved_lift_z = float(lift_z) if lift_z is not None else float(defaults["lift_z"])
+    resolved_home_z = float(home_z) if home_z is not None else float(defaults["home_z"])
 
     GenesisRuntimeManager.active()
-    robot_urdf_path, use_glb_visual = _robot_urdf_for_visual_model(runtime, visual_model, ft_sensor=ft_sensor)
+    robot_urdf_path, use_glb_visual = _robot_urdf_for_visual_model(runtime, visual_model, ft_sensor=resolved_ft_sensor)
     kinematics_yaml_path = None
     if kinematics_yaml is not None or kinematics_suffix is not None:
         robot_urdf_path, kinematics_yaml_path = prepare_robot_model_for_verification(
@@ -542,13 +713,10 @@ def build_scene(
     is_robotiq = gripper_family in {"robotiq_2f_85", "robotiq_2f_140"}
     is_calibrated_g2 = calibrated_g2 and gripper_family == "g2"
     is_calibrated_robotiq = calibrated_g2 and is_robotiq
-    is_calibrated_adaptive = is_calibrated_g2 or is_calibrated_robotiq
     has_finger_links = bool(gripper_spec is not None and gripper_spec.has_finger_links)
     has_actuated_joints = bool(gripper_spec is not None and gripper_spec.has_actuated_joints)
-    if constraint_timeconst is None:
-        constraint_timeconst = RIGID_CONSTRAINT_TIMECONST
-    substep_dt = dt / int(substeps)
-    constraint_timeconst = max(float(constraint_timeconst), 2.0 * substep_dt)
+    substep_dt = dt / resolved_substeps
+    resolved_constraint_timeconst = max(resolved_constraint_timeconst, 2.0 * substep_dt)
     camera_lookat = _base_to_world(robot_base, (0.30, 0.15, 0.10))
     camera_pos = (camera_lookat[0] + 0.90, camera_lookat[1] - 1.35, camera_lookat[2] + 0.60)
     import torch
@@ -568,18 +736,18 @@ def build_scene(
 
     gs = _genesis()
     scene = gs.Scene(
-        sim_options=gs.options.SimOptions(dt=dt, substeps=substeps),
+        sim_options=gs.options.SimOptions(dt=dt, substeps=resolved_substeps),
         rigid_options=make_rigid_options(
             gs,
-            constraint_solver=constraint_solver,
-            friction_cone=friction_cone,
-            contact_resolution=contact_resolution,
+            constraint_solver=resolved_constraint_solver,
+            friction_cone=resolved_friction_cone,
+            contact_resolution=resolved_contact_resolution,
             enable_collision=True,
             enable_joint_limit=True,
-            iterations=int(solver_iterations),
-            noslip_iterations=int(noslip_iterations),
-            constraint_timeconst=float(constraint_timeconst),
-            use_gjk_collision=use_gjk_collision,
+            iterations=resolved_solver_iterations,
+            noslip_iterations=resolved_noslip_iterations,
+            constraint_timeconst=resolved_constraint_timeconst,
+            use_gjk_collision=resolved_use_gjk,
         ),
         viewer_options=gs.options.ViewerOptions(
             refresh_rate=50,
@@ -587,7 +755,7 @@ def build_scene(
             camera_lookat=tuple(camera_lookat),
             camera_fov=40,
         ),
-        show_viewer=show_viewer,
+        show_viewer=resolved_show_viewer,
     )
 
     scene.add_entity(gs.morphs.URDF(file="urdf/plane/plane.urdf", fixed=True))
@@ -613,11 +781,11 @@ def build_scene(
     else:
         robot = scene.add_entity(robot_morph)
 
-    obj_pos_world = _base_to_world(robot_base, obj_pos_base)
-    place_pos_world = _base_to_world(robot_base, place_pos_base)
+    obj_pos_world = _base_to_world(robot_base, resolved_obj_pos)
+    place_pos_world = _base_to_world(robot_base, resolved_place_pos)
     obj = scene.add_entity(
         gs.morphs.Box(
-            size=tuple(obj_size),
+            size=tuple(resolved_obj_size),
             pos=tuple(obj_pos_world),
             fixed=False,
         ),
@@ -678,9 +846,9 @@ def build_scene(
         left_finger.set_friction(float(FINGER_FRICTION))
         right_finger.set_friction(float(FINGER_FRICTION))
     if hasattr(obj, "set_links_mass"):
-        obj.set_links_mass(torch.tensor([obj_mass_kg], device=gs.device, dtype=gs.tc_float))
+        obj.set_links_mass(torch.tensor([resolved_obj_mass_kg], device=gs.device, dtype=gs.tc_float))
     else:
-        obj.set_links_inertial_mass(torch.tensor([obj_mass_kg], device=gs.device, dtype=gs.tc_float))
+        obj.set_links_inertial_mass(torch.tensor([resolved_obj_mass_kg], device=gs.device, dtype=gs.tc_float))
 
     jnames = joint_names(profile)
     arm_dof_idx = [robot.get_joint(n).dofs_idx_local[0] for n in jnames]
@@ -761,7 +929,7 @@ def build_scene(
         rpy=True,
         degrees=False,
     )
-    home_pos_base = [resolved_home_xy[0], resolved_home_xy[1], home_z]
+    home_pos_base = [resolved_home_xy[0], resolved_home_xy[1], resolved_home_z]
     home_pos = _base_to_world(robot_base, home_pos_base)
     home_link6_pos = torch.tensor([home_pos], device=gs.device, dtype=gs.tc_float)
     home_controller = arm_controller
@@ -772,9 +940,9 @@ def build_scene(
             profile.key,
             urdf_path=robot_urdf_path,
             dynamics_profile=resolved_dynamics_profile,
-            has_ft_sensor=ft_sensor is not None,
-            allow_approx_motion=bool(allow_approx_motion),
-            **({"servo_rate_hz": float(servo_rate_hz)} if servo_rate_hz is not None else {}),
+            has_ft_sensor=resolved_ft_sensor is not None,
+            allow_approx_motion=resolved_allow_approx_motion,
+            **({"servo_rate_hz": resolved_servo_rate_hz} if resolved_servo_rate_hz is not None else {}),
         )
     home_qpos_result = solve_home_ik(
         robot,
@@ -797,7 +965,7 @@ def build_scene(
             if is_calibrated_g2:
                 from ufactory.simulation.g2_model import G2Model
 
-                init_qpos[:, idx] = G2Model.load().linkage.drive_for_gap_m(0.084)
+                init_qpos[:, idx] = G2Model.load().linkage.drive_for_gap_m(gripper_spec.open_gap_m)
             elif is_calibrated_robotiq:
                 from ufactory.simulation.robotiq_model import RobotiqModel
 
@@ -827,16 +995,9 @@ def build_scene(
         finger_z_offset = float(tcp_offset_flange_m[2])
         finger_y_gap = 0.0
 
-    pad_below_fc = float(defaults["finger_pad_below_center_m"])
-    close_descent = float(defaults["finger_close_descent_m"])
-    table_clearance = float(defaults["grasp_table_clearance_m"])
-    grasp_extra = float(defaults["grasp_height_extra_m"])
-
-    grasp_link6_z = table_clearance + close_descent + pad_below_fc + finger_z_offset + grasp_extra
-    if is_calibrated_adaptive and gripper_spec is not None:
-        grasp_link6_z = dry_heights(profile.key, gripper=gripper_spec.family, ft_sensor=ft_sensor).grasp_link6_z
+    grasp_link6_z = float(defaults["grasp_link6_z"])
     pre_grasp_link6_z = grasp_link6_z + 0.10
-    lift_link6_z = lift_z
+    lift_link6_z = resolved_lift_z
     home_qpos_np = init_qpos[0].detach().cpu().numpy().astype(np.float64).copy()
     servo_controller = arm_controller if arm_controller is not None else home_controller
     if servo_controller is None and robot_urdf_path:
@@ -847,9 +1008,9 @@ def build_scene(
             urdf_path=robot_urdf_path,
             check_torque_limits=False,
             dynamics_profile=resolved_dynamics_profile,
-            has_ft_sensor=ft_sensor is not None,
-            allow_approx_motion=bool(allow_approx_motion),
-            **({"servo_rate_hz": float(servo_rate_hz)} if servo_rate_hz is not None else {}),
+            has_ft_sensor=resolved_ft_sensor is not None,
+            allow_approx_motion=resolved_allow_approx_motion,
+            **({"servo_rate_hz": resolved_servo_rate_hz} if resolved_servo_rate_hz is not None else {}),
         )
     arm_collision_monitor: ArmCollisionMonitor | None = None
     if collision_sensitivity > 0:
@@ -902,26 +1063,26 @@ def build_scene(
         gripper=gripper_spec,
         home_pos_base=home_pos_base,
         table_height=TABLE_HEIGHT,
-        obj_xy=obj_xy,
-        place_xy=place_xy,
-        obj_size=obj_size,
-        obj_mass_kg=obj_mass_kg,
-        obj_pos_base=obj_pos_base,
-        place_pos_base=place_pos_base,
+        obj_xy=resolved_obj_xy,
+        place_xy=resolved_place_xy,
+        obj_size=resolved_obj_size,
+        obj_mass_kg=resolved_obj_mass_kg,
+        obj_pos_base=resolved_obj_pos,
+        place_pos_base=resolved_place_pos,
         gripper_binary_commands=gripper_family == "lite6",
-        g2_settings=g2_settings,
-        robotiq_settings=robotiq_settings,
+        g2_settings=resolved_g2_settings,
+        robotiq_settings=resolved_robotiq_settings,
         simulation_parameters={
             "rate_hz": resolved_rate,
             "sim_rate_hz": resolved_rate,
-            "substeps": substeps,
-            "constraint_time_constant_s": constraint_timeconst,
-            "constraint_solver": constraint_solver,
-            "solver_iterations": solver_iterations,
-            "noslip_iterations": noslip_iterations,
-            "friction_cone": friction_cone,
-            "contact_resolution": contact_resolution,
-            "use_gjk_collision": use_gjk_collision,
+            "substeps": resolved_substeps,
+            "constraint_time_constant_s": resolved_constraint_timeconst,
+            "constraint_solver": resolved_constraint_solver,
+            "solver_iterations": resolved_solver_iterations,
+            "noslip_iterations": resolved_noslip_iterations,
+            "friction_cone": resolved_friction_cone,
+            "contact_resolution": resolved_contact_resolution,
+            "use_gjk_collision": resolved_use_gjk,
         },
         sim_rate_hz=resolved_rate,
         arm_controller=servo_controller,

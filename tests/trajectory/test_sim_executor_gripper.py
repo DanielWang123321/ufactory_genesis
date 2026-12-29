@@ -67,16 +67,13 @@ def test_lite6_default_grasp_height_targets_flat_finger_pad():
     gripper = config.gripper
     assert gripper is not None
     heights = dry_heights("lite6")
-    # link6 height = table clearance + fingertip-plate length + link6->fc offset.
+    # link6 height = table clearance + grasp_height_extra_m + flange-to-TCP Z (0.0753 m).
+    assert heights.finger_z_offset == pytest.approx(0.0753)
     assert heights.grasp_link6_z == pytest.approx(0.0963)
 
-    # Finger-center (fc) height above the table.
-    fc_above_table = (
-        gripper.grasp_table_clearance_m
-        + gripper.finger_close_descent_m
-        + gripper.finger_pad_below_center_m
-        + gripper.grasp_height_extra_m
-    )
+    # Finger-center (fc) height above the table (Lite6 URDF link6->fc offset is 0.0543 m).
+    lite6_urdf_link6_to_fc_m = 0.0543
+    fc_above_table = heights.grasp_link6_z - lite6_urdf_link6_to_fc_m
     assert fc_above_table == pytest.approx(0.042)
 
     # Positive clearance keeps the low boss/stop region above the cube top while
@@ -809,6 +806,7 @@ def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> No
             "gripper.kv": 15.0,
             "gripper.force_lower_n": -4.0,
             "gripper.force_upper_n": 4.0,
+            "gripper.open_gap_m": 0.036,
         },
     )
     resolved = resolve_gripper_control_params(lite6_params, cfg)
@@ -817,7 +815,23 @@ def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> No
     assert resolved.kv == pytest.approx(15.0)
     assert resolved.force_lower == pytest.approx(-4.0)
     assert resolved.force_upper == pytest.approx(4.0)
+    assert resolved.open_gap_m == pytest.approx(0.036)
+    # Mismatched gripper adapter is left unchanged.
     assert resolve_gripper_control_params(vac_params, cfg) is vac_params
+
+    # 0-DOF grippers also receive TCP and gap overrides when adapters match.
+    vac_cfg = load_runtime_config(
+        "xarm6",
+        gripper="vacuum_gripper",
+        overrides={
+            "gripper.tcp_offset": [5.0, -3.0, 145.0, 0.0, 0.0, 0.0],
+            "gripper.open_gap_m": 0.8,
+        },
+    )
+    resolved_vac = resolve_gripper_control_params(vac_params, vac_cfg)
+    assert resolved_vac is not None
+    assert resolved_vac.tcp_offset_mm_deg == pytest.approx((5.0, -3.0, 145.0, 0.0, 0.0, 0.0))
+    assert resolved_vac.open_gap_m == pytest.approx(0.8)
 
 
 def test_pick_place_build_ik_scene_forwards_runtime_config(monkeypatch) -> None:
@@ -835,3 +849,228 @@ def test_pick_place_build_ik_scene_forwards_runtime_config(monkeypatch) -> None:
     config = load_runtime_config("lite6")
     pick_place._build_ik_scene(config, calibration=None)
     assert captured["runtime_config"] is config
+
+
+def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading(monkeypatch) -> None:
+    from ufactory.cli import pick_place
+    from ufactory.manipulation.packaging import build_packaging_program, packaging_layout
+    from ufactory.trajectory import scene as scene_mod
+
+    custom_cfg = load_runtime_config(
+        "xarm6",
+        overrides={
+            "gripper.tcp_offset": [12.0, -5.0, 195.0, 0.0, 0.0, 0.0],
+            "gripper.grasp_table_clearance_m": 0.018,
+            "gripper.grasp_height_extra_m": 0.007,
+            "gripper.excluded_geometry_pairs": [["left_finger_0", "right_finger_0"]],
+            "gripper.open_gap_m": 0.080,
+            "gripper.kp": 55.0,
+            "task.parameters.fixed_object_position_m": [0.34, -0.04, 0.020],
+            "task.parameters.fixed_target_position_m": [0.28, 0.26, 0.020],
+            "task.parameters.object_size_m": [0.040, 0.040, 0.040],
+            "task.parameters.object_mass_kg": 0.042,
+            "task.parameters.default_ee_position_m": [0.34, -0.04, 0.35],
+            "arm.default_qpos_rad": [0.1, -0.2, 0.3, 0.0, 0.4, -0.1],
+        },
+    )
+    vac_default_cfg = load_runtime_config("xarm6", gripper="vacuum_gripper")
+    vac_custom_cfg = load_runtime_config(
+        "xarm6",
+        gripper="vacuum_gripper",
+        overrides={
+            "gripper.tcp_offset": [0.0, 0.0, 140.0, 0.0, 0.0, 0.0],
+            "gripper.grasp_table_clearance_m": 0.035,
+            "gripper.excluded_geometry_pairs": [["link6_0", "xarm_vacuum_gripper_link_0"]],
+        },
+    )
+    ft_cfg = load_runtime_config(
+        "xarm6",
+        overrides={"robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500"},
+    )
+    pkg_custom_cfg = load_runtime_config(
+        "xarm6",
+        task="packaging_showcase",
+        overrides={
+            "gripper.tcp_offset": [12.0, -5.0, 195.0, 0.0, 0.0, 0.0],
+            "gripper.grasp_table_clearance_m": 0.018,
+            "gripper.grasp_height_extra_m": 0.007,
+        },
+    )
+    pp_parity_cfg = load_runtime_config(
+        "xarm6",
+        overrides={
+            "gripper.tcp_offset": [12.0, -5.0, 195.0, 0.0, 0.0, 0.0],
+            "gripper.grasp_table_clearance_m": 0.018,
+            "gripper.grasp_height_extra_m": 0.007,
+        },
+    )
+
+    def _forbid_reload(*args, **kwargs):
+        raise AssertionError(f"load_runtime_config must not be called when runtime_config is passed: {args} {kwargs}")
+
+    monkeypatch.setattr(scene_mod, "load_runtime_config", _forbid_reload)
+
+    defaults = scene_mod._robot_defaults("xarm6", runtime_config=custom_cfg)
+    assert defaults["tcp_offset_flange_m"] == pytest.approx((0.012, -0.005, 0.195))
+    assert defaults["grasp_link6_z"] == pytest.approx(0.018 + 0.007 + 0.195)
+    assert defaults["home_xy"] == pytest.approx((0.34 - 0.012, -0.04 - 0.005))
+    assert defaults["home_z"] == pytest.approx(0.35)
+    assert defaults["obj_pos_base"] == pytest.approx((0.34, -0.04, 0.020))
+    assert defaults["place_pos_base"] == pytest.approx((0.28, 0.26, 0.020))
+    assert defaults["obj_size"] == pytest.approx((0.040, 0.040, 0.040))
+    assert defaults["obj_mass_kg"] == pytest.approx(0.042)
+    assert defaults["excluded_geometry_pairs"] == (("left_finger_0", "right_finger_0"),)
+    assert defaults["default_qpos_rad"] == pytest.approx((0.1, -0.2, 0.3, 0.0, 0.4, -0.1))
+
+    heights = dry_heights(runtime_config=custom_cfg)
+    assert heights.finger_z_offset == pytest.approx(0.195)
+    assert heights.grasp_link6_z == pytest.approx(0.220)
+    assert heights.pre_grasp_link6_z == pytest.approx(0.320)
+    assert heights.home_pos_base == pytest.approx([0.34 - 0.012, -0.04 - 0.005, 0.35])
+    assert heights.gripper is not None
+    assert heights.gripper.kp == pytest.approx(55.0)
+    assert heights.gripper.open_gap_m == pytest.approx(0.080)
+    assert heights.gripper.tcp_offset_mm_deg == pytest.approx((12.0, -5.0, 195.0, 0.0, 0.0, 0.0))
+
+    # 0-DOF vacuum gripper consumes YAML clearance (0.050 + 0.126 = 0.176 m) and custom overrides.
+    vac_default_heights = dry_heights(runtime_config=vac_default_cfg)
+    assert vac_default_heights.grasp_link6_z == pytest.approx(0.176)
+    vac_defaults = scene_mod._robot_defaults("xarm6", runtime_config=vac_custom_cfg)
+    assert vac_defaults["grasp_link6_z"] == pytest.approx(0.175)
+    assert vac_defaults["excluded_geometry_pairs"] == (("link6_0", "xarm_vacuum_gripper_link_0"),)
+    vac_heights = dry_heights(runtime_config=vac_custom_cfg)
+    assert vac_heights.gripper is not None
+    assert vac_heights.gripper.tcp_offset_mm_deg == pytest.approx((0.0, 0.0, 140.0, 0.0, 0.0, 0.0))
+
+    # F/T sensor present in runtime_config must NOT double-count tool_lift_m (0.0586 m).
+    ft_heights = dry_heights(runtime_config=ft_cfg)
+    assert ft_heights.finger_z_offset == pytest.approx(0.1786 + 0.0586)
+    assert ft_heights.grasp_link6_z == pytest.approx(0.1886 + 0.0586)
+    assert dry_heights("xarm6", ft_sensor="ft_sensor_ai1500", runtime_config=ft_cfg).grasp_link6_z == pytest.approx(
+        ft_heights.grasp_link6_z
+    )
+
+    # Conflicting explicit arguments against runtime_config fail closed.
+    with pytest.raises(ValueError, match="conflicts with runtime_config.robot.key"):
+        dry_heights("lite6", runtime_config=custom_cfg)
+    with pytest.raises(ValueError, match="conflicts with runtime_config.gripper"):
+        dry_heights("xarm6", gripper="robotiq_2f_85", runtime_config=custom_cfg)
+    with pytest.raises(ValueError, match="conflicts with runtime_config.robot.ft_sensor"):
+        dry_heights("xarm6", ft_sensor="other_sensor", runtime_config=ft_cfg)
+
+    # Pick-place program, scene dry_heights, and packaging_layout agree on shared TCP & clearance overrides.
+    pp_heights = dry_heights(runtime_config=pp_parity_cfg)
+    pp_program = pick_place._build_program(pp_parity_cfg)
+    pp_descend = next(seg for seg in pp_program.segments if seg.label == "descend")
+    pkg_layout = packaging_layout(pkg_custom_cfg)
+    pkg_program = build_packaging_program(pkg_custom_cfg)
+    pkg_descend = next(seg for seg in pkg_program.segments if seg.label == "descend")
+    assert pp_heights.grasp_link6_z == pytest.approx(0.220)
+    assert pkg_layout.grasp_link6_z_m == pytest.approx(0.220)
+    assert pp_descend.pose_end == pytest.approx((0.30 - 0.012, 0.00 - 0.005, 0.220))
+    assert pkg_descend.pose_end == pytest.approx((0.30 - 0.012, 0.00 - 0.005, 0.220))
+
+
+def test_build_scene_derives_all_options_from_runtime_config_without_reloading(monkeypatch) -> None:
+    from ufactory.trajectory import scene as scene_mod
+
+    cfg = load_runtime_config(
+        "xarm6",
+        overrides={
+            "robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500",
+            "simulation.substeps": 4,
+            "simulation.solver_iterations": 120,
+            "simulation.noslip_iterations": 8,
+            "simulation.constraint_time_constant_s": 0.015,
+            "simulation.use_gjk_collision": False,
+            "gripper.tcp_offset": [0.0, 0.0, 190.0, 0.0, 0.0, 0.0],
+            "gripper.excluded_geometry_pairs": [["left_finger_0", "right_finger_0"]],
+            "task.parameters.fixed_object_position_m": [0.33, -0.02, 0.020],
+            "task.parameters.fixed_target_position_m": [0.29, 0.24, 0.020],
+            "task.parameters.object_size_m": [0.040, 0.040, 0.040],
+        },
+    )
+
+    def _forbid_reload(*args, **kwargs):
+        raise AssertionError("build_scene must not reload defaults when runtime_config is passed")
+
+    captured: dict[str, object] = {}
+
+    class _StopBuild(RuntimeError):
+        pass
+
+    class _FakeScene:
+        def __init__(self, *, sim_options, rigid_options, viewer_options, show_viewer):
+            captured["sim_options"] = sim_options
+            captured["rigid_options"] = rigid_options
+            captured["show_viewer"] = show_viewer
+            captured["entities"] = []
+
+        def add_entity(self, morph, surface=None):
+            entity = SimpleNamespace(morph=morph, surface=surface, get_link=lambda name: name)
+            captured["entities"].append(entity)
+            return entity
+
+        def build(self, n_envs=1):
+            raise _StopBuild("captured")
+
+    fake_gs = SimpleNamespace(
+        options=SimpleNamespace(
+            SimOptions=lambda **kw: kw,
+            ViewerOptions=lambda **kw: kw,
+        ),
+        morphs=SimpleNamespace(
+            URDF=lambda **kw: ("URDF", kw),
+            Box=lambda **kw: ("Box", kw),
+            Sphere=lambda **kw: ("Sphere", kw),
+        ),
+        surfaces=SimpleNamespace(Rough=lambda **kw: kw),
+        textures=SimpleNamespace(ColorTexture=lambda **kw: kw),
+        Scene=_FakeScene,
+    )
+
+    monkeypatch.setattr(scene_mod, "load_runtime_config", _forbid_reload)
+    monkeypatch.setattr(scene_mod.GenesisRuntimeManager, "active", staticmethod(lambda: None))
+    monkeypatch.setattr(scene_mod, "_genesis", lambda: fake_gs)
+    monkeypatch.setattr(scene_mod, "make_rigid_options", lambda _gs, **kw: kw)
+    monkeypatch.setattr(scene_mod, "glb_view_surface", lambda: None)
+    monkeypatch.setattr(
+        scene_mod,
+        "_robot_urdf_for_visual_model",
+        lambda runtime, visual_model, *, ft_sensor=None: (
+            captured.setdefault("urdf_call", (runtime.model.key, runtime.gripper.family, visual_model, ft_sensor))
+            and "fake.urdf",
+            False,
+        ),
+    )
+    monkeypatch.setattr(
+        scene_mod,
+        "apply_collision_geometry_filters",
+        lambda _robot, pairs: captured.setdefault("excluded_pairs", pairs),
+    )
+    import ufactory.simulation as sim_pkg
+
+    monkeypatch.setattr(sim_pkg, "add_contact_force_sensor", lambda *_a, **_kw: None)
+
+    with pytest.raises(_StopBuild, match="captured"):
+        build_scene(runtime_config=cfg)
+
+    assert captured["urdf_call"] == ("xarm6_1305", "g2", "glb", "ft_sensor_ai1500")
+    assert captured["sim_options"] == {"dt": pytest.approx(1.0 / 200.0), "substeps": 4}
+    rigid = captured["rigid_options"]
+    assert isinstance(rigid, dict)
+    assert rigid["iterations"] == 120
+    assert rigid["noslip_iterations"] == 8
+    assert rigid["constraint_timeconst"] == pytest.approx(0.015)
+    assert rigid["use_gjk_collision"] is False
+    assert captured["show_viewer"] is False
+    assert captured["excluded_pairs"] == (("left_finger_0", "right_finger_0"),)
+    entities = captured["entities"]
+    assert isinstance(entities, list)
+    obj_morph_kind, obj_morph_kw = entities[3].morph
+    target_morph_kind, target_morph_kw = entities[4].morph
+    assert obj_morph_kind == "Box"
+    assert obj_morph_kw["size"] == pytest.approx((0.040, 0.040, 0.040))
+    assert obj_morph_kw["pos"] == pytest.approx((0.30 + 0.33, -0.02, 0.4 + 0.020))
+    assert target_morph_kind == "Sphere"
+    assert target_morph_kw["pos"] == pytest.approx((0.30 + 0.29, 0.24, 0.4 + 0.020))

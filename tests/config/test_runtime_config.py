@@ -269,9 +269,9 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     assert bio_cfg.gripper is not None and bio_cfg.gripper.tcp_offset == pytest.approx(
         (157.64, 0.0, 59.5, 0.0, 0.0, 0.0)
     )
-    assert g2_cfg.sha256 == "794e7f3731106026c0c95f3b09376f3f3d55dd95028119e4bdf61b12f5f9ff1b"
-    assert robotiq_cfg.sha256 == "402ec4e70cfdadb0c94e115f1ea9d5995057b70f4c1933d12a064b3d7ea543c3"
-    assert bio_cfg.sha256 == "8ad1988cbfcb1412644029502fcb89228fa9292357c0bb5de4bd2106492b5b7a"
+    assert g2_cfg.sha256 == "751b43396458efd89657c689841c2cafb72490e21f8d23de4948c616dc7386fe"
+    assert robotiq_cfg.sha256 == "4f893e365d68dd19304615fba048222965ba2b0deaede33a0e3349a225581db8"
+    assert bio_cfg.sha256 == "5bd118b5cff5ef9b1db465575f9312781ba226ad60558fb81c8ce6fbdbbb4fc3"
 
     assert "assets/configs/runtime/grippers/gripper_g2.yaml" in g2_cfg.sources
     lite6_cfg = load_runtime_config("lite6")
@@ -286,6 +286,13 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     assert overridden.sha256 != g2_cfg.sha256
     with pytest.raises(ConfigError, match="gripper.tcp_offset"):
         load_runtime_config("xarm6", overrides={"gripper.tcp_offset": [0.0, 0.0, 180.0]})
+    for removed_field in (
+        "gripper.tool_tip_offset_z_m",
+        "gripper.finger_pad_below_center_m",
+        "gripper.finger_close_descent_m",
+    ):
+        with pytest.raises(ConfigError, match="unknown"):
+            load_runtime_config("xarm6", overrides={removed_field: 0.01})
 
 
 @pytest.mark.parametrize("robot", ROBOTS)

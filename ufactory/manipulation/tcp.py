@@ -88,6 +88,22 @@ class ToolTcpSpec:
         """Configured TCP height above table (m) at grasp/place contact."""
         return self.grasp_table_clearance_m + self.grasp_height_extra_m
 
+    def grasp_flange_xyz(
+        self,
+        object_xy_base_m: Sequence[float] | np.ndarray[Any, Any],
+        *,
+        support_z_m: float = 0.0,
+        clearance_extra_m: float = 0.0,
+        orientation_rpy_rad: Sequence[float] = GRIPPER_DOWN_RPY_RAD,
+    ) -> FloatArray:
+        """Compute base-frame flange (link6) xyz (m) to place the TCP at grasp/place height."""
+        xy = np.asarray(object_xy_base_m, dtype=np.float64).reshape(2)
+        tcp_z = float(support_z_m) + self.grasp_tcp_z_m + float(clearance_extra_m)
+        return self.tcp_to_flange_xyz(
+            [float(xy[0]), float(xy[1]), tcp_z],
+            orientation_rpy_rad=orientation_rpy_rad,
+        )
+
     def tcp_to_flange_xyz(
         self,
         tcp_xyz_base_m: Sequence[float] | np.ndarray[Any, Any],

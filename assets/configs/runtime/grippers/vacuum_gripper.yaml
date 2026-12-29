@@ -26,9 +26,6 @@ gripper:
   closed_loop: false
   allowed_contact_links: [xarm_vacuum_gripper_link]
   excluded_geometry_pairs: []
-  tool_tip_offset_z_m: 0.126
-  finger_pad_below_center_m: 0.0
-  finger_close_descent_m: 0.0
   grasp_table_clearance_m: 0.050
   grasp_height_extra_m: 0.0
   tcp_offset: [0.0, 0.0, 126.0, 0.0, 0.0, 0.0]

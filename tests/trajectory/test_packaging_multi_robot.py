@@ -382,7 +382,7 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_preflight(gr
     base_layout = packaging_layout(base_config)
     ft_layout = packaging_layout(ft_config)
 
-    assert ft_layout.tool_tip_offset_z_m == pytest.approx(base_layout.tool_tip_offset_z_m + 0.0586)
+    assert ft_layout.tcp_offset_flange_m[2] == pytest.approx(base_layout.tcp_offset_flange_m[2] + 0.0586)
     assert ft_layout.grasp_link6_z_m == pytest.approx(base_layout.grasp_link6_z_m + 0.0586)
     assert ft_layout.home_position_m[2] == pytest.approx(
         max(base_layout.home_position_m[2], ft_layout.grasp_link6_z_m + ft_layout.pregrasp_clearance_m)
@@ -403,3 +403,29 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_preflight(gr
     report = gate.preflight(program, executor="servo_cartesian")
     assert report.passed, [violation.message for violation in report.violations[:10]]
     assert report.violations == ()
+
+
+def test_packaging_tcp_offset_and_clearance_overrides_update_layout_program_and_hash() -> None:
+    base_cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    custom_cfg = load_runtime_config(
+        "xarm6",
+        task="packaging_showcase",
+        overrides={
+            "gripper.tcp_offset": [10.0, -5.0, 190.0, 0.0, 0.0, 0.0],
+            "gripper.grasp_height_extra_m": 0.008,
+        },
+    )
+    base_layout = packaging_layout(base_cfg)
+    custom_layout = packaging_layout(custom_cfg)
+    assert custom_layout.tcp_offset_flange_m == pytest.approx((0.010, -0.005, 0.190))
+    assert custom_layout.grasp_link6_z_m == pytest.approx(0.010 + 0.008 + 0.190)
+    assert custom_layout.release_link6_z_m == pytest.approx(
+        base_layout.release_link6_z_m + (custom_layout.grasp_link6_z_m - base_layout.grasp_link6_z_m)
+    )
+    assert packaging_scene_sha256(custom_cfg) != packaging_scene_sha256(base_cfg)
+
+    program = build_packaging_program(custom_cfg)
+    descend = next(seg for seg in program.segments if seg.label == "descend")
+    transit = next(seg for seg in program.segments if seg.label == "transit")
+    assert descend.pose_end == pytest.approx((0.300 - 0.010, 0.000 - 0.005, custom_layout.grasp_link6_z_m))
+    assert transit.pose_end == pytest.approx((0.300 - 0.010, 0.300 - 0.005, custom_layout.release_link6_z_m))
