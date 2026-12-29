@@ -24,7 +24,7 @@ pip install "ufactory-genesis[real]"
 pip install "ufactory-genesis[rl]"
 ```
 
-运行 `examples/` 脚本、使用完整源码资产或参与开发，请克隆仓库执行 `pip install -e .`（开发者测试工具见 `[dev]`）。PyTorch CUDA/CPU 索引与完整依赖说明见[示例指南](examples/README_zh.md)和 [pyproject.toml](pyproject.toml)。
+运行 `examples/` 脚本、使用完整源码资产或参与开发，请克隆仓库执行 `pip install -e .`（开发者测试工具见 `[dev]`）。PyTorch CUDA/CPU 索引见[示例指南](examples/README_zh.md)，完整依赖与可选分组见 [pyproject.toml](pyproject.toml)。
 
 ## 仿真
 

@@ -1379,25 +1379,25 @@ def resolve_robot_urdf(
             )
         )
     directory = Path(assets_dir) if assets_dir is not None else get_robot_profile(robot_key).assets_dir
-    if store is not None and not directory.is_absolute():
-        resolved_path = store.require(directory / urdf)
-    else:
-        path = (directory if directory.is_absolute() else root / directory) / urdf
-        if not path.is_file():
-            raise FileNotFoundError(path)
-        resolved_path = path.resolve()
-    if ft_sensor is None:
-        return resolved_path
-    visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
-    return Path(
-        compose_robot_urdf(
-            robot_key,
-            None,
-            visual=visual,
-            ft_sensor=ft_sensor,
-            root=root,
+    if ft_sensor is not None:
+        visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
+        if store is not None and not directory.is_absolute():
+            store.require(directory / urdf)
+        return Path(
+            compose_robot_urdf(
+                robot_key,
+                None,
+                visual=visual,
+                ft_sensor=ft_sensor,
+                root=root,
+            )
         )
-    )
+    if store is not None and not directory.is_absolute():
+        return store.require(directory / urdf)
+    path = (directory if directory.is_absolute() else root / directory) / urdf
+    if not path.is_file():
+        raise FileNotFoundError(path)
+    return path.resolve()
 
 
 def validate_robot_urdf(
@@ -1411,9 +1411,9 @@ def validate_robot_urdf(
     """Validate a configured URDF value without composing (no files are written)."""
     ref = parse_assembly_ref(urdf)
     if ref is None:
-        store.require(Path(assets_dir) / urdf)
         if ft_sensor is not None:
             visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
+            store.require(Path(assets_dir) / urdf)
             validate_assembly(
                 robot_key,
                 None,
@@ -1421,6 +1421,8 @@ def validate_robot_urdf(
                 ft_sensor=ft_sensor,
                 root=store.root,
             )
+            return
+        store.require(Path(assets_dir) / urdf)
         return
     if ft_sensor is not None and ref.ft_sensor != ft_sensor:
         raise AssemblyError(f"ft_sensor {ft_sensor!r} conflicts with assembly urdf {urdf!r}")

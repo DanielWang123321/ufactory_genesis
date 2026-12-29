@@ -24,7 +24,7 @@ pip install "ufactory-genesis[real]"
 pip install "ufactory-genesis[rl]"
 ```
 
-For `examples/` scripts, source-only assets, or contributor development, clone the repo and run `pip install -e .` (contributor test tools are in `[dev]`). See the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md) and [pyproject.toml](https://github.com/xArm-Developer/ufactory_genesis/blob/main/pyproject.toml) for CUDA/CPU PyTorch indices and full extra details.
+For `examples/` scripts, source-only assets, or contributor development, clone the repo and run `pip install -e .` (contributor test tools are in `[dev]`). See the [examples guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md) for CUDA/CPU PyTorch indices and [pyproject.toml](https://github.com/xArm-Developer/ufactory_genesis/blob/main/pyproject.toml) for full dependency and extra details.
 
 ## Simulation
 

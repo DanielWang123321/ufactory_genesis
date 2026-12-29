@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from ufactory.config.loader import load_gripper_profile_defaults
 from ufactory.config.models import GripperProfile
@@ -34,6 +36,14 @@ def g2_gripper_defaults() -> GripperProfile:
     return load_gripper_profile_defaults("gripper_g2")
 
 
+def _default_g2_drive_lower_rad() -> float:
+    return g2_gripper_defaults().open_drive
+
+
+def _default_g2_drive_upper_rad() -> float:
+    return g2_gripper_defaults().closed_drive
+
+
 @dataclass(frozen=True)
 class G2LinkageGeometry:
     """Parallel-pad linkage dimensions from the project URDF and collision mesh."""
@@ -43,8 +53,8 @@ class G2LinkageGeometry:
     finger_joint_z_m: float = 0.042039
     pad_inner_y_m: float = -0.02600320242345333
     pad_center_z_m: float = 0.041003202088177204
-    drive_lower_rad: float = 0.057210812728026743
-    drive_upper_rad: float = 0.86509464599328212
+    drive_lower_rad: float = field(default_factory=_default_g2_drive_lower_rad)
+    drive_upper_rad: float = field(default_factory=_default_g2_drive_upper_rad)
     base_joint_z_m: float = 0.0606
     pad_tip_z_m: float = 0.06100569665431976
 
@@ -139,7 +149,24 @@ class G2LinkageGeometry:
         return max(self.drive_lower_rad, min(self.drive_upper_rad, q))
 
 
-G2_LINKAGE_GEOMETRY = G2LinkageGeometry()
+@lru_cache(maxsize=1)
+def g2_linkage_geometry() -> G2LinkageGeometry:
+    """Return the default Gripper G2 linkage geometry with drive bounds from runtime YAML."""
+    cfg = g2_gripper_defaults()
+    return G2LinkageGeometry(
+        drive_lower_rad=cfg.open_drive,
+        drive_upper_rad=cfg.closed_drive,
+    )
+
+
+if TYPE_CHECKING:
+    G2_LINKAGE_GEOMETRY: G2LinkageGeometry
+
+
+def __getattr__(name: str) -> Any:
+    if name == "G2_LINKAGE_GEOMETRY":
+        return g2_linkage_geometry()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def clamp_gripper_g2_gap_m(gap_m: float) -> float:
@@ -150,14 +177,14 @@ def clamp_gripper_g2_gap_m(gap_m: float) -> float:
 
 def gripper_g2_gap_m_to_sim_drive(gap_m: float) -> float:
     """Map a clamped pad gap in metres to the actual ``drive_joint`` angle in radians."""
-    return G2_LINKAGE_GEOMETRY.drive_for_gap_m(clamp_gripper_g2_gap_m(gap_m))
+    return g2_linkage_geometry().drive_for_gap_m(clamp_gripper_g2_gap_m(gap_m))
 
 
 def gripper_g2_sim_drive_to_gap_m(drive: float) -> float:
     """Map the actual joint angle in radians to a clamped pad gap in metres."""
     cfg = g2_gripper_defaults()
     clipped = max(cfg.open_drive, min(cfg.closed_drive, float(drive)))
-    return clamp_gripper_g2_gap_m(G2_LINKAGE_GEOMETRY.pad_gap_m(clipped))
+    return clamp_gripper_g2_gap_m(g2_linkage_geometry().pad_gap_m(clipped))
 
 
 def gripper_g2_gap_m_to_sdk_pos_mm(gap_m: float) -> float:

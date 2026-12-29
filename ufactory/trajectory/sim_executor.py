@@ -2,7 +2,9 @@
 
 Replays a :class:`ufactory.trajectory.segments.Program` in Genesis: each tick
 sets absolute joint targets via PD position control (arm), while MoveL segments
-solve link6 IK per tick and Gripper segments map the gap (m) to a drive value.
+solve IK per tick via ``ArmController`` (falling back to Genesis link6 IK when
+no ``arm_controller`` is provided) and Gripper segments map the gap (m) to a
+drive value.
 Reports per-segment duration/profile and final place/home error.
 """
 
@@ -258,8 +260,10 @@ def replay_sim(
 ) -> SimReport:
     """Replay ``program`` in the Genesis scene and return a SimReport.
 
-    MoveJ segments stream arm joint targets directly; MoveL segments solve
-    link6 IK per tick (base->world). Gripper segments stream the drive value.
+    MoveJ segments stream arm joint targets directly; MoveL segments solve IK
+    per tick via ``ArmController`` in base coordinates (falling back to
+    base->world Genesis link6 IK only when no ``arm_controller`` is provided).
+    Gripper segments stream the drive value.
     During the close segment, the planned target may intentionally be smaller
     than the object width to create contact. Once the close finishes, subsequent
     arm segments hold the actually reached drive value plus a small bias instead

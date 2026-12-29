@@ -58,3 +58,16 @@ def test_g2_linkage_geometry_preserves_v040_seven_positional_args() -> None:
     )
     assert legacy.pad_gap_m(legacy.drive_lower_rad) == pytest.approx(0.084, abs=1e-6)
     assert legacy == G2_LINKAGE_GEOMETRY
+
+
+def test_g2_linkage_geometry_defaults_match_yaml_and_lazy_export() -> None:
+    import ufactory.grippers.g2 as g2_mod
+
+    cfg = g2_mod.g2_gripper_defaults()
+    geom = g2_mod.g2_linkage_geometry()
+    assert geom == G2LinkageGeometry()
+    assert geom == g2_mod.G2_LINKAGE_GEOMETRY
+    assert geom.drive_lower_rad == pytest.approx(cfg.open_drive)
+    assert geom.drive_upper_rad == pytest.approx(cfg.closed_drive)
+    with pytest.raises(AttributeError):
+        _ = g2_mod.DOES_NOT_EXIST

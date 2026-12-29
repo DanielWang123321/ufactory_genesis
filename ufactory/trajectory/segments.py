@@ -10,7 +10,8 @@ targets that the sim and real executors replay tick-for-tick:
 
 Cartesian targets are in the **robot base frame** (flange / ``tcp_offset=0``).
 :func:`ufactory.trajectory.execution.execute_real` consumes these directly; the
-sim executor converts base to world before Genesis IK.
+sim executor solves them in base coordinates via ``ArmController`` when
+provided, converting base to world for Genesis IK only as a fallback.
 """
 
 from __future__ import annotations

@@ -342,6 +342,23 @@ def load_gripper_profile_defaults(
     return _load_gripper_profile_defaults_cached(asset_store.root.resolve(), canonical, cap.overlay_yaml)
 
 
+def _load_arm_dynamics_spec_from_root(root: Path, canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
+    rel = f"assets/configs/runtime/robots/{canonical}.yaml"
+    yaml_path = root / rel
+    if not yaml_path.is_file():
+        return None
+    arm = _load_arm_control_defaults_cached(root.resolve(), canonical)
+    if arm.dynamics is None:
+        return None
+    return arm.dynamics_profile, arm.dynamics
+
+
+@lru_cache(maxsize=32)
+def _load_default_arm_dynamics_spec(canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
+    store = discover_asset_store()
+    return _load_arm_dynamics_spec_from_root(store.root, canonical)
+
+
 def load_arm_dynamics_spec(
     robot_key: str,
     *,
@@ -350,19 +367,8 @@ def load_arm_dynamics_spec(
     """Load the model-level default dynamics profile name and spec from robot YAML."""
     canonical = get_profile_key_for_robot_name(robot_key)
     if asset_store is None:
-        try:
-            arm = _load_default_arm_control_profile(canonical)
-        except Exception:
-            return None
-    else:
-        rel = f"assets/configs/runtime/robots/{canonical}.yaml"
-        yaml_path = asset_store.root / rel
-        if not yaml_path.is_file():
-            return None
-        arm = _load_arm_control_defaults_cached(asset_store.root.resolve(), canonical)
-    if arm.dynamics is None:
-        return None
-    return arm.dynamics_profile, arm.dynamics
+        return _load_default_arm_dynamics_spec(canonical)
+    return _load_arm_dynamics_spec_from_root(asset_store.root, canonical)
 
 
 def _build_resolved(

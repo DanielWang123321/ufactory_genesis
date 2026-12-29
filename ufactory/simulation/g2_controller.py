@@ -14,7 +14,7 @@ from typing import Any
 
 import torch
 
-from ufactory.grippers.g2 import G2_LINKAGE_GEOMETRY, G2LinkageGeometry, g2_gripper_defaults
+from ufactory.grippers.g2 import G2LinkageGeometry, g2_gripper_defaults, g2_linkage_geometry
 from ufactory.simulation.g2_model import G2_KI, ForceLookup, G2Model, checked, g2_default_pd_gains
 from ufactory.simulation.linkage_gripper import (
     ControlOutput,
@@ -24,12 +24,14 @@ from ufactory.simulation.linkage_gripper import (
 )
 
 
-def drive_for_gap_m(gap_m: torch.Tensor, geometry: G2LinkageGeometry = G2_LINKAGE_GEOMETRY) -> torch.Tensor:
-    return linkage_drive_for_gap_m(gap_m, geometry, g2_gripper_defaults().open_gap_m)
+def drive_for_gap_m(gap_m: torch.Tensor, geometry: G2LinkageGeometry | None = None) -> torch.Tensor:
+    geom = g2_linkage_geometry() if geometry is None else geometry
+    return linkage_drive_for_gap_m(gap_m, geom, g2_gripper_defaults().open_gap_m)
 
 
-def pad_gap_m(drive_rad: torch.Tensor, geometry: G2LinkageGeometry = G2_LINKAGE_GEOMETRY) -> torch.Tensor:
-    return linkage_pad_gap_m(drive_rad, geometry)
+def pad_gap_m(drive_rad: torch.Tensor, geometry: G2LinkageGeometry | None = None) -> torch.Tensor:
+    geom = g2_linkage_geometry() if geometry is None else geometry
+    return linkage_pad_gap_m(drive_rad, geom)
 
 
 class G2Controller(LinkageServoController):
@@ -105,7 +107,9 @@ class G2Controller(LinkageServoController):
         """Calibration lookup of one environment, for telemetry."""
         return self.model.curve.lookup(float(self._force_rpm()[env]), float(self.force_percent[env]))
 
-    def reset(self, envs_idx: Any = None, *, position_mm: Any = 84, target_mm: Any = None, prime: bool = False) -> None:
+    def reset(
+        self, envs_idx: Any = None, *, position_mm: Any = None, target_mm: Any = None, prime: bool = False
+    ) -> None:
         """Reset the reference; optionally seed a saturated pre-held grasp."""
         super().reset(envs_idx=envs_idx, position_mm=position_mm, target_mm=target_mm, prime=prime)
 

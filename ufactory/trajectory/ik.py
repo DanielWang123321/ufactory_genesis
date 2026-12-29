@@ -102,9 +102,11 @@ def compile_cartesian_program_to_joint_stream(program: Program, ctx) -> Program:
 
     Gripper segments are copied unchanged. Existing MoveJ segments are copied
     unchanged and update the IK seed. For each MoveL segment, Cartesian samples
-    are solved tick-for-tick with Genesis IK (previous solution as seed), then
-    the joint stream is plateau-collapsed and LSPB-retimed so finite-difference
-    ``servo_j`` acceleration stays within joint limits (critical at 100 Hz).
+    are solved tick-for-tick using ``ctx.arm_controller`` (:class:`~ufactory.control.ArmController`,
+    falling back to Genesis link6 IK only when no ``arm_controller`` is provided,
+    with the previous solution as seed), then the joint stream is
+    plateau-collapsed and LSPB-retimed so finite-difference ``servo_j``
+    acceleration stays within joint limits (critical at 100 Hz).
     """
     rate = float(program.rate)
     segments: list[Segment] = []

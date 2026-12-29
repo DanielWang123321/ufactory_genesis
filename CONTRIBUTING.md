@@ -39,7 +39,7 @@ Local CPU quality reports (same class as public CI; not a substitute for sim/har
 project-check fast
 ```
 
-GitHub Actions invokes the same `project-check fast` command and uploads its JSON report.
+GitHub Actions runs both `project-check fast` (Python 3.12–3.14) and `project-check packaging` (Python 3.13) and uploads their JSON reports.
 
 ## Running Tests
 

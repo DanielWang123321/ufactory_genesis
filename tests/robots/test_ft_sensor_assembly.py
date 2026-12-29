@@ -486,6 +486,8 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
         robot_urdf(profile.key, "assembly:gripper_g2", ft_sensor="ft_sensor_ai1500")
     with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
         robot_urdf(profile.key, "custom_static.urdf", ft_sensor="ft_sensor_ai1500")
+    with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
+        resolve_robot_urdf(profile.key, "custom_static.urdf", ft_sensor="ft_sensor_ai1500")
 
     custom_file = tmp_path / "custom_static.urdf"
     custom_file.write_text("<robot name='custom'/>\n", encoding="utf-8")

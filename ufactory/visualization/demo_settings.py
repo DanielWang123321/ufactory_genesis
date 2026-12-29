@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import math
 
+from ufactory.config.loader import load_gripper_profile_defaults
 from ufactory.robots.capabilities import (
     DemoTuningSpec,
+    EndEffectorCapability,
     calibrated_demo_grippers,
     find_end_effector_capability,
 )
@@ -28,21 +30,25 @@ def _checked(value: float, low: float, high: float, name: str) -> float:
     return number
 
 
-def _demo_tuning(gripper: str) -> DemoTuningSpec:
+def _demo_capability(gripper: str) -> tuple[EndEffectorCapability, DemoTuningSpec]:
     cap = find_end_effector_capability(gripper)
     if cap is None or cap.demo_tuning is None:
         raise ValueError(f"{gripper} has no calibrated demo settings")
-    return cap.demo_tuning
+    return cap, cap.demo_tuning
 
 
 def _position_range_mm(gripper: str) -> tuple[float, float]:
-    spec = _demo_tuning(gripper)
-    return spec.min_position_mm, spec.max_position_mm
+    cap, _ = _demo_capability(gripper)
+    profile = load_gripper_profile_defaults(cap.name)
+    return (
+        round(profile.closed_gap_m * 1000.0, 6),
+        round(profile.open_gap_m * 1000.0, 6),
+    )
 
 
 def default_demo_position_mm(gripper: str) -> float:
-    """Return the demo's closed target: the gripper's smallest gap (Bio G2: 71 mm, others: 0 mm)."""
-    return _demo_tuning(gripper).default_position_mm
+    """Return the demo's closed target: the gripper's smallest gap from runtime YAML."""
+    return _position_range_mm(gripper)[0]
 
 
 def check_demo_settings(
@@ -57,8 +63,11 @@ def check_demo_settings(
 
     ``speed_mm_s`` is only accepted for ``bio_gripper_g2``.
     """
-    spec = _demo_tuning(gripper)
-    _checked(position_mm, spec.min_position_mm, spec.max_position_mm, "position_mm")
+    cap, spec = _demo_capability(gripper)
+    profile = load_gripper_profile_defaults(cap.name)
+    low_mm = round(profile.closed_gap_m * 1000.0, 6)
+    high_mm = round(profile.open_gap_m * 1000.0, 6)
+    _checked(position_mm, low_mm, high_mm, "position_mm")
     _checked(speed_percent, 0, 100, "speed_percent")
     _checked(force_percent, 1, 100, "force_percent")
     if speed_mm_s is not None:

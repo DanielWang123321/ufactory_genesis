@@ -45,11 +45,13 @@ class SimulationPhysicsOverride:
 
 @dataclass(frozen=True)
 class DemoTuningSpec:
-    """Bounds for interactive gripper demo flags shared by view_robot and view_tool."""
+    """Policy metadata for interactive gripper demo flags shared by view_robot and view_tool.
 
-    min_position_mm: float
-    max_position_mm: float
-    default_position_mm: float
+    Physical jaw position bounds (``closed_gap_m`` / ``open_gap_m``) live in each
+    end effector's runtime YAML (``assets/configs/runtime/grippers/<name>.yaml``)
+    and are resolved lazily by :mod:`ufactory.visualization.demo_settings`.
+    """
+
     supports_speed_mm_s: bool = False
     min_speed_mm_s: float | None = None
     max_speed_mm_s: float | None = None
@@ -118,7 +120,7 @@ _G2_CAPABILITY = EndEffectorCapability(
     calibrated_adaptive=True,
     contact_collision_backend="g2",
     supports_viewer_demo=True,
-    demo_tuning=DemoTuningSpec(min_position_mm=0.0, max_position_mm=84.0, default_position_mm=0.0),
+    demo_tuning=DemoTuningSpec(),
     tasks=frozenset({"pick_place", "packaging_showcase"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     hardware_validated_tasks=frozenset({("pick_place", "xarm6"), ("packaging_showcase", "xarm6")}),
@@ -138,9 +140,6 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     mirror_disable_carry=True,
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(
-        min_position_mm=71.0,
-        max_position_mm=150.0,
-        default_position_mm=71.0,
         supports_speed_mm_s=True,
         min_speed_mm_s=BIO_G2_MIN_SPEED_MM_S,
         max_speed_mm_s=BIO_G2_MAX_SPEED_MM_S,
@@ -165,7 +164,7 @@ _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
     calibrated_adaptive=True,
     contact_collision_backend="robotiq",
     supports_viewer_demo=True,
-    demo_tuning=DemoTuningSpec(min_position_mm=0.0, max_position_mm=85.0, default_position_mm=0.0),
+    demo_tuning=DemoTuningSpec(),
     tasks=frozenset({"pick_place", "packaging_showcase"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     blocked_controller_modes=frozenset({"sdk-sim", "real"}),
@@ -187,7 +186,7 @@ _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
     calibrated_adaptive=True,
     contact_collision_backend="robotiq",
     supports_viewer_demo=True,
-    demo_tuning=DemoTuningSpec(min_position_mm=0.0, max_position_mm=140.0, default_position_mm=0.0),
+    demo_tuning=DemoTuningSpec(),
     tasks=frozenset({"pick_place", "packaging_showcase"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     blocked_controller_modes=frozenset({"sdk-sim", "real"}),

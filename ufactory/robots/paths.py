@@ -3,13 +3,12 @@
 from pathlib import Path
 
 from ufactory.robots.assembly import (
-    AssemblyError,
     compose_robot_urdf,
     compose_standalone_adapter_urdf,
     compose_standalone_end_effector_urdf,
     compose_standalone_ft_sensor_urdf,
     compose_standalone_mounting_plate_urdf,
-    parse_assembly_ref,
+    resolve_robot_urdf,
 )
 from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
@@ -67,31 +66,7 @@ def robot_urdf(robot_key: str, name: str | None = None, *, ft_sensor: str | None
     """
     profile = get_robot_profile(robot_key)
     urdf_name = name or profile.default_urdf
-    ref = parse_assembly_ref(urdf_name)
-    if ref is not None:
-        if ft_sensor is not None and ref.ft_sensor != ft_sensor:
-            raise AssemblyError(f"ft_sensor {ft_sensor!r} conflicts with assembly urdf {urdf_name!r}")
-        return compose_robot_urdf(
-            profile.key,
-            ref.end_effector,
-            visual=ref.visual,
-            accessory=ref.accessory,
-            mounting_plate=ref.mounting_plate,
-            ft_sensor=ref.ft_sensor,
-            carrier=ref.carrier,
-        )
-    if ft_sensor is None:
-        return _urdf_path(profile.assets_dir, urdf_name)
-    if urdf_name == profile.default_urdf:
-        visual = "stl"
-    elif urdf_name == profile.visual_glb_urdf:
-        visual = "glb"
-    else:
-        raise AssemblyError(
-            f"ft_sensor {ft_sensor!r} cannot be applied to custom static urdf {urdf_name!r}; "
-            f"use {profile.default_urdf!r}, {profile.visual_glb_urdf!r}, or an assembly: reference"
-        )
-    return compose_robot_urdf(profile.key, None, visual=visual, ft_sensor=ft_sensor)
+    return str(resolve_robot_urdf(profile.key, urdf_name, assets_dir=profile.assets_dir, ft_sensor=ft_sensor))
 
 
 _ACCESSORY_FLAGS = tuple(

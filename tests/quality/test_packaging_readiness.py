@@ -83,6 +83,7 @@ Path.mkdir = _guard_mkdir
 import ufactory
 import ufactory.config
 import ufactory.dynamics.poses
+import ufactory.grippers.g2
 import ufactory.kinematics.calibration
 import ufactory.robots
 import ufactory.simulation.bio_g2_microplate
@@ -90,6 +91,7 @@ import ufactory.training
 import ufactory.training.env_protocol
 import ufactory.training.wrappers
 import ufactory.trajectory.bio_g2_replay
+import ufactory.visualization.demo_settings
 
 assert ufactory.dynamics.poses.JOINT_NAMES == ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
 assert not reads_in_assets, reads_in_assets

@@ -575,3 +575,106 @@ def test_optional_boolean_and_direct_model_constructors_reject_non_bool() -> Non
         replace(cfg.simulation, use_gjk_collision="false")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match=r"safety\.require_collision must be a boolean"):
         SafetyPolicy(require_collision="false")  # type: ignore[arg-type]
+
+
+def test_load_arm_dynamics_spec_propagates_errors_and_handles_missing_files(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import ufactory.config.loader as loader_mod
+    from ufactory.config import AssetLayoutError, load_arm_dynamics_spec
+
+    for robot in ROBOTS:
+        loaded = load_arm_dynamics_spec(robot)
+        assert loaded is not None
+        profile_name, spec = loaded
+        assert profile_name == "compensated"
+        assert len(spec.kt_output_nm_per_a) == load_runtime_config(robot).robot.dof
+
+    with pytest.raises(KeyError):
+        load_arm_dynamics_spec("nonexistent_robot")
+
+    def _clear_caches() -> None:
+        loader_mod._load_default_arm_dynamics_spec.cache_clear()
+        loader_mod._load_arm_control_defaults_cached.cache_clear()
+
+    # 1. Missing robot YAML returns None on both explicit and default store paths.
+    empty_root = tmp_path / "empty_store"
+    (empty_root / "assets" / "configs" / "runtime" / "robots").mkdir(parents=True)
+    empty_store = RepositoryAssetStore(root=empty_root)
+    assert load_arm_dynamics_spec("xarm6", asset_store=empty_store) is None
+
+    # 2. Valid robot YAML without arm.dynamics returns None.
+    no_dyn_root = tmp_path / "no_dyn_store"
+    no_dyn_yaml = no_dyn_root / "assets" / "configs" / "runtime" / "robots" / "xarm6_1305.yaml"
+    no_dyn_yaml.parent.mkdir(parents=True)
+    no_dyn_yaml.write_text(
+        "schema_version: 1\n"
+        "robot:\n"
+        "  dof: 6\n"
+        "arm:\n"
+        "  default_qpos_rad: [0, 0, 0, 0, 0, 0]\n"
+        "  kp: [1, 1, 1, 1, 1, 1]\n"
+        "  kv: [1, 1, 1, 1, 1, 1]\n"
+        "  force_lower_nm: [-1, -1, -1, -1, -1, -1]\n"
+        "  force_upper_nm: [1, 1, 1, 1, 1, 1]\n"
+        "  effort_limits_nm: [1, 1, 1, 1, 1, 1]\n",
+        encoding="utf-8",
+    )
+    assert load_arm_dynamics_spec("xarm6", asset_store=RepositoryAssetStore(root=no_dyn_root)) is None
+
+    # 3. Corrupted YAML and invalid dynamics parameters raise ConfigError on both paths.
+    corrupt_root = tmp_path / "corrupt_store"
+    corrupt_yaml = corrupt_root / "assets" / "configs" / "runtime" / "robots" / "xarm6_1305.yaml"
+    corrupt_yaml.parent.mkdir(parents=True)
+    corrupt_yaml.write_text("schema_version: 1\narm: [unclosed\n", encoding="utf-8")
+    corrupt_store = RepositoryAssetStore(root=corrupt_root)
+    with pytest.raises(ConfigError, match="failed to read configuration"):
+        load_arm_dynamics_spec("xarm6", asset_store=corrupt_store)
+
+    invalid_root = tmp_path / "invalid_store"
+    invalid_yaml = invalid_root / "assets" / "configs" / "runtime" / "robots" / "xarm6_1305.yaml"
+    invalid_yaml.parent.mkdir(parents=True)
+    invalid_yaml.write_text(
+        "schema_version: 1\n"
+        "robot:\n"
+        "  dof: 6\n"
+        "arm:\n"
+        "  default_qpos_rad: [0, 0, 0, 0, 0, 0]\n"
+        "  kp: [1, 1, 1, 1, 1, 1]\n"
+        "  kv: [1, 1, 1, 1, 1, 1]\n"
+        "  force_lower_nm: [-1, -1, -1, -1, -1, -1]\n"
+        "  force_upper_nm: [1, 1, 1, 1, 1, 1]\n"
+        "  effort_limits_nm: [1, 1, 1, 1, 1, 1]\n"
+        "  dynamics:\n"
+        "    kt_output_nm_per_a: [0, 1, 1, 1, 1, 1]\n",
+        encoding="utf-8",
+    )
+    invalid_store = RepositoryAssetStore(root=invalid_root)
+    with pytest.raises(ConfigError, match="kt_output_nm_per_a"):
+        load_arm_dynamics_spec("xarm6", asset_store=invalid_store)
+
+    try:
+        for store_override, expected_exc, match in (
+            (empty_store, None, ""),
+            (corrupt_store, ConfigError, "failed to read configuration"),
+            (invalid_store, ConfigError, "kt_output_nm_per_a"),
+        ):
+            _clear_caches()
+            monkeypatch.setattr(loader_mod, "discover_asset_store", lambda s=store_override: s)
+            if expected_exc is None:
+                assert load_arm_dynamics_spec("xarm6") is None
+            else:
+                with pytest.raises(expected_exc, match=match):
+                    load_arm_dynamics_spec("xarm6")
+
+        _clear_caches()
+
+        def _missing_store() -> Any:
+            raise AssetLayoutError("no asset store")
+
+        monkeypatch.setattr(loader_mod, "discover_asset_store", _missing_store)
+        with pytest.raises(AssetLayoutError, match="no asset store"):
+            load_arm_dynamics_spec("xarm6")
+    finally:
+        _clear_caches()
