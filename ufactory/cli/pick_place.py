@@ -365,6 +365,7 @@ def _build_ik_scene(
         home_z=float(home_xy[2]),
         lift_z=float(home_xy[2]),
         ft_sensor=getattr(config.robot, "ft_sensor", None),
+        runtime_config=config,
         **_scene_layout_kwargs(config),
     )
 

@@ -7,6 +7,8 @@ import xml.etree.ElementTree as ET
 import pytest
 
 from ufactory.config import load_runtime_config
+from ufactory.robots.assembly import supported_end_effectors
+from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import ROBOT_PROFILES, joint_names
 from ufactory.robots.runtime import ABS_ERR_FRACTION, get_robot_runtime_profile
@@ -57,3 +59,40 @@ def test_yaml_effort_matches_default_urdf(robot_key: str) -> None:
     assert config.arm.effort_limits_nm == pytest.approx(urdf_efforts)
     assert config.arm.force_upper_nm == pytest.approx(urdf_efforts)
     assert config.arm.force_lower_nm == pytest.approx([-value for value in urdf_efforts])
+
+
+def test_runtime_profile_matches_yaml_control_params() -> None:
+    robots = ("lite6", "xarm5", "xarm6", "xarm7", "uf850")
+    tasks = ("pick_place", "packaging_showcase")
+    candidates = ("default", "gripper_g2", "lite6_gripper", "bio_gripper_g2", "robotiq_2f_85", "robotiq_2f_140")
+    for robot in robots:
+        supported = set(supported_end_effectors(robot))
+        grippers = [g for g in candidates if g == "default" or g in supported]
+        for task in tasks:
+            for gripper in grippers:
+                if gripper != "default":
+                    cap = find_end_effector_capability(gripper)
+                    if cap is None or task not in cap.tasks:
+                        continue
+                selected = None if gripper == "default" else gripper
+                runtime = get_robot_runtime_profile(robot, gripper=selected)
+                config = load_runtime_config(robot, task=task, gripper=selected)
+                ctx = f"{robot}/{task}/{gripper}"
+                assert runtime.arm.kp == pytest.approx(config.arm.kp), ctx
+                assert runtime.arm.kv == pytest.approx(config.arm.kv), ctx
+                assert runtime.arm.force_lower == pytest.approx(config.arm.force_lower_nm), ctx
+                assert runtime.arm.force_upper == pytest.approx(config.arm.force_upper_nm), ctx
+                assert runtime.arm.effort_limits == pytest.approx(config.arm.effort_limits_nm), ctx
+                assert runtime.arm.default_qpos == pytest.approx(config.arm.default_qpos_rad), ctx
+                assert runtime.gripper is not None and config.gripper is not None, ctx
+                assert runtime.gripper.open_pos == pytest.approx(config.gripper.open_drive), ctx
+                assert runtime.gripper.close_pos == pytest.approx(config.gripper.closed_drive), ctx
+                assert runtime.gripper.open_gap_m == pytest.approx(config.gripper.open_gap_m), ctx
+                assert runtime.gripper.closed_gap_m == pytest.approx(config.gripper.closed_gap_m), ctx
+                assert runtime.gripper.kp == pytest.approx(config.gripper.kp), ctx
+                assert runtime.gripper.kv == pytest.approx(config.gripper.kv), ctx
+                assert runtime.gripper.force_lower == pytest.approx(config.gripper.force_lower_n), ctx
+                assert runtime.gripper.force_upper == pytest.approx(config.gripper.force_upper_n), ctx
+                assert runtime.gripper.damping == pytest.approx(config.gripper.damping), ctx
+                assert runtime.gripper.frictionloss == pytest.approx(config.gripper.frictionloss), ctx
+                assert runtime.gripper.tcp_offset_mm_deg == pytest.approx(config.gripper.tcp_offset), ctx

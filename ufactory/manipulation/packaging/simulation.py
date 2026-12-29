@@ -54,7 +54,7 @@ from ufactory.simulation import (
 )
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
-from ufactory.trajectory.scene import TrajSceneContext
+from ufactory.trajectory.scene import TrajSceneContext, resolve_gripper_control_params
 from ufactory.trajectory.sim_executor import SimReport, controller_not_ready_error, replay_sim
 from ufactory.visualization.viewer import start_deferred_viewer
 
@@ -660,7 +660,7 @@ def trajectory_context(
     task_layout = packaging_layout(config)
     gripper_name = config.gripper.adapter if config.gripper is not None else None
     runtime = get_robot_runtime_profile(config.robot.key, gripper=gripper_name)
-    gripper = runtime.gripper
+    gripper = resolve_gripper_control_params(runtime.gripper, config)
     if gripper is None:
         raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
     left = ctx.left_finger.get_pos()[0]

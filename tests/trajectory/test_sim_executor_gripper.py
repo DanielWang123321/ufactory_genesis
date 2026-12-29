@@ -788,3 +788,43 @@ def test_physics_steps_for_tick_rates() -> None:
     assert abs(acc) < 1e-12
     with pytest.raises(ValueError, match="sim_rate_hz"):
         physics_steps_for_tick(0.0, 50.0)
+
+
+def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> None:
+    from ufactory.config import load_runtime_config
+    from ufactory.robots.runtime import VACUUM_GRIPPER_PARAMS
+    from ufactory.trajectory.scene import resolve_gripper_control_params
+
+    cfg = load_runtime_config(
+        "lite6",
+        overrides={
+            "gripper.kp": 650.0,
+            "gripper.kv": 15.0,
+            "gripper.force_lower_n": -4.0,
+            "gripper.force_upper_n": 4.0,
+        },
+    )
+    resolved = resolve_gripper_control_params(LITE6_GRIPPER_PARAMS, cfg)
+    assert resolved is not None
+    assert resolved.kp == pytest.approx(650.0)
+    assert resolved.kv == pytest.approx(15.0)
+    assert resolved.force_lower == pytest.approx(-4.0)
+    assert resolved.force_upper == pytest.approx(4.0)
+    assert resolve_gripper_control_params(VACUUM_GRIPPER_PARAMS, cfg) is VACUUM_GRIPPER_PARAMS
+
+
+def test_pick_place_build_ik_scene_forwards_runtime_config(monkeypatch) -> None:
+    from ufactory.cli import pick_place
+    from ufactory.config import load_runtime_config
+    from ufactory.trajectory import scene as scene_mod
+
+    captured: dict[str, object] = {}
+
+    def _fake_build_scene(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(scene_mod, "build_scene", _fake_build_scene)
+    config = load_runtime_config("lite6")
+    pick_place._build_ik_scene(config, calibration=None)
+    assert captured["runtime_config"] is config

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Breaking (`xarm-python-sdk>=1.18.20` Minimum Floor):** Raised the `[real]` optional dependency floor to `xarm-python-sdk>=1.18.20` (and updated `uv.lock` from `1.18.4` to `1.18.20`), removing the `<1.18.15` controller error 1–17 `tcp_offset` freeze workaround and runtime SDK version-gating logic (`ufactory.kinematics.ensure_tcp_offset_reported`, `ufactory.kinematics.tcp_offset.tcp_offset_unreported_error`, and the `sdk_version` keyword arguments on `read_tcp_offset` and `controller_tool_z_issues`).
 
+### Fixed
+
+- Aligned `LITE6_KV` (`ufactory/robots/runtime.py`) and `_LITE6_GRIPPER_CAPABILITY` (`ufactory/robots/capabilities.py`) with `assets/configs/runtime/robots/lite6.yaml` (`arm.kv` wrist `[4.0, 8.0, 4.0]`, gripper `kp=700.0`, `kv=20.0`, `force=±3.0 N`), threaded `runtime_config` through `build_scene()` / `_build_ik_scene()` and `trajectory_context()` via `resolve_gripper_control_params()` so `pick-place` and `packaging` share identical control parameters and honor `--config` gain overrides, and added cross-source control-parameter parity tests.
+
 ## [0.4.1] — 2026-12-25
 
 ### Added

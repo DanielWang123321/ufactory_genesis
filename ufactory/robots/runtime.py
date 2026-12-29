@@ -132,7 +132,7 @@ XARM6_KP: FloatTuple = (3000.0, 3000.0, 2000.0, 2000.0, 1000.0, 1000.0)
 XARM6_KV: FloatTuple = (300.0, 300.0, 200.0, 200.0, 100.0, 100.0)
 # Wrist output is about 1.4 N·m. Shared xArm gains saturate J4/J6 inside the settle window.
 LITE6_KP: FloatTuple = (3000.0, 3000.0, 2000.0, 40.0, 80.0, 40.0)
-LITE6_KV: FloatTuple = (300.0, 300.0, 200.0, 8.0, 16.0, 8.0)
+LITE6_KV: FloatTuple = (300.0, 300.0, 200.0, 4.0, 8.0, 4.0)
 # xArm 6 1305 official max torque. Used only when a URDF joint effort cannot be read.
 _EFFORT_PARSE_FALLBACK: FloatTuple = (179.4445, 179.4445, 92.0, 81.558, 30.6, 30.6)
 ABS_ERR_FRACTION = 0.10
