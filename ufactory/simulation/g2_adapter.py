@@ -11,7 +11,7 @@ from typing import Any
 import torch
 
 from ufactory.config.models import G2_PHYSICS_PROFILE
-from ufactory.grippers.g2 import G2_JOINT_NAMES
+from ufactory.grippers.g2 import G2_JOINT_NAMES, g2_gripper_defaults
 from ufactory.simulation.g2_controller import ControlOutput, G2Controller
 from ufactory.simulation.g2_model import (
     G2_ARMATURE,
@@ -113,27 +113,33 @@ class G2GenesisController(LinkageGenesisController):
         left: Any,
         right: Any,
         *,
-        initial_position_mm: float = 84,
+        initial_position_mm: float | None = None,
         axis_link: Any = None,
         kp: float | None = None,
         kv: float | None = None,
     ) -> None:
         model = G2Model.load()
+        open_gap_mm = g2_gripper_defaults().open_gap_m * 1000.0
         super().__init__(
             robot,
             left,
             right,
             model=model,
-            controller=G2Controller(model, initial_position_mm=initial_position_mm, kp=kp, kv=kv),
+            controller=G2Controller(
+                model,
+                initial_position_mm=open_gap_mm if initial_position_mm is None else initial_position_mm,
+                kp=kp,
+                kv=kv,
+            ),
             drive_joint_name="drive_joint",
             sim_capabilities=sim_capabilities_for("gripper_g2"),
             physics_profile=G2_PHYSICS_PROFILE,
-            open_gap_mm=84.0,
+            open_gap_mm=open_gap_mm,
             axis_link=axis_link,
         )
 
-    def reset(self, position_mm: Any = 84, **kwargs: Any) -> None:
-        super().reset(position_mm, **kwargs)
+    def reset(self, position_mm: Any = None, **kwargs: Any) -> None:
+        super().reset(self.open_gap_mm if position_mm is None else position_mm, **kwargs)
 
     def sdk_position_counts(self, gap_mm: float) -> int:
         return int(sdk_position_counts(gap_mm))

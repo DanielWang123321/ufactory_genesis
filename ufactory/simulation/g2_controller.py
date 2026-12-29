@@ -42,21 +42,22 @@ class G2Controller(LinkageServoController):
         num_envs: int = 1,
         device: Any = "cpu",
         dtype: torch.dtype = torch.float64,
-        initial_position_mm: float = 84,
+        initial_position_mm: float | None = None,
         kp: float | None = None,
         kv: float | None = None,
         ki: float = G2_KI,
     ) -> None:
         default_kp, default_kv = g2_default_pd_gains()
         open_gap_m = g2_gripper_defaults().open_gap_m
+        open_gap_mm = open_gap_m * 1000.0
         super().__init__(
             model,
-            open_gap_mm=open_gap_m * 1000.0,
+            open_gap_mm=open_gap_mm,
             open_gap_m=open_gap_m,
             num_envs=num_envs,
             device=device,
             dtype=dtype,
-            initial_position_mm=initial_position_mm,
+            initial_position_mm=open_gap_mm if initial_position_mm is None else initial_position_mm,
             kp=default_kp if kp is None else kp,
             kv=default_kv if kv is None else kv,
             ki=ki,

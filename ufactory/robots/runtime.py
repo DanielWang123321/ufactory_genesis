@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from ufactory.config.models import (
     DYNAMICS_PROFILE_COMPENSATED,
@@ -132,11 +133,11 @@ ABS_ERR_FRACTION = 0.10
 _HARDWARE_DYNAMICS_KEYS = frozenset({"xarm5_1305", "xarm6_1305", "uf850", "lite6", "xarm7_1305"})
 
 
-def get_gripper_control_params(name: str) -> GripperControlParams:
-    """Load typed gripper control parameters from the single YAML source of truth."""
+@lru_cache(maxsize=32)
+def _gripper_control_params_cached(canonical: str) -> GripperControlParams:
     from ufactory.config.loader import load_gripper_profile_defaults
 
-    cap = get_end_effector_capability(name)
+    cap = get_end_effector_capability(canonical)
     profile = load_gripper_profile_defaults(cap.name)
     # Match canonical family key used across scene/executor paths (e.g. ``bio_gripper_g2`` vs adapter ``bio_g2``).
     family = cap.adapter_key if cap.is_base_default_adapter else cap.name
@@ -158,6 +159,12 @@ def get_gripper_control_params(name: str) -> GripperControlParams:
         tool_tip_link=cap.tool_tip_link,
         tcp_offset_mm_deg=profile.tcp_offset,
     )
+
+
+def get_gripper_control_params(name: str) -> GripperControlParams:
+    """Load typed gripper control parameters from the single YAML source of truth."""
+    cap = get_end_effector_capability(name)
+    return _gripper_control_params_cached(cap.name)
 
 
 def _tuple(values: Iterable[float]) -> FloatTuple:

@@ -444,6 +444,21 @@ def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path:
     assert from_yaml.sha256 != base.sha256
 
 
+def test_reach_excludes_gripper_yaml_sources_and_rejects_gripper_config(tmp_path: Path) -> None:
+    for robot in ROBOTS:
+        cfg = load_runtime_config(robot, task="reach")
+        assert cfg.gripper is None
+        assert not any("grippers/" in src for src in cfg.sources)
+
+    with pytest.raises(ConfigError, match="reach task does not support gripper"):
+        load_runtime_config("xarm6", task="reach", overrides={"gripper.kp": 50.0})
+
+    gripper_yaml = tmp_path / "reach_with_gripper.yaml"
+    gripper_yaml.write_text("schema_version: 1\ngripper:\n  kp: 50.0\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="reach task does not support gripper"):
+        load_runtime_config("xarm6", task="reach", config_path=gripper_yaml)
+
+
 def _overlay_values(config: ResolvedRuntimeConfig) -> dict[str, Any]:
     return runtime_config_dict(config, include_provenance=False)
 

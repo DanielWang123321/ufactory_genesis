@@ -70,7 +70,7 @@ Adapter frame: contact face at z = 0, +Z toward the housing; the plate is 5 mm t
 ## Usage
 
 ```python
-from ufactory.grippers.bio_g2 import BioGripperG2
+from ufactory.grippers.bio_g2 import BioGripperG2, bio_gripper_g2_defaults
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_movable_visual_urdf
 
@@ -78,11 +78,12 @@ urdf = bio_gripper_g2_movable_visual_urdf()  # standalone
 urdf = compose_robot_urdf("xarm6_1305", "bio_gripper_g2")  # on an arm
 
 # After scene.build(); robot is the Genesis entity loaded from a Bio G2 URDF.
+bio = bio_gripper_g2_defaults()
 gripper = BioGripperG2(robot)
 if gripper.found:
     gripper.setup_pd()  # calibrated servo (BioG2GenesisController); starts open
     for _ in range(100):
-        gripper.control_pose(gripper.CLOSE_POS)  # close to 71 mm; OPEN_POS opens to 150 mm
+        gripper.control_pose(bio.closed_drive)  # close to 71 mm; bio.open_drive opens to 150 mm
         scene.step()
 ```
 

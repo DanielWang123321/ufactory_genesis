@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from ufactory.grippers.g2 import gripper_g2_sim_drive_to_gap_m
+from ufactory.grippers.g2 import g2_gripper_defaults, gripper_g2_sim_drive_to_gap_m
 from ufactory.simulation.g2_model import G2Model
 from ufactory.simulation.robotiq_model import RobotiqModel
 
@@ -56,7 +56,7 @@ class G2ContactCollisionBackend(LinkageContactCollisionBackend):
         super().__init__(
             backend,
             model=G2Model.load(),
-            open_gap_m=0.084,
+            open_gap_m=g2_gripper_defaults().open_gap_m,
             drive_to_gap_m=gripper_g2_sim_drive_to_gap_m,
             object_width_m=object_width_m,
             error_label="G2 contact preflight",

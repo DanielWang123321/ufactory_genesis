@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from ufactory.config.models import G2_PHYSICS_PROFILE, G2SimulationConfig, RobotiqSimulationConfig
+from ufactory.grippers.g2 import g2_gripper_defaults
 from ufactory.simulation.firmware_stepper import step_single_arm_firmware_subticks
 from ufactory.simulation.g2_adapter import G2GenesisController
 from ufactory.simulation.g2_model import g2_physics_summary
@@ -746,7 +747,7 @@ def replay_g2(
         ctx,
         adapter=adapter,
         settings=settings,
-        open_mm=84.0,
+        open_mm=g2_gripper_defaults().open_gap_m * 1000.0,
         physics_profile=G2_PHYSICS_PROFILE,
         physics_summary=g2_physics_summary(),
         grip_deadline_fn=grip_timeout_s,

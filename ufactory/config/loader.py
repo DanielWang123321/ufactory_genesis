@@ -287,16 +287,24 @@ def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlP
     return _parse_arm_control_profile(data["arm"], dof=dof)
 
 
+@lru_cache(maxsize=32)
+def _load_default_arm_control_profile(canonical: str) -> ArmControlProfile:
+    store = discover_asset_store()
+    store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    return _load_arm_control_defaults_cached(store.root.resolve(), canonical)
+
+
 def load_arm_control_defaults(
     robot_key: str,
     *,
     asset_store: AssetStore | None = None,
 ) -> ArmControlProfile:
     """Load default arm control parameters directly from ``assets/configs/runtime/robots/<key>.yaml``."""
-    store = asset_store or discover_asset_store()
     canonical = get_profile_key_for_robot_name(robot_key)
-    store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
-    return _load_arm_control_defaults_cached(store.root.resolve(), canonical)
+    if asset_store is None:
+        return _load_default_arm_control_profile(canonical)
+    asset_store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    return _load_arm_control_defaults_cached(asset_store.root.resolve(), canonical)
 
 
 @lru_cache(maxsize=32)
@@ -309,6 +317,14 @@ def _load_gripper_profile_defaults_cached(root: Path, canonical: str, rel_yaml: 
     return _parse_gripper_profile(data["gripper"])
 
 
+@lru_cache(maxsize=32)
+def _load_default_gripper_profile(canonical: str) -> GripperProfile:
+    cap = get_end_effector_capability(canonical)
+    store = discover_asset_store()
+    store.require(cap.overlay_yaml)
+    return _load_gripper_profile_defaults_cached(store.root.resolve(), canonical, cap.overlay_yaml)
+
+
 def load_gripper_profile_defaults(
     gripper: str,
     *,
@@ -319,10 +335,11 @@ def load_gripper_profile_defaults(
         canonical = resolve_end_effector_name(gripper)
     except KeyError as exc:
         raise ConfigError(f"unknown gripper: {gripper}") from exc
+    if asset_store is None:
+        return _load_default_gripper_profile(canonical)
     cap = get_end_effector_capability(canonical)
-    store = asset_store or discover_asset_store()
-    store.require(cap.overlay_yaml)
-    return _load_gripper_profile_defaults_cached(store.root.resolve(), canonical, cap.overlay_yaml)
+    asset_store.require(cap.overlay_yaml)
+    return _load_gripper_profile_defaults_cached(asset_store.root.resolve(), canonical, cap.overlay_yaml)
 
 
 def load_arm_dynamics_spec(
@@ -331,13 +348,18 @@ def load_arm_dynamics_spec(
     asset_store: AssetStore | None = None,
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
-    store = asset_store or discover_asset_store()
     canonical = get_profile_key_for_robot_name(robot_key)
-    rel = f"assets/configs/runtime/robots/{canonical}.yaml"
-    yaml_path = store.root / rel
-    if not yaml_path.is_file():
-        return None
-    arm = _load_arm_control_defaults_cached(store.root.resolve(), canonical)
+    if asset_store is None:
+        try:
+            arm = _load_default_arm_control_profile(canonical)
+        except Exception:
+            return None
+    else:
+        rel = f"assets/configs/runtime/robots/{canonical}.yaml"
+        yaml_path = asset_store.root / rel
+        if not yaml_path.is_file():
+            return None
+        arm = _load_arm_control_defaults_cached(asset_store.root.resolve(), canonical)
     if arm.dynamics is None:
         return None
     return arm.dynamics_profile, arm.dynamics
@@ -782,10 +804,16 @@ def load_runtime_config(
             raise ConfigError(str(exc)) from exc
     if config_path is not None:
         user_path = Path(config_path).expanduser().resolve()
-        _merge_strict(data, _read_yaml(user_path))
+        user_layer = _read_yaml(user_path)
+        if task == "reach" and "gripper" in user_layer:
+            raise ConfigError("reach task does not support gripper configuration")
+        _merge_strict(data, user_layer)
         sources.append(str(user_path))
     for dotted, value in (overrides or {}).items():
-        keys = str(dotted).split(".")
+        dotted_str = str(dotted)
+        if task == "reach" and (dotted_str == "gripper" or dotted_str.startswith("gripper.")):
+            raise ConfigError(f"reach task does not support gripper configuration override: {dotted_str}")
+        keys = dotted_str.split(".")
         target: dict[str, Any] = data
         for key in keys[:-1]:
             current = target.get(key)

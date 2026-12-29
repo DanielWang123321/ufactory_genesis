@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 
+from ufactory.grippers.g2 import g2_gripper_defaults
 from ufactory.grippers.robotiq import get_robotiq_spec
 from ufactory.simulation.g2_model import checked, speed_mm_s
 from ufactory.simulation.robotiq_model import robotiq_speed_mm_s
@@ -92,10 +93,14 @@ def _linkage_timeout_s(
     return max(2.0, abs(reference - position) / speed_mm + 1.0)
 
 
+def _g2_open_position_mm() -> float:
+    return g2_gripper_defaults().open_gap_m * 1000.0
+
+
 def grip_timeout_s(reference_gap_mm: float, position_mm: float, speed_percent: float) -> float:
     speed = speed_mm_s(checked(speed_percent, 1e-9, 100, "speed_percent"))
     return _linkage_timeout_s(
-        open_gap_mm=OPEN_POSITION_MM,
+        open_gap_mm=_g2_open_position_mm(),
         speed_mm=speed,
         reference_gap_mm=reference_gap_mm,
         position_mm=position_mm,
@@ -117,14 +122,13 @@ class GripForceGate(ConsecutiveFrameGate):
         return force_at_target(row)
 
 
-OPEN_POSITION_MM = 84.0
 OPEN_TOLERANCE_MM = 1.0
 
 
 def release_timeout_s(reference_gap_mm: float, speed_percent: float) -> float:
     # The reference can lag the physical pads at reversal under high force.
     # Allow its remaining stroke; this deadline never imposes a minimum wait.
-    return grip_timeout_s(reference_gap_mm, OPEN_POSITION_MM, speed_percent)
+    return grip_timeout_s(reference_gap_mm, _g2_open_position_mm(), speed_percent)
 
 
 def robotiq_grip_timeout_s(variant: str, reference_gap_mm: float, position_mm: float, speed_percent: float) -> float:
@@ -143,11 +147,12 @@ def robotiq_release_timeout_s(variant: str, reference_gap_mm: float, speed_perce
     return robotiq_grip_timeout_s(variant, reference_gap_mm, spec.open_gap_mm, speed_percent)
 
 
-def release_at_target(row: dict[str, Any], *, open_position_mm: float = OPEN_POSITION_MM) -> bool:
+def release_at_target(row: dict[str, Any], *, open_position_mm: float | None = None) -> bool:
+    target_open_mm = _g2_open_position_mm() if open_position_mm is None else open_position_mm
     gap, left, right = (row[key] for key in ("gap_mm", "left_normal_n", "right_normal_n"))
     return (
         all(math.isfinite(value) for value in (gap, left, right))
-        and abs(gap - open_position_mm) <= OPEN_TOLERANCE_MM
+        and abs(gap - target_open_mm) <= OPEN_TOLERANCE_MM
         and 0 <= min(left, right)
         and max(left, right) <= CONTACT_THRESHOLD_N
     )
@@ -155,7 +160,7 @@ def release_at_target(row: dict[str, Any], *, open_position_mm: float = OPEN_POS
 
 @dataclass
 class ReleaseGate(ConsecutiveFrameGate):
-    open_position_mm: float = OPEN_POSITION_MM
+    open_position_mm: float | None = None
 
     def matches(self, row: dict[str, Any]) -> bool:
         return release_at_target(row, open_position_mm=self.open_position_mm)
@@ -209,11 +214,12 @@ def prepare_g2_program(program: Any, settings: Any) -> Any:
     """Keep the arm path; gripper durations become state-confirmed deadlines."""
     if settings.speed_percent <= 0:
         raise ValueError("automatic G2 manipulation requires speed_percent > 0")
+    open_mm = _g2_open_position_mm()
     return _prepare_confirmed_program(
         program,
         close_mm=settings.position_mm,
-        open_mm=OPEN_POSITION_MM,
-        grip_duration_s=grip_timeout_s(OPEN_POSITION_MM, settings.position_mm, settings.speed_percent),
+        open_mm=open_mm,
+        grip_duration_s=grip_timeout_s(open_mm, settings.position_mm, settings.speed_percent),
         release_duration_s=release_timeout_s(settings.position_mm, settings.speed_percent),
     )
 
@@ -272,11 +278,12 @@ def summarize(
     config: Any,
     *,
     packaging: bool = False,
-    open_position_mm: float = OPEN_POSITION_MM,
+    open_position_mm: float | None = None,
     sim_rate_hz: float | None = None,
 ) -> dict[str, Any]:
     if not rows:
         raise ValueError("no pick-place samples")
+    target_open_mm = _g2_open_position_mm() if open_position_mm is None else open_position_mm
     params = config.task.parameters
     target = np.array(params["fixed_target_position_m"]) * 1000
     initial_z = float(params["fixed_object_position_m"][2]) * 1000
@@ -308,7 +315,7 @@ def summarize(
         if lift_index is not None and gate.confirmed_time_s is not None and confirmed_before_lift
         else None
     )
-    release_gate = ReleaseGate(rate, sim_rate_hz=resolved_sim_rate_hz, open_position_mm=open_position_mm)
+    release_gate = ReleaseGate(rate, sim_rate_hz=resolved_sim_rate_hz, open_position_mm=target_open_mm)
     release_index: int | None = None
     release_confirmation: list[dict[str, Any]] = []
     release_indices = [i for i, row in enumerate(rows) if row["phase"] == "release"]
@@ -394,7 +401,7 @@ def summarize(
         "carry_slip_within_5mm": slip is not None and slip <= 5,
         **({} if packaging else {"placed_within_10mm": completed and place_error <= 10}),
         "released": released,
-        "opened_within_1mm": completed and abs(final["gap_mm"] - open_position_mm) <= 1,
+        "opened_within_1mm": completed and abs(final["gap_mm"] - target_open_mm) <= 1,
         "object_settled": completed and final["object_speed_mm_s"] <= 5,
         "home_within_10mm": completed and final["home_error_mm"] <= 10,
         "torque_within_limit": torque_ok,
