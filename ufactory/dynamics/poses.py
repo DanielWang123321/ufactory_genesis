@@ -109,13 +109,13 @@ def load_dynamics_pose_lists(
     robot_key: str,
     *,
     yaml_path: Path | None = None,
-) -> tuple[list[FloatArray], list[FloatArray]]:
-    """Return ``(default_qs, stress_qs)`` for ``robot_key``."""
+) -> list[FloatArray]:
+    """Return the expanded default joint configurations (radians) for ``robot_key``."""
     key = _resolve_robot_key(robot_key)
     yaml_key = _yaml_robot_key(key)
     entry = _load_yaml(yaml_path).get(yaml_key)
     if entry is None:
-        return [], []
+        return []
     dof = get_robot_profile(key).dof
     points = entry.get("points")
     anchors = _parse_anchor_rows(points, robot_key=yaml_key, dof=dof)
@@ -125,22 +125,17 @@ def load_dynamics_pose_lists(
     default: list[FloatArray] = []
     default.extend(expand_round_trip(home_a, end_a))
     default.extend(expand_round_trip(home_a, end_b))
-    return default, []
+    return default
 
 
 def dynamics_pose_tuples(
     robot_key: str,
     *,
-    include_stress: bool = False,
     yaml_path: Path | None = None,
 ) -> list[tuple[str, FloatArray]]:
     """Named poses with auto-generated index names ``"0"`` … ``"N"``."""
-    default, stress = load_dynamics_pose_lists(robot_key, yaml_path=yaml_path)
-    configs: list[tuple[str, FloatArray]] = [(str(i), q) for i, q in enumerate(default)]
-    if include_stress:
-        base = len(default)
-        configs.extend((str(base + j), q) for j, q in enumerate(stress))
-    return configs
+    default = load_dynamics_pose_lists(robot_key, yaml_path=yaml_path)
+    return [(str(i), q) for i, q in enumerate(default)]
 
 
 def default_configs_named_tuple(
@@ -148,22 +143,10 @@ def default_configs_named_tuple(
     *,
     yaml_path: Path | None = None,
 ) -> NamedPoseTuple:
-    default, _ = load_dynamics_pose_lists(robot_key, yaml_path=yaml_path)
+    default = load_dynamics_pose_lists(robot_key, yaml_path=yaml_path)
     if not default:
         return ()
     return tuple((str(i), tuple(float(v) for v in q)) for i, q in enumerate(default))
-
-
-def stress_configs_for_robot(
-    robot_key: str,
-    *,
-    yaml_path: Path | None = None,
-) -> NamedPoseTuple:
-    default, stress = load_dynamics_pose_lists(robot_key, yaml_path=yaml_path)
-    if not stress:
-        return ()
-    base = len(default)
-    return tuple((str(base + j), tuple(float(v) for v in q)) for j, q in enumerate(stress))
 
 
 @lru_cache(maxsize=1)
@@ -194,21 +177,15 @@ def merge_test_configs(
     return merged
 
 
-def xarm6_default_dynamics_configs(*, include_stress: bool = False) -> list[tuple[str, FloatArray]]:
-    return dynamics_pose_tuples("xarm6", include_stress=include_stress)
+def xarm6_default_dynamics_configs() -> list[tuple[str, FloatArray]]:
+    return dynamics_pose_tuples("xarm6")
 
 
 def dynamics_default_configs(
     robot_key: str = "xarm6",
-    *,
-    include_stress: bool = False,
 ) -> list[tuple[str, FloatArray]]:
     runtime = get_robot_runtime_profile(robot_key)
-    configs = [(name, np.asarray(q, dtype=np.float64)) for name, q in runtime.dynamics.default_configs]
-    if include_stress:
-        stress = [(name, np.asarray(q, dtype=np.float64)) for name, q in runtime.dynamics.stress_configs]
-        configs = merge_test_configs(configs, stress)
-    return configs
+    return [(name, np.asarray(q, dtype=np.float64)) for name, q in runtime.dynamics.default_configs]
 
 
 def filter_safe_configs(

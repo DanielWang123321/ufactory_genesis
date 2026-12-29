@@ -442,7 +442,6 @@ def build_hardware_check_parser() -> argparse.ArgumentParser:
     parser.add_argument("--sample-poll", type=float, default=0.1, help="Seconds between hold samples")
     parser.add_argument("--repeats", type=int, default=1, help="Hardware repeats per pose")
     parser.add_argument("--poses", type=str, default=None, help="Comma-separated pose names to run")
-    parser.add_argument("--include-stress", action="store_true", help="Include stress/saturation pose set")
     parser.add_argument("--require-reference", action="store_true", help="Fail if MuJoCo reference is unavailable")
     parser.add_argument(
         "--dynamics-profile",
@@ -627,7 +626,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         print("[FAIL] URDF dynamics static checks contain errors")
         return 1
 
-    configs = dynamics_default_configs(runtime.model.key, include_stress=args.include_stress)
+    configs = dynamics_default_configs(runtime.model.key)
     configs, missing = _select_poses(configs, args.poses)
     if missing:
         print(f"[WARN] Requested poses not found: {sorted(missing)}")

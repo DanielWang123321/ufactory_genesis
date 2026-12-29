@@ -240,7 +240,7 @@ python examples/simulation/packaging/run.py \
 > 1. 执行前需安装真机扩展依赖：`pip install -e ".[real]"`（包含 `xarm-python-sdk>=1.18.20` 与 `matplotlib`）。
 > 2. 真实机械臂物理运动具有碰撞与损坏风险。所有真机物理运动命令以及 `dynamics-hardware-check`（含只读 `--hold-current-only`）都必须显式传入 `--confirm-real`。
 > 3. **抓放与装箱**：`sdk-sim` 与 `real` 模式均须提供实机逐台标定文件（`--calibration`）并经过 MuJoCo `SafetyGate` 碰撞预检；缺少 `--calibration` 或 `real` 下缺少 `--confirm-real` 均会在连接前直接拒绝执行。真机抓放与装箱单次运行强制限制为 **1 轮（cycle）**。
-> 4. **动力学校验（`dynamics-hardware-check`）**：不接受 `--calibration`（可按控制器序列号自动解析用户运动学 YAML，或显式传 `--nominal-urdf`），使用 URDF/路径/工具 Z 轴检查替代抓放 `SafetyGate`；支持通过 `--poses` / `--include-stress` 运行多姿态，并通过 `--repeats` 多次重复采样。
+> 4. **动力学校验（`dynamics-hardware-check`）**：不接受 `--calibration`（可按控制器序列号自动解析用户运动学 YAML，或显式传 `--nominal-urdf`），使用 URDF/路径/工具 Z 轴检查替代抓放 `SafetyGate`；支持通过 `--poses` 运行多姿态，并通过 `--repeats` 多次重复采样。
 
 
 
@@ -315,4 +315,3 @@ XARM_IP=<ip> python examples/simulation/packaging/run.py \
 ```
 
 > 注：xArm5、xArm7、UF850 的装箱 `--mode real` 会在连接控制器前自动拦截退出，直到对应机型启用真机夹爪支持。真机抓放与装箱不会循环执行。
-

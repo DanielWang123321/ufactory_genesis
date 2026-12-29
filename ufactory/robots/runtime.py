@@ -54,7 +54,6 @@ class DynamicsValidationParams:
     """Per-robot dynamics validation parameters."""
 
     default_configs: NamedPoseTuple
-    stress_configs: NamedPoseTuple = ()
     abs_err_limits: FloatTuple = ()
     l2_err_limit: float = 5.0
     rel_err_limit: float = 0.15
@@ -219,18 +218,15 @@ def _arm_params(profile: RobotModelSpec) -> ArmControlParams:
 
 
 def _dynamics_params(profile: RobotModelSpec, arm: ArmControlParams) -> DynamicsValidationParams:
-    from ufactory.dynamics.poses import default_configs_named_tuple, stress_configs_for_robot
+    from ufactory.dynamics.poses import default_configs_named_tuple
 
     internal_abs = tuple(0.5 for _ in arm.effort_limits)
     yaml_default = default_configs_named_tuple(profile.key)
-    yaml_stress = stress_configs_for_robot(profile.key)
     default_configs = yaml_default or _generic_default_configs(profile, arm.default_qpos)
-    stress_configs = yaml_stress
     abs_limits = abs_err_limits_from_efforts(arm.effort_limits)
     l2_limit = _l2_err_limit_from_abs(abs_limits)
     return DynamicsValidationParams(
         default_configs=default_configs,
-        stress_configs=stress_configs,
         abs_err_limits=abs_limits,
         l2_err_limit=l2_limit,
         rel_err_limit=0.15,

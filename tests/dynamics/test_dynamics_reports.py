@@ -59,7 +59,7 @@ def test_sim_only_robot_urdf_dynamics_static_checks_have_no_errors():
 )
 def test_non_xarm6_default_pose_set_is_balanced_hardware_profile(robot_key: str, expected_dof: int):
     runtime = get_robot_runtime_profile(robot_key)
-    configs = dynamics_default_configs(robot_key, include_stress=True)
+    configs = dynamics_default_configs(robot_key)
     names = {name for name, _ in configs}
 
     assert runtime.dynamics.supports_hardware_validation
@@ -72,13 +72,11 @@ def test_non_xarm6_default_pose_set_is_balanced_hardware_profile(robot_key: str,
     assert len(runtime.arm.kv) == runtime.model.dof
 
 
-def test_default_pose_set_is_enterprise_scale_and_excludes_stress_pose():
+def test_default_pose_set_is_enterprise_scale():
     configs = xarm6_default_dynamics_configs()
     names = {name for name, _ in configs}
     assert len(configs) == 20
     assert names == {str(i) for i in range(20)}
-    stress_names = {name for name, _ in xarm6_default_dynamics_configs(include_stress=True)}
-    assert stress_names == {str(i) for i in range(20)}
 
 
 def test_torque_classification_distinguishes_bias_like_single_joint_failure():
