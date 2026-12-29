@@ -9,21 +9,14 @@ import pytest
 from ufactory.config import load_runtime_config
 from ufactory.grippers import create_gripper_adapter
 from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_CLOSE_DRIVE,
-    GRIPPER_G2_SIM_OPEN_DRIVE,
+    g2_gripper_defaults,
     gripper_g2_gap_m_to_sim_drive,
 )
 from ufactory.grippers.lite6 import (
-    LITE6_GRIPPER_CLOSED_GAP_M,
     LITE6_GRIPPER_DEMO_HOLD_STEPS,
-    LITE6_GRIPPER_DRIVE_LIMIT_N,
     LITE6_GRIPPER_HOLD_BIAS_GAP_M,
-    LITE6_GRIPPER_KP,
-    LITE6_GRIPPER_KV,
-    LITE6_GRIPPER_OPEN_GAP_M,
-    LITE6_GRIPPER_SIM_CLOSED_DRIVE,
-    LITE6_GRIPPER_SIM_OPEN_DRIVE,
     configure_lite6_gripper_drive,
+    lite6_gripper_defaults,
     lite6_gripper_demo_drive,
     lite6_gripper_demo_label,
     lite6_gripper_sim_drive_to_gap_m,
@@ -33,9 +26,10 @@ from ufactory.robots.paths import lite6_gripper_movable_visual_urdf
 
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
 def test_g2_mapping_and_real_sdk_contract(robot):
+    g2_defaults = g2_gripper_defaults()
     adapter = create_gripper_adapter(load_runtime_config(robot).gripper)
-    assert adapter.profile.open_drive == GRIPPER_G2_SIM_OPEN_DRIVE
-    assert adapter.profile.closed_drive == GRIPPER_G2_SIM_CLOSE_DRIVE
+    assert adapter.profile.open_drive == g2_defaults.open_drive
+    assert adapter.profile.closed_drive == g2_defaults.closed_drive
     arm = MagicMock()
     arm.get_gripper_err_code.return_value = (0, 0)
     arm.set_gripper_enable.return_value = 0
@@ -112,16 +106,18 @@ def test_standalone_lite6_gripper_collision_assets_and_gap_mapping():
         assert visual_mesh is not None
         mesh_path = (urdf.parent / str(visual_mesh.get("filename"))).resolve()
         assert mesh_path.is_file()
-    assert lite6_gripper_sim_drive_to_gap_m(LITE6_GRIPPER_SIM_CLOSED_DRIVE) == pytest.approx(LITE6_GRIPPER_CLOSED_GAP_M)
-    assert lite6_gripper_sim_drive_to_gap_m(LITE6_GRIPPER_SIM_OPEN_DRIVE) == pytest.approx(LITE6_GRIPPER_OPEN_GAP_M)
+    lite6_cfg = lite6_gripper_defaults()
+    assert lite6_gripper_sim_drive_to_gap_m(lite6_cfg.closed_drive) == pytest.approx(lite6_cfg.closed_gap_m)
+    assert lite6_gripper_sim_drive_to_gap_m(lite6_cfg.open_drive) == pytest.approx(lite6_cfg.open_gap_m)
 
 
 def test_lite6_collision_demo_drive_matches_glb_keyframes():
+    lite6_cfg = lite6_gripper_defaults()
     cases = (
-        (0, LITE6_GRIPPER_SIM_OPEN_DRIVE),
-        (LITE6_GRIPPER_DEMO_HOLD_STEPS - 1, LITE6_GRIPPER_SIM_OPEN_DRIVE),
-        (LITE6_GRIPPER_DEMO_HOLD_STEPS, LITE6_GRIPPER_SIM_CLOSED_DRIVE),
-        (2 * LITE6_GRIPPER_DEMO_HOLD_STEPS - 1, LITE6_GRIPPER_SIM_CLOSED_DRIVE),
+        (0, lite6_cfg.open_drive),
+        (LITE6_GRIPPER_DEMO_HOLD_STEPS - 1, lite6_cfg.open_drive),
+        (LITE6_GRIPPER_DEMO_HOLD_STEPS, lite6_cfg.closed_drive),
+        (2 * LITE6_GRIPPER_DEMO_HOLD_STEPS - 1, lite6_cfg.closed_drive),
     )
     for step, expected in cases:
         assert lite6_gripper_demo_drive(step) == pytest.approx(expected)
@@ -136,12 +132,13 @@ def test_lite6_collision_demo_labels_snap_at_hold_boundary():
 
 def test_lite6_runtime_config_and_drive_setup_match_calibrated_pneumatic_dynamics():
     config = load_runtime_config("lite6")
+    lite6_cfg = lite6_gripper_defaults()
     assert list(config.arm.kv) == pytest.approx([300.0, 300.0, 200.0, 4.0, 8.0, 4.0])
     assert config.gripper is not None
-    assert config.gripper.kp == pytest.approx(LITE6_GRIPPER_KP)
-    assert config.gripper.kv == pytest.approx(LITE6_GRIPPER_KV)
-    assert config.gripper.force_lower_n == pytest.approx(-LITE6_GRIPPER_DRIVE_LIMIT_N)
-    assert config.gripper.force_upper_n == pytest.approx(LITE6_GRIPPER_DRIVE_LIMIT_N)
+    assert config.gripper.kp == pytest.approx(lite6_cfg.kp)
+    assert config.gripper.kv == pytest.approx(lite6_cfg.kv)
+    assert config.gripper.force_lower_n == pytest.approx(lite6_cfg.force_lower_n)
+    assert config.gripper.force_upper_n == pytest.approx(lite6_cfg.force_upper_n)
     assert LITE6_GRIPPER_HOLD_BIAS_GAP_M == pytest.approx(0.018)
 
     robot = MagicMock()
@@ -159,22 +156,18 @@ def test_lite6_runtime_config_and_drive_setup_match_calibrated_pneumatic_dynamic
 
 def _bio_g2_test_profile():
     from ufactory.config.models import GripperProfile
-    from ufactory.grippers.bio_g2 import (
-        BIO_GRIPPER_G2_CLOSED_GAP_M,
-        BIO_GRIPPER_G2_OPEN_GAP_M,
-        BIO_GRIPPER_G2_SIM_CLOSED_DRIVE,
-        BIO_GRIPPER_G2_SIM_OPEN_DRIVE,
-    )
+    from ufactory.grippers.bio_g2 import bio_gripper_g2_defaults
 
+    bio = bio_gripper_g2_defaults()
     return GripperProfile(
         adapter="bio_g2",
         drive_joint="bio_gripper_g2_right_finger_joint",
         all_joint_names=("bio_gripper_g2_right_finger_joint", "bio_gripper_g2_left_finger_joint"),
         finger_link_names=("bio_gripper_g2_left_finger", "bio_gripper_g2_right_finger"),
-        open_drive=BIO_GRIPPER_G2_SIM_OPEN_DRIVE,
-        closed_drive=BIO_GRIPPER_G2_SIM_CLOSED_DRIVE,
-        open_gap_m=BIO_GRIPPER_G2_OPEN_GAP_M,
-        closed_gap_m=BIO_GRIPPER_G2_CLOSED_GAP_M,
+        open_drive=bio.open_drive,
+        closed_drive=bio.closed_drive,
+        open_gap_m=bio.open_gap_m,
+        closed_gap_m=bio.closed_gap_m,
         kp=16000.0,
         kv=40.0,
         force_lower_n=-40.0,

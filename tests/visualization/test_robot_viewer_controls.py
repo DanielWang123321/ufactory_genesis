@@ -11,10 +11,7 @@ from pathlib import Path
 _TESTS_ROOT = Path(__file__).resolve().parents[1]
 if str(_TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(_TESTS_ROOT))
-from ufactory.grippers.lite6 import (  # noqa: E402
-    LITE6_GRIPPER_SIM_CLOSED_DRIVE,
-    LITE6_GRIPPER_SIM_OPEN_DRIVE,
-)
+from ufactory.grippers.lite6 import lite6_gripper_defaults  # noqa: E402
 from ufactory.robots.registry import get_robot_profile  # noqa: E402
 
 
@@ -234,11 +231,10 @@ def test_kinematic_step_reholds_before_visual_update(monkeypatch):
 
 def test_lite6_viewer_gripper_demo_uses_reversed_open_close_semantics():
     lite6_demo = importlib.import_module("ufactory.visualization.lite6_gripper_viewer")
+    lite6_cfg = lite6_gripper_defaults()
 
-    assert lite6_demo.LITE6_GRIPPER_CLOSE == LITE6_GRIPPER_SIM_CLOSED_DRIVE
-    assert lite6_demo.LITE6_GRIPPER_OPEN == LITE6_GRIPPER_SIM_OPEN_DRIVE
-    assert lite6_demo.lite6_gripper_demo_target(0) == LITE6_GRIPPER_SIM_OPEN_DRIVE
-    assert lite6_demo.lite6_gripper_demo_target(lite6_demo.LITE6_GRIPPER_HOLD_STEPS) == LITE6_GRIPPER_SIM_CLOSED_DRIVE
+    assert lite6_demo.lite6_gripper_demo_target(0) == lite6_cfg.open_drive
+    assert lite6_demo.lite6_gripper_demo_target(lite6_demo.LITE6_GRIPPER_HOLD_STEPS) == lite6_cfg.closed_drive
 
     robot = _FakeRobot()
     lite6_demo.setup_lite6_gripper_pd(robot, [6], [6, 7])
@@ -248,13 +244,13 @@ def test_lite6_viewer_gripper_demo_uses_reversed_open_close_semantics():
     assert ("control_force", (7,), None) in robot.calls
 
     robot.calls.clear()
-    lite6_demo.set_lite6_gripper_pose(robot, [6], [6, 7], LITE6_GRIPPER_SIM_OPEN_DRIVE)
+    lite6_demo.set_lite6_gripper_pose(robot, [6], [6, 7], lite6_cfg.open_drive)
     assert ("set_position", (6, 7), None) in robot.calls
     assert ("control_position", (6,), None) in robot.calls
     assert ("control_force", (7,), None) in robot.calls
 
     robot.calls.clear()
-    lite6_demo.control_lite6_gripper_pose(robot, [6], [6, 7], LITE6_GRIPPER_SIM_CLOSED_DRIVE)
+    lite6_demo.control_lite6_gripper_pose(robot, [6], [6, 7], lite6_cfg.closed_drive)
     assert robot.calls == [("control_position", (6,), None)]
 
 
@@ -333,13 +329,13 @@ def test_bio_g2_demo_holds_arm_with_pd_and_drives_both_fingers_symmetrically(mon
 
 
 def test_g2_demo_cycle_starts_closing_and_waits_half_second_after_arrival():
+    from ufactory.grippers.g2 import g2_gripper_defaults
     from ufactory.visualization.gripper_g2_viewer import (
-        GRIPPER_CLOSE,
-        GRIPPER_OPEN,
         get_g2_demo_cycle,
         step_gripper_demo_target,
     )
 
+    g2_cfg = g2_gripper_defaults()
     state = {"gap_mm": 84.0, "ref_mm": 84.0}
     robot = types.SimpleNamespace(
         _ufactory_g2_demo_settings=(0.0, 50.0, 50.0),
@@ -353,7 +349,7 @@ def test_g2_demo_cycle_starts_closing_and_waits_half_second_after_arrival():
 
     # Step 0 starts closing immediately without waiting 200 open steps.
     drive, label = step_gripper_demo_target(robot, dt=0.02)
-    assert (drive, label) == (GRIPPER_CLOSE, "closed")
+    assert (drive, label) == (g2_cfg.closed_drive, "closed")
 
     # While moving toward 0 mm, hold_steps stays at 0.
     for gap in (60.0, 30.0, 5.0):
@@ -362,7 +358,7 @@ def test_g2_demo_cycle_starts_closing_and_waits_half_second_after_arrival():
         robot._ufactory_g2_controller.controller.reference_gap_mm = [gap]
         cycle.on_step_completed(robot)
         drive, label = step_gripper_demo_target(robot, dt=0.02)
-        assert (drive, label) == (GRIPPER_CLOSE, "closed")
+        assert (drive, label) == (g2_cfg.closed_drive, "closed")
         assert cycle.hold_steps == 0
 
     # Arrive at closed target (<= 1.0 mm) and hold for 25 steps (0.5 s at dt=0.02s).
@@ -372,12 +368,12 @@ def test_g2_demo_cycle_starts_closing_and_waits_half_second_after_arrival():
         cycle.on_step_completed(robot)
         assert cycle.hold_steps == expected_hold
         drive, label = step_gripper_demo_target(robot, dt=0.02)
-        assert (drive, label) == (GRIPPER_CLOSE, "closed")
+        assert (drive, label) == (g2_cfg.closed_drive, "closed")
 
     # On the 25th arrived step, phase switches to "open".
     cycle.on_step_completed(robot)
     drive, label = step_gripper_demo_target(robot, dt=0.02)
-    assert (drive, label) == (GRIPPER_OPEN, "open")
+    assert (drive, label) == (g2_cfg.open_drive, "open")
     assert cycle.completed_cycles == 0
 
     # Arrive at open target (84 mm) and hold for 25 steps -> completes 1 full cycle.
@@ -390,17 +386,18 @@ def test_g2_demo_cycle_starts_closing_and_waits_half_second_after_arrival():
     cycle.on_step_completed(robot)
     assert cycle.completed_cycles == 1
     drive, label = step_gripper_demo_target(robot, dt=0.02)
-    assert (drive, label) == (GRIPPER_CLOSE, "closed")
+    assert (drive, label) == (g2_cfg.closed_drive, "closed")
 
 
 def test_bio_g2_and_lite6_demo_cycles_wait_half_second_after_arrival():
-    from ufactory.grippers.bio_g2 import BioGripperG2
+    from ufactory.grippers.bio_g2 import BioGripperG2, bio_gripper_g2_defaults
     from ufactory.visualization.lite6_gripper_viewer import (
-        LITE6_GRIPPER_CLOSE,
-        LITE6_GRIPPER_OPEN,
         get_lite6_gripper_demo_cycle,
         step_lite6_gripper_demo_target,
     )
+
+    bio_cfg = bio_gripper_g2_defaults()
+    lite6_cfg = lite6_gripper_defaults()
 
     # Bio Gripper G2 (dt=0.02s -> 25 hold steps for 0.5s)
     bio_state = {"gap_mm": 150.0, "ref_mm": 150.0}
@@ -415,27 +412,27 @@ def test_bio_g2_and_lite6_demo_cycles_wait_half_second_after_arrival():
         telemetry=lambda: {"reference_gap_mm": bio_state["ref_mm"]},
     )
     bio = BioGripperG2(bio_robot)
-    assert bio.step_demo_target() == (BioGripperG2.CLOSE_POS, "closed")
+    assert bio.step_demo_target() == (bio_cfg.closed_drive, "closed")
     bio_state["gap_mm"] = 71.2
     bio_state["ref_mm"] = 71.0
     for _ in range(25):
         bio.on_step_completed(bio_robot)
         if bio.demo_phase == "closed":
             bio.step_demo_target()
-    assert bio.step_demo_target() == (BioGripperG2.OPEN_POS, "open")
+    assert bio.step_demo_target() == (bio_cfg.open_drive, "open")
 
     # Lite6 Gripper (dt=0.01s -> 50 hold steps for 0.5s)
-    lite6_pos = [LITE6_GRIPPER_OPEN]
+    lite6_pos = [lite6_cfg.open_drive]
     lite6_robot = types.SimpleNamespace(get_dofs_position=lambda _idx: [lite6_pos[0]])
     lite6_cycle = get_lite6_gripper_demo_cycle(lite6_robot, [6], dt=0.01)
     assert lite6_cycle.hold_steps_required == 50
-    assert step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01) == (LITE6_GRIPPER_CLOSE, "closed")
+    assert step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01) == (lite6_cfg.closed_drive, "closed")
     lite6_pos[0] = 0.0001
     for _ in range(50):
         lite6_cycle.on_step_completed(lite6_robot)
         if lite6_cycle.phase == "closed":
             step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01)
-    assert step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01) == (LITE6_GRIPPER_OPEN, "open")
+    assert step_lite6_gripper_demo_target(lite6_robot, [6], dt=0.01) == (lite6_cfg.open_drive, "open")
 
 
 def test_diagnose_compares_the_given_glb_urdf_with_the_stl_urdf(monkeypatch, capsys):

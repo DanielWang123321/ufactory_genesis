@@ -8,11 +8,10 @@ from typing import Protocol
 
 from ufactory.simulation.bio_g2_model import (
     BIO_G2_KI,
-    BIO_G2_KP,
-    BIO_G2_KV,
     DEFAULT_SPEED_MM_S,
     MAX_SPEED_MM_S,
     MIN_SPEED_MM_S,
+    bio_g2_default_pd_gains,
     bio_g2_speed_mm_s_from_percent,
     bio_g2_speed_percent_from_mm_s,
     bounded,
@@ -24,10 +23,31 @@ from ufactory.simulation.bio_g2_model import (
 
 
 @dataclass(frozen=True)
+class ResolvedServoParameters:
+    kp_n_m: float
+    kv_n_s_m: float
+    ki_n_m_s: float
+
+
+@dataclass(frozen=True)
 class ServoParameters:
-    kp_n_m: float = BIO_G2_KP
-    kv_n_s_m: float = BIO_G2_KV
+    kp_n_m: float | None = None
+    kv_n_s_m: float | None = None
     ki_n_m_s: float = BIO_G2_KI
+
+    def resolved(self) -> ResolvedServoParameters:
+        if self.kp_n_m is not None and self.kv_n_s_m is not None:
+            return ResolvedServoParameters(
+                kp_n_m=float(self.kp_n_m),
+                kv_n_s_m=float(self.kv_n_s_m),
+                ki_n_m_s=float(self.ki_n_m_s),
+            )
+        default_kp, default_kv = bio_g2_default_pd_gains()
+        return ResolvedServoParameters(
+            kp_n_m=default_kp if self.kp_n_m is None else float(self.kp_n_m),
+            kv_n_s_m=default_kv if self.kv_n_s_m is None else float(self.kv_n_s_m),
+            ki_n_m_s=float(self.ki_n_m_s),
+        )
 
 
 DEFAULT_SERVO_PARAMETERS = ServoParameters()
@@ -60,8 +80,15 @@ def _symmetric_state(state: tuple[float, float, float, float]) -> tuple[float, f
 class BioGripperG2Controller:
     """Calibrated Bio Gripper G2 servo controller."""
 
-    def __init__(self, adapter: Adapter, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
-        self.adapter, self.parameters = adapter, parameters
+    def __init__(
+        self,
+        adapter: Adapter,
+        parameters: ServoParameters | ResolvedServoParameters = DEFAULT_SERVO_PARAMETERS,
+    ) -> None:
+        self.adapter = adapter
+        self.parameters: ResolvedServoParameters = (
+            parameters if isinstance(parameters, ResolvedServoParameters) else parameters.resolved()
+        )
         self.position_mm = 150.0
         self.speed_mm_s = DEFAULT_SPEED_MM_S
         self.speed_percent = 50.0

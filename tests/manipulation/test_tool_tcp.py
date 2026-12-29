@@ -17,7 +17,7 @@ from ufactory.manipulation.tcp import (
     tcp_offset_mm_deg_to_mm_rad,
     tcp_offset_mm_rad_to_mm_deg,
 )
-from ufactory.robots.runtime import LITE6_VACUUM_GRIPPER_PARAMS, VACUUM_GRIPPER_PARAMS
+from ufactory.robots.runtime import get_gripper_control_params
 
 
 @pytest.mark.parametrize(
@@ -48,12 +48,12 @@ def test_resolve_tool_tcp_spec_matches_expected_grasp_flange_waypoints(
 
 
 def test_tool_tcp_spec_zero_dof_and_deg_rad_conversion() -> None:
-    vac = resolve_tool_tcp_spec(VACUUM_GRIPPER_PARAMS)
+    vac = resolve_tool_tcp_spec(get_gripper_control_params("vacuum_gripper"))
     assert vac.tcp_offset_mm_deg == (0.0, 0.0, 126.0, 0.0, 0.0, 0.0)
     assert vac.tool_tip_link == "vacuum_tcp"
     assert vac.tcp_offset_flange_m == pytest.approx((0.0, 0.0, 0.126))
 
-    lite_vac = resolve_tool_tcp_spec(LITE6_VACUUM_GRIPPER_PARAMS)
+    lite_vac = resolve_tool_tcp_spec(get_gripper_control_params("lite6_vacuum_gripper"))
     assert lite_vac.tcp_offset_mm_deg == (0.0, 0.0, 61.0, 0.0, 0.0, 0.0)
     assert lite_vac.tool_tip_link == "link_tcp"
 

@@ -19,19 +19,6 @@ G2_NOSLIP_ITERATIONS: Final[int] = 0
 BIO_G2_MIN_SPEED_MM_S: Final[float] = 500.0 * 5.0 / 60.0
 BIO_G2_MAX_SPEED_MM_S: Final[float] = 4000.0 * 5.0 / 60.0
 
-_ROBOTIQ_JOINT_SUFFIXES: Final[tuple[str, ...]] = (
-    "drive_joint",
-    "left_finger_joint",
-    "left_inner_knuckle_joint",
-    "right_outer_knuckle_joint",
-    "right_finger_joint",
-    "right_inner_knuckle_joint",
-)
-
-
-def _robotiq_joint_names(prefix: str) -> tuple[str, ...]:
-    return tuple(f"{prefix}_{suffix}" for suffix in _ROBOTIQ_JOINT_SUFFIXES)
-
 
 def _format_or_list(items: tuple[str, ...]) -> str:
     if len(items) <= 1:
@@ -69,39 +56,17 @@ class DemoTuningSpec:
 
 
 @dataclass(frozen=True)
-class GripperControlSpec:
-    """Physical and PD defaults used to build :class:`~ufactory.robots.runtime.GripperControlParams`."""
-
-    family: str
-    drive_joint: str | None
-    all_joint_names: tuple[str, ...]
-    finger_link_names: tuple[str, ...]
-    open_pos: float
-    close_pos: float
-    closed_gap_m: float
-    open_gap_m: float
-    kp: float
-    kv: float
-    force_lower: float
-    force_upper: float
-    damping: float
-    frictionloss: float
-    tool_tip_link: str | None = None
-    tcp_offset_mm_deg: tuple[float, float, float, float, float, float] = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
-
-
-@dataclass(frozen=True)
 class EndEffectorCapability:
     """Centralized capability and metadata descriptor for one end effector."""
 
     name: str
     display_name: str
     adapter_key: str
-    control: GripperControlSpec
     legacy_visual_flag: str
+    overlay_yaml: str
     aliases: tuple[str, ...] = ()
     is_base_default_adapter: bool = False
-    overlay_yaml: str | None = None
+    tool_tip_link: str | None = None
     simulation_override: SimulationPhysicsOverride | None = None
     sim_section: str = "g2"
     calibrated_adaptive: bool = False
@@ -145,6 +110,7 @@ _G2_CAPABILITY = EndEffectorCapability(
     adapter_key="g2",
     aliases=("g2",),
     legacy_visual_flag="with_gripper_g2",
+    overlay_yaml="assets/configs/runtime/grippers/gripper_g2.yaml",
     is_base_default_adapter=True,
     actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
@@ -157,30 +123,6 @@ _G2_CAPABILITY = EndEffectorCapability(
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     hardware_validated_tasks=frozenset({("pick_place", "xarm6"), ("packaging_showcase", "xarm6")}),
     real_packaging_robots=frozenset({"xarm6"}),
-    control=GripperControlSpec(
-        family="g2",
-        drive_joint="drive_joint",
-        all_joint_names=(
-            "drive_joint",
-            "left_finger_joint",
-            "left_inner_knuckle_joint",
-            "right_outer_knuckle_joint",
-            "right_finger_joint",
-            "right_inner_knuckle_joint",
-        ),
-        finger_link_names=("left_finger", "right_finger"),
-        open_pos=0.057210812728026743,
-        close_pos=0.86509464599328212,
-        closed_gap_m=0.0,
-        open_gap_m=0.084,
-        kp=20.0,
-        kv=5.0,
-        force_lower=-5.0,
-        force_upper=5.0,
-        damping=0.1,
-        frictionloss=0.0,
-        tcp_offset_mm_deg=(0.0, 0.0, 178.6, 0.0, 0.0, 0.0),
-    ),
 )
 
 _BIO_G2_CAPABILITY = EndEffectorCapability(
@@ -190,6 +132,7 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     aliases=("bio_g2",),
     legacy_visual_flag="with_bio_gripper_g2",
     overlay_yaml="assets/configs/runtime/grippers/bio_gripper_g2.yaml",
+    tool_tip_link="bio_gripper_g2_tcp_link",
     actuation_kind=GripperActuationKind.LEAD_SCREW_PARALLEL,
     default_sim_executor="servo_cartesian",
     mirror_disable_carry=True,
@@ -208,24 +151,6 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     hardware_validated_tasks=frozenset({("pick_place", "xarm6")}),
     hardware_gate_family="bio_g2",
     hardware_gate_label="Bio Gripper G2",
-    control=GripperControlSpec(
-        family="bio_gripper_g2",
-        drive_joint="bio_gripper_g2_right_finger_joint",
-        all_joint_names=("bio_gripper_g2_right_finger_joint", "bio_gripper_g2_left_finger_joint"),
-        finger_link_names=("bio_gripper_g2_left_finger", "bio_gripper_g2_right_finger"),
-        open_pos=(150.0 - 71.0) / 2000.0,
-        close_pos=0.0,
-        closed_gap_m=0.071,
-        open_gap_m=0.150,
-        kp=16000.0,
-        kv=40.0,
-        force_lower=-20.0,
-        force_upper=20.0,
-        damping=0.1,
-        frictionloss=0.0,
-        tool_tip_link="bio_gripper_g2_tcp_link",
-        tcp_offset_mm_deg=(157.64, 0.0, 59.5, 0.0, 0.0, 0.0),
-    ),
 )
 
 _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
@@ -248,23 +173,6 @@ _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
     hardware_gate_family="robotiq",
     hardware_gate_label="Robotiq",
     hardware_gate_note="(11 mm flange adapter, controller TCP offset / load set)",
-    control=GripperControlSpec(
-        family="robotiq_2f_85",
-        drive_joint="robotiq_2f_85_drive_joint",
-        all_joint_names=_robotiq_joint_names("robotiq_2f_85"),
-        finger_link_names=("robotiq_2f_85_left_finger", "robotiq_2f_85_right_finger"),
-        open_pos=0.0,
-        close_pos=0.8014334346423151,
-        closed_gap_m=0.0,
-        open_gap_m=0.085,
-        kp=120.0,
-        kv=10.0,
-        force_lower=-30.0,
-        force_upper=30.0,
-        damping=0.1,
-        frictionloss=0.0,
-        tcp_offset_mm_deg=(0.0, 0.0, 173.8, 0.0, 0.0, 0.0),
-    ),
 )
 
 _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
@@ -287,23 +195,6 @@ _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
     hardware_gate_family="robotiq",
     hardware_gate_label="Robotiq",
     hardware_gate_note="(11 mm flange adapter, controller TCP offset / load set)",
-    control=GripperControlSpec(
-        family="robotiq_2f_140",
-        drive_joint="robotiq_2f_140_drive_joint",
-        all_joint_names=_robotiq_joint_names("robotiq_2f_140"),
-        finger_link_names=("robotiq_2f_140_left_finger", "robotiq_2f_140_right_finger"),
-        open_pos=0.0038593285902723817,
-        close_pos=0.7665940156296729,
-        closed_gap_m=0.0,
-        open_gap_m=0.140,
-        kp=120.0,
-        kv=10.0,
-        force_lower=-30.0,
-        force_upper=30.0,
-        damping=0.1,
-        frictionloss=0.0,
-        tcp_offset_mm_deg=(0.0, 0.0, 246.1, 0.0, 0.0, 0.0),
-    ),
 )
 
 _VACUUM_CAPABILITY = EndEffectorCapability(
@@ -312,29 +203,12 @@ _VACUUM_CAPABILITY = EndEffectorCapability(
     adapter_key="vacuum_gripper",
     legacy_visual_flag="with_vacuum_gripper",
     overlay_yaml="assets/configs/runtime/grippers/vacuum_gripper.yaml",
+    tool_tip_link="vacuum_tcp",
     actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,
     zero_dof=True,
     mirror_disable_carry=True,
     tasks=frozenset({"pick_place"}),
     supported_modes=frozenset({"dry-run", "sdk-sim", "real"}),
-    control=GripperControlSpec(
-        family="vacuum_gripper",
-        drive_joint=None,
-        all_joint_names=(),
-        finger_link_names=(),
-        open_pos=0.0,
-        close_pos=0.0,
-        closed_gap_m=0.0,
-        open_gap_m=0.0,
-        kp=0.0,
-        kv=0.0,
-        force_lower=0.0,
-        force_upper=0.0,
-        damping=0.0,
-        frictionloss=0.0,
-        tool_tip_link="vacuum_tcp",
-        tcp_offset_mm_deg=(0.0, 0.0, 126.0, 0.0, 0.0, 0.0),
-    ),
 )
 
 _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
@@ -343,6 +217,7 @@ _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
     adapter_key="lite6",
     aliases=("lite6",),
     legacy_visual_flag="with_lite6_gripper",
+    overlay_yaml="assets/configs/runtime/grippers/lite6_gripper.yaml",
     is_base_default_adapter=True,
     actuation_kind=GripperActuationKind.PNEUMATIC_BINARY,
     supports_viewer_demo=True,
@@ -350,23 +225,6 @@ _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     hardware_validated_tasks=frozenset({("pick_place", "lite6"), ("packaging_showcase", "lite6")}),
     real_packaging_robots=frozenset({"lite6"}),
-    control=GripperControlSpec(
-        family="lite6",
-        drive_joint="finger_joint1",
-        all_joint_names=("finger_joint1", "finger_joint2"),
-        finger_link_names=("uflite_finger1", "uflite_finger2"),
-        open_pos=0.0089,
-        close_pos=0.0,
-        closed_gap_m=0.020,
-        open_gap_m=0.038,
-        kp=700.0,
-        kv=20.0,
-        force_lower=-3.0,
-        force_upper=3.0,
-        damping=0.05,
-        frictionloss=0.0,
-        tcp_offset_mm_deg=(0.0, 0.0, 75.3, 0.0, 0.0, 0.0),
-    ),
 )
 
 _LITE6_VACUUM_CAPABILITY = EndEffectorCapability(
@@ -374,26 +232,10 @@ _LITE6_VACUUM_CAPABILITY = EndEffectorCapability(
     display_name="Lite6 Vacuum Gripper",
     adapter_key="lite6_vacuum_gripper",
     legacy_visual_flag="with_lite6_vacuum_gripper",
+    overlay_yaml="assets/configs/runtime/grippers/lite6_vacuum_gripper.yaml",
+    tool_tip_link="link_tcp",
     actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,
     zero_dof=True,
-    control=GripperControlSpec(
-        family="lite6_vacuum_gripper",
-        drive_joint=None,
-        all_joint_names=(),
-        finger_link_names=(),
-        open_pos=0.0,
-        close_pos=0.0,
-        closed_gap_m=0.0,
-        open_gap_m=0.0,
-        kp=0.0,
-        kv=0.0,
-        force_lower=0.0,
-        force_upper=0.0,
-        damping=0.0,
-        frictionloss=0.0,
-        tool_tip_link="link_tcp",
-        tcp_offset_mm_deg=(0.0, 0.0, 61.0, 0.0, 0.0, 0.0),
-    ),
 )
 
 _CAPABILITY_ENTRIES: Final[tuple[EndEffectorCapability, ...]] = (
@@ -516,7 +358,7 @@ def simulation_section_for_gripper(name: str | None) -> str:
 def tool_tip_link_for_gripper(name: str | None) -> str | None:
     """Return URDF TCP link override for ``name``, if any."""
     cap = find_end_effector_capability(name)
-    return cap.control.tool_tip_link if cap is not None else None
+    return cap.tool_tip_link if cap is not None else None
 
 
 def supported_robot_names_for_end_effector(name: str, *, root: Path | None = None) -> tuple[str, ...]:

@@ -9,8 +9,7 @@ import pytest
 
 from ufactory.config.models import GripperProfile
 from ufactory.robots.runtime import (
-    LITE6_VACUUM_GRIPPER_PARAMS,
-    VACUUM_GRIPPER_PARAMS,
+    get_gripper_control_params,
     get_robot_runtime_profile,
 )
 
@@ -45,13 +44,15 @@ def test_zero_dof_gripper_profile_and_runtime_params() -> None:
     assert profile.has_actuated_joints is False
     assert profile.tcp_offset == (0.0, 0.0, 126.0, 0.0, 0.0, 0.0)
 
-    assert VACUUM_GRIPPER_PARAMS.has_actuated_joints is False
-    assert VACUUM_GRIPPER_PARAMS.has_finger_links is False
-    assert LITE6_VACUUM_GRIPPER_PARAMS.has_actuated_joints is False
-    assert LITE6_VACUUM_GRIPPER_PARAMS.has_finger_links is False
+    vac_params = get_gripper_control_params("vacuum_gripper")
+    lite6_vac_params = get_gripper_control_params("lite6_vacuum_gripper")
+    assert vac_params.has_actuated_joints is False
+    assert vac_params.has_finger_links is False
+    assert lite6_vac_params.has_actuated_joints is False
+    assert lite6_vac_params.has_finger_links is False
 
     rt_vac = get_robot_runtime_profile("xarm6", gripper="vacuum_gripper")
-    assert rt_vac.gripper == VACUUM_GRIPPER_PARAMS
+    assert rt_vac.gripper == vac_params
     rt_bare = get_robot_runtime_profile("xarm6", gripper="bare")
     assert rt_bare.gripper is None
 
@@ -62,11 +63,12 @@ def test_zero_dof_drive_gap_and_tool_center_fallbacks() -> None:
     from ufactory.trajectory.mirror_executor import KinematicCarryTracker, gap_m_from_drive
     from ufactory.trajectory.scene import drive_for_gap_m, gripper_dof_multipliers
 
-    assert drive_for_gap_m(0.05, VACUUM_GRIPPER_PARAMS) == 0.0
+    vac_params = get_gripper_control_params("vacuum_gripper")
+    assert drive_for_gap_m(0.05, vac_params) == 0.0
     assert drive_for_gap_m(0.05, None) == 0.0
-    assert gap_m_from_drive(0.0, VACUUM_GRIPPER_PARAMS) == 0.0
+    assert gap_m_from_drive(0.0, vac_params) == 0.0
     assert gap_m_from_drive(0.0, None) == 0.0
-    assert gripper_dof_multipliers(VACUUM_GRIPPER_PARAMS) == ()
+    assert gripper_dof_multipliers(vac_params) == ()
     assert gripper_dof_multipliers(None) == ()
 
     # Test _tool_center fallback to tool_tip_link, then ik_link + rotated tcp_offset_flange_m.

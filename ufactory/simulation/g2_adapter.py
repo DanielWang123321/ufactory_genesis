@@ -15,9 +15,8 @@ from ufactory.grippers.g2 import G2_JOINT_NAMES
 from ufactory.simulation.g2_controller import ControlOutput, G2Controller
 from ufactory.simulation.g2_model import (
     G2_ARMATURE,
-    G2_KP,
-    G2_KV,
     G2Model,
+    g2_default_pd_gains,
     sdk_position_counts,
 )
 from ufactory.simulation.g2_model import (
@@ -83,14 +82,22 @@ def measured_gap_mm(model: G2Model, left: Any, right: Any, axis_link: Any = None
     return linkage_measured_gap_mm(model.linkage, left, right, axis_link)
 
 
-def configure_g2_drive(robot: Any, *, damping: float = 0.05, frictionloss: float = 0.0) -> tuple[list[int], list[int]]:
+def configure_g2_drive(
+    robot: Any,
+    *,
+    kp: float | None = None,
+    kv: float | None = None,
+    damping: float = 0.05,
+    frictionloss: float = 0.0,
+) -> tuple[list[int], list[int]]:
     """Only the master joint is actuated; all mimic joints remain passive."""
+    default_kp, default_kv = g2_default_pd_gains()
     return configure_linkage_drive(
         robot,
         drive_joint_name="drive_joint",
         all_joint_names=G2_JOINT_NAMES,
-        kp=G2_KP,
-        kv=G2_KV,
+        kp=default_kp if kp is None else float(kp),
+        kv=default_kv if kv is None else float(kv),
         armature=G2_ARMATURE,
         damping=damping,
         frictionloss=frictionloss,
@@ -108,6 +115,8 @@ class G2GenesisController(LinkageGenesisController):
         *,
         initial_position_mm: float = 84,
         axis_link: Any = None,
+        kp: float | None = None,
+        kv: float | None = None,
     ) -> None:
         model = G2Model.load()
         super().__init__(
@@ -115,7 +124,7 @@ class G2GenesisController(LinkageGenesisController):
             left,
             right,
             model=model,
-            controller=G2Controller(model, initial_position_mm=initial_position_mm),
+            controller=G2Controller(model, initial_position_mm=initial_position_mm, kp=kp, kv=kv),
             drive_joint_name="drive_joint",
             sim_capabilities=sim_capabilities_for("gripper_g2"),
             physics_profile=G2_PHYSICS_PROFILE,

@@ -6,6 +6,7 @@ import math
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 
+from ufactory.config.loader import load_gripper_profile_defaults
 from ufactory.grippers.robotiq import RobotiqLinkageGeometry, RobotiqSpec, get_robotiq_spec
 from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf
 from ufactory.simulation.g2_model import checked
@@ -16,10 +17,16 @@ from ufactory.simulation.physics import (
 
 ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S = LINKAGE_MAX_RIGID_SUBSTEP_DT_S
 
-ROBOTIQ_KP, ROBOTIQ_KV, ROBOTIQ_KI = 120.0, 10.0, 160.0
+ROBOTIQ_KI = 160.0
 ROBOTIQ_ARMATURE = 0.02
 ROBOTIQ_RATE_HZ, ROBOTIQ_SUBSTEPS = 250, 2
 ROBOTIQ_CONSTRAINT_TIMECONST = 0.005
+
+
+def robotiq_default_pd_gains(variant: str = "robotiq_2f_85") -> tuple[float, float]:
+    """Return calibrated Robotiq ``(kp, kv)`` from the single YAML source."""
+    cfg = load_gripper_profile_defaults(variant)
+    return float(cfg.kp), float(cfg.kv)
 
 
 @dataclass(frozen=True)
@@ -133,14 +140,15 @@ def robotiq_physics_summary(
     from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 
     model = RobotiqModel.load(variant)
+    kp, kv = robotiq_default_pd_gains(model.spec.adapter)
     profile_name = (
         ROBOTIQ_2F_85_PHYSICS_PROFILE if model.spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_PROFILE
     )
     summary = {
         "physics_profile": profile_name,
         "variant": model.spec.adapter,
-        "kp": ROBOTIQ_KP,
-        "kv": ROBOTIQ_KV,
+        "kp": kp,
+        "kv": kv,
         "ki": ROBOTIQ_KI,
         "armature_kg_m2": ROBOTIQ_ARMATURE,
         "rate_hz": rate_hz,

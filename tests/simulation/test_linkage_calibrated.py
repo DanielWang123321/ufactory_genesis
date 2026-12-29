@@ -10,8 +10,7 @@ import pytest
 from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.grippers.g2 import (
     G2_LINKAGE_GEOMETRY,
-    GRIPPER_G2_SIM_CLOSE_DRIVE,
-    GRIPPER_G2_SIM_OPEN_DRIVE,
+    g2_gripper_defaults,
     gripper_g2_gap_m_to_sim_drive,
     gripper_g2_sim_drive_to_gap_m,
 )
@@ -100,9 +99,10 @@ def test_physical_endpoints_inverse_and_gap_jacobian(g2_model, gap_mm):
 
 
 def test_public_geometry_matches_the_urdf_collision_pads(g2_model):
+    g2_cfg = g2_gripper_defaults()
     assert asdict(g2_model.linkage) == asdict(G2_LINKAGE_GEOMETRY)
-    assert g2_model.linkage.pad_gap_m(GRIPPER_G2_SIM_OPEN_DRIVE) * 1000 == pytest.approx(84, abs=1e-6)
-    assert g2_model.linkage.pad_gap_m(GRIPPER_G2_SIM_CLOSE_DRIVE) * 1000 == pytest.approx(0, abs=1e-6)
+    assert g2_model.linkage.pad_gap_m(g2_cfg.open_drive) * 1000 == pytest.approx(84, abs=1e-6)
+    assert g2_model.linkage.pad_gap_m(g2_cfg.closed_drive) * 1000 == pytest.approx(0, abs=1e-6)
 
 
 @pytest.mark.parametrize("gap_mm", [0, 10, REFERENCE_GAP_MM, 30, 60, 84])
@@ -113,11 +113,12 @@ def test_public_scalar_conversion_matches_pad_geometry(gap_mm):
 
 
 def test_scalar_conversion_is_monotonic_and_clamps_to_nominal_stroke():
+    g2_cfg = g2_gripper_defaults()
     gaps = (0, 10, REFERENCE_GAP_MM, 30, 60, 84)
     angles = [gripper_g2_gap_m_to_sim_drive(gap / 1000) for gap in gaps]
     assert all(a > b for a, b in zip(angles, angles[1:], strict=False))
-    assert gripper_g2_gap_m_to_sim_drive(-0.01) == pytest.approx(GRIPPER_G2_SIM_CLOSE_DRIVE)
-    assert gripper_g2_gap_m_to_sim_drive(0.1) == pytest.approx(GRIPPER_G2_SIM_OPEN_DRIVE)
+    assert gripper_g2_gap_m_to_sim_drive(-0.01) == pytest.approx(g2_cfg.closed_drive)
+    assert gripper_g2_gap_m_to_sim_drive(0.1) == pytest.approx(g2_cfg.open_drive)
     assert gripper_g2_sim_drive_to_gap_m(0) == pytest.approx(0.084)
     assert gripper_g2_sim_drive_to_gap_m(1) == pytest.approx(0)
 

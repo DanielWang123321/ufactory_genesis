@@ -89,8 +89,8 @@ def _bio_gripper_g2_controller(robot: object) -> Callable[[int], None]:
 
 
 def _lite6_gripper_controller(robot: object) -> Callable[[int], None]:
+    from ufactory.grippers.lite6 import lite6_gripper_defaults
     from ufactory.visualization.lite6_gripper_viewer import (
-        LITE6_GRIPPER_OPEN,
         control_lite6_gripper_pose,
         lite6_gripper_dof_indices,
         set_lite6_gripper_pose,
@@ -101,7 +101,7 @@ def _lite6_gripper_controller(robot: object) -> Callable[[int], None]:
     step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
     drive_idx, all_idx = lite6_gripper_dof_indices(robot)
     setup_lite6_gripper_pd(robot, drive_idx, all_idx)
-    set_lite6_gripper_pose(robot, drive_idx, all_idx, LITE6_GRIPPER_OPEN)
+    set_lite6_gripper_pose(robot, drive_idx, all_idx, lite6_gripper_defaults().open_drive)
     return lambda _step: control_lite6_gripper_pose(
         robot,
         drive_idx,

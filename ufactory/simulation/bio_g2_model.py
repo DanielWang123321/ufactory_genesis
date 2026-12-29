@@ -12,10 +12,10 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from pathlib import Path
 
+from ufactory.config.loader import load_gripper_profile_defaults
+
 BIO_G2_PHYSICS_PROFILE = "bio_g2_calibrated_v1"
 
-BIO_G2_KP = 16000.0
-BIO_G2_KV = 40.0
 BIO_G2_KI = 4000.0
 # Outer task/telemetry/command cadence remains 50 Hz (20 ms); inner physics steps at official 250/200 Hz.
 BIO_G2_RATE_HZ = 50
@@ -24,6 +24,13 @@ BIO_G2_SIM_RATE_HZ = 250.0
 BIO_G2_SIM_DT = 0.004
 BIO_G2_SUBSTEPS = 2
 BIO_G2_CONSTRAINT_TIMECONST = 0.005
+
+
+def bio_g2_default_pd_gains() -> tuple[float, float]:
+    """Return calibrated Bio Gripper G2 ``(kp, kv)`` from the single YAML source."""
+    cfg = load_gripper_profile_defaults("bio_gripper_g2")
+    return float(cfg.kp), float(cfg.kv)
+
 
 MASS_KG = 0.79
 TOTAL_MASS_KG = MASS_KG
@@ -201,11 +208,12 @@ class BioGripperG2Model:
 
 def bio_g2_physics_summary() -> dict:
     model = BioGripperG2Model.load()
+    kp, kv = bio_g2_default_pd_gains()
     payload = asdict(model)
     payload["urdf_path"] = str(model.urdf_path)
     payload["profile"] = BIO_G2_PHYSICS_PROFILE
-    payload["kp_n_m"] = BIO_G2_KP
-    payload["kv_n_s_m"] = BIO_G2_KV
+    payload["kp_n_m"] = kp
+    payload["kv_n_s_m"] = kv
     payload["ki_n_m_s"] = BIO_G2_KI
     payload["sim_rate_hz"] = BIO_G2_SIM_RATE_HZ
     payload["task_rate_hz"] = float(BIO_G2_RATE_HZ)

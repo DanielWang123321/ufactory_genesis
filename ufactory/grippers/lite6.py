@@ -20,20 +20,17 @@ from pathlib import Path
 
 import numpy as np
 
-LITE6_GRIPPER_FINGER_TRAVEL_M = 0.0089
-LITE6_GRIPPER_CLOSED_GAP_M = 0.020
-LITE6_GRIPPER_OPEN_GAP_M = 0.038
+from ufactory.config.loader import load_gripper_profile_defaults
+from ufactory.config.models import GripperProfile
 
-LITE6_GRIPPER_SIM_CLOSED_DRIVE = 0.0
-LITE6_GRIPPER_SIM_OPEN_DRIVE = LITE6_GRIPPER_FINGER_TRAVEL_M
 LITE6_GRIPPER_DEMO_HOLD_STEPS = 200
-
-LITE6_GRIPPER_KP = 700.0
-LITE6_GRIPPER_KV = 20.0
-LITE6_GRIPPER_DRIVE_LIMIT_N = 3.0
-LITE6_GRIPPER_DAMPING = 0.05
-LITE6_GRIPPER_FRICTIONLOSS = 0.0
 LITE6_GRIPPER_HOLD_BIAS_GAP_M = 0.018
+
+
+def lite6_gripper_defaults() -> GripperProfile:
+    """Return Lite6 gripper control and stroke defaults from the single YAML source."""
+    return load_gripper_profile_defaults("lite6_gripper")
+
 
 _FINGER_MESH_DIR = (
     Path(__file__).resolve().parents[2] / "assets" / "urdf" / "end_effectors" / "lite6_gripper" / "meshes" / "collision"
@@ -46,31 +43,33 @@ _FINGER2_VERTS: np.ndarray | None = None
 
 def clamp_lite6_gripper_gap_m(gap_m: float) -> float:
     """Clamp a two-finger gap in metres to the Lite6 gripper's physical range."""
-    return max(LITE6_GRIPPER_CLOSED_GAP_M, min(LITE6_GRIPPER_OPEN_GAP_M, float(gap_m)))
+    cfg = lite6_gripper_defaults()
+    return max(cfg.closed_gap_m, min(cfg.open_gap_m, float(gap_m)))
 
 
 def lite6_gripper_sim_drive_to_gap_m(drive: float) -> float:
     """Map Genesis ``finger_joint1`` position to physical two-finger gap in metres."""
-    clipped = max(LITE6_GRIPPER_SIM_CLOSED_DRIVE, min(LITE6_GRIPPER_SIM_OPEN_DRIVE, float(drive)))
-    span = LITE6_GRIPPER_SIM_OPEN_DRIVE - LITE6_GRIPPER_SIM_CLOSED_DRIVE
+    cfg = lite6_gripper_defaults()
+    clipped = max(cfg.closed_drive, min(cfg.open_drive, float(drive)))
+    span = cfg.open_drive - cfg.closed_drive
     if span <= 0.0:
-        return LITE6_GRIPPER_CLOSED_GAP_M
-    open_fraction = (clipped - LITE6_GRIPPER_SIM_CLOSED_DRIVE) / span
-    return LITE6_GRIPPER_CLOSED_GAP_M + open_fraction * (LITE6_GRIPPER_OPEN_GAP_M - LITE6_GRIPPER_CLOSED_GAP_M)
+        return cfg.closed_gap_m
+    open_fraction = (clipped - cfg.closed_drive) / span
+    return cfg.closed_gap_m + open_fraction * (cfg.open_gap_m - cfg.closed_gap_m)
 
 
 def lite6_gripper_demo_drive(step: int, *, hold_steps: int = LITE6_GRIPPER_DEMO_HOLD_STEPS) -> float:
     """Pure open/closed keyframe law shared by viewers and diagnostics."""
     if int(step) < 0 or int(hold_steps) < 1:
         raise ValueError("step must be non-negative and hold_steps must be positive")
+    cfg = lite6_gripper_defaults()
     phase = (int(step) // int(hold_steps)) % 2
-    return LITE6_GRIPPER_SIM_CLOSED_DRIVE if phase else LITE6_GRIPPER_SIM_OPEN_DRIVE
+    return cfg.closed_drive if phase else cfg.open_drive
 
 
 def lite6_gripper_demo_label(step: int, *, hold_steps: int = LITE6_GRIPPER_DEMO_HOLD_STEPS) -> str:
-    return (
-        "closed" if lite6_gripper_demo_drive(step, hold_steps=hold_steps) == LITE6_GRIPPER_SIM_CLOSED_DRIVE else "open"
-    )
+    cfg = lite6_gripper_defaults()
+    return "closed" if lite6_gripper_demo_drive(step, hold_steps=hold_steps) == cfg.closed_drive else "open"
 
 
 def configure_lite6_gripper_drive(
@@ -78,27 +77,34 @@ def configure_lite6_gripper_drive(
     gripper_dof_idx: list[int],
     all_gripper_dof_idx: list[int],
     *,
-    kp: float = LITE6_GRIPPER_KP,
-    kv: float = LITE6_GRIPPER_KV,
-    force_lower_n: float = -LITE6_GRIPPER_DRIVE_LIMIT_N,
-    force_upper_n: float = LITE6_GRIPPER_DRIVE_LIMIT_N,
-    damping: float = LITE6_GRIPPER_DAMPING,
-    frictionloss: float = LITE6_GRIPPER_FRICTIONLOSS,
+    kp: float | None = None,
+    kv: float | None = None,
+    force_lower_n: float | None = None,
+    force_upper_n: float | None = None,
+    damping: float | None = None,
+    frictionloss: float | None = None,
 ) -> None:
     """Configure master ``finger_joint1`` PD drive and passive ``finger_joint2`` mimic mode."""
+    cfg = lite6_gripper_defaults()
+    kp_val = cfg.kp if kp is None else float(kp)
+    kv_val = cfg.kv if kv is None else float(kv)
+    force_lo = cfg.force_lower_n if force_lower_n is None else float(force_lower_n)
+    force_hi = cfg.force_upper_n if force_upper_n is None else float(force_upper_n)
+    damp_val = cfg.damping if damping is None else float(damping)
+    fric_val = cfg.frictionloss if frictionloss is None else float(frictionloss)
     pd_idx = list(gripper_dof_idx or all_gripper_dof_idx)
     damp_idx = list(all_gripper_dof_idx or gripper_dof_idx)
     if pd_idx:
-        robot.set_dofs_kp(np.full(len(pd_idx), float(kp)), pd_idx)
-        robot.set_dofs_kv(np.full(len(pd_idx), float(kv)), pd_idx)
+        robot.set_dofs_kp(np.full(len(pd_idx), kp_val), pd_idx)
+        robot.set_dofs_kv(np.full(len(pd_idx), kv_val), pd_idx)
         robot.set_dofs_force_range(
-            np.full(len(pd_idx), float(force_lower_n)),
-            np.full(len(pd_idx), float(force_upper_n)),
+            np.full(len(pd_idx), force_lo),
+            np.full(len(pd_idx), force_hi),
             pd_idx,
         )
     if damp_idx:
-        robot.set_dofs_damping(np.full(len(damp_idx), float(damping)), damp_idx)
-        robot.set_dofs_frictionloss(np.full(len(damp_idx), float(frictionloss)), damp_idx)
+        robot.set_dofs_damping(np.full(len(damp_idx), damp_val), damp_idx)
+        robot.set_dofs_frictionloss(np.full(len(damp_idx), fric_val), damp_idx)
     passive_idx = [idx for idx in damp_idx if idx not in pd_idx]
     if passive_idx and callable(getattr(robot, "control_dofs_force", None)):
         robot.control_dofs_force(np.zeros(len(passive_idx)), passive_idx)

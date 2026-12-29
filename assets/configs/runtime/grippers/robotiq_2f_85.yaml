@@ -30,6 +30,7 @@ gripper:
   allowed_contact_links:
     - robotiq_2f_85_left_finger
     - robotiq_2f_85_right_finger
+  excluded_geometry_pairs: []
   tool_tip_offset_z_m: 0.1093
   finger_pad_below_center_m: 0.0510
   finger_close_descent_m: 0.0135

@@ -8,11 +8,8 @@ from typing import Any
 import numpy as np
 
 from ufactory.grippers.lite6 import (
-    LITE6_GRIPPER_CLOSED_GAP_M,
     LITE6_GRIPPER_HOLD_BIAS_GAP_M,
-    LITE6_GRIPPER_OPEN_GAP_M,
-    LITE6_GRIPPER_SIM_CLOSED_DRIVE,
-    LITE6_GRIPPER_SIM_OPEN_DRIVE,
+    lite6_gripper_defaults,
     lite6_gripper_sim_drive_to_gap_m,
 )
 from ufactory.robots.capabilities import GripperActuationKind
@@ -103,15 +100,16 @@ class Lite6PneumaticSimGripper:
         obj: Any | None = None,
         left_contact_sensor: Any | None = None,
         right_contact_sensor: Any | None = None,
-        open_pos: float = LITE6_GRIPPER_SIM_OPEN_DRIVE,
-        close_pos: float = LITE6_GRIPPER_SIM_CLOSED_DRIVE,
-        open_gap_m: float = LITE6_GRIPPER_OPEN_GAP_M,
-        closed_gap_m: float = LITE6_GRIPPER_CLOSED_GAP_M,
+        open_pos: float | None = None,
+        close_pos: float | None = None,
+        open_gap_m: float | None = None,
+        closed_gap_m: float | None = None,
         hold_bias_gap_m: float = LITE6_GRIPPER_HOLD_BIAS_GAP_M,
         open_dof_idx: list[int] | None = None,
         initial_open_dof_idx: list[int] | None = None,
         initial_open_clearance_m: float = 0.0,
     ) -> None:
+        cfg = lite6_gripper_defaults()
         self.robot = robot
         self.drive_dof_idx = list(drive_dof_idx)
         self.all_dof_idx = list(drive_dof_idx if all_dof_idx is None else all_dof_idx)
@@ -123,10 +121,10 @@ class Lite6PneumaticSimGripper:
         self.obj = obj
         self.left_contact_sensor = left_contact_sensor
         self.right_contact_sensor = right_contact_sensor
-        self.open_pos = float(open_pos)
-        self.close_pos = float(close_pos)
-        self.open_gap_m = float(open_gap_m)
-        self.closed_gap_m = float(closed_gap_m)
+        self.open_pos = float(cfg.open_drive if open_pos is None else open_pos)
+        self.close_pos = float(cfg.closed_drive if close_pos is None else close_pos)
+        self.open_gap_m = float(cfg.open_gap_m if open_gap_m is None else open_gap_m)
+        self.closed_gap_m = float(cfg.closed_gap_m if closed_gap_m is None else closed_gap_m)
         self.hold_bias_gap_m = float(hold_bias_gap_m)
         self._capabilities = sim_capabilities_for("lite6_gripper")
         self._is_open = True

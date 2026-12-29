@@ -723,13 +723,21 @@ def build_scene(
         if is_calibrated_g2:
             from ufactory.simulation.g2_adapter import configure_g2_drive
 
-            configure_g2_drive(robot, damping=gripper_spec.damping, frictionloss=gripper_spec.frictionloss)
+            configure_g2_drive(
+                robot,
+                kp=gripper_spec.kp,
+                kv=gripper_spec.kv,
+                damping=gripper_spec.damping,
+                frictionloss=gripper_spec.frictionloss,
+            )
         elif is_calibrated_robotiq:
             from ufactory.simulation.robotiq_adapter import configure_robotiq_drive
 
             configure_robotiq_drive(
                 robot,
                 gripper_spec.family,
+                kp=gripper_spec.kp,
+                kv=gripper_spec.kv,
                 damping=gripper_spec.damping,
                 frictionloss=gripper_spec.frictionloss,
             )
@@ -944,7 +952,14 @@ def build_scene(
         if is_calibrated_g2:
             from ufactory.simulation.g2_adapter import G2GenesisController
 
-            adapter: object = G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link)
+            adapter: object = G2GenesisController(
+                robot,
+                left_finger,
+                right_finger,
+                axis_link=ik_link,
+                kp=gripper_spec.kp,
+                kv=gripper_spec.kv,
+            )
             ctx.g2_controller = adapter
         else:
             from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
@@ -955,6 +970,8 @@ def build_scene(
                 right_finger,
                 variant=gripper_spec.family,
                 axis_link=ik_link,
+                kp=gripper_spec.kp,
+                kv=gripper_spec.kv,
             )
             ctx.robotiq_controller = adapter
         ctx.sim_gripper = adapter

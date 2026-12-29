@@ -27,12 +27,6 @@ from ufactory.config import load_runtime_config, runtime_config_dict
 from ufactory.config.loader import config_sha256
 from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.grippers import create_gripper_adapter
-from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_CLOSE_DRIVE as GRIPPER_CLOSE,
-)
-from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_OPEN_DRIVE as GRIPPER_OPEN,
-)
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.manipulation.packaging.core import build_packaging_program, packaging_layout
 from ufactory.manipulation.packaging.scene import (
@@ -93,8 +87,8 @@ class ShowcaseRobotCtx:
     home_pos: list[float]
     home_qpos_saved: torch.Tensor
     finger_z_offset: float = 0.0
-    grasp_drive: float = GRIPPER_CLOSE
-    gripper_open_drive: float = GRIPPER_OPEN
+    grasp_drive: float = 0.0
+    gripper_open_drive: float = 0.0
     gripper_open_dof_idx: list[int] | None = None
     gripper_initial_open_dof_idx: list[int] | None = None
     gripper_initial_open_clearance_m: float = 0.0
@@ -225,13 +219,21 @@ def _setup_robot(
     if calibrated_g2 and backend_kind == "g2":
         from ufactory.simulation.g2_adapter import configure_g2_drive
 
-        configure_g2_drive(robot, damping=gripper.damping, frictionloss=gripper.frictionloss)
+        configure_g2_drive(
+            robot,
+            kp=gripper.kp,
+            kv=gripper.kv,
+            damping=gripper.damping,
+            frictionloss=gripper.frictionloss,
+        )
     elif calibrated_g2 and backend_kind == "robotiq":
         from ufactory.simulation.robotiq_adapter import configure_robotiq_drive
 
         configure_robotiq_drive(
             robot,
             gripper.adapter,
+            kp=gripper.kp,
+            kv=gripper.kv,
             damping=gripper.damping,
             frictionloss=gripper.frictionloss,
         )
@@ -388,9 +390,21 @@ def init_showcase_robot(
     finger_z_offset = _measure_finger_offset(ik_link, left_finger, right_finger)
     grasp_drive = create_gripper_adapter(gripper).gap_to_drive(task_layout.grasp_gap_m)
 
-    adapter = G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link) if is_g2 else None
+    adapter = (
+        G2GenesisController(robot, left_finger, right_finger, axis_link=ik_link, kp=gripper.kp, kv=gripper.kv)
+        if is_g2
+        else None
+    )
     robotiq_adapter = (
-        RobotiqGenesisController(robot, left_finger, right_finger, variant=gripper.adapter, axis_link=ik_link)
+        RobotiqGenesisController(
+            robot,
+            left_finger,
+            right_finger,
+            variant=gripper.adapter,
+            axis_link=ik_link,
+            kp=gripper.kp,
+            kv=gripper.kv,
+        )
         if is_robotiq
         else None
     )

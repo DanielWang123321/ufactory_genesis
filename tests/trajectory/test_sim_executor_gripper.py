@@ -10,7 +10,7 @@ import pytest
 
 from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
-from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
+from ufactory.robots.runtime import get_gripper_control_params
 from ufactory.trajectory import sim_executor
 from ufactory.trajectory.mirror_executor import gap_m_from_drive
 from ufactory.trajectory.scene import (
@@ -23,13 +23,14 @@ from ufactory.trajectory.sim_executor import DEFAULT_GRIPPER_HOLD_BIAS_GAP_M, re
 
 
 @pytest.mark.parametrize(
-    "gripper,closed_gap,open_gap",
+    "gripper_name,closed_gap,open_gap",
     [
-        (G2_GRIPPER_PARAMS, 0.0, 0.084),
-        (LITE6_GRIPPER_PARAMS, 0.020, 0.038),
+        ("gripper_g2", 0.0, 0.084),
+        ("lite6_gripper", 0.020, 0.038),
     ],
 )
-def test_drive_gap_mapping_round_trips_physical_range(gripper, closed_gap, open_gap):
+def test_drive_gap_mapping_round_trips_physical_range(gripper_name, closed_gap, open_gap):
+    gripper = get_gripper_control_params(gripper_name)
     close_drive = drive_for_gap_m(closed_gap, gripper)
     open_drive = drive_for_gap_m(open_gap, gripper)
 
@@ -41,9 +42,10 @@ def test_drive_gap_mapping_round_trips_physical_range(gripper, closed_gap, open_
 
 @pytest.mark.parametrize("gap_m", [0, 0.010, 0.02415587200800565, 0.030, 0.060, 0.084])
 def test_g2_trajectory_and_mirror_use_the_actual_joint_angle(gap_m):
-    q = drive_for_gap_m(gap_m, G2_GRIPPER_PARAMS)
+    g2_params = get_gripper_control_params("gripper_g2")
+    q = drive_for_gap_m(gap_m, g2_params)
     assert q == pytest.approx(gripper_g2_gap_m_to_sim_drive(gap_m), abs=1e-14)
-    assert gap_m_from_drive(q, G2_GRIPPER_PARAMS) == pytest.approx(gap_m, abs=1e-12)
+    assert gap_m_from_drive(q, g2_params) == pytest.approx(gap_m, abs=1e-12)
 
 
 def test_scene_rejects_ambiguous_or_invalid_object_contract_before_genesis_init():
@@ -190,7 +192,11 @@ class _FakeCtx:
     home_pos_base: tuple[float, float, float] = (0.0, 0.0, 0.0)
     # Generic legacy PD executor fixture. Calibrated G2 replay is covered by
     # test_g2_replay.py and the physical manipulation matrix.
-    gripper: object = replace(G2_GRIPPER_PARAMS, family="test")
+    gripper: object = None
+
+    def __post_init__(self) -> None:
+        if self.gripper is None:
+            self.gripper = replace(get_gripper_control_params("gripper_g2"), family="test")
 
     def base_to_world(self, pos):
         return list(pos)
@@ -275,7 +281,7 @@ def test_replay_sim_calls_on_tick_after_each_commanded_physics_step(monkeypatch)
 
     scene = _FakeScene()
     ctx = _FakeCtx(
-        robot=_FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos),
+        robot=_FakeRobot(contact_limited_drive=get_gripper_control_params("gripper_g2").close_pos),
         scene=scene,
         obj=_FakeObj(),
         ik_link=_FakeLink(),
@@ -323,7 +329,7 @@ def test_replay_sim_controls_mimic_dofs_only_while_opening(monkeypatch):
         sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
     )
 
-    robot = _FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos)
+    robot = _FakeRobot(contact_limited_drive=get_gripper_control_params("gripper_g2").close_pos)
     ctx = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
@@ -357,7 +363,7 @@ def test_replay_sim_uses_all_release_dofs_until_initial_clearance(monkeypatch):
         sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
     )
 
-    robot = _FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos)
+    robot = _FakeRobot(contact_limited_drive=get_gripper_control_params("gripper_g2").close_pos)
     ctx = _FakeCtx(
         robot=robot,
         scene=_FakeScene(),
@@ -414,7 +420,7 @@ def test_replay_sim_uses_all_release_dofs_until_initial_clearance(monkeypatch):
             left_wide._pos = _torch().tensor([[0.0, -0.023, 0.0]], dtype=_torch().float32)
             right_wide._pos = _torch().tensor([[0.0, 0.023, 0.0]], dtype=_torch().float32)
 
-    robot_wide = _FakeRobot(contact_limited_drive=G2_GRIPPER_PARAMS.close_pos)
+    robot_wide = _FakeRobot(contact_limited_drive=get_gripper_control_params("gripper_g2").close_pos)
     ctx_wide = _FakeCtx(
         robot=robot_wide,
         scene=_WideningScene(),
@@ -538,7 +544,7 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
-        gripper=LITE6_GRIPPER_PARAMS,
+        gripper=get_gripper_control_params("lite6_gripper"),
     )
     no_contact = _FakeCtx(
         robot=robot,
@@ -550,7 +556,7 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
-        gripper=LITE6_GRIPPER_PARAMS,
+        gripper=get_gripper_control_params("lite6_gripper"),
     )
     near_left_only = _FakeCtx(
         robot=robot,
@@ -562,7 +568,7 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
-        gripper=LITE6_GRIPPER_PARAMS,
+        gripper=get_gripper_control_params("lite6_gripper"),
     )
     near_both = _FakeCtx(
         robot=robot,
@@ -574,7 +580,7 @@ def test_debug_grasp_weld_requires_bilateral_finger_contact():
         arm_dof_idx=[0],
         gripper_dof_idx=[1],
         home_qpos=np.zeros(2),
-        gripper=LITE6_GRIPPER_PARAMS,
+        gripper=get_gripper_control_params("lite6_gripper"),
     )
 
     assert sim_executor._should_weld_grasp(no_sensor, 0.08) is False
@@ -699,7 +705,7 @@ def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
         obj_size=(0.030, 0.030, 0.030),
         place_xy=(0.30, 0.30),
         place_pos_base=(0.30, 0.30, 0.020),
-        gripper=LITE6_GRIPPER_PARAMS,
+        gripper=get_gripper_control_params("lite6_gripper"),
         arm_controller=arm_ctrl,
         arm_servo=arm_servo,
         arm_feedforward=True,
@@ -792,9 +798,10 @@ def test_physics_steps_for_tick_rates() -> None:
 
 def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> None:
     from ufactory.config import load_runtime_config
-    from ufactory.robots.runtime import VACUUM_GRIPPER_PARAMS
     from ufactory.trajectory.scene import resolve_gripper_control_params
 
+    lite6_params = get_gripper_control_params("lite6_gripper")
+    vac_params = get_gripper_control_params("vacuum_gripper")
     cfg = load_runtime_config(
         "lite6",
         overrides={
@@ -804,13 +811,13 @@ def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> No
             "gripper.force_upper_n": 4.0,
         },
     )
-    resolved = resolve_gripper_control_params(LITE6_GRIPPER_PARAMS, cfg)
+    resolved = resolve_gripper_control_params(lite6_params, cfg)
     assert resolved is not None
     assert resolved.kp == pytest.approx(650.0)
     assert resolved.kv == pytest.approx(15.0)
     assert resolved.force_lower == pytest.approx(-4.0)
     assert resolved.force_upper == pytest.approx(4.0)
-    assert resolve_gripper_control_params(VACUUM_GRIPPER_PARAMS, cfg) is VACUUM_GRIPPER_PARAMS
+    assert resolve_gripper_control_params(vac_params, cfg) is vac_params
 
 
 def test_pick_place_build_ik_scene_forwards_runtime_config(monkeypatch) -> None:

@@ -6,7 +6,6 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from ufactory.robots.capabilities import (
-    END_EFFECTOR_CAPABILITIES,
     gripper_mode_error,
     supported_robot_names_for_end_effector,
 )
@@ -19,9 +18,6 @@ _VACUUM_IO_PINS: dict[int, tuple[int, int]] = {
 if TYPE_CHECKING:
     VACUUM_GRIPPER_SUPPORTED_ROBOTS: frozenset[str]
 
-VACUUM_GRIPPER_TCP_OFFSET_MM_DEG: tuple[float, float, float, float, float, float] = END_EFFECTOR_CAPABILITIES[
-    "vacuum_gripper"
-].control.tcp_offset_mm_deg
 VACUUM_GRIPPER_MASS_KG: float = 0.61
 VACUUM_GRIPPER_COM_FLANGE_MM: tuple[float, float, float] = (0.0, 0.0, 53.0)
 

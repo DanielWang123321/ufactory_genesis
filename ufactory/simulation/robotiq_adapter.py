@@ -28,9 +28,8 @@ from ufactory.simulation.linkage_gripper import (
 from ufactory.simulation.robotiq_controller import RobotiqController
 from ufactory.simulation.robotiq_model import (
     ROBOTIQ_ARMATURE,
-    ROBOTIQ_KP,
-    ROBOTIQ_KV,
     RobotiqModel,
+    robotiq_default_pd_gains,
 )
 from ufactory.simulation.robotiq_model import (
     ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S as ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
@@ -86,17 +85,20 @@ def configure_robotiq_drive(
     robot: Any,
     variant: str = "robotiq_2f_85",
     *,
+    kp: float | None = None,
+    kv: float | None = None,
     damping: float = 0.05,
     frictionloss: float = 0.0,
 ) -> tuple[list[int], list[int]]:
     """Only the master drive joint is actuated; all five mimic joints remain passive."""
     spec = get_robotiq_spec(variant)
+    default_kp, default_kv = robotiq_default_pd_gains(spec.adapter)
     return configure_linkage_drive(
         robot,
         drive_joint_name=spec.drive_joint_name,
         all_joint_names=spec.joint_names,
-        kp=ROBOTIQ_KP,
-        kv=ROBOTIQ_KV,
+        kp=default_kp if kp is None else float(kp),
+        kv=default_kv if kv is None else float(kv),
         armature=ROBOTIQ_ARMATURE,
         damping=damping,
         frictionloss=frictionloss,
@@ -115,6 +117,8 @@ class RobotiqGenesisController(LinkageGenesisController):
         variant: str = "robotiq_2f_85",
         initial_position_mm: float | None = None,
         axis_link: Any = None,
+        kp: float | None = None,
+        kv: float | None = None,
     ) -> None:
         model = RobotiqModel.load(variant)
         self.variant = model.spec.adapter
@@ -124,7 +128,7 @@ class RobotiqGenesisController(LinkageGenesisController):
             left,
             right,
             model=model,
-            controller=RobotiqController(model, initial_position_mm=init_mm),
+            controller=RobotiqController(model, initial_position_mm=init_mm, kp=kp, kv=kv),
             drive_joint_name=model.spec.drive_joint_name,
             sim_capabilities=sim_capabilities_for(model.spec.adapter),
             physics_profile=_profile_name(model.spec.adapter),

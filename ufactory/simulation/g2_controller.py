@@ -14,8 +14,8 @@ from typing import Any
 
 import torch
 
-from ufactory.grippers.g2 import G2_LINKAGE_GEOMETRY, GRIPPER_G2_OPEN_GAP_M, G2LinkageGeometry
-from ufactory.simulation.g2_model import G2_KI, G2_KP, G2_KV, ForceLookup, G2Model, checked
+from ufactory.grippers.g2 import G2_LINKAGE_GEOMETRY, G2LinkageGeometry, g2_gripper_defaults
+from ufactory.simulation.g2_model import G2_KI, ForceLookup, G2Model, checked, g2_default_pd_gains
 from ufactory.simulation.linkage_gripper import (
     ControlOutput,
     LinkageServoController,
@@ -25,7 +25,7 @@ from ufactory.simulation.linkage_gripper import (
 
 
 def drive_for_gap_m(gap_m: torch.Tensor, geometry: G2LinkageGeometry = G2_LINKAGE_GEOMETRY) -> torch.Tensor:
-    return linkage_drive_for_gap_m(gap_m, geometry, GRIPPER_G2_OPEN_GAP_M)
+    return linkage_drive_for_gap_m(gap_m, geometry, g2_gripper_defaults().open_gap_m)
 
 
 def pad_gap_m(drive_rad: torch.Tensor, geometry: G2LinkageGeometry = G2_LINKAGE_GEOMETRY) -> torch.Tensor:
@@ -43,20 +43,22 @@ class G2Controller(LinkageServoController):
         device: Any = "cpu",
         dtype: torch.dtype = torch.float64,
         initial_position_mm: float = 84,
-        kp: float = G2_KP,
-        kv: float = G2_KV,
+        kp: float | None = None,
+        kv: float | None = None,
         ki: float = G2_KI,
     ) -> None:
+        default_kp, default_kv = g2_default_pd_gains()
+        open_gap_m = g2_gripper_defaults().open_gap_m
         super().__init__(
             model,
-            open_gap_mm=84.0,
-            open_gap_m=GRIPPER_G2_OPEN_GAP_M,
+            open_gap_mm=open_gap_m * 1000.0,
+            open_gap_m=open_gap_m,
             num_envs=num_envs,
             device=device,
             dtype=dtype,
             initial_position_mm=initial_position_mm,
-            kp=kp,
-            kv=kv,
+            kp=default_kp if kp is None else kp,
+            kv=default_kv if kv is None else kv,
             ki=ki,
         )
         self._speeds = torch.tensor(model.curve.speeds, device=self.device, dtype=dtype)

@@ -1,0 +1,29 @@
+schema_version: 1
+robot:
+  urdf: "assembly:gripper_g2"
+gripper:
+  adapter: g2
+  drive_joint: drive_joint
+  all_joint_names: [drive_joint, left_finger_joint, left_inner_knuckle_joint, right_outer_knuckle_joint, right_finger_joint, right_inner_knuckle_joint]
+  finger_link_names: [left_finger, right_finger]
+  open_drive: 0.057210812728026743
+  closed_drive: 0.86509464599328212
+  open_gap_m: 0.084
+  closed_gap_m: 0.0
+  kp: 40.0
+  kv: 5.0
+  force_lower_n: -5.0
+  force_upper_n: 5.0
+  damping: 0.1
+  frictionloss: 0.0
+  real_command: false
+  feedback: false
+  closed_loop: false
+  allowed_contact_links: [left_finger, right_finger]
+  excluded_geometry_pairs: []
+  tool_tip_offset_z_m: 0.1026
+  finger_pad_below_center_m: 0.061
+  finger_close_descent_m: 0.015
+  grasp_table_clearance_m: 0.010
+  grasp_height_extra_m: 0.0
+  tcp_offset: [0.0, 0.0, 178.6, 0.0, 0.0, 0.0]

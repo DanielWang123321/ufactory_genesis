@@ -332,7 +332,7 @@ def test_vacuum_suction_adapter_protocol_and_sim_executor_zero_dof_path(monkeypa
 
     # Verify sim_executor drives a 0-DOF vacuum context cleanly when suction_on is engaged.
     torch = pytest.importorskip("torch")
-    from ufactory.robots.runtime import VACUUM_GRIPPER_PARAMS
+    from ufactory.robots.runtime import get_gripper_control_params
     from ufactory.trajectory import sim_executor
     from ufactory.trajectory.segments import Program, Segment
 
@@ -371,7 +371,7 @@ def test_vacuum_suction_adapter_protocol_and_sim_executor_zero_dof_path(monkeypa
         gripper_dof_idx=[],
         all_gripper_dof_idx=[],
         home_qpos=np.zeros(1),
-        gripper=VACUUM_GRIPPER_PARAMS,
+        gripper=get_gripper_control_params("vacuum_gripper"),
         sim_gripper=VacuumSuctionSimGripper(robot2, tip2, obj=obj2, attach_dist_m=0.03),
         place_pos_base=(0.30, 0.0, 0.015),
         home_pos_base=(0.30, 0.0, 0.20),

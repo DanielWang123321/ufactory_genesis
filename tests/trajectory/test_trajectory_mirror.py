@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from ufactory.config import load_runtime_config
-from ufactory.robots.runtime import G2_GRIPPER_PARAMS, LITE6_GRIPPER_PARAMS
+from ufactory.robots.runtime import get_gripper_control_params
 from ufactory.simulation import GenesisRuntimeManager
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.mirror_executor import (
@@ -165,10 +165,11 @@ def _fresh_mirror(ctx, program) -> TrajKinematicMirror:
 
 
 def test_resolve_tick_grip_drive_open_and_close():
+    g2_params = get_gripper_control_params("gripper_g2")
     samples = np.array([[0.084], [0.024]], dtype=np.float64)
-    open_drive = resolve_tick_grip_drive(samples, 0, G2_GRIPPER_PARAMS)
-    close_drive = resolve_tick_grip_drive(samples, 1, G2_GRIPPER_PARAMS)
-    assert open_drive == pytest.approx(G2_GRIPPER_PARAMS.open_pos)
+    open_drive = resolve_tick_grip_drive(samples, 0, g2_params)
+    close_drive = resolve_tick_grip_drive(samples, 1, g2_params)
+    assert open_drive == pytest.approx(g2_params.open_pos)
     assert close_drive > open_drive
 
 
@@ -219,19 +220,19 @@ def test_mirror_resolve_tick_chains_init_qpos_and_damping_like_compile(monkeypat
 
 def test_mirror_grip_drive_floors_g2_and_lite6_visual_gap():
     """Kinematic mirror must not teleport pads past the cube faces."""
+    g2_params = get_gripper_control_params("gripper_g2")
+    lite6_params = get_gripper_control_params("lite6_gripper")
     obj_w = 0.030
-    g2_ctx = SimpleNamespace(gripper=G2_GRIPPER_PARAMS, obj_size=(obj_w, obj_w, obj_w))
-    lite_ctx = SimpleNamespace(gripper=LITE6_GRIPPER_PARAMS, obj_size=(obj_w, obj_w, obj_w))
+    g2_ctx = SimpleNamespace(gripper=g2_params, obj_size=(obj_w, obj_w, obj_w))
+    lite_ctx = SimpleNamespace(gripper=lite6_params, obj_size=(obj_w, obj_w, obj_w))
 
     g2_floor = obj_w
     lite_floor = obj_w - LITE6_MIRROR_VISUAL_GAP_SHRINK_M
-    assert mirror_grip_drive_for_gap_m(g2_ctx, 0.022) == pytest.approx(drive_for_gap_m(g2_floor, G2_GRIPPER_PARAMS))
+    assert mirror_grip_drive_for_gap_m(g2_ctx, 0.022) == pytest.approx(drive_for_gap_m(g2_floor, g2_params))
     assert mirror_grip_drive_for_gap_m(g2_ctx, g2_floor + 0.001) == pytest.approx(
-        drive_for_gap_m(g2_floor + 0.001, G2_GRIPPER_PARAMS)
+        drive_for_gap_m(g2_floor + 0.001, g2_params)
     )
-    assert mirror_grip_drive_for_gap_m(lite_ctx, 0.020) == pytest.approx(
-        drive_for_gap_m(lite_floor, LITE6_GRIPPER_PARAMS)
-    )
+    assert mirror_grip_drive_for_gap_m(lite_ctx, 0.020) == pytest.approx(drive_for_gap_m(lite_floor, lite6_params))
 
 
 def test_default_pick_place_program_uses_mixed_waypoint_planner():

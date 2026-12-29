@@ -33,7 +33,6 @@ from ufactory.robots.capabilities import (
     DemoTuningSpec,
     EndEffectorCapability,
     GripperActuationKind,
-    GripperControlSpec,
     SimulationPhysicsOverride,
     available_carriers,
     calibrated_demo_grippers,
@@ -84,6 +83,7 @@ from ufactory.robots.runtime import (
     RobotRuntimeProfile,
     TaskProfile,
     abs_err_limits_from_efforts,
+    get_gripper_control_params,
     get_robot_runtime_profile,
 )
 
@@ -101,7 +101,6 @@ __all__ = [
     "EndEffectorCapability",
     "FTSensor",
     "GripperActuationKind",
-    "GripperControlSpec",
     "SimulationPhysicsOverride",
     "adapters",
     "available_carriers",
@@ -135,6 +134,7 @@ __all__ = [
     "task_gripper_choices",
     "validate_carrier_combination",
     "viewer_demo_grippers",
+    "get_gripper_control_params",
     "get_robot_profile",
     "get_robot_runtime_profile",
     "robot_cli_choices",

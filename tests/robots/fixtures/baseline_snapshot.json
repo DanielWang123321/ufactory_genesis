@@ -43,11 +43,11 @@
   },
   "uf850 bio_gripper_g2 reach": "unsupported",
   "uf850 default packaging_showcase": {
-   "config": "924ffc2d7555377252bd79b77751656960e683e414b57e920b8ef07e37d05886",
+   "config": "fffaf45dec788a2180eac7a141634173cf0b6876493af66ac217da6b332531e1",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 default pick_place": {
-   "config": "6efbb367220fb6ca9ecf6686edd86e2e768697750703a6e32a6269ecb0788b5b",
+   "config": "38e646ae5c8fb261b7251dac00b740a3b506dee9a07ed6ee234d9920191df586",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 default reach": {
@@ -55,11 +55,11 @@
    "urdf": "f54921cbcdcf9068251c913771186c9ab0d0998a8ab6e73a7f0889427d9f8ea0"
   },
   "uf850 g2 packaging_showcase": {
-   "config": "924ffc2d7555377252bd79b77751656960e683e414b57e920b8ef07e37d05886",
+   "config": "fffaf45dec788a2180eac7a141634173cf0b6876493af66ac217da6b332531e1",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 g2 pick_place": {
-   "config": "6efbb367220fb6ca9ecf6686edd86e2e768697750703a6e32a6269ecb0788b5b",
+   "config": "38e646ae5c8fb261b7251dac00b740a3b506dee9a07ed6ee234d9920191df586",
    "urdf": "573c7e2779309d3141a79b6ac662771f620aa90f17840a28b4e2e8d34cebe7f6"
   },
   "uf850 g2 reach": "unsupported",
@@ -97,11 +97,11 @@
   },
   "xarm5 bio_gripper_g2 reach": "unsupported",
   "xarm5 default packaging_showcase": {
-   "config": "f37e7caa0cdd462ebdbf9bf712137c1d9e0d66e5f3dd3e3378d45bc229cb529a",
+   "config": "2f065799710360a9d68a044531945fae51aca452121647e296608b863a135b7e",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 default pick_place": {
-   "config": "c9cabf54f00cc9d4d27aad545373f62148394e4c2970c5b847101beb5d385b62",
+   "config": "8042b83235c884a034d6ebfd3a2d073ab3baf754d995cb2172e9ce4839adb608",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 default reach": {
@@ -109,11 +109,11 @@
    "urdf": "452aa5a52fdd3b05ae9e39dd513f93f7364d83dec8ce204fb7ceff88d43bcd17"
   },
   "xarm5 g2 packaging_showcase": {
-   "config": "f37e7caa0cdd462ebdbf9bf712137c1d9e0d66e5f3dd3e3378d45bc229cb529a",
+   "config": "2f065799710360a9d68a044531945fae51aca452121647e296608b863a135b7e",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 g2 pick_place": {
-   "config": "c9cabf54f00cc9d4d27aad545373f62148394e4c2970c5b847101beb5d385b62",
+   "config": "8042b83235c884a034d6ebfd3a2d073ab3baf754d995cb2172e9ce4839adb608",
    "urdf": "d7b9480476be228a3433f414d19c7ba4a5aa390ba1b94015185c1dc8ad3168ee"
   },
   "xarm5 g2 reach": "unsupported",
@@ -151,11 +151,11 @@
   },
   "xarm6 bio_gripper_g2 reach": "unsupported",
   "xarm6 default packaging_showcase": {
-   "config": "e259c38b45d2932b91706694561e48e0efbc3492770429b804f6dd75b6b31651",
+   "config": "4b4e2ab45453cab37e46144a611d56bee3cea0bf422d765dd85eaf0810d599d1",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 default pick_place": {
-   "config": "ede016f16da7b25ce2fb3bb6e728def913784a0b1bc9e91a9a98b983aa3d93db",
+   "config": "794e7f3731106026c0c95f3b09376f3f3d55dd95028119e4bdf61b12f5f9ff1b",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 default reach": {
@@ -163,11 +163,11 @@
    "urdf": "43d4a0a3f6781f14a6baf6dfca9a27dca1499e77a60c833608fa9463b8622db6"
   },
   "xarm6 g2 packaging_showcase": {
-   "config": "e259c38b45d2932b91706694561e48e0efbc3492770429b804f6dd75b6b31651",
+   "config": "4b4e2ab45453cab37e46144a611d56bee3cea0bf422d765dd85eaf0810d599d1",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 g2 pick_place": {
-   "config": "ede016f16da7b25ce2fb3bb6e728def913784a0b1bc9e91a9a98b983aa3d93db",
+   "config": "794e7f3731106026c0c95f3b09376f3f3d55dd95028119e4bdf61b12f5f9ff1b",
    "urdf": "4ac744a3c66e937f33ae15bdad95796c489d9cbffa1d93fc07690559062b3c8f"
   },
   "xarm6 g2 reach": "unsupported",
@@ -205,11 +205,11 @@
   },
   "xarm7 bio_gripper_g2 reach": "unsupported",
   "xarm7 default packaging_showcase": {
-   "config": "6533d505b73591d6a753e19c29391560ccdfc6188af0378a9e353842fc37a243",
+   "config": "693d27f7c1307566bfe45e3ea55ae1495e0fdf6fe78c646021c92b692e0fc102",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 default pick_place": {
-   "config": "1d1419ebbf641efc08841bf0a668f9b8338592e9bf057e94eb7aab56304b3816",
+   "config": "53272746df39fd0d6de6df555a3bb473232daca54d015afc0f696d020263e193",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 default reach": {
@@ -217,11 +217,11 @@
    "urdf": "57b8f07c51676557ea0d26e13c3e1c13b40dade2eec9ffe7b0b87f0eefb49454"
   },
   "xarm7 g2 packaging_showcase": {
-   "config": "6533d505b73591d6a753e19c29391560ccdfc6188af0378a9e353842fc37a243",
+   "config": "693d27f7c1307566bfe45e3ea55ae1495e0fdf6fe78c646021c92b692e0fc102",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 g2 pick_place": {
-   "config": "1d1419ebbf641efc08841bf0a668f9b8338592e9bf057e94eb7aab56304b3816",
+   "config": "53272746df39fd0d6de6df555a3bb473232daca54d015afc0f696d020263e193",
    "urdf": "0b6200b61ea3b060efc1f6360902b228acee36072fab4ba16a8f5211c1eafb56"
   },
   "xarm7 g2 reach": "unsupported",

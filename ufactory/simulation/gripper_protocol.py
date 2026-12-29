@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol, Union, runtime_checkable
 
+from ufactory.config.loader import load_gripper_profile_defaults
 from ufactory.robots.capabilities import GripperActuationKind, get_end_effector_capability
 
 
@@ -142,6 +143,7 @@ def sim_capabilities_for(name: str) -> GripperSimCapabilities:
     cap = get_end_effector_capability(name)
     kind = cap.actuation_kind
     if kind in (GripperActuationKind.LINKAGE_SERVO, GripperActuationKind.LEAD_SCREW_PARALLEL):
+        cfg = load_gripper_profile_defaults(cap.name)
         return GripperSimCapabilities(
             actuation_kind=kind,
             controls_gap=True,
@@ -151,11 +153,12 @@ def sim_capabilities_for(name: str) -> GripperSimCapabilities:
             zero_dof=False,
             has_contact_force_confirmation=True,
             gap_range_mm=(
-                round(cap.control.closed_gap_m * 1000.0, 6),
-                round(cap.control.open_gap_m * 1000.0, 6),
+                round(cfg.closed_gap_m * 1000.0, 6),
+                round(cfg.open_gap_m * 1000.0, 6),
             ),
         )
     if kind == GripperActuationKind.PNEUMATIC_BINARY:
+        cfg = load_gripper_profile_defaults(cap.name)
         return GripperSimCapabilities(
             actuation_kind=kind,
             controls_gap=False,
@@ -165,8 +168,8 @@ def sim_capabilities_for(name: str) -> GripperSimCapabilities:
             zero_dof=False,
             has_contact_force_confirmation=False,
             gap_range_mm=(
-                round(cap.control.closed_gap_m * 1000.0, 6),
-                round(cap.control.open_gap_m * 1000.0, 6),
+                round(cfg.closed_gap_m * 1000.0, 6),
+                round(cfg.open_gap_m * 1000.0, 6),
             ),
         )
     if kind == GripperActuationKind.PNEUMATIC_SUCTION:

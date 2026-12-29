@@ -1,0 +1,31 @@
+schema_version: 1
+robot:
+  urdf: "assembly:lite6_gripper:stl"
+gripper:
+  adapter: lite6
+  drive_joint: finger_joint1
+  all_joint_names: [finger_joint1, finger_joint2]
+  finger_link_names: [uflite_finger1, uflite_finger2]
+  open_drive: 0.0089
+  closed_drive: 0.0
+  open_gap_m: 0.038
+  closed_gap_m: 0.020
+  kp: 700.0
+  kv: 20.0
+  force_lower_n: -3.0
+  force_upper_n: 3.0
+  damping: 0.05
+  frictionloss: 0.0
+  real_command: true
+  feedback: false
+  closed_loop: false
+  allowed_contact_links: [uflite_finger1, uflite_finger2]
+  # Genesis physics only: the finger-root boxes (URDF collision index 0; index 1 is the pad) meet when the gripper
+  # closes fully, so contact between them is disabled. Safety preflight skips every pair below the flange anyway.
+  excluded_geometry_pairs: [[uflite_finger1_0, uflite_finger2_0]]
+  tool_tip_offset_z_m: 0.0543
+  finger_pad_below_center_m: 0.021
+  finger_close_descent_m: 0.0
+  grasp_table_clearance_m: 0.006
+  grasp_height_extra_m: 0.015
+  tcp_offset: [0.0, 0.0, 75.3, 0.0, 0.0, 0.0]

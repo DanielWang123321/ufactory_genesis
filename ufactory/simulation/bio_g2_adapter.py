@@ -16,6 +16,7 @@ from ufactory.simulation.bio_g2_controller import (
     DEFAULT_SERVO_PARAMETERS,
     BioG2ControlOutput,
     BioGripperG2Controller,
+    ResolvedServoParameters,
     ServoParameters,
 )
 from ufactory.simulation.bio_g2_model import (
@@ -93,18 +94,19 @@ def _resolve_joint(robot: Any, name: str) -> Any:
 
 def configure_bio_g2_drive(
     robot: Any,
-    parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS,
+    parameters: ServoParameters | ResolvedServoParameters = DEFAULT_SERVO_PARAMETERS,
     *,
     damping: float = 0.0,
     frictionloss: float = 0.0,
     armature: float = 0.0,
 ) -> tuple[list[int], list[int]]:
     """Configure symmetric split-drive PD actuation across right and left fingers with mimic sync."""
+    resolved = parameters if isinstance(parameters, ResolvedServoParameters) else parameters.resolved()
     right_idx = int(_resolve_joint(robot, RIGHT_JOINT).dofs_idx_local[0])
     left_idx = int(_resolve_joint(robot, LEFT_JOINT).dofs_idx_local[0])
     indices = [right_idx, left_idx]
-    half_kp = 0.5 * float(parameters.kp_n_m)
-    half_kv = 0.5 * float(parameters.kv_n_s_m)
+    half_kp = 0.5 * float(resolved.kp_n_m)
+    half_kv = 0.5 * float(resolved.kv_n_s_m)
     robot.set_dofs_kp([half_kp, half_kp], indices)
     robot.set_dofs_kv([half_kv, half_kv], indices)
     robot.set_dofs_damping([damping, damping], indices)
@@ -117,9 +119,15 @@ def configure_bio_g2_drive(
 class BioG2GenesisAdapter:
     """Low-level Genesis adapter for Bio Gripper G2 symmetric split-drive servo."""
 
-    def __init__(self, entity: Any, parameters: ServoParameters = DEFAULT_SERVO_PARAMETERS) -> None:
-        self.entity, self.parameters = entity, parameters
-        drive_idx, indices = configure_bio_g2_drive(entity, parameters)
+    def __init__(
+        self,
+        entity: Any,
+        parameters: ServoParameters | ResolvedServoParameters = DEFAULT_SERVO_PARAMETERS,
+    ) -> None:
+        resolved = parameters if isinstance(parameters, ResolvedServoParameters) else parameters.resolved()
+        self.entity = entity
+        self.parameters = resolved
+        drive_idx, indices = configure_bio_g2_drive(entity, resolved)
         self.right = indices[0]
         self.left = indices[1]
         self.indices = indices

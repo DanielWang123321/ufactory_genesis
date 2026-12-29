@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
@@ -14,8 +13,8 @@ from ufactory.config.models import (
 )
 from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
-    EndEffectorCapability,
     find_end_effector_capability,
+    get_end_effector_capability,
 )
 from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names
 
@@ -128,57 +127,37 @@ class RobotRuntimeProfile:
     task: TaskProfile = field(default_factory=TaskProfile)
 
 
-XARM6_KP: FloatTuple = (3000.0, 3000.0, 2000.0, 2000.0, 1000.0, 1000.0)
-XARM6_KV: FloatTuple = (300.0, 300.0, 200.0, 200.0, 100.0, 100.0)
-# Wrist output is about 1.4 N·m. Shared xArm gains saturate J4/J6 inside the settle window.
-LITE6_KP: FloatTuple = (3000.0, 3000.0, 2000.0, 40.0, 80.0, 40.0)
-LITE6_KV: FloatTuple = (300.0, 300.0, 200.0, 4.0, 8.0, 4.0)
-# xArm 6 1305 official max torque. Used only when a URDF joint effort cannot be read.
-_EFFORT_PARSE_FALLBACK: FloatTuple = (179.4445, 179.4445, 92.0, 81.558, 30.6, 30.6)
 ABS_ERR_FRACTION = 0.10
 
 _HARDWARE_DYNAMICS_KEYS = frozenset({"xarm5_1305", "xarm6_1305", "uf850", "lite6", "xarm7_1305"})
 
 
-def _gripper_control_params_from_capability(cap: EndEffectorCapability) -> GripperControlParams:
-    spec = cap.control
+def get_gripper_control_params(name: str) -> GripperControlParams:
+    """Load typed gripper control parameters from the single YAML source of truth."""
+    from ufactory.config.loader import load_gripper_profile_defaults
+
+    cap = get_end_effector_capability(name)
+    profile = load_gripper_profile_defaults(cap.name)
+    # Match canonical family key used across scene/executor paths (e.g. ``bio_gripper_g2`` vs adapter ``bio_g2``).
+    family = cap.adapter_key if cap.is_base_default_adapter else cap.name
     return GripperControlParams(
-        family=spec.family,
-        drive_joint=spec.drive_joint,
-        all_joint_names=spec.all_joint_names,
-        finger_link_names=spec.finger_link_names,
-        open_pos=spec.open_pos,
-        close_pos=spec.close_pos,
-        closed_gap_m=spec.closed_gap_m,
-        open_gap_m=spec.open_gap_m,
-        kp=spec.kp,
-        kv=spec.kv,
-        force_lower=spec.force_lower,
-        force_upper=spec.force_upper,
-        damping=spec.damping,
-        frictionloss=spec.frictionloss,
-        tool_tip_link=spec.tool_tip_link,
-        tcp_offset_mm_deg=spec.tcp_offset_mm_deg,
+        family=family,
+        drive_joint=profile.drive_joint or None,
+        all_joint_names=profile.all_joint_names,
+        finger_link_names=profile.finger_link_names,
+        open_pos=profile.open_drive,
+        close_pos=profile.closed_drive,
+        closed_gap_m=profile.closed_gap_m,
+        open_gap_m=profile.open_gap_m,
+        kp=profile.kp,
+        kv=profile.kv,
+        force_lower=profile.force_lower_n,
+        force_upper=profile.force_upper_n,
+        damping=profile.damping,
+        frictionloss=profile.frictionloss,
+        tool_tip_link=cap.tool_tip_link,
+        tcp_offset_mm_deg=profile.tcp_offset,
     )
-
-
-G2_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["gripper_g2"])
-LITE6_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["lite6_gripper"])
-ROBOTIQ_2F_85_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["robotiq_2f_85"])
-ROBOTIQ_2F_140_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["robotiq_2f_140"])
-BIO_GRIPPER_G2_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["bio_gripper_g2"])
-VACUUM_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["vacuum_gripper"])
-LITE6_VACUUM_GRIPPER_PARAMS = _gripper_control_params_from_capability(END_EFFECTOR_CAPABILITIES["lite6_vacuum_gripper"])
-
-_GRIPPER_CONTROL_PARAMS: dict[str, GripperControlParams] = {
-    "gripper_g2": G2_GRIPPER_PARAMS,
-    "lite6_gripper": LITE6_GRIPPER_PARAMS,
-    "robotiq_2f_85": ROBOTIQ_2F_85_GRIPPER_PARAMS,
-    "robotiq_2f_140": ROBOTIQ_2F_140_GRIPPER_PARAMS,
-    "bio_gripper_g2": BIO_GRIPPER_G2_GRIPPER_PARAMS,
-    "vacuum_gripper": VACUUM_GRIPPER_PARAMS,
-    "lite6_vacuum_gripper": LITE6_VACUUM_GRIPPER_PARAMS,
-}
 
 
 def _tuple(values: Iterable[float]) -> FloatTuple:
@@ -198,40 +177,6 @@ def _l2_err_limit_from_abs(abs_limits: FloatTuple) -> float:
     return max(2.0, math.sqrt(sum(v * v for v in abs_limits)))
 
 
-def _fit(values: tuple[float, ...], n: int, *, fill: float = 0.0) -> FloatTuple:
-    if len(values) >= n:
-        return _tuple(values[:n])
-    return _tuple((*values, *([fill] * (n - len(values)))))
-
-
-def _parse_effort_limits(profile: RobotModelSpec) -> FloatTuple:
-    urdf = profile.assets_dir / profile.default_urdf
-    fallback = _fit(_EFFORT_PARSE_FALLBACK, profile.dof, fill=_EFFORT_PARSE_FALLBACK[-1])
-    try:
-        root = ET.parse(str(urdf)).getroot()
-    except Exception:
-        return fallback
-    by_name = {joint.get("name"): joint for joint in root.findall("joint")}
-    efforts: list[float] = []
-    for name in joint_names(profile):
-        joint = by_name.get(name)
-        limit = joint.find("limit") if joint is not None else None
-        effort_attr = limit.get("effort") if limit is not None else None
-        try:
-            efforts.append(abs(float(effort_attr)) if effort_attr is not None else fallback[len(efforts)])
-        except Exception:
-            efforts.append(fallback[len(efforts)])
-    return _tuple(efforts)
-
-
-def _default_qpos(profile: RobotModelSpec) -> FloatTuple:
-    if profile.key == "xarm6_1305":
-        return (0.0, -0.5, 0.0, 0.0, 0.5, 0.0)
-    if profile.key == "lite6":
-        return (0.0, -0.6, 0.0, 0.0, 0.6, 0.0)
-    return _fit((0.0, -0.5, 0.0, 0.0, 0.5, 0.0, 0.0), profile.dof)
-
-
 def _generic_default_configs(profile: RobotModelSpec, default_qpos: FloatTuple) -> NamedPoseTuple:
     home = tuple(0.0 for _ in range(profile.dof))
     small_pos = list(home)
@@ -248,33 +193,21 @@ def _generic_default_configs(profile: RobotModelSpec, default_qpos: FloatTuple) 
 
 
 def _arm_params(profile: RobotModelSpec) -> ArmControlParams:
-    efforts = _parse_effort_limits(profile)
-    if profile.key == "xarm6_1305":
-        kp = XARM6_KP
-        kv = XARM6_KV
-    elif profile.key == "lite6":
-        kp = LITE6_KP
-        kv = LITE6_KV
-    else:
-        kp = _fit((3000.0, 3000.0, 2000.0, 2000.0, 1000.0, 1000.0, 800.0), profile.dof, fill=800.0)
-        kv = _fit((300.0, 300.0, 200.0, 200.0, 100.0, 100.0, 80.0), profile.dof, fill=80.0)
-    from ufactory.config.loader import load_arm_dynamics_spec
+    from ufactory.config.loader import load_arm_control_defaults
 
-    loaded_dyn = load_arm_dynamics_spec(profile.key)
-    dyn_profile_name = loaded_dyn[0] if loaded_dyn is not None else DYNAMICS_PROFILE_COMPENSATED
-    dyn_spec = loaded_dyn[1] if loaded_dyn is not None else None
+    arm_cfg = load_arm_control_defaults(profile.key)
     return ArmControlParams(
         joint_names=joint_names(profile),
         ee_link=profile.ee_link,
         home_qpos=tuple(0.0 for _ in range(profile.dof)),
-        default_qpos=_default_qpos(profile),
-        kp=_fit(kp, profile.dof),
-        kv=_fit(kv, profile.dof),
-        force_lower=tuple(-abs(v) for v in efforts),
-        force_upper=efforts,
-        effort_limits=efforts,
-        dynamics_profile=dyn_profile_name,
-        dynamics=dyn_spec,
+        default_qpos=arm_cfg.default_qpos_rad,
+        kp=arm_cfg.kp,
+        kv=arm_cfg.kv,
+        force_lower=arm_cfg.force_lower_nm,
+        force_upper=arm_cfg.force_upper_nm,
+        effort_limits=arm_cfg.effort_limits_nm,
+        dynamics_profile=arm_cfg.dynamics_profile,
+        dynamics=arm_cfg.dynamics,
     )
 
 
@@ -322,14 +255,14 @@ def _gripper_params_for(profile: RobotModelSpec, *, gripper: str | None = None) 
     if choice is None:
         for name, cap in END_EFFECTOR_CAPABILITIES.items():
             if cap.is_base_default_adapter and profile.supports(name):
-                return _GRIPPER_CONTROL_PARAMS[name]
+                return get_gripper_control_params(name)
         return None
     matched_cap = find_end_effector_capability(choice)
     if matched_cap is None:
         raise ValueError(f"Unknown gripper {choice!r} for robot {profile.key}")
     if not profile.supports(matched_cap.name):
         raise ValueError(f"Robot {profile.key} does not support gripper {choice!r}")
-    return _GRIPPER_CONTROL_PARAMS[matched_cap.name]
+    return get_gripper_control_params(matched_cap.name)
 
 
 def _build_runtime_profile(profile: RobotModelSpec, *, gripper: str | None = None) -> RobotRuntimeProfile:

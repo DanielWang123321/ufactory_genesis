@@ -6,14 +6,8 @@ import numpy as np
 
 from ufactory.grippers.g2 import (
     G2_JOINT_NAMES,
-    GRIPPER_G2_OPEN_GAP_MM,
+    g2_gripper_defaults,
     gripper_g2_sim_drive_to_gap_m,
-)
-from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_CLOSE_DRIVE as GRIPPER_CLOSE,
-)
-from ufactory.grippers.g2 import (
-    GRIPPER_G2_SIM_OPEN_DRIVE as GRIPPER_OPEN,
 )
 from ufactory.visualization.gripper_demo_cycle import (
     ArrivalHoldDemoCycle,
@@ -35,8 +29,10 @@ class G2DemoCycle(ArrivalHoldDemoCycle):
         hold_s: float = GRIPPER_DEMO_HOLD_S,
         arrival_tol_mm: float = GRIPPER_G2_ARRIVAL_TOL_MM,
     ) -> None:
+        cfg = g2_gripper_defaults()
         self.arrival_tol_mm = float(arrival_tol_mm)
-        super().__init__(closed_drive=GRIPPER_CLOSE, open_drive=GRIPPER_OPEN, dt=dt, hold_s=hold_s)
+        self._open_gap_mm = cfg.open_gap_m * 1000.0
+        super().__init__(closed_drive=cfg.closed_drive, open_drive=cfg.open_drive, dt=dt, hold_s=hold_s)
 
     def _is_at_target(self, robot) -> bool:
         return is_servo_controller_at_target(
@@ -44,7 +40,7 @@ class G2DemoCycle(ArrivalHoldDemoCycle):
             phase=self.phase,
             settings_attr="_ufactory_g2_demo_settings",
             controller_attr="_ufactory_g2_controller",
-            open_gap_mm=GRIPPER_G2_OPEN_GAP_MM,
+            open_gap_mm=self._open_gap_mm,
             arrival_tol_mm=self.arrival_tol_mm,
         )
 
@@ -69,7 +65,7 @@ def setup_gripper_pd(robot, gripper_dof_idx: list[int], all_gripper_dof_idx: lis
     )
     demo_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0))
     robot._ufactory_g2_demo_cycle = G2DemoCycle(dt=demo_dt)
-    set_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, GRIPPER_OPEN)
+    set_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, g2_gripper_defaults().open_drive)
 
 
 def get_g2_demo_cycle(robot, *, dt: float = 0.02) -> G2DemoCycle:
@@ -109,12 +105,14 @@ def control_gripper_pose(
     dt: float | None = None,
 ) -> None:
     adapter = robot._ufactory_g2_controller
+    cfg = g2_gripper_defaults()
     position, speed, force = getattr(robot, "_ufactory_g2_demo_settings", (0, 50, 50))
     step_dt = float(getattr(robot, "_ufactory_viewer_dt_s", 1.0 / 250.0)) if dt is None else float(dt)
-    adapter.command(position if value > GRIPPER_OPEN else 84, speed, force)
+    adapter.command(position if value > cfg.open_drive else cfg.open_gap_m * 1000.0, speed, force)
     adapter.apply(step_dt)
 
 
 def gripper_demo_target(step: int) -> float:
+    cfg = g2_gripper_defaults()
     phase = (step // GRIPPER_HOLD_STEPS) % 2
-    return GRIPPER_CLOSE if phase else GRIPPER_OPEN
+    return cfg.closed_drive if phase else cfg.open_drive

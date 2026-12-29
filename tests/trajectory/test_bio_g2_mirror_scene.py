@@ -12,7 +12,7 @@ pytest.importorskip("genesis")
 
 from ufactory.config import load_runtime_config
 from ufactory.robots.assembly import compose_robot_urdf
-from ufactory.robots.runtime import BIO_GRIPPER_G2_GRIPPER_PARAMS, G2_GRIPPER_PARAMS, get_robot_runtime_profile
+from ufactory.robots.runtime import get_gripper_control_params, get_robot_runtime_profile
 from ufactory.simulation import GenesisRuntimeManager
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.mirror_executor import (
@@ -33,8 +33,10 @@ class _RecordingRobot:
 
 
 def test_gripper_dof_multipliers_bio_and_g2() -> None:
-    assert gripper_dof_multipliers(BIO_GRIPPER_G2_GRIPPER_PARAMS) == (1.0, -1.0)
-    assert gripper_dof_multipliers(G2_GRIPPER_PARAMS) == (1.0,) * len(G2_GRIPPER_PARAMS.all_joint_names)
+    bio_params = get_gripper_control_params("bio_gripper_g2")
+    g2_params = get_gripper_control_params("gripper_g2")
+    assert gripper_dof_multipliers(bio_params) == (1.0, -1.0)
+    assert gripper_dof_multipliers(g2_params) == (1.0,) * len(g2_params.all_joint_names)
     assert gripper_dof_multipliers(None) == ()
 
 
@@ -73,9 +75,10 @@ def test_set_kinematic_pose_applies_grip_multipliers() -> None:
     ],
 )
 def test_bio_g2_drive_gap_roundtrip(gap_m: float, expected_drive: float) -> None:
-    drive = drive_for_gap_m(gap_m, BIO_GRIPPER_G2_GRIPPER_PARAMS)
+    bio_params = get_gripper_control_params("bio_gripper_g2")
+    drive = drive_for_gap_m(gap_m, bio_params)
     assert drive == pytest.approx(expected_drive, abs=1e-9)
-    assert gap_m_from_drive(drive, BIO_GRIPPER_G2_GRIPPER_PARAMS) == pytest.approx(gap_m, abs=1e-9)
+    assert gap_m_from_drive(drive, bio_params) == pytest.approx(gap_m, abs=1e-9)
 
 
 @pytest.mark.gpu

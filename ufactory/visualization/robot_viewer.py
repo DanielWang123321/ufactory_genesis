@@ -18,7 +18,9 @@ configure_cache_environment()
 
 import genesis as gs
 
-from ufactory.grippers.bio_g2 import BioGripperG2
+from ufactory.grippers.bio_g2 import BioGripperG2, bio_gripper_g2_defaults
+from ufactory.grippers.g2 import g2_gripper_defaults
+from ufactory.grippers.lite6 import lite6_gripper_defaults
 from ufactory.grippers.robotiq import get_robotiq_spec
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import RobotModelSpec, joint_names
@@ -28,7 +30,6 @@ from ufactory.visualization.demo_settings import check_demo_settings, default_de
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 from ufactory.visualization.gripper_demo_cycle import setup_bio_g2_pd
 from ufactory.visualization.gripper_g2_viewer import (
-    GRIPPER_OPEN,
     control_gripper_pose,
     get_g2_demo_cycle,
     gripper_dof_indices,
@@ -37,7 +38,6 @@ from ufactory.visualization.gripper_g2_viewer import (
     step_gripper_demo_target,
 )
 from ufactory.visualization.lite6_gripper_viewer import (
-    LITE6_GRIPPER_OPEN,
     control_lite6_gripper_pose,
     get_lite6_gripper_demo_cycle,
     lite6_gripper_dof_indices,
@@ -295,15 +295,15 @@ def _apply_kinematic_hold(
     if not hold_gripper:
         return
     if all_gripper_dof_idx:
-        _set_gripper_kinematic(robot, all_gripper_dof_idx, GRIPPER_OPEN)
+        _set_gripper_kinematic(robot, all_gripper_dof_idx, g2_gripper_defaults().open_drive)
     elif all_robotiq_dof_idx and robotiq_open_drive is not None:
         _set_gripper_kinematic(robot, all_robotiq_dof_idx, robotiq_open_drive)
     elif all_lite6_gripper_dof_idx:
-        _set_gripper_kinematic(robot, all_lite6_gripper_dof_idx, LITE6_GRIPPER_OPEN)
+        _set_gripper_kinematic(robot, all_lite6_gripper_dof_idx, lite6_gripper_defaults().open_drive)
     elif all_bio_gripper_g2_dof_idx and bio_gripper is not None:
         # Bio Gripper G2 mirrors the left finger (-1), so hold the open pose through the
         # controller rather than writing the same value to both finger DOFs.
-        bio_gripper.set_pose(BioGripperG2.OPEN_POS)
+        bio_gripper.set_pose(bio_gripper_g2_defaults().open_drive)
 
 
 def _kinematic_step(
@@ -610,7 +610,7 @@ def _run_glb_viewer_in_session(
     if gripper_demo and gripper_dof_idx:
         robot._ufactory_g2_demo_settings = (resolved_position_mm, speed_percent, force_percent)
         setup_gripper_pd(robot, gripper_dof_idx, all_gripper_dof_idx)
-        set_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, GRIPPER_OPEN)
+        set_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, g2_gripper_defaults().open_drive)
     elif gripper_demo and robotiq_variant is not None and robotiq_dof_idx:
         assert robotiq_open_drive is not None
         robot._ufactory_robotiq_demo_settings = (resolved_position_mm, speed_percent, force_percent)
@@ -622,7 +622,7 @@ def _run_glb_viewer_in_session(
             robot,
             lite6_gripper_dof_idx,
             all_lite6_gripper_dof_idx,
-            LITE6_GRIPPER_OPEN,
+            lite6_gripper_defaults().open_drive,
         )
     elif gripper_demo and bio_gripper_g2_dof_idx:
         robot._ufactory_bio_g2_demo_settings = (
@@ -632,16 +632,16 @@ def _run_glb_viewer_in_session(
             speed_mm_s,
         )
         setup_bio_g2_pd(robot, bio_gripper)
-        bio_gripper.set_pose(BioGripperG2.OPEN_POS)
+        bio_gripper.set_pose(bio_gripper_g2_defaults().open_drive)
 
     warmup_steps = 3 if arm_kinematic_hold or calibrated_dynamic else 100
     for _ in range(warmup_steps):
         if calibrated_g2:
-            control_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, GRIPPER_OPEN)
+            control_gripper_pose(robot, gripper_dof_idx, all_gripper_dof_idx, g2_gripper_defaults().open_drive)
         elif calibrated_robotiq is not None and robotiq_open_drive is not None:
             control_robotiq_pose(robot, calibrated_robotiq, robotiq_dof_idx, all_robotiq_dof_idx, robotiq_open_drive)
         elif calibrated_bio_g2:
-            bio_gripper.control_pose(BioGripperG2.OPEN_POS)
+            bio_gripper.control_pose(bio_gripper_g2_defaults().open_drive)
         if pd_demo and arm_dof_idx:
             _hold_viewer_arm(robot, arm_dof_idx, home[: len(arm_dof_idx)], arm_servo=arm_servo, dt_s=step_dt)
         if tcp_marker is not None and ee_link is not None:

@@ -5,17 +5,12 @@ from __future__ import annotations
 import numpy as np
 
 from ufactory.grippers.lite6 import (
-    LITE6_GRIPPER_SIM_CLOSED_DRIVE,
-    LITE6_GRIPPER_SIM_OPEN_DRIVE,
     configure_lite6_gripper_drive,
+    lite6_gripper_defaults,
     lite6_gripper_demo_drive,
 )
 from ufactory.visualization.gripper_demo_cycle import ArrivalHoldDemoCycle
 
-# Lite6 ships with the reversed parallel gripper in this project: drive 0.0 is
-# the 20 mm physical closed endpoint, while 0.0089 m is the 38 mm open endpoint.
-LITE6_GRIPPER_CLOSE = LITE6_GRIPPER_SIM_CLOSED_DRIVE
-LITE6_GRIPPER_OPEN = LITE6_GRIPPER_SIM_OPEN_DRIVE
 LITE6_GRIPPER_HOLD_STEPS = 200
 LITE6_GRIPPER_DEMO_HOLD_S = 0.5
 LITE6_GRIPPER_ARRIVAL_TOL_M = 0.0005
@@ -37,11 +32,12 @@ class Lite6GripperDemoCycle(ArrivalHoldDemoCycle):
         hold_s: float = LITE6_GRIPPER_DEMO_HOLD_S,
         arrival_tol_m: float = LITE6_GRIPPER_ARRIVAL_TOL_M,
     ) -> None:
+        cfg = lite6_gripper_defaults()
         self.drive_dof_idx = list(drive_dof_idx or [])
         self.arrival_tol_m = float(arrival_tol_m)
         super().__init__(
-            closed_drive=LITE6_GRIPPER_CLOSE,
-            open_drive=LITE6_GRIPPER_OPEN,
+            closed_drive=cfg.closed_drive,
+            open_drive=cfg.open_drive,
             dt=dt,
             hold_s=hold_s,
         )

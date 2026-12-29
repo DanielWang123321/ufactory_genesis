@@ -10,6 +10,7 @@ from bisect import bisect_right
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 
+from ufactory.config.loader import load_gripper_profile_defaults
 from ufactory.grippers.g2 import G2LinkageGeometry
 from ufactory.robots.paths import gripper_g2_movable_visual_urdf
 from ufactory.simulation.physics import (
@@ -19,10 +20,17 @@ from ufactory.simulation.physics import (
 
 G2_MAX_RIGID_SUBSTEP_DT_S = LINKAGE_MAX_RIGID_SUBSTEP_DT_S
 
-G2_KP, G2_KV, G2_KI = 40.0, 5.0, 40.0
+G2_KI = 40.0
 G2_ARMATURE = 0.01
 G2_RATE_HZ, G2_SUBSTEPS = 250, 2
 G2_CONSTRAINT_TIMECONST = 0.005
+
+
+def g2_default_pd_gains() -> tuple[float, float]:
+    """Return calibrated G2 ``(kp, kv)`` from the single YAML source."""
+    cfg = load_gripper_profile_defaults("gripper_g2")
+    return float(cfg.kp), float(cfg.kv)
+
 
 REFERENCE_RAW_POSITION = 230
 
@@ -539,10 +547,11 @@ def g2_physics_summary(*, simulation=None, rate_hz: float = G2_RATE_HZ) -> dict:
     from ufactory.config.models import G2_PHYSICS_PROFILE
 
     model = G2Model.load()
+    kp, kv = g2_default_pd_gains()
     summary = {
         "physics_profile": G2_PHYSICS_PROFILE,
-        "kp": G2_KP,
-        "kv": G2_KV,
+        "kp": kp,
+        "kv": kv,
         "ki": G2_KI,
         "armature_kg_m2": G2_ARMATURE,
         "rate_hz": rate_hz,

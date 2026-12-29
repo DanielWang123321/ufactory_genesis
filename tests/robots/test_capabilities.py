@@ -8,7 +8,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ufactory.config import CarrierProfile, ConfigError, load_runtime_config, runtime_config_dict
+from ufactory.config import (
+    CarrierProfile,
+    ConfigError,
+    load_gripper_profile_defaults,
+    load_runtime_config,
+    runtime_config_dict,
+)
 from ufactory.config.loader import _canonical_payload, config_sha256
 from ufactory.grippers.bio_g2 import bio_g2_controller_mode_error
 from ufactory.grippers.robotiq import robotiq_controller_mode_error
@@ -33,15 +39,7 @@ from ufactory.robots.capabilities import (
 )
 from ufactory.robots.paths import robot_visual_glb_urdf
 from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
-from ufactory.robots.runtime import (
-    BIO_GRIPPER_G2_GRIPPER_PARAMS,
-    G2_GRIPPER_PARAMS,
-    LITE6_GRIPPER_PARAMS,
-    LITE6_VACUUM_GRIPPER_PARAMS,
-    ROBOTIQ_2F_85_GRIPPER_PARAMS,
-    ROBOTIQ_2F_140_GRIPPER_PARAMS,
-    VACUUM_GRIPPER_PARAMS,
-)
+from ufactory.robots.runtime import get_gripper_control_params
 from ufactory.visualization.demo_settings import CALIBRATED_DEMO_GRIPPERS
 from ufactory.visualization.standalone_gripper import STANDALONE_TOOL_SPECS
 
@@ -68,22 +66,18 @@ def test_registry_matches_assembly_yaml_end_effectors_and_aliases() -> None:
 
 
 def test_registry_syncs_with_yaml_overlays_runtime_params_and_standalone_specs() -> None:
-    expected_params = {
-        "gripper_g2": G2_GRIPPER_PARAMS,
-        "lite6_gripper": LITE6_GRIPPER_PARAMS,
-        "robotiq_2f_85": ROBOTIQ_2F_85_GRIPPER_PARAMS,
-        "robotiq_2f_140": ROBOTIQ_2F_140_GRIPPER_PARAMS,
-        "bio_gripper_g2": BIO_GRIPPER_G2_GRIPPER_PARAMS,
-        "vacuum_gripper": VACUUM_GRIPPER_PARAMS,
-        "lite6_vacuum_gripper": LITE6_VACUUM_GRIPPER_PARAMS,
-    }
     for name, cap in END_EFFECTOR_CAPABILITIES.items():
-        params = expected_params[name]
-        assert params.family == cap.control.family
-        assert params.drive_joint == cap.control.drive_joint
-        assert params.all_joint_names == cap.control.all_joint_names
-        assert params.finger_link_names == cap.control.finger_link_names
-        assert params.tcp_offset_mm_deg == pytest.approx(cap.control.tcp_offset_mm_deg)
+        overlay_path = PROJECT_ROOT / cap.overlay_yaml
+        assert overlay_path.is_file()
+        yaml_profile = load_gripper_profile_defaults(name)
+        params = get_gripper_control_params(name)
+        expected_family = cap.adapter_key if cap.is_base_default_adapter else cap.name
+        assert params.family == expected_family
+        assert params.drive_joint == (yaml_profile.drive_joint or None)
+        assert params.all_joint_names == yaml_profile.all_joint_names
+        assert params.finger_link_names == yaml_profile.finger_link_names
+        assert params.tool_tip_link == cap.tool_tip_link
+        assert params.tcp_offset_mm_deg == pytest.approx(yaml_profile.tcp_offset)
         assert name in STANDALONE_TOOL_SPECS
         spec = STANDALONE_TOOL_SPECS[name]
         assert spec.calibrated_g2 is bool(cap.calibrated_adaptive and cap.sim_section == "g2")
@@ -94,13 +88,8 @@ def test_registry_syncs_with_yaml_overlays_runtime_params_and_standalone_specs()
             cap.name if cap.calibrated_adaptive and cap.sim_section == "robotiq" else None
         )
 
-        if cap.overlay_yaml is not None:
-            overlay_path = PROJECT_ROOT / cap.overlay_yaml
-            assert overlay_path.is_file()
-            overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
-            assert tuple(float(v) for v in overlay["gripper"]["tcp_offset"]) == pytest.approx(
-                cap.control.tcp_offset_mm_deg
-            )
+        overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
+        assert tuple(float(v) for v in overlay["gripper"]["tcp_offset"]) == pytest.approx(yaml_profile.tcp_offset)
 
     all_standalone_parts = (
         set(assembly.end_effectors())

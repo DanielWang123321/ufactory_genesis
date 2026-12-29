@@ -7,6 +7,9 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from ufactory.config.loader import load_gripper_profile_defaults
+from ufactory.config.models import GripperProfile
+
 G2_JOINT_NAMES = (
     "drive_joint",
     "left_finger_joint",
@@ -16,12 +19,6 @@ G2_JOINT_NAMES = (
     "right_inner_knuckle_joint",
 )
 
-GRIPPER_G2_CLOSED_GAP_MM = 0.0
-GRIPPER_G2_OPEN_GAP_MM = 84.0
-GRIPPER_G2_OPEN_GAP_M = GRIPPER_G2_OPEN_GAP_MM / 1000.0
-
-GRIPPER_G2_SIM_OPEN_DRIVE = 0.057210812728026743
-GRIPPER_G2_SIM_CLOSE_DRIVE = 0.86509464599328212
 GRIPPER_G2_JOINT_VELOCITY_RAD_S = 2.608067454724
 
 G2_STATUS_STOPPED = 0
@@ -30,6 +27,11 @@ G2_STATUS_CAUGHT = 2
 G2_STATUS_MASK = 0x03
 G2_GAP_QUANTIZATION_MM = 1.0
 G2_STAGE_A_MEASURED_CYCLE_S = 1.755
+
+
+def g2_gripper_defaults() -> GripperProfile:
+    """Return Gripper G2 control and stroke defaults from the single YAML source."""
+    return load_gripper_profile_defaults("gripper_g2")
 
 
 @dataclass(frozen=True)
@@ -41,8 +43,8 @@ class G2LinkageGeometry:
     finger_joint_z_m: float = 0.042039
     pad_inner_y_m: float = -0.02600320242345333
     pad_center_z_m: float = 0.041003202088177204
-    drive_lower_rad: float = GRIPPER_G2_SIM_OPEN_DRIVE
-    drive_upper_rad: float = GRIPPER_G2_SIM_CLOSE_DRIVE
+    drive_lower_rad: float = 0.057210812728026743
+    drive_upper_rad: float = 0.86509464599328212
     base_joint_z_m: float = 0.0606
     pad_tip_z_m: float = 0.06100569665431976
 
@@ -142,7 +144,8 @@ G2_LINKAGE_GEOMETRY = G2LinkageGeometry()
 
 def clamp_gripper_g2_gap_m(gap_m: float) -> float:
     """Clamp a two-finger gap in metres to the Gripper G2 physical range."""
-    return max(GRIPPER_G2_CLOSED_GAP_MM / 1000.0, min(GRIPPER_G2_OPEN_GAP_M, float(gap_m)))
+    cfg = g2_gripper_defaults()
+    return max(cfg.closed_gap_m, min(cfg.open_gap_m, float(gap_m)))
 
 
 def gripper_g2_gap_m_to_sim_drive(gap_m: float) -> float:
@@ -152,7 +155,8 @@ def gripper_g2_gap_m_to_sim_drive(gap_m: float) -> float:
 
 def gripper_g2_sim_drive_to_gap_m(drive: float) -> float:
     """Map the actual joint angle in radians to a clamped pad gap in metres."""
-    clipped = max(GRIPPER_G2_SIM_OPEN_DRIVE, min(GRIPPER_G2_SIM_CLOSE_DRIVE, float(drive)))
+    cfg = g2_gripper_defaults()
+    clipped = max(cfg.open_drive, min(cfg.closed_drive, float(drive)))
     return clamp_gripper_g2_gap_m(G2_LINKAGE_GEOMETRY.pad_gap_m(clipped))
 
 
@@ -185,6 +189,9 @@ def quantize_g2_gap_mm(gap_mm: float, *, step_mm: float = G2_GAP_QUANTIZATION_MM
     step = float(step_mm)
     if not math.isfinite(step) or step <= 0.0:
         raise ValueError(f"step_mm must be finite and positive, got {step_mm!r}")
-    clamped = max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, float(gap_mm)))
+    cfg = g2_gripper_defaults()
+    closed_mm = cfg.closed_gap_m * 1000.0
+    open_mm = cfg.open_gap_m * 1000.0
+    clamped = max(closed_mm, min(open_mm, float(gap_mm)))
     quantized = round(clamped / step) * step
-    return max(GRIPPER_G2_CLOSED_GAP_MM, min(GRIPPER_G2_OPEN_GAP_MM, quantized))
+    return max(closed_mm, min(open_mm, quantized))

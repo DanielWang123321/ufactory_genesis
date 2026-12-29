@@ -366,18 +366,18 @@ def test_standard_g2_urdfs_share_joint_limits_and_mimic_linkage() -> None:
         G2_JOINT_NAMES,
         G2_LINKAGE_GEOMETRY,
         GRIPPER_G2_JOINT_VELOCITY_RAD_S,
-        GRIPPER_G2_SIM_CLOSE_DRIVE,
-        GRIPPER_G2_SIM_OPEN_DRIVE,
+        g2_gripper_defaults,
     )
 
+    g2_cfg = g2_gripper_defaults()
     for path, root in _g2_models():
         for name in G2_JOINT_NAMES:
             joint = root.find(f"./joint[@name='{name}']")
             assert joint is not None, (path, name)
             limit = joint.find("limit")
             assert limit is not None, (path, name)
-            assert float(limit.attrib["lower"]) == GRIPPER_G2_SIM_OPEN_DRIVE, path
-            assert float(limit.attrib["upper"]) == GRIPPER_G2_SIM_CLOSE_DRIVE, path
+            assert float(limit.attrib["lower"]) == g2_cfg.open_drive, path
+            assert float(limit.attrib["upper"]) == g2_cfg.closed_drive, path
             assert float(limit.attrib["velocity"]) == GRIPPER_G2_JOINT_VELOCITY_RAD_S, path
             if name != "drive_joint":
                 mimic = joint.find("mimic")
@@ -385,9 +385,7 @@ def test_standard_g2_urdfs_share_joint_limits_and_mimic_linkage() -> None:
                 assert mimic.get("joint") == "drive_joint", (path, name)
                 assert float(mimic.get("multiplier", "1")) == 1, (path, name)
                 assert float(mimic.get("offset", "0")) == 0, (path, name)
-    assert (
-        GRIPPER_G2_JOINT_VELOCITY_RAD_S * G2_LINKAGE_GEOMETRY.gap_jacobian_m_per_rad(GRIPPER_G2_SIM_OPEN_DRIVE) >= 0.225
-    )
+    assert GRIPPER_G2_JOINT_VELOCITY_RAD_S * G2_LINKAGE_GEOMETRY.gap_jacobian_m_per_rad(g2_cfg.open_drive) >= 0.225
 
 
 def test_standard_g2_urdf_joint_origins_and_mesh_alignment() -> None:

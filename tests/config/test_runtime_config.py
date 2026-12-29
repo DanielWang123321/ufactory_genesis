@@ -261,16 +261,26 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     g2_cfg = load_runtime_config("xarm6")
     robotiq_cfg = load_runtime_config("xarm6", gripper="robotiq_2f_85")
     bio_cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
-    assert g2_cfg.gripper is not None and g2_cfg.gripper.tcp_offset == pytest.approx((0.0, 0.0, 178.6, 0.0, 0.0, 0.0))
+    assert g2_cfg.gripper is not None and g2_cfg.gripper.kp == pytest.approx(40.0)
+    assert g2_cfg.gripper.tcp_offset == pytest.approx((0.0, 0.0, 178.6, 0.0, 0.0, 0.0))
     assert robotiq_cfg.gripper is not None and robotiq_cfg.gripper.tcp_offset == pytest.approx(
         (0.0, 0.0, 173.8, 0.0, 0.0, 0.0)
     )
     assert bio_cfg.gripper is not None and bio_cfg.gripper.tcp_offset == pytest.approx(
         (157.64, 0.0, 59.5, 0.0, 0.0, 0.0)
     )
-    assert g2_cfg.sha256 == "ede016f16da7b25ce2fb3bb6e728def913784a0b1bc9e91a9a98b983aa3d93db"
+    assert g2_cfg.sha256 == "794e7f3731106026c0c95f3b09376f3f3d55dd95028119e4bdf61b12f5f9ff1b"
     assert robotiq_cfg.sha256 == "402ec4e70cfdadb0c94e115f1ea9d5995057b70f4c1933d12a064b3d7ea543c3"
     assert bio_cfg.sha256 == "8ad1988cbfcb1412644029502fcb89228fa9292357c0bb5de4bd2106492b5b7a"
+
+    assert "assets/configs/runtime/grippers/gripper_g2.yaml" in g2_cfg.sources
+    lite6_cfg = load_runtime_config("lite6")
+    assert "assets/configs/runtime/grippers/lite6_gripper.yaml" in lite6_cfg.sources
+    lite6_vac = load_runtime_config("lite6", gripper="lite6_vacuum_gripper")
+    assert lite6_vac.gripper is not None
+    assert lite6_vac.gripper.adapter == "lite6_vacuum_gripper"
+    assert lite6_vac.gripper.excluded_geometry_pairs == ()
+    assert lite6_vac.gripper.tcp_offset == pytest.approx((0.0, 0.0, 61.0, 0.0, 0.0, 0.0))
 
     overridden = load_runtime_config("xarm6", overrides={"gripper.tcp_offset": [0.0, 0.0, 180.0, 0.0, 0.0, 0.0]})
     assert overridden.sha256 != g2_cfg.sha256

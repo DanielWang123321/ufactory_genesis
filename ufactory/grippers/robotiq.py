@@ -5,8 +5,10 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
+from ufactory.config.loader import load_gripper_profile_defaults
 from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
     gripper_mode_error,
@@ -50,18 +52,6 @@ def robotiq_joint_names(prefix: str) -> tuple[str, ...]:
 
 ROBOTIQ_2F_85_JOINT_NAMES = robotiq_joint_names(ROBOTIQ_2F_85_PREFIX)
 ROBOTIQ_2F_140_JOINT_NAMES = robotiq_joint_names(ROBOTIQ_2F_140_PREFIX)
-
-ROBOTIQ_2F_85_CLOSED_GAP_MM = 0.0
-ROBOTIQ_2F_85_OPEN_GAP_MM = 85.0
-ROBOTIQ_2F_85_OPEN_GAP_M = ROBOTIQ_2F_85_OPEN_GAP_MM / 1000.0
-ROBOTIQ_2F_85_SIM_OPEN_DRIVE = 0.0
-ROBOTIQ_2F_85_SIM_CLOSE_DRIVE = 0.8014334346423151
-
-ROBOTIQ_2F_140_CLOSED_GAP_MM = 0.0
-ROBOTIQ_2F_140_OPEN_GAP_MM = 140.0
-ROBOTIQ_2F_140_OPEN_GAP_M = ROBOTIQ_2F_140_OPEN_GAP_MM / 1000.0
-ROBOTIQ_2F_140_SIM_OPEN_DRIVE = 0.0038593285902723817
-ROBOTIQ_2F_140_SIM_CLOSE_DRIVE = 0.7665940156296729
 
 
 @dataclass(frozen=True)
@@ -165,25 +155,28 @@ class RobotiqLinkageGeometry:
         return max(self.drive_lower_rad, min(self.drive_upper_rad, q))
 
 
-ROBOTIQ_2F_85_LINKAGE = RobotiqLinkageGeometry(
-    base_joint_y_m=0.03060114,
-    finger_joint_y_m=0.0371575,
-    finger_joint_z_m=0.04342168,
-    pad_inner_y_m=-0.02525864541530609,
-    pad_center_z_m=0.032010000000000004,
-    drive_lower_rad=ROBOTIQ_2F_85_SIM_OPEN_DRIVE,
-    drive_upper_rad=ROBOTIQ_2F_85_SIM_CLOSE_DRIVE,
-)
+_ROBOTIQ_LINKAGE_DIMENSIONS: dict[str, dict[str, float]] = {
+    "robotiq_2f_85": {
+        "base_joint_y_m": 0.03060114,
+        "finger_joint_y_m": 0.0371575,
+        "finger_joint_z_m": 0.04342168,
+        "pad_inner_y_m": -0.02525864541530609,
+        "pad_center_z_m": 0.032010000000000004,
+    },
+    "robotiq_2f_140": {
+        "base_joint_y_m": 0.030601,
+        "finger_joint_y_m": 0.066855,
+        "finger_joint_z_m": 0.074366,
+        "pad_inner_y_m": -0.02716850000000001,
+        "pad_center_z_m": 0.04772499999999999,
+    },
+}
 
-ROBOTIQ_2F_140_LINKAGE = RobotiqLinkageGeometry(
-    base_joint_y_m=0.030601,
-    finger_joint_y_m=0.066855,
-    finger_joint_z_m=0.074366,
-    pad_inner_y_m=-0.02716850000000001,
-    pad_center_z_m=0.04772499999999999,
-    drive_lower_rad=ROBOTIQ_2F_140_SIM_OPEN_DRIVE,
-    drive_upper_rad=ROBOTIQ_2F_140_SIM_CLOSE_DRIVE,
-)
+_ROBOTIQ_DATASHEET_META: dict[str, tuple[str, str, float, float, float, float]] = {
+    # (display_name, prefix, speed_min_mm_s, speed_max_mm_s, force_min_n, force_max_n)
+    "robotiq_2f_85": ("Robotiq 2F-85", ROBOTIQ_2F_85_PREFIX, 20.0, 150.0, 20.0, 235.0),
+    "robotiq_2f_140": ("Robotiq 2F-140", ROBOTIQ_2F_140_PREFIX, 30.0, 250.0, 10.0, 125.0),
+}
 
 
 @dataclass(frozen=True)
@@ -254,44 +247,36 @@ class RobotiqSpec:
         return self.force_min_n + ((pct - 1.0) / 99.0) * (self.force_max_n - self.force_min_n)
 
 
-ROBOTIQ_2F_85_SPEC = RobotiqSpec(
-    adapter="robotiq_2f_85",
-    display_name="Robotiq 2F-85",
-    prefix=ROBOTIQ_2F_85_PREFIX,
-    closed_gap_mm=ROBOTIQ_2F_85_CLOSED_GAP_MM,
-    open_gap_mm=ROBOTIQ_2F_85_OPEN_GAP_MM,
-    speed_min_mm_s=20.0,
-    speed_max_mm_s=150.0,
-    force_min_n=20.0,
-    force_max_n=235.0,
-    linkage=ROBOTIQ_2F_85_LINKAGE,
-)
-
-ROBOTIQ_2F_140_SPEC = RobotiqSpec(
-    adapter="robotiq_2f_140",
-    display_name="Robotiq 2F-140",
-    prefix=ROBOTIQ_2F_140_PREFIX,
-    closed_gap_mm=ROBOTIQ_2F_140_CLOSED_GAP_MM,
-    open_gap_mm=ROBOTIQ_2F_140_OPEN_GAP_MM,
-    speed_min_mm_s=30.0,
-    speed_max_mm_s=250.0,
-    force_min_n=10.0,
-    force_max_n=125.0,
-    linkage=ROBOTIQ_2F_140_LINKAGE,
-)
-
-ROBOTIQ_SPECS: dict[str, RobotiqSpec] = {
-    "robotiq_2f_85": ROBOTIQ_2F_85_SPEC,
-    "robotiq_2f_140": ROBOTIQ_2F_140_SPEC,
-}
-
-
+@lru_cache(maxsize=2)
 def get_robotiq_spec(variant: str) -> RobotiqSpec:
     """Return the Robotiq variant spec for ``robotiq_2f_85`` or ``robotiq_2f_140``."""
-    try:
-        return ROBOTIQ_SPECS[str(variant)]
-    except KeyError as exc:
-        raise ValueError(f"unknown Robotiq variant: {variant}") from exc
+    key = str(variant)
+    if key not in _ROBOTIQ_DATASHEET_META:
+        raise ValueError(f"unknown Robotiq variant: {variant}")
+    display_name, prefix, speed_min, speed_max, force_min, force_max = _ROBOTIQ_DATASHEET_META[key]
+    dims = _ROBOTIQ_LINKAGE_DIMENSIONS[key]
+    cfg = load_gripper_profile_defaults(key)
+    linkage = RobotiqLinkageGeometry(
+        base_joint_y_m=dims["base_joint_y_m"],
+        finger_joint_y_m=dims["finger_joint_y_m"],
+        finger_joint_z_m=dims["finger_joint_z_m"],
+        pad_inner_y_m=dims["pad_inner_y_m"],
+        pad_center_z_m=dims["pad_center_z_m"],
+        drive_lower_rad=cfg.open_drive,
+        drive_upper_rad=cfg.closed_drive,
+    )
+    return RobotiqSpec(
+        adapter=key,
+        display_name=display_name,
+        prefix=prefix,
+        closed_gap_mm=cfg.closed_gap_m * 1000.0,
+        open_gap_mm=cfg.open_gap_m * 1000.0,
+        speed_min_mm_s=speed_min,
+        speed_max_mm_s=speed_max,
+        force_min_n=force_min,
+        force_max_n=force_max,
+        linkage=linkage,
+    )
 
 
 def robotiq_percent_to_register(percent: float) -> int:

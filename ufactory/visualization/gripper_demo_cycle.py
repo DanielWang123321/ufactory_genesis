@@ -92,7 +92,7 @@ def is_servo_controller_at_target(
 
 def setup_bio_g2_pd(robot: Any, bio_gripper: BioGripperG2 | None = None) -> BioGripperG2:
     """Configure Bio Gripper G2 mimic constraints and inject the servo controller into *BioGripperG2*."""
-    from ufactory.grippers.bio_g2 import BIO_GRIPPER_G2_OPEN_GAP_MM, BioGripperG2
+    from ufactory.grippers.bio_g2 import BioGripperG2, bio_gripper_g2_defaults
     from ufactory.simulation.bio_g2_adapter import (
         BioG2GenesisController,
         configure_bio_g2_mimic_constraints,
@@ -103,6 +103,6 @@ def setup_bio_g2_pd(robot: Any, bio_gripper: BioGripperG2 | None = None) -> BioG
     if not gripper.found:
         return gripper
     configure_bio_g2_mimic_constraints(robot)
-    controller = BioG2GenesisController(robot, initial_position_mm=BIO_GRIPPER_G2_OPEN_GAP_MM)
+    controller = BioG2GenesisController(robot, initial_position_mm=bio_gripper_g2_defaults().open_gap_m * 1000.0)
     gripper.setup_pd(controller=controller)
     return gripper

@@ -15,10 +15,9 @@ from ufactory.simulation.linkage_gripper import (
 )
 from ufactory.simulation.robotiq_model import (
     ROBOTIQ_KI,
-    ROBOTIQ_KP,
-    ROBOTIQ_KV,
     RobotiqForceLookup,
     RobotiqModel,
+    robotiq_default_pd_gains,
 )
 
 
@@ -41,10 +40,11 @@ class RobotiqController(LinkageServoController):
         device: Any = "cpu",
         dtype: torch.dtype = torch.float64,
         initial_position_mm: float | None = None,
-        kp: float = ROBOTIQ_KP,
-        kv: float = ROBOTIQ_KV,
+        kp: float | None = None,
+        kv: float | None = None,
         ki: float = ROBOTIQ_KI,
     ) -> None:
+        default_kp, default_kv = robotiq_default_pd_gains(model.spec.adapter)
         super().__init__(
             model,
             open_gap_mm=float(model.spec.open_gap_mm),
@@ -53,8 +53,8 @@ class RobotiqController(LinkageServoController):
             device=device,
             dtype=dtype,
             initial_position_mm=initial_position_mm,
-            kp=kp,
-            kv=kv,
+            kp=default_kp if kp is None else kp,
+            kv=default_kv if kv is None else kv,
             ki=ki,
         )
 

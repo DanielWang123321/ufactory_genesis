@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
 from dataclasses import fields, is_dataclass, replace
 from enum import Enum
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, cast
 
@@ -38,7 +40,12 @@ from ufactory.robots.assembly import (
     validate_assembly,
     validate_robot_urdf,
 )
-from ufactory.robots.capabilities import find_end_effector_capability, validate_carrier_combination
+from ufactory.robots.capabilities import (
+    find_end_effector_capability,
+    get_end_effector_capability,
+    resolve_end_effector_name,
+    validate_carrier_combination,
+)
 from ufactory.robots.registry import get_profile_key_for_robot_name
 
 
@@ -213,6 +220,114 @@ def _parse_arm_dynamics(raw: Any, *, dof: int) -> ArmDynamicsSpec:
     )
 
 
+def _parse_arm_control_profile(arm_data: Mapping[str, Any], *, dof: int) -> ArmControlProfile:
+    raw_dyn_profile = arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED)
+    if not isinstance(raw_dyn_profile, str) or raw_dyn_profile not in VALID_DYNAMICS_PROFILES:
+        raise ConfigError(f"arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}, got {raw_dyn_profile!r}")
+    arm_dynamics = _parse_arm_dynamics(arm_data["dynamics"], dof=dof) if "dynamics" in arm_data else None
+    arm = ArmControlProfile(
+        default_qpos_rad=_tuple_floats(arm_data["default_qpos_rad"], field="arm.default_qpos_rad", size=dof),
+        kp=_tuple_floats(arm_data["kp"], field="arm.kp", size=dof),
+        kv=_tuple_floats(arm_data["kv"], field="arm.kv", size=dof),
+        force_lower_nm=_tuple_floats(arm_data["force_lower_nm"], field="arm.force_lower_nm", size=dof),
+        force_upper_nm=_tuple_floats(arm_data["force_upper_nm"], field="arm.force_upper_nm", size=dof),
+        effort_limits_nm=_tuple_floats(arm_data["effort_limits_nm"], field="arm.effort_limits_nm", size=dof),
+        dynamics_profile=raw_dyn_profile,
+        dynamics=arm_dynamics,
+    )
+    if any(lo >= hi for lo, hi in zip(arm.force_lower_nm, arm.force_upper_nm, strict=True)):
+        raise ConfigError("each arm force lower bound must be below its upper bound")
+    return arm
+
+
+def _parse_gripper_profile(gripper_data: Mapping[str, Any]) -> GripperProfile:
+    geometry_pairs = gripper_data.get("excluded_geometry_pairs", [])
+    if not isinstance(geometry_pairs, list) or any(not isinstance(pair, list | tuple) for pair in geometry_pairs):
+        raise ConfigError("gripper.excluded_geometry_pairs must be a list of geometry pairs")
+    tcp_offset_raw = _tuple_floats(gripper_data["tcp_offset"], field="gripper.tcp_offset", size=6)
+    return GripperProfile(
+        adapter=str(gripper_data["adapter"]),
+        drive_joint=str(gripper_data["drive_joint"]),
+        all_joint_names=tuple(map(str, gripper_data["all_joint_names"])),
+        finger_link_names=tuple(map(str, gripper_data["finger_link_names"])),
+        open_drive=float(gripper_data["open_drive"]),
+        closed_drive=float(gripper_data["closed_drive"]),
+        open_gap_m=float(gripper_data["open_gap_m"]),
+        closed_gap_m=float(gripper_data["closed_gap_m"]),
+        kp=float(gripper_data["kp"]),
+        kv=float(gripper_data["kv"]),
+        force_lower_n=float(gripper_data["force_lower_n"]),
+        force_upper_n=float(gripper_data["force_upper_n"]),
+        damping=float(gripper_data["damping"]),
+        frictionloss=float(gripper_data["frictionloss"]),
+        real_command=_strict_bool(gripper_data["real_command"], field="gripper.real_command"),
+        feedback=_strict_bool(gripper_data["feedback"], field="gripper.feedback"),
+        closed_loop=_strict_bool(gripper_data["closed_loop"], field="gripper.closed_loop"),
+        allowed_contact_links=frozenset(map(str, gripper_data["allowed_contact_links"])),
+        tool_tip_offset_z_m=float(gripper_data["tool_tip_offset_z_m"]),
+        finger_pad_below_center_m=float(gripper_data["finger_pad_below_center_m"]),
+        finger_close_descent_m=float(gripper_data["finger_close_descent_m"]),
+        grasp_table_clearance_m=float(gripper_data["grasp_table_clearance_m"]),
+        grasp_height_extra_m=float(gripper_data["grasp_height_extra_m"]),
+        excluded_geometry_pairs=tuple(tuple(pair) for pair in geometry_pairs),
+        tcp_offset=(
+            tcp_offset_raw[0],
+            tcp_offset_raw[1],
+            tcp_offset_raw[2],
+            tcp_offset_raw[3],
+            tcp_offset_raw[4],
+            tcp_offset_raw[5],
+        ),
+    )
+
+
+@lru_cache(maxsize=32)
+def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlProfile:
+    yaml_path = root / f"assets/configs/runtime/robots/{canonical}.yaml"
+    data = _read_yaml(yaml_path)
+    _validate_finite(data)
+    dof = int(data["robot"]["dof"])
+    return _parse_arm_control_profile(data["arm"], dof=dof)
+
+
+def load_arm_control_defaults(
+    robot_key: str,
+    *,
+    asset_store: AssetStore | None = None,
+) -> ArmControlProfile:
+    """Load default arm control parameters directly from ``assets/configs/runtime/robots/<key>.yaml``."""
+    store = asset_store or discover_asset_store()
+    canonical = get_profile_key_for_robot_name(robot_key)
+    store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    return _load_arm_control_defaults_cached(store.root.resolve(), canonical)
+
+
+@lru_cache(maxsize=32)
+def _load_gripper_profile_defaults_cached(root: Path, canonical: str, rel_yaml: str) -> GripperProfile:
+    yaml_path = root / rel_yaml
+    data = _read_yaml(yaml_path)
+    _validate_finite(data)
+    if "gripper" not in data or not isinstance(data["gripper"], Mapping):
+        raise ConfigError(f"{yaml_path}: missing required 'gripper' section")
+    return _parse_gripper_profile(data["gripper"])
+
+
+def load_gripper_profile_defaults(
+    gripper: str,
+    *,
+    asset_store: AssetStore | None = None,
+) -> GripperProfile:
+    """Load default gripper parameters directly from ``assets/configs/runtime/grippers/<name>.yaml``."""
+    try:
+        canonical = resolve_end_effector_name(gripper)
+    except KeyError as exc:
+        raise ConfigError(f"unknown gripper: {gripper}") from exc
+    cap = get_end_effector_capability(canonical)
+    store = asset_store or discover_asset_store()
+    store.require(cap.overlay_yaml)
+    return _load_gripper_profile_defaults_cached(store.root.resolve(), canonical, cap.overlay_yaml)
+
+
 def load_arm_dynamics_spec(
     robot_key: str,
     *,
@@ -225,15 +340,10 @@ def load_arm_dynamics_spec(
     yaml_path = store.root / rel
     if not yaml_path.is_file():
         return None
-    data = _read_yaml(yaml_path)
-    dof = int(data["robot"]["dof"])
-    arm_data = data["arm"]
-    if "dynamics" not in arm_data:
+    arm = _load_arm_control_defaults_cached(store.root.resolve(), canonical)
+    if arm.dynamics is None:
         return None
-    profile_name = str(arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED))
-    if profile_name not in VALID_DYNAMICS_PROFILES:
-        raise ConfigError(f"{yaml_path}: arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}")
-    return profile_name, _parse_arm_dynamics(arm_data["dynamics"], dof=dof)
+    return arm.dynamics_profile, arm.dynamics
 
 
 def _build_resolved(
@@ -277,66 +387,11 @@ def _build_resolved(
         ),
         ft_sensor=resolved_ft_sensor,
     )
-    arm_data = data["arm"]
-    raw_dyn_profile = arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED)
-    if not isinstance(raw_dyn_profile, str) or raw_dyn_profile not in VALID_DYNAMICS_PROFILES:
-        raise ConfigError(f"arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}, got {raw_dyn_profile!r}")
-    arm_dynamics = _parse_arm_dynamics(arm_data["dynamics"], dof=dof) if "dynamics" in arm_data else None
-    arm = ArmControlProfile(
-        default_qpos_rad=_tuple_floats(arm_data["default_qpos_rad"], field="arm.default_qpos_rad", size=dof),
-        kp=_tuple_floats(arm_data["kp"], field="arm.kp", size=dof),
-        kv=_tuple_floats(arm_data["kv"], field="arm.kv", size=dof),
-        force_lower_nm=_tuple_floats(arm_data["force_lower_nm"], field="arm.force_lower_nm", size=dof),
-        force_upper_nm=_tuple_floats(arm_data["force_upper_nm"], field="arm.force_upper_nm", size=dof),
-        effort_limits_nm=_tuple_floats(arm_data["effort_limits_nm"], field="arm.effort_limits_nm", size=dof),
-        dynamics_profile=raw_dyn_profile,
-        dynamics=arm_dynamics,
-    )
-    if any(lo >= hi for lo, hi in zip(arm.force_lower_nm, arm.force_upper_nm, strict=True)):
-        raise ConfigError("each arm force lower bound must be below its upper bound")
+    arm = _parse_arm_control_profile(data["arm"], dof=dof)
     task_data = data["task"]
     task_name = str(task_data["name"])
     gripper_data = None if task_name == "reach" else data.get("gripper")
-    gripper = None
-    if gripper_data is not None:
-        geometry_pairs = gripper_data.get("excluded_geometry_pairs", [])
-        if not isinstance(geometry_pairs, list) or any(not isinstance(pair, list | tuple) for pair in geometry_pairs):
-            raise ConfigError("gripper.excluded_geometry_pairs must be a list of geometry pairs")
-        tcp_offset_raw = _tuple_floats(gripper_data["tcp_offset"], field="gripper.tcp_offset", size=6)
-        gripper = GripperProfile(
-            adapter=str(gripper_data["adapter"]),
-            drive_joint=str(gripper_data["drive_joint"]),
-            all_joint_names=tuple(map(str, gripper_data["all_joint_names"])),
-            finger_link_names=tuple(map(str, gripper_data["finger_link_names"])),
-            open_drive=float(gripper_data["open_drive"]),
-            closed_drive=float(gripper_data["closed_drive"]),
-            open_gap_m=float(gripper_data["open_gap_m"]),
-            closed_gap_m=float(gripper_data["closed_gap_m"]),
-            kp=float(gripper_data["kp"]),
-            kv=float(gripper_data["kv"]),
-            force_lower_n=float(gripper_data["force_lower_n"]),
-            force_upper_n=float(gripper_data["force_upper_n"]),
-            damping=float(gripper_data["damping"]),
-            frictionloss=float(gripper_data["frictionloss"]),
-            real_command=_strict_bool(gripper_data["real_command"], field="gripper.real_command"),
-            feedback=_strict_bool(gripper_data["feedback"], field="gripper.feedback"),
-            closed_loop=_strict_bool(gripper_data["closed_loop"], field="gripper.closed_loop"),
-            allowed_contact_links=frozenset(map(str, gripper_data["allowed_contact_links"])),
-            tool_tip_offset_z_m=float(gripper_data["tool_tip_offset_z_m"]),
-            finger_pad_below_center_m=float(gripper_data["finger_pad_below_center_m"]),
-            finger_close_descent_m=float(gripper_data["finger_close_descent_m"]),
-            grasp_table_clearance_m=float(gripper_data["grasp_table_clearance_m"]),
-            grasp_height_extra_m=float(gripper_data["grasp_height_extra_m"]),
-            excluded_geometry_pairs=tuple(tuple(pair) for pair in geometry_pairs),
-            tcp_offset=(
-                tcp_offset_raw[0],
-                tcp_offset_raw[1],
-                tcp_offset_raw[2],
-                tcp_offset_raw[3],
-                tcp_offset_raw[4],
-                tcp_offset_raw[5],
-            ),
-        )
+    gripper = _parse_gripper_profile(gripper_data) if gripper_data is not None else None
     task_parameters = task_data["parameters"]
     if not isinstance(task_parameters, Mapping):
         raise ConfigError("task.parameters must be a mapping")
@@ -621,8 +676,8 @@ def load_runtime_config(
 
     store = asset_store or discover_asset_store()
     canonical = get_profile_key_for_robot_name(robot_key)
-    base_paths = (
-        store.require(f"assets/configs/runtime/robots/{canonical}.yaml"),
+    robot_path = store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    shared_base_paths = (
         store.require("assets/configs/runtime/motion/default.yaml"),
         store.require("assets/configs/runtime/simulation/default.yaml"),
         store.require("assets/configs/runtime/safety/default.yaml"),
@@ -630,7 +685,41 @@ def load_runtime_config(
     task_path = store.require(f"assets/configs/runtime/tasks/{task}.yaml")
     data: dict[str, Any] = {"schema_version": 1}
     sources: list[str] = []
-    for path in base_paths:
+
+    robot_layer = _read_yaml(robot_path)
+    robot_gripper_override: Mapping[str, Any] | None = None
+    for key, value in robot_layer.items():
+        if key == "schema_version":
+            continue
+        if key == "gripper":
+            if not isinstance(value, Mapping):
+                raise ConfigError("gripper must be a mapping")
+            robot_gripper_override = value
+            continue
+        data[key] = value
+    sources.append(str(robot_path.relative_to(store.root)))
+
+    if task != "reach":
+        default_urdf = str(data.get("robot", {}).get("urdf", ""))
+        try:
+            default_ref = parse_assembly_ref(default_urdf)
+        except AssemblyError as exc:
+            raise ConfigError(str(exc)) from exc
+        default_ee = default_ref.end_effector if default_ref is not None else None
+        if default_ee is not None:
+            default_cap = get_end_effector_capability(default_ee)
+            gripper_layer = _read_yaml(store.require(default_cap.overlay_yaml))
+            if "gripper" not in gripper_layer or not isinstance(gripper_layer["gripper"], Mapping):
+                raise ConfigError(f"{default_cap.overlay_yaml}: missing required 'gripper' section")
+            merged_gripper = copy.deepcopy(dict(gripper_layer["gripper"]))
+            if robot_gripper_override is not None:
+                _merge_strict(merged_gripper, robot_gripper_override, path="gripper")
+            data["gripper"] = merged_gripper
+            sources.append(default_cap.overlay_yaml)
+        elif robot_gripper_override is not None:
+            data["gripper"] = copy.deepcopy(dict(robot_gripper_override))
+
+    for path in shared_base_paths:
         layer = _read_yaml(path)
         if "simulation" in layer and task != "reach":
             base_cap = find_end_effector_capability(data.get("gripper", {}).get("adapter"))
@@ -669,7 +758,7 @@ def load_runtime_config(
             raise ConfigError("reach task does not support a gripper overlay")
         default_adapter = str(data.get("gripper", {}).get("adapter", ""))
         cap = find_end_effector_capability(normalized_gripper)
-        if cap is None or (not cap.is_base_default_adapter and cap.overlay_yaml is None):
+        if cap is None:
             raise ConfigError(f"unknown gripper: {normalized_gripper}")
         if cap.is_base_default_adapter:
             if default_adapter != cap.adapter_key:
@@ -679,7 +768,6 @@ def load_runtime_config(
                 validate_assembly(canonical, cap.name, root=store.root)
             except AssemblyError as exc:
                 raise ConfigError(str(exc)) from exc
-            assert cap.overlay_yaml is not None
             _merge_strict(data, _read_yaml(store.require(cap.overlay_yaml)))
             sources.append(cap.overlay_yaml)
             if cap.simulation_override is not None:
