@@ -254,18 +254,31 @@ def print_sdk_sim_failures(evidence: Any, evidence_path: Path | None) -> None:
         print(f"  evidence: {evidence_path}", file=sys.stderr)
 
 
-def model_and_hashes(config: Any, calibration_path: Path | None, serial_number: str | None) -> tuple[Path, str, str]:
-    store = discover_asset_store()
-    base = resolve_robot_urdf(
-        config.robot.key,
-        config.robot.urdf,
-        assets_dir=config.robot.assets_dir,
-        store=store,
-        ft_sensor=getattr(config.robot, "ft_sensor", None),
-    )
+def nominal_calibration_sha256(robot_key: str) -> str:
+    """Return the canonical calibration hash used for nominal (uncalibrated) runs."""
+    return hashlib.sha256(f"NOMINAL:{robot_key}".encode()).hexdigest()
+
+
+def model_and_hashes(
+    config: Any,
+    calibration_path: Path | None,
+    serial_number: str | None,
+    *,
+    base_urdf: Path | None = None,
+) -> tuple[Path, str, str]:
+    if base_urdf is None:
+        store = discover_asset_store()
+        base = resolve_robot_urdf(
+            config.robot.key,
+            config.robot.urdf,
+            assets_dir=config.robot.assets_dir,
+            store=store,
+            ft_sensor=getattr(config.robot, "ft_sensor", None),
+        )
+    else:
+        base = Path(base_urdf)
     if calibration_path is None:
-        calibration_hash = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
-        return base, sha256_file(base), calibration_hash
+        return base, sha256_file(base), nominal_calibration_sha256(config.robot.key)
     calibration = load_kinematics_calibration(
         str(calibration_path),
         robot_key=config.robot.key,

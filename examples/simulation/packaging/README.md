@@ -28,7 +28,8 @@ Grasp, transport, release and return-home checks remain in place.
 | `--csv` / `--sim-report` | `sim` only: per-step execution samples (CSV) / execution report (JSON) |
 | `--position-mm` / `--speed-percent` / `--force-percent` | `sim` only: Gripper G2 / Robotiq command (target gap in mm, default 0; speed and force in %, default 50), overriding `simulation.g2.*` / `simulation.robotiq.*` |
 | `--allow-approx-motion` / `--arm-servo-delay` / `--arm-feedforward` | Same as [pick-place](../pick_place/README.md#flags) |
-| `--ip` / `--calibration` / `--confirm-real` | `sdk-sim` / `real`; see [Real robot](#real-robot) |
+| `--calibration` | Optional (`sim` / `dry-run`) / required (`sdk-sim` / `real`): per-unit kinematics calibration YAML |
+| `--ip` / `--confirm-real` | `sdk-sim` / `real`; see [Real robot](#real-robot) |
 
 ## Commands
 

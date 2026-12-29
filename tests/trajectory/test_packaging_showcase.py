@@ -704,3 +704,282 @@ def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapt
     )
     assert isinstance(ctx.arm_torque_adapter, ArmJointTorqueAdapter)
     assert ctx.arm_torque_adapter.arm_controller is ctx.arm_controller
+
+
+def _write_synthetic_calibration(
+    tmp_path: Path,
+    base_urdf: Path,
+    *,
+    robot_key: str,
+    joint_names: tuple[str, ...],
+    serial: str = "NOMINAL",
+    joint2_dx_m: float = 0.0005,
+) -> tuple[Path, str, float]:
+    import hashlib
+    import xml.etree.ElementTree as ET
+
+    import yaml
+
+    root = ET.parse(base_urdf).getroot()
+    joints_by_name = {joint.get("name"): joint for joint in root.findall("joint")}
+    joints_payload: dict[str, dict[str, float]] = {}
+    expected_joint2_x = 0.0
+    for name in joint_names:
+        origin = joints_by_name[name].find("origin")
+        xyz = [float(v) for v in (origin.get("xyz", "0 0 0") if origin is not None else "0 0 0").split()]
+        rpy = [float(v) for v in (origin.get("rpy", "0 0 0") if origin is not None else "0 0 0").split()]
+        if name == "joint2":
+            xyz[0] += joint2_dx_m
+            expected_joint2_x = xyz[0]
+        joints_payload[name] = {
+            "x": xyz[0],
+            "y": xyz[1],
+            "z": xyz[2],
+            "roll": rpy[0],
+            "pitch": rpy[1],
+            "yaw": rpy[2],
+        }
+    cal_path = tmp_path / f"{robot_key}_synthetic_cal.yaml"
+    payload = {
+        "schema_version": 1,
+        "robot_key": robot_key,
+        "serial_number": serial,
+        "units": {"position": "m", "angle": "rad"},
+        "joints": joints_payload,
+    }
+    cal_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+    digest = hashlib.sha256(cal_path.read_bytes()).hexdigest()
+    return cal_path, digest, expected_joint2_x
+
+
+def test_packaging_cli_forwards_calibration_in_sim_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ufactory.cli import packaging
+    from ufactory.manipulation.packaging import simulation
+
+    received = []
+    monkeypatch.setattr(
+        simulation, "run_packaging_simulation", lambda options, config: received.append((options, config)) or 0
+    )
+    assert packaging.main(["--mode", "sim", "--calibration", "cal.yaml"]) == 0
+    assert len(received) == 1
+    assert received[0][0].calibration == Path("cal.yaml")
+
+
+def test_packaging_sim_rejects_invalid_calibration_before_genesis(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ufactory.manipulation.packaging import simulation as pkg_sim
+    from ufactory.manipulation.packaging.scene import resolve_packaging_base_urdf
+
+    def _forbid(*_args, **_kwargs):
+        pytest.fail("Genesis must not be initialized for invalid calibration")
+
+    monkeypatch.setattr(pkg_sim, "require_genesis_capabilities", _forbid)
+    monkeypatch.setattr(pkg_sim, "GenesisRuntimeManager", _forbid)
+
+    xarm6_cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    with pytest.raises(FileNotFoundError):
+        pkg_sim.run_packaging_simulation(
+            pkg_sim.PackagingSimulationOptions(calibration=tmp_path / "missing.yaml"),
+            xarm6_cfg,
+        )
+
+    lite6_cfg = load_runtime_config("lite6", task="packaging_showcase")
+    wrong_cal, _digest, _x = _write_synthetic_calibration(
+        tmp_path,
+        Path(resolve_packaging_base_urdf(lite6_cfg)),
+        robot_key=lite6_cfg.robot.key,
+        joint_names=lite6_cfg.robot.joint_names,
+    )
+    with pytest.raises(ValueError, match="robot_key"):
+        pkg_sim.run_packaging_simulation(
+            pkg_sim.PackagingSimulationOptions(calibration=wrong_cal),
+            xarm6_cfg,
+        )
+
+
+@pytest.mark.parametrize("robot", ["xarm6", "lite6"])
+def test_packaging_sim_resolves_calibrated_glb_urdf(tmp_path: Path, robot: str) -> None:
+    import hashlib
+    import xml.etree.ElementTree as ET
+
+    from ufactory.manipulation.commands import model_and_hashes
+    from ufactory.manipulation.packaging.scene import resolve_packaging_base_urdf
+    from ufactory.manipulation.packaging.simulation import _resolve_sim_robot_model
+
+    config = load_runtime_config(robot, task="packaging_showcase")
+    base_urdf = Path(resolve_packaging_base_urdf(config))
+
+    nom_urdf, nom_hash, nom_yaml = _resolve_sim_robot_model(config, None)
+    assert nom_urdf == base_urdf
+    assert nom_hash == hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
+    assert nom_yaml is None
+
+    cal_path, expected_sha, expected_j2_x = _write_synthetic_calibration(
+        tmp_path,
+        base_urdf,
+        robot_key=config.robot.key,
+        joint_names=config.robot.joint_names,
+        joint2_dx_m=0.0005,
+    )
+    cal_urdf, cal_hash, cal_yaml = _resolve_sim_robot_model(config, cal_path)
+    shared_urdf, _shared_urdf_sha, shared_cal_hash = model_and_hashes(config, cal_path, None, base_urdf=base_urdf)
+    assert (cal_urdf, cal_hash) == (shared_urdf, shared_cal_hash)
+    assert cal_hash == expected_sha
+    assert cal_yaml == str(cal_path.resolve())
+    assert cal_urdf != base_urdf
+
+    root = ET.parse(cal_urdf).getroot()
+    joint2_origin = root.find("joint[@name='joint2']/origin")
+    assert joint2_origin is not None
+    actual_j2_x = float(joint2_origin.get("xyz", "0 0 0").split()[0])
+    assert actual_j2_x == pytest.approx(expected_j2_x)
+
+    base_visual_meshes = [mesh.get("filename", "") for mesh in ET.parse(base_urdf).getroot().findall(".//visual//mesh")]
+    visual_meshes = [mesh.get("filename", "") for mesh in root.findall(".//visual//mesh")]
+    assert visual_meshes
+    assert visual_meshes == base_visual_meshes
+    arm_visual_meshes = [
+        mesh.get("filename", "")
+        for link in root.findall("link")
+        if link.get("name") in {"link_base", *(f"link{i}" for i in range(1, config.robot.dof + 1))}
+        for mesh in link.findall("./visual//mesh")
+    ]
+    assert arm_visual_meshes
+    assert all(name.endswith(".glb") for name in arm_visual_meshes), arm_visual_meshes
+
+
+def test_packaging_sim_body_wires_calibration_to_gate_and_context(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import hashlib
+
+    from ufactory.manipulation import commands as manip_commands
+    from ufactory.manipulation.packaging import simulation as pkg_sim
+    from ufactory.manipulation.packaging.scene import make_layout, resolve_packaging_base_urdf
+    from ufactory.trajectory import preflight as preflight_mod
+
+    config = load_runtime_config("xarm6", task="packaging_showcase")
+    base_urdf = Path(resolve_packaging_base_urdf(config))
+    cal_path, expected_sha, _ = _write_synthetic_calibration(
+        tmp_path,
+        base_urdf,
+        robot_key=config.robot.key,
+        joint_names=config.robot.joint_names,
+    )
+    cal_urdf, _cal_hash, cal_yaml_path = pkg_sim._resolve_sim_robot_model(config, cal_path)
+    layout = make_layout(runtime_config=config)
+
+    captured: dict[str, object] = {}
+
+    class _FakeArray:
+        def __init__(self, values: np.ndarray) -> None:
+            self._values = values
+
+        def detach(self) -> _FakeArray:
+            return self
+
+        def cpu(self) -> _FakeArray:
+            return self
+
+        def numpy(self) -> np.ndarray:
+            return self._values
+
+        def __getitem__(self, idx):
+            return _FakeArray(self._values[idx])
+
+    class _FakeLink:
+        def __init__(self, pos: list[float]) -> None:
+            self._pos = pos
+
+        def get_pos(self) -> list[list[float]]:
+            return [self._pos]
+
+    class _FakeGate:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        def preflight(self, _program, *, executor: str):
+            del executor
+            return SimpleNamespace(passed=False, to_dict=lambda: {"passed": False})
+
+    def _fake_build_scene(*_args, robot_urdf_path=None, **_kwargs):
+        captured["scene_urdf_path"] = robot_urdf_path
+        fake_robot = SimpleNamespace(_ufactory_model_path=robot_urdf_path)
+        return SimpleNamespace(), fake_robot, SimpleNamespace(), layout
+
+    def _fake_init_robot(robot, _layout, _scene, *, kinematics_yaml_path=None, calibration_sha256=None, **_kwargs):
+        captured["init_yaml_path"] = kinematics_yaml_path
+        captured["init_cal_sha256"] = calibration_sha256
+        return pkg_sim.ShowcaseRobotCtx(
+            ik_link=_FakeLink([0.0, 0.0, 0.3]),
+            left_finger=_FakeLink([0.0, 0.04, 0.1]),
+            right_finger=_FakeLink([0.0, -0.04, 0.1]),
+            arm_dof_idx=list(range(6)),
+            gripper_dof_idx=[6],
+            all_gripper_dof_idx=[6],
+            down_quat=np.array([[1.0, 0.0, 0.0, 0.0]]),  # type: ignore[arg-type]
+            home_pos=[0.0, 0.0, 0.3],
+            home_qpos_saved=_FakeArray(np.zeros((1, 7), dtype=np.float64)),  # type: ignore[arg-type]
+            kinematics_yaml_path=kinematics_yaml_path,
+            calibration_sha256=calibration_sha256,
+        )
+
+    def _fake_create_gate(_cfg, **kwargs):
+        captured.setdefault("gate_cal_sha256", []).append(kwargs["calibration_sha256"])  # type: ignore[attr-defined]
+        return _FakeGate(**kwargs)
+
+    captured_traj_ctx: list[TrajSceneContext] = []
+    orig_traj_ctx = pkg_sim.trajectory_context
+
+    def _spy_traj_ctx(*args, **kwargs):
+        ctx = orig_traj_ctx(*args, **kwargs)
+        captured_traj_ctx.append(ctx)
+        return ctx
+
+    monkeypatch.setattr(pkg_sim, "build_packaging_scene", _fake_build_scene)
+    monkeypatch.setattr(pkg_sim, "init_showcase_robot", _fake_init_robot)
+    monkeypatch.setattr(pkg_sim, "hold_robot_home", lambda *_a, **_kw: None)
+    monkeypatch.setattr(pkg_sim, "prepare_packaging_cycle", lambda *_a, **_kw: None)
+    monkeypatch.setattr(pkg_sim, "trajectory_context", _spy_traj_ctx)
+    monkeypatch.setattr(pkg_sim, "compile_cartesian_program_to_joint_stream", lambda prog, _ctx: prog)
+    monkeypatch.setattr(manip_commands, "build_packaging_backends", lambda *_a, **_kw: (object(), object()))
+    monkeypatch.setattr(preflight_mod, "create_safety_gate", _fake_create_gate)
+
+    options = pkg_sim.PackagingSimulationOptions(calibration=cal_path, executor="servo_cartesian")
+    rc = pkg_sim._run_packaging_sim_body(
+        options,
+        config,
+        robot_urdf_path=cal_urdf,
+        calibration_sha256=expected_sha,
+        kinematics_yaml_path=cal_yaml_path,
+    )
+    out = capsys.readouterr().out
+    assert rc == 1  # stubbed preflight returns passed=False
+    assert f"calibration={cal_yaml_path} sha256={expected_sha[:12]}" in out
+    assert captured["scene_urdf_path"] == str(cal_urdf)
+    assert captured["init_yaml_path"] == cal_yaml_path
+    assert captured["init_cal_sha256"] == expected_sha
+    assert captured_traj_ctx[0].kinematics_yaml_path == cal_yaml_path
+    assert captured["gate_cal_sha256"] == [expected_sha]
+
+    # Direct callers leaving calibration_sha256=None fall back to the NOMINAL hash.
+    nominal_ctx = _fake_init_robot(
+        SimpleNamespace(_ufactory_model_path=str(base_urdf)),
+        layout,
+        SimpleNamespace(),
+        kinematics_yaml_path=None,
+        calibration_sha256=None,
+    )
+    pkg_sim.run_pick_place_cycle(
+        SimpleNamespace(),
+        SimpleNamespace(_ufactory_model_path=str(base_urdf)),
+        SimpleNamespace(),
+        layout,
+        ctx=nominal_ctx,
+        robot_key=config.robot.key,
+        executor="servo_cartesian",
+        runtime_config=config,
+    )
+    expected_nominal = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
+    assert captured["gate_cal_sha256"] == [expected_sha, expected_nominal]

@@ -25,7 +25,8 @@
 | `--csv` / `--sim-report` | 仅 `sim`：逐步执行采样（CSV）/ 执行报告（JSON） |
 | `--position-mm` / `--speed-percent` / `--force-percent` | 仅 `sim`：Gripper G2 / Robotiq 指令（目标开口 mm，默认 0；速度与力 %，默认 50），覆盖 `simulation.g2.*` / `simulation.robotiq.*` |
 | `--allow-approx-motion` / `--arm-servo-delay` / `--arm-feedforward` | 含义与[抓放](../pick_place/README_zh.md#参数)相同 |
-| `--ip` / `--calibration` / `--confirm-real` | `sdk-sim` / `real` 使用；见[真机](#真机) |
+| `--calibration` | 可选（`sim` / `dry-run`）/ 必选（`sdk-sim` / `real`）：逐台运动学标定 YAML |
+| `--ip` / `--confirm-real` | `sdk-sim` / `real` 使用；见[真机](#真机) |
 
 ## 运行指令
 

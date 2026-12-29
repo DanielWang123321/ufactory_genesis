@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Aligned `LITE6_KV` (`ufactory/robots/runtime.py`) and `_LITE6_GRIPPER_CAPABILITY` (`ufactory/robots/capabilities.py`) with `assets/configs/runtime/robots/lite6.yaml` (`arm.kv` wrist `[4.0, 8.0, 4.0]`, gripper `kp=700.0`, `kv=20.0`, `force=±3.0 N`), threaded `runtime_config` through `build_scene()` / `_build_ik_scene()` and `trajectory_context()` via `resolve_gripper_control_params()` so `pick-place` and `packaging` share identical control parameters and honor `--config` gain overrides, and added cross-source control-parameter parity tests.
+- Wired `--calibration` through `ufactory-packaging-showcase --mode sim` (`ufactory/cli/packaging.py`, `ufactory/manipulation/commands.py`, `ufactory/manipulation/packaging/{scene,simulation}.py`) instead of silently ignoring it: extracted `resolve_packaging_base_urdf()` to preserve GLB visuals (including Lite6), added `nominal_calibration_sha256()` and `base_urdf` support to `model_and_hashes()` to share fail-fast calibration loading and URDF patching before initializing Genesis, thread `kinematics_yaml_path` and real `calibration_sha256` (with `NOMINAL:<robot_key>` fallback replacing `"0" * 64`) into `TrajSceneContext` and `SafetyGate`, updated bilingual packaging docs, and added CPU calibration wiring tests.
 
 ## [0.4.1] — 2026-12-25
 

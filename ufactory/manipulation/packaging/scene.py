@@ -223,6 +223,21 @@ def _add_packaging_robot(scene: Any, layout: PackagingSceneLayout, urdf_path: st
         return scene.add_entity(robot_morph, surface=glb_view_surface())
 
 
+def resolve_packaging_base_urdf(config: Any) -> str:
+    """Resolve the GLB-visual composed base URDF path for packaging showcase."""
+    if config.gripper is None:
+        raise ValueError(f"{config.robot.key} packaging showcase requires a configured gripper")
+    adapter_name = config.gripper.adapter
+    end_effector = (
+        "lite6_gripper"
+        if adapter_name == "lite6"
+        else adapter_name
+        if adapter_name in {"robotiq_2f_85", "robotiq_2f_140"}
+        else "gripper_g2"
+    )
+    return compose_robot_urdf(config.robot.key, end_effector, ft_sensor=config.robot.ft_sensor)
+
+
 def build_packaging_scene(
     table_top_z: float = DEFAULT_TABLE_TOP_Z,
     *,
@@ -288,18 +303,7 @@ def build_packaging_scene(
     add_table(scene, layout)
     add_cardboard_box(scene, layout)
 
-    if robot_urdf_path is None:
-        adapter_name = config.gripper.adapter
-        end_effector = (
-            "lite6_gripper"
-            if adapter_name == "lite6"
-            else adapter_name
-            if adapter_name in {"robotiq_2f_85", "robotiq_2f_140"}
-            else "gripper_g2"
-        )
-        urdf_path = compose_robot_urdf(config.robot.key, end_effector, ft_sensor=config.robot.ft_sensor)
-    else:
-        urdf_path = robot_urdf_path
+    urdf_path = resolve_packaging_base_urdf(config) if robot_urdf_path is None else robot_urdf_path
     robot = _add_packaging_robot(scene, layout, urdf_path)
     robot._ufactory_model_path = str(urdf_path)
 

@@ -118,6 +118,7 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
         arm_feedforward=bool(args.arm_feedforward),
         collision_sensitivity=int(args.collision_sensitivity),
         collision_rebound=bool(args.collision_rebound),
+        calibration=args.calibration,
     )
     return run_packaging_simulation(options, config)
 

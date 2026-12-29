@@ -41,6 +41,7 @@ from ufactory.manipulation.packaging.scene import (
     ROBOT_BASE_YAW_DEG,
     build_packaging_scene,
     make_layout,
+    resolve_packaging_base_urdf,
 )
 from ufactory.robots.capabilities import (
     find_end_effector_capability,
@@ -109,6 +110,22 @@ class ShowcaseRobotCtx:
     arm_torque_adapter: object | None = None
     left_contact_sensor: object | None = None
     right_contact_sensor: object | None = None
+    kinematics_yaml_path: str | None = None
+    calibration_sha256: str | None = None
+
+
+def _resolve_sim_robot_model(config: Any, calibration: Path | None) -> tuple[Path, str, str | None]:
+    from ufactory.manipulation.commands import model_and_hashes
+
+    base_urdf = Path(resolve_packaging_base_urdf(config))
+    urdf_path, _urdf_hash, calibration_hash = model_and_hashes(
+        config,
+        calibration,
+        None,
+        base_urdf=base_urdf,
+    )
+    yaml_path = None if calibration is None else str(Path(calibration).expanduser().resolve())
+    return urdf_path, calibration_hash, yaml_path
 
 
 def _scale_steps(steps: int, speed: float) -> int:
@@ -293,6 +310,8 @@ def init_showcase_robot(
     dynamics_profile: str | None = None,
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
+    kinematics_yaml_path: str | None = None,
+    calibration_sha256: str | None = None,
 ) -> ShowcaseRobotCtx:
     """Apply PD gains, set home qpos via IK, and prime finger geometry."""
     if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
@@ -445,6 +464,8 @@ def init_showcase_robot(
         arm_torque_adapter=arm_torque_adapter,
         left_contact_sensor=left_contact_sensor,
         right_contact_sensor=right_contact_sensor,
+        kinematics_yaml_path=kinematics_yaml_path,
+        calibration_sha256=calibration_sha256,
     )
 
 
@@ -707,6 +728,7 @@ def trajectory_context(
         obj_pos_base=task_layout.object_position_m,
         place_pos_base=task_layout.target_position_m,
         robot_urdf_path=getattr(robot, "_ufactory_model_path", ""),
+        kinematics_yaml_path=getattr(ctx, "kinematics_yaml_path", None),
         g2_settings=config.simulation.g2,
         sim_gripper=getattr(ctx, "sim_gripper", None),
         g2_controller=ctx.g2_controller,
@@ -820,7 +842,7 @@ def run_pick_place_cycle(
         program = _with_sim_release_timing(program, speed=speed, task_layout=task_layout)
 
     # Preflight the exact built model and executable program.
-    from ufactory.manipulation.commands import build_packaging_backends, write_json
+    from ufactory.manipulation.commands import build_packaging_backends, nominal_calibration_sha256, write_json
     from ufactory.manipulation.packaging.core import packaging_scene_sha256
     from ufactory.trajectory.g2_replay import save_sim_report
     from ufactory.trajectory.preflight import create_safety_gate
@@ -831,11 +853,12 @@ def run_pick_place_cycle(
         urdf,
         calibrated_g2=(ctx.g2_controller is not None or ctx.robotiq_controller is not None),
     )
+    calibration_hash = getattr(ctx, "calibration_sha256", None) or nominal_calibration_sha256(config.robot.key)
     gate = create_safety_gate(
         config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256="0" * 64,
+        calibration_sha256=calibration_hash,
         scene_sha256=packaging_scene_sha256(config),
         urdf_path=urdf,
     )
@@ -951,6 +974,7 @@ class PackagingSimulationOptions:
     arm_feedforward: bool = False
     collision_sensitivity: int = 0
     collision_rebound: bool = False
+    calibration: Path | None = None
 
 
 def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config) -> int:
@@ -970,16 +994,38 @@ def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config
         if getattr(runtime_config.simulation, sim_section).speed_percent <= 0:
             label = "Robotiq" if sim_section == "robotiq" else "G2"
             raise ValueError(f"automatic {label} manipulation requires speed_percent > 0")
+    urdf_path, calibration_sha256, kinematics_yaml_path = _resolve_sim_robot_model(runtime_config, options.calibration)
     require_genesis_capabilities(_genesis(), pbr=True, deferred_viewer=True)
     with GenesisRuntimeManager(runtime_config.simulation):
-        return _run_packaging_sim_body(options, runtime_config)
+        return _run_packaging_sim_body(
+            options,
+            runtime_config,
+            robot_urdf_path=urdf_path,
+            calibration_sha256=calibration_sha256,
+            kinematics_yaml_path=kinematics_yaml_path,
+        )
 
 
 def _cycle_path(path: Path | None, cycle: int, limit: int) -> Path | None:
     return path.with_name(f"{path.stem}.cycle-{cycle}{path.suffix}") if path is not None and limit > 1 else path
 
 
-def _run_packaging_sim_body(args: PackagingSimulationOptions, runtime_config) -> int:
+def _run_packaging_sim_body(
+    args: PackagingSimulationOptions,
+    runtime_config,
+    *,
+    robot_urdf_path: Path | None = None,
+    calibration_sha256: str | None = None,
+    kinematics_yaml_path: str | None = None,
+) -> int:
+    if robot_urdf_path is None:
+        robot_urdf_path, calibration_sha256, kinematics_yaml_path = _resolve_sim_robot_model(
+            runtime_config, args.calibration
+        )
+    elif calibration_sha256 is None:
+        from ufactory.manipulation.commands import nominal_calibration_sha256
+
+        calibration_sha256 = nominal_calibration_sha256(runtime_config.robot.key)
     table_top_z = (
         args.table_height if args.table_height is not None else make_layout(runtime_config=runtime_config).table_top_z
     )
@@ -988,11 +1034,14 @@ def _run_packaging_sim_body(args: PackagingSimulationOptions, runtime_config) ->
         sim_dt=1.0 / float(runtime_config.simulation.rate_hz),
         build_scene=True,
         show_viewer=False,
+        robot_urdf_path=str(robot_urdf_path),
         runtime_config=runtime_config,
     )
 
     print(f"{runtime_config.robot.key} packaging showcase — Ctrl+C to exit")
     print(f"  simulation.backend={runtime_config.simulation.backend}")
+    if kinematics_yaml_path is not None:
+        print(f"  calibration={kinematics_yaml_path} sha256={calibration_sha256[:12]}")
     cycle_limit = _cycle_limit(args.cycles)
     task_layout = packaging_layout(runtime_config)
     print(f"  table_top_z={layout.table_top_z:.2f}m  speed={args.speed}  cycles={cycle_limit}")
@@ -1006,6 +1055,8 @@ def _run_packaging_sim_body(args: PackagingSimulationOptions, runtime_config) ->
         arm_feedforward=bool(args.arm_feedforward),
         collision_sensitivity=int(args.collision_sensitivity),
         collision_rebound=bool(args.collision_rebound),
+        kinematics_yaml_path=kinematics_yaml_path,
+        calibration_sha256=calibration_sha256,
     )
     hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, args.speed))
 
