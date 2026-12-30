@@ -44,7 +44,7 @@ from ufactory.config.models import (
     resolve_manipulation_object_spec,
     resolve_pick_place_object_spec,
 )
-from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
+from ufactory.config.safety_limits import SafetyLimits
 
 __all__ = [
     "ArmControlProfile",
@@ -52,7 +52,6 @@ __all__ = [
     "AssetLayoutError",
     "AssetLocator",
     "CarrierProfile",
-    "CollisionExemption",
     "ConfigError",
     "DYNAMICS_PROFILE_COMPENSATED",
     "DYNAMICS_PROFILE_RAW",
@@ -71,7 +70,7 @@ __all__ = [
     "ResolvedRuntimeConfig",
     "RobotSpec",
     "RobotiqSimulationConfig",
-    "SafetyPolicy",
+    "SafetyLimits",
     "SimulationConfig",
     "TaskProfile",
     "VALID_DYNAMICS_PROFILES",

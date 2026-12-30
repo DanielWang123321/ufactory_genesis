@@ -7,23 +7,22 @@ import pytest
 import ufactory.safety as safety
 import ufactory.safety.clock as clock_module
 from ufactory.safety import (
-    CollisionExemption,
     FaultClass,
     SafetyCheckItem,
-    SafetyPolicy,
-    SafetyViolation,
+    SafetyFailure,
+    SafetyFailureKind,
+    SafetyLimits,
     TrajectoryCheckReport,
-    ViolationType,
 )
 
 
 def test_domain_models_validate_and_serialize():
-    violation = SafetyViolation(ViolationType.TIMING, "run", "late", fault_class=FaultClass.PAUSE, actual=1, limit=2)
+    failure = SafetyFailure(SafetyFailureKind.TIMING, "run", "late", fault_class=FaultClass.PAUSE, actual=1, limit=2)
     check = SafetyCheckItem("timing", False, 1, 0.1, {"late": True})
-    report = TrajectoryCheckReport(1, False, "p", "robot", "servo_j", "c", "u", "k", "s", (check,), (violation,))
-    assert report.to_dict()["violations"][0]["fault_class"] == "pause"
+    report = TrajectoryCheckReport(1, False, "p", "robot", "servo_j", "c", "u", "k", "s", (check,), (failure,))
+    assert report.to_dict()["failures"][0]["fault_class"] == "pause"
     with pytest.raises(ValueError, match="finite"):
-        SafetyViolation(ViolationType.TIMING, "run", "bad", actual=math.inf)
+        SafetyFailure(SafetyFailureKind.TIMING, "run", "bad", actual=math.inf)
     with pytest.raises(ValueError, match="metrics"):
         SafetyCheckItem("bad", True, -1)
     with pytest.raises(ValueError, match="does not match"):
@@ -43,15 +42,9 @@ def test_domain_models_validate_and_serialize():
         {"max_ik_jump_rad": math.nan},
     ],
 )
-def test_safety_policy_rejects_invalid_values(kwargs):
+def test_safety_limits_rejects_invalid_values(kwargs):
     with pytest.raises(ValueError):
-        SafetyPolicy(**kwargs)
-
-
-def test_collision_exemption_is_pair_order_independent_and_exact():
-    exemption = CollisionExemption("a", "b", "grasp", "known", "u", "0.2.6")
-    assert exemption.matches("b", "a", "grasp", "u")
-    assert not exemption.matches("a", "b", "place", "u")
+        SafetyLimits(**kwargs)
 
 
 def test_system_clock_uses_monotonic_ns_and_never_negative_sleep(monkeypatch):

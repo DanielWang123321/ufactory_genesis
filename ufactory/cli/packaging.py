@@ -49,6 +49,9 @@ from ufactory.manipulation.commands import (
     shutdown_real_gripper,
 )
 from ufactory.manipulation.commands import (
+    print_failure_summary as _print_failure_summary,
+)
+from ufactory.manipulation.commands import (
     print_ik_compile_complete as _print_ik_compile_complete,
 )
 from ufactory.manipulation.commands import (
@@ -59,9 +62,6 @@ from ufactory.manipulation.commands import (
 )
 from ufactory.manipulation.commands import (
     print_trajectory_check_start as _print_trajectory_check_start,
-)
-from ufactory.manipulation.commands import (
-    print_violation_summary as _print_violation_summary,
 )
 from ufactory.manipulation.commands import (
     read_q as _read_q,
@@ -405,7 +405,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         create_safety_gate=create_safety_gate,
         print_trajectory_check_start=_print_trajectory_check_start,
         print_trajectory_check_complete=_print_trajectory_check_complete,
-        print_violation_summary=_print_violation_summary,
+        print_failure_summary=_print_failure_summary,
         write_json=_write_json,
         read_tcp_offset=read_tcp_offset,
         check_controller_tcp_offset=check_controller_tcp_offset,

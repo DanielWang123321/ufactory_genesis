@@ -13,8 +13,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from ufactory.config.safety_policy import CollisionExemption as CollisionExemption
-from ufactory.config.safety_policy import SafetyPolicy as SafetyPolicy
+from ufactory.config.safety_limits import SafetyLimits as SafetyLimits
 
 
 class FaultClass(StrEnum):
@@ -24,7 +23,7 @@ class FaultClass(StrEnum):
     STOP = "stop"
 
 
-class ViolationType(StrEnum):
+class SafetyFailureKind(StrEnum):
     INVALID_INPUT = "invalid_input"
     JOINT_LIMIT = "joint_limit"
     WORKSPACE = "workspace"
@@ -44,10 +43,10 @@ class ViolationType(StrEnum):
 
 
 @dataclass(frozen=True)
-class SafetyViolation:
+class SafetyFailure:
     """One machine-readable trajectory-check or runtime safety failure."""
 
-    type: ViolationType
+    type: SafetyFailureKind
     stage: str
     message: str
     fault_class: FaultClass = FaultClass.STOP
@@ -61,7 +60,7 @@ class SafetyViolation:
         for name in ("actual", "limit"):
             value = getattr(self, name)
             if value is not None and not math.isfinite(float(value)):
-                raise ValueError(f"SafetyViolation.{name} must be finite")
+                raise ValueError(f"SafetyFailure.{name} must be finite")
 
 
 @dataclass(frozen=True)
@@ -94,14 +93,13 @@ class TrajectoryCheckReport:
     calibration_sha256: str
     scene_sha256: str
     checks: tuple[SafetyCheckItem, ...]
-    violations: tuple[SafetyViolation, ...]
+    failures: tuple[SafetyFailure, ...]
     warnings: tuple[str, ...] = ()
-    exemption_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        expected = not self.violations and all(check.passed for check in self.checks)
+        expected = not self.failures and all(check.passed for check in self.checks)
         if self.passed != expected:
-            raise ValueError("TrajectoryCheckReport.passed does not match checks and violations")
+            raise ValueError("TrajectoryCheckReport.passed does not match checks and failures")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -124,20 +122,19 @@ class TrajectoryCheckReport:
                 }
                 for check in self.checks
             ],
-            "violations": [
+            "failures": [
                 {
-                    "type": violation.type.value,
-                    "stage": violation.stage,
-                    "message": violation.message,
-                    "fault_class": violation.fault_class.value,
-                    "sample_index": violation.sample_index,
-                    "joint": violation.joint,
-                    "link": violation.link,
-                    "actual": violation.actual,
-                    "limit": violation.limit,
+                    "type": failure.type.value,
+                    "stage": failure.stage,
+                    "message": failure.message,
+                    "fault_class": failure.fault_class.value,
+                    "sample_index": failure.sample_index,
+                    "joint": failure.joint,
+                    "link": failure.link,
+                    "actual": failure.actual,
+                    "limit": failure.limit,
                 }
-                for violation in self.violations
+                for failure in self.failures
             ],
             "warnings": list(self.warnings),
-            "exemption_ids": list(self.exemption_ids),
         }

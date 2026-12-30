@@ -58,23 +58,23 @@ PD_TRACKING_REF_GRAVITY_FRACTION = 0.25
 
 
 @dataclass(frozen=True)
-class PdHoldGateDecision:
+class PdHoldCheckResult:
     block_hardware: bool
     reason: str
     tracking_limited_joints: tuple[int, ...] = ()
     ref_gravity_theory: FloatArray | None = None
 
 
-def evaluate_pd_hold_gate(
+def evaluate_pd_hold_check(
     genesis_sample: GenesisDynamicsSample,
     target_q: FloatArray,
     *,
     runtime_profile: RobotRuntimeProfile,
     reference: Any | None = None,
-) -> PdHoldGateDecision:
+) -> PdHoldCheckResult:
     """Return whether Genesis PD-hold failure should block real-robot motion."""
     if genesis_sample.settled and not genesis_sample.saturated:
-        return PdHoldGateDecision(block_hardware=False, reason="ok")
+        return PdHoldCheckResult(block_hardware=False, reason="ok")
 
     target = np.asarray(target_q, dtype=np.float64).reshape(-1)
     limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
@@ -84,14 +84,14 @@ def evaluate_pd_hold_gate(
     saturated_mask = np.abs(tau) >= limits * SATURATION_MARGIN
     if not saturated_mask.any() or reference is None:
         reason = "not_settled" if not genesis_sample.settled else "saturated"
-        return PdHoldGateDecision(block_hardware=True, reason=reason)
+        return PdHoldCheckResult(block_hardware=True, reason=reason)
 
     try:
         ref_at_actual = np.asarray(reference.gravity(q_actual), dtype=np.float64).reshape(-1)
         ref_at_target = np.asarray(reference.gravity(target), dtype=np.float64).reshape(-1)
     except Exception:
         reason = "not_settled" if not genesis_sample.settled else "saturated"
-        return PdHoldGateDecision(block_hardware=True, reason=reason)
+        return PdHoldCheckResult(block_hardware=True, reason=reason)
 
     tracking_limited: list[int] = []
     for i in range(len(limits)):
@@ -107,7 +107,7 @@ def evaluate_pd_hold_gate(
     if saturated_indices and saturated_indices == set(tracking_limited):
         worst_idx = int(np.argmax(per_joint_pos_err))
         if worst_idx in tracking_limited and per_joint_pos_err[worst_idx] > POS_ERR_TOL:
-            return PdHoldGateDecision(
+            return PdHoldCheckResult(
                 block_hardware=False,
                 reason="pd_tracking_saturation",
                 tracking_limited_joints=tuple(tracking_limited),
@@ -115,12 +115,12 @@ def evaluate_pd_hold_gate(
             )
 
     reason = "not_settled" if not genesis_sample.settled else "saturated"
-    return PdHoldGateDecision(block_hardware=True, reason=reason)
+    return PdHoldCheckResult(block_hardware=True, reason=reason)
 
 
 def genesis_sample_for_torque_compare(
     genesis_sample: GenesisDynamicsSample,
-    gate: PdHoldGateDecision,
+    gate: PdHoldCheckResult,
 ) -> GenesisDynamicsSample:
     """Use ref_G(q_target) as theory torque when PD saturation is tracking-limited."""
     from dataclasses import replace

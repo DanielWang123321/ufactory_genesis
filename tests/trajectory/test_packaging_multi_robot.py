@@ -160,7 +160,7 @@ def test_servo_cartesian_packaging_trajectory_check_passes_for_all_robots(robot:
 
     report = gate.check_trajectory(program, executor="servo_cartesian")
 
-    assert report.passed, [violation.message for violation in report.violations[:10]]
+    assert report.passed, [violation.message for violation in report.failures[:10]]
 
 
 @pytest.mark.parametrize(
@@ -401,8 +401,8 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_trajectory_c
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_cartesian")
-    assert report.passed, [violation.message for violation in report.violations[:10]]
-    assert report.violations == ()
+    assert report.passed, [violation.message for violation in report.failures[:10]]
+    assert report.failures == ()
 
 
 def test_packaging_tcp_offset_and_clearance_overrides_update_layout_program_and_hash() -> None:

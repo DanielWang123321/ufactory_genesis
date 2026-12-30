@@ -204,7 +204,7 @@ def test_analyze_reference_vs_real_uses_scaled_limits():
 def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
     """Regression: pose 4 saturated pd_hold_tau on J4 while ref_G stays ~1 Nm."""
     from ufactory.dynamics.analysis import (
-        evaluate_pd_hold_gate,
+        evaluate_pd_hold_check,
         genesis_sample_for_torque_compare,
     )
 
@@ -229,7 +229,7 @@ def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
         dtype=np.float64,
     )
 
-    gate = evaluate_pd_hold_gate(sample, target_q, runtime_profile=runtime, reference=reference)
+    gate = evaluate_pd_hold_check(sample, target_q, runtime_profile=runtime, reference=reference)
     assert gate.block_hardware is False
     assert gate.reason == "pd_tracking_saturation"
     assert gate.tracking_limited_joints == (3,)
@@ -316,9 +316,9 @@ def test_build_dynamics_sample_evaluates_current_friction_band():
     assert any("Kt*I friction band" in w for w in sample_bad.static_warnings)
 
 
-def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
+def test_evaluate_pd_hold_check_ok_and_all_block_cases():
     from ufactory.dynamics.analysis import (
-        evaluate_pd_hold_gate,
+        evaluate_pd_hold_check,
         genesis_sample_for_torque_compare,
     )
 
@@ -338,7 +338,7 @@ def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
         pos_err=0.0,
         vel_mag=0.0,
     )
-    ok_gate = evaluate_pd_hold_gate(ok_sample, target_q, runtime_profile=runtime, reference=None)
+    ok_gate = evaluate_pd_hold_check(ok_sample, target_q, runtime_profile=runtime, reference=None)
     assert ok_gate.block_hardware is False
     assert ok_gate.reason == "ok"
 
@@ -354,7 +354,7 @@ def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
         pos_err=0.01,
         vel_mag=0.0,
     )
-    g1 = evaluate_pd_hold_gate(unsettled, target_q, runtime_profile=runtime, reference=None)
+    g1 = evaluate_pd_hold_check(unsettled, target_q, runtime_profile=runtime, reference=None)
     assert g1.block_hardware is True and g1.reason == "not_settled"
 
     # Case 2: saturated, reference=None
@@ -373,13 +373,13 @@ def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
         pos_err=0.08,
         vel_mag=0.0,
     )
-    g2 = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=None)
+    g2 = evaluate_pd_hold_check(saturated, target_q, runtime_profile=runtime, reference=None)
     assert g2.block_hardware is True and g2.reason == "saturated"
 
     # Case 3: saturated, reference.gravity raises
     bad_ref = MagicMock()
     bad_ref.gravity.side_effect = RuntimeError("ref unavailable")
-    g3 = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=bad_ref)
+    g3 = evaluate_pd_hold_check(saturated, target_q, runtime_profile=runtime, reference=bad_ref)
     assert g3.block_hardware is True and g3.reason == "saturated"
 
     # Case 4a: saturated joint has high true gravity (|ref_G| >= limits * 0.25)
@@ -387,7 +387,7 @@ def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
     high_g = np.zeros(5, dtype=np.float64)
     high_g[3] = limits[3] * 0.5
     high_g_ref.gravity.return_value = high_g
-    g4a = evaluate_pd_hold_gate(saturated, target_q, runtime_profile=runtime, reference=high_g_ref)
+    g4a = evaluate_pd_hold_check(saturated, target_q, runtime_profile=runtime, reference=high_g_ref)
     assert g4a.block_hardware is True and g4a.reason == "saturated"
     assert genesis_sample_for_torque_compare(saturated, g4a) is saturated
 
@@ -407,5 +407,5 @@ def test_evaluate_pd_hold_gate_ok_and_all_block_cases():
     )
     low_g_ref = MagicMock()
     low_g_ref.gravity.return_value = np.zeros(5, dtype=np.float64)
-    g4b = evaluate_pd_hold_gate(saturated_other_worst, target_q, runtime_profile=runtime, reference=low_g_ref)
+    g4b = evaluate_pd_hold_check(saturated_other_worst, target_q, runtime_profile=runtime, reference=low_g_ref)
     assert g4b.block_hardware is True and g4b.reason == "saturated"

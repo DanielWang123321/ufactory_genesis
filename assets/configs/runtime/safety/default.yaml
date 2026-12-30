@@ -15,4 +15,3 @@ safety:
   feedback_stale_periods: 2.0
   require_kinematics: true
   require_collision: true
-  exemptions: []

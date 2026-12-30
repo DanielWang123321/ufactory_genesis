@@ -146,13 +146,13 @@ def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ct
         calibration_sha256="0" * 64,
         scene_sha256="0" * 64,
     )
-    timeline, violations = gate._build_timeline(program)
-    assert timeline is not None and not violations, violations
+    timeline, failures = gate._build_timeline(program)
+    assert timeline is not None and not failures, failures
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
     assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
     report = gate.check_trajectory(program, executor="servo_cartesian")
-    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
+    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.failures]
 
 
 def _fresh_mirror(ctx, program) -> TrajKinematicMirror:

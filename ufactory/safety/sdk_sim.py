@@ -15,7 +15,7 @@ import numpy as np
 
 from ufactory.kinematics.orientation import quat_angle_rad as _quaternion_angle
 from ufactory.safety.interfaces import CollisionBackend, CollisionResult, KinematicsBackend
-from ufactory.safety.models import SafetyPolicy
+from ufactory.safety.models import SafetyLimits
 from ufactory.types import FloatArray
 
 SDK_SIMULATION_EVIDENCE_MAX_AGE_S = 300.0
@@ -64,7 +64,7 @@ def validate_sdk_simulation(
     shadow_joint_stream_rad: FloatArray,
     firmware_joint_stream_rad: FloatArray,
     stages: tuple[str, ...],
-    policy: SafetyPolicy,
+    limits: SafetyLimits,
     kinematics: KinematicsBackend,
     collision: CollisionBackend,
     allowed_collision: Callable[[CollisionResult, str], bool] | None = None,
@@ -116,16 +116,16 @@ def validate_sdk_simulation(
     min_distance = math.inf
     if not failures:
         max_joint_error = float(np.max(np.abs(firmware - shadow), initial=0.0))
-        if not self_motion_allowed and max_joint_error > policy.max_shadow_joint_error_rad:
+        if not self_motion_allowed and max_joint_error > limits.max_shadow_joint_error_rad:
             failures.append(
                 f"firmware/shadow joint error {max_joint_error:.6g} rad exceeds "
-                f"{policy.max_shadow_joint_error_rad:.6g} rad"
+                f"{limits.max_shadow_joint_error_rad:.6g} rad"
             )
         if (joint_lower_rad is None) != (joint_upper_rad is None):
             failures.append("joint_lower_rad and joint_upper_rad must both be provided")
         elif joint_lower_rad is not None and joint_upper_rad is not None:
-            lower = np.asarray(joint_lower_rad, dtype=np.float64).reshape(-1) + policy.joint_limit_margin_rad
-            upper = np.asarray(joint_upper_rad, dtype=np.float64).reshape(-1) - policy.joint_limit_margin_rad
+            lower = np.asarray(joint_lower_rad, dtype=np.float64).reshape(-1) + limits.joint_limit_margin_rad
+            upper = np.asarray(joint_upper_rad, dtype=np.float64).reshape(-1) - limits.joint_limit_margin_rad
             if lower.shape != (shadow.shape[1],) or upper.shape != (shadow.shape[1],):
                 failures.append("joint limits must have one value per joint")
             elif not np.all(np.isfinite(lower)) or not np.all(np.isfinite(upper)) or np.any(lower > upper):
@@ -219,7 +219,7 @@ def validate_sdk_simulation(
                     )
                     continue
                 distances.append(distance_m)
-                unsafe = result.colliding or distance_m < policy.min_collision_distance_m
+                unsafe = result.colliding or distance_m < limits.min_collision_distance_m
                 if unsafe and not (allowed_collision and allowed_collision(result, stage)):
                     failures.append(
                         f"firmware stream unsafe at sample {index}: "
@@ -227,16 +227,16 @@ def validate_sdk_simulation(
                     )
         max_ee_error = max(ee_errors, default=math.inf)
         min_distance = min(distances, default=math.inf)
-        if ee_errors and (not math.isfinite(max_ee_error) or max_ee_error > policy.max_shadow_ee_error_m):
+        if ee_errors and (not math.isfinite(max_ee_error) or max_ee_error > limits.max_shadow_ee_error_m):
             failures.append(
-                f"firmware/shadow FK error {max_ee_error:.6g} m exceeds {policy.max_shadow_ee_error_m:.6g} m"
+                f"firmware/shadow FK error {max_ee_error:.6g} m exceeds {limits.max_shadow_ee_error_m:.6g} m"
             )
         if rotation_errors:
             max_ee_rotation_error = max(rotation_errors)
-            if not math.isfinite(max_ee_rotation_error) or max_ee_rotation_error > policy.max_shadow_joint_error_rad:
+            if not math.isfinite(max_ee_rotation_error) or max_ee_rotation_error > limits.max_shadow_joint_error_rad:
                 failures.append(
                     f"firmware/shadow FK rotation error {max_ee_rotation_error:.6g} rad exceeds "
-                    f"{policy.max_shadow_joint_error_rad:.6g} rad"
+                    f"{limits.max_shadow_joint_error_rad:.6g} rad"
                 )
         if orientation_missing and self_motion_allowed:
             failures.append("FK must return xyz+quaternion to compare a redundant arm by end-effector pose")

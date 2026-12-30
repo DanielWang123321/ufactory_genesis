@@ -9,7 +9,6 @@ silently applying a previous robot's calibration file.
 
 from __future__ import annotations
 
-import hashlib
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -54,7 +53,6 @@ class DynamicsCalibration:
     serial_number: str
     joint_names: tuple[str, ...]
     joints: Mapping[str, JointDynamicsOverride]
-    sha256: str
     source_path: str | None = None
     source: str | None = None
     temperatures_c_ref: tuple[float, ...] | None = None
@@ -92,7 +90,6 @@ def load_dynamics_calibration(
     """Load format-v1 per-unit dynamics calibration with strict robot & SN checks."""
     path = Path(yaml_path).expanduser().resolve()
     raw_bytes = path.read_bytes()
-    digest = hashlib.sha256(raw_bytes).hexdigest()
     data = yaml.safe_load(raw_bytes.decode("utf-8"))
     if not isinstance(data, Mapping):
         raise ValueError(f"{path}: dynamics calibration root must be a mapping")
@@ -163,7 +160,6 @@ def load_dynamics_calibration(
         serial_number=file_serial,
         joint_names=expected_joints,
         joints=parsed_joints,
-        sha256=digest,
         source_path=str(path),
         source=source_str,
         temperatures_c_ref=temps,

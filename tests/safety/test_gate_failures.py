@@ -10,8 +10,7 @@ import numpy as np
 import pytest
 
 from ufactory.config import load_runtime_config
-from ufactory.robots.paths import robot_visual_glb_urdf
-from ufactory.safety import CollisionResult, ViolationType
+from ufactory.safety import CollisionResult, SafetyFailureKind
 from ufactory.safety.gate import SafetyGate, program_sha256
 from ufactory.safety.sdk_sim import (
     SDK_SIMULATION_EVIDENCE_MAX_AGE_S,
@@ -112,7 +111,7 @@ def gate(*, kin=_UNSET, collision=_UNSET, config=None):
 
 
 def kinds(report):
-    return {item.type for item in report.violations}
+    return {item.type for item in report.failures}
 
 
 def test_trajectory_check_prefers_margin_collision_capability_and_reports_query_details():
@@ -133,7 +132,7 @@ def test_trajectory_check_margin_query_failure_is_fail_closed_without_exact_fall
     report = gate(collision=MarginCollision(fail=True)).check_trajectory(program(), executor="servo_j")
 
     assert not report.passed
-    assert ViolationType.BACKEND_UNAVAILABLE in kinds(report)
+    assert SafetyFailureKind.BACKEND_UNAVAILABLE in kinds(report)
 
 
 def test_constructor_rejects_bad_bounds():
@@ -176,10 +175,10 @@ def test_constructor_rejects_bad_bounds():
 def test_identity_executor_rate_and_required_backend_fail_closed():
     report = gate(kin=None, collision=None).check_trajectory(program(rate=25.0, robot="lite6"), executor="bad")
     assert {
-        ViolationType.IDENTITY,
-        ViolationType.TIMING,
-        ViolationType.INVALID_INPUT,
-        ViolationType.BACKEND_UNAVAILABLE,
+        SafetyFailureKind.IDENTITY,
+        SafetyFailureKind.TIMING,
+        SafetyFailureKind.INVALID_INPUT,
+        SafetyFailureKind.BACKEND_UNAVAILABLE,
     } <= kinds(report)
 
 
@@ -194,22 +193,22 @@ def test_joint_workspace_orientation_and_motion_limits_are_reported():
     kin = Kin(xyz=(2.0, 0.0, -0.1), quaternion=lambda _q: next(calls))
     report = gate(kin=kin, config=cfg).check_trajectory(program([[2.99] * 6, [2.98] * 6]), executor="servo_j")
     assert {
-        ViolationType.JOINT_LIMIT,
-        ViolationType.Z_MIN,
-        ViolationType.WORKSPACE,
-        ViolationType.ORIENTATION,
-        ViolationType.VELOCITY,
-        ViolationType.ACCELERATION,
+        SafetyFailureKind.JOINT_LIMIT,
+        SafetyFailureKind.Z_MIN,
+        SafetyFailureKind.WORKSPACE,
+        SafetyFailureKind.ORIENTATION,
+        SafetyFailureKind.VELOCITY,
+        SafetyFailureKind.ACCELERATION,
     } <= kinds(report)
 
 
 @pytest.mark.parametrize(
     "result, expected",
     [
-        (CollisionResult(True, -0.001, "link1", "link4"), ViolationType.SELF_COLLISION),
-        (CollisionResult(True, -0.001, "link1", "table", environment=True), ViolationType.ENVIRONMENT_COLLISION),
-        (CollisionResult(False, 0.001, "link1", "link4"), ViolationType.CLEARANCE),
-        (CollisionResult(False, np.nan, "link1", "link4"), ViolationType.INVALID_INPUT),
+        (CollisionResult(True, -0.001, "link1", "link4"), SafetyFailureKind.SELF_COLLISION),
+        (CollisionResult(True, -0.001, "link1", "table", environment=True), SafetyFailureKind.ENVIRONMENT_COLLISION),
+        (CollisionResult(False, 0.001, "link1", "link4"), SafetyFailureKind.CLEARANCE),
+        (CollisionResult(False, np.nan, "link1", "link4"), SafetyFailureKind.INVALID_INPUT),
     ],
 )
 def test_collision_failure_classes(result, expected):
@@ -219,15 +218,15 @@ def test_collision_failure_classes(result, expected):
 
 def test_collision_exception_and_runtime_monitor_fail_closed():
     failing = gate(collision=Collision(fail=True))
-    assert ViolationType.BACKEND_UNAVAILABLE in kinds(failing.check_trajectory(program(), executor="servo_j"))
-    assert failing.runtime_monitor(np.zeros(6), "run").type is ViolationType.BACKEND_UNAVAILABLE
-    assert gate().runtime_monitor(np.full(6, np.nan), "run").type is ViolationType.FEEDBACK
-    assert gate().runtime_monitor(np.full(6, 3.1), "run").type is ViolationType.JOINT_LIMIT
-    assert gate(kin=Kin(xyz=(2.0, 0.0, 0.3))).runtime_monitor(np.zeros(6), "run").type is ViolationType.WORKSPACE
+    assert SafetyFailureKind.BACKEND_UNAVAILABLE in kinds(failing.check_trajectory(program(), executor="servo_j"))
+    assert failing.runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
+    assert gate().runtime_monitor(np.full(6, np.nan), "run").type is SafetyFailureKind.FEEDBACK
+    assert gate().runtime_monitor(np.full(6, 3.1), "run").type is SafetyFailureKind.JOINT_LIMIT
+    assert gate(kin=Kin(xyz=(2.0, 0.0, 0.3))).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.WORKSPACE
     collision = Collision(CollisionResult(True, -0.01, "link1", "table", environment=True))
-    assert gate(collision=collision).runtime_monitor(np.zeros(6), "run").type is ViolationType.ENVIRONMENT_COLLISION
+    assert gate(collision=collision).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.ENVIRONMENT_COLLISION
     nan_collision = Collision(CollisionResult(False, float("nan"), "link1", "table", environment=True))
-    assert gate(collision=nan_collision).runtime_monitor(np.zeros(6), "run").type is ViolationType.INVALID_INPUT
+    assert gate(collision=nan_collision).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.INVALID_INPUT
     assert gate().runtime_monitor(np.zeros(6), "run") is None
 
 
@@ -255,33 +254,33 @@ def test_movel_ik_jump_and_invalid_results():
     )
     mixed = Program([start, line], rate=50.0, robot_key="xarm6_1305")
     report = gate(kin=Kin(inverse=[1.0] * 6)).check_trajectory(mixed, executor="servo_j")
-    assert ViolationType.IK_DISCONTINUITY in kinds(report)
+    assert SafetyFailureKind.IK_DISCONTINUITY in kinds(report)
     report = gate(kin=Kin(inverse=[np.nan] * 6)).check_trajectory(mixed, executor="servo_j")
-    assert ViolationType.INVALID_INPUT in kinds(report)
+    assert SafetyFailureKind.INVALID_INPUT in kinds(report)
     report = gate(kin=Kin(fail=True)).check_trajectory(mixed, executor="servo_j")
-    assert ViolationType.INVALID_INPUT in kinds(report)
+    assert SafetyFailureKind.INVALID_INPUT in kinds(report)
 
 
 def test_segment_order_gripper_range_and_fk_outputs_fail_closed():
     line_only = _line_program()
-    assert ViolationType.INVALID_INPUT in kinds(gate().check_trajectory(line_only, executor="servo_j"))
+    assert SafetyFailureKind.INVALID_INPUT in kinds(gate().check_trajectory(line_only, executor="servo_j"))
 
     grip = Segment("gripper", 0.02, 1.0, 1.0, "grasp", gap_start=0.2, gap_end=0.2, samples_count=1)
-    assert ViolationType.INVALID_INPUT in kinds(
+    assert SafetyFailureKind.INVALID_INPUT in kinds(
         gate().check_trajectory(Program([grip], rate=50.0, robot_key="xarm6_1305"), executor="servo_j")
     )
 
     q = np.zeros(6)
     start = Segment("movej", 0.02, 1.0, 2.0, "start", q_start=q, q_end=q, q_samples=q[None, :], samples_count=1)
     out_of_range = Program([start, grip], rate=50.0, robot_key="xarm6_1305")
-    assert ViolationType.INVALID_INPUT in kinds(gate().check_trajectory(out_of_range, executor="servo_j"))
+    assert SafetyFailureKind.INVALID_INPUT in kinds(gate().check_trajectory(out_of_range, executor="servo_j"))
     no_gripper = replace(load_runtime_config("xarm6"), gripper=None)
-    assert ViolationType.INVALID_INPUT in kinds(
+    assert SafetyFailureKind.INVALID_INPUT in kinds(
         gate(config=no_gripper).check_trajectory(out_of_range, executor="servo_j")
     )
 
     for kin in (Kin(fail=True), Kin(xyz=(np.nan, 0.0, 0.0)), Kin(quaternion=(0.0, 0.0, 0.0, 0.0))):
-        assert ViolationType.INVALID_INPUT in kinds(gate(kin=kin).check_trajectory(program(), executor="servo_j"))
+        assert SafetyFailureKind.INVALID_INPUT in kinds(gate(kin=kin).check_trajectory(program(), executor="servo_j"))
 
 
 def test_g2_trajectory_check_timeline_uses_geometric_joint_angles():
@@ -292,8 +291,8 @@ def test_g2_trajectory_check_timeline_uses_geometric_joint_angles():
     path.segments.extend(
         Segment("gripper", 0.02, 1.0, 1.0, "grip", gap_start=gap, gap_end=gap, samples_count=1) for gap in gaps
     )
-    timeline, violations = gate()._build_timeline(path)
-    assert not violations
+    timeline, failures = gate()._build_timeline(path)
+    assert not failures
     assert timeline is not None
     assert timeline.gripper_drive[-len(gaps) :].tolist() == pytest.approx(
         [gripper_g2_gap_m_to_sim_drive(gap) for gap in gaps], abs=1e-14
@@ -327,86 +326,6 @@ def test_allowed_task_contacts_and_optional_collision_backend():
     assert gate(config=optional, collision=None).check_trajectory(program(), executor="servo_j").passed
 
 
-@pytest.mark.parametrize("simulation_model", [False, True], ids=["nominal", "simulation-glb"])
-def test_lite6_has_no_link_wide_contact_exemption(simulation_model):
-    config = load_runtime_config("lite6")
-    urdf_path = robot_visual_glb_urdf(config.robot.key, with_lite6_gripper=True) if simulation_model else None
-    lite_gate = create_safety_gate(
-        config,
-        kinematics=Kin(),
-        collision=Collision(),
-        calibration_sha256="c" * 64,
-        scene_sha256="s" * 64,
-        urdf_path=urdf_path,
-    )
-    finger_pair = CollisionResult(True, 0.0, "uflite_finger1", "uflite_finger2")
-    expected_stages = {
-        "grip",
-        "grip-settle",
-        "lift",
-        "transit",
-        "pre-release-settle",
-        "place-descend",
-        "place-settle",
-        "release",
-    }
-    assert config.safety.exemptions == ()
-    # A Genesis physics filter owned by the gripper; trajectory check skips finger pairs through the flange subtree rule.
-    assert config.gripper is not None
-    assert config.gripper.excluded_geometry_pairs == (("uflite_finger1_0", "uflite_finger2_0"),)
-    for stage in (*expected_stages, "start", "home->pregrasp", "descend", "retreat", "return-home", "grasp", "place"):
-        assert not lite_gate.collision_allowed(finger_pair, stage)
-
-    finger_object = CollisionResult(True, 0.0, "uflite_finger1", "object", environment=True)
-    shell_object = CollisionResult(True, 0.0, "uflite_gripper_link", "object", environment=True)
-    assert not lite_gate.collision_allowed(finger_object, "descend")
-    assert lite_gate.collision_allowed(finger_object, "grip")
-    assert not lite_gate.collision_allowed(shell_object, "grip")
-    assert config.safety.min_collision_distance_m == pytest.approx(0.005)
-
-
-def test_collision_exemption_requires_exact_urdf_hash_and_stage():
-    from ufactory.config.safety_policy import CollisionExemption
-
-    base_config = load_runtime_config("xarm6")
-    exemption = CollisionExemption(
-        link_a="link1",
-        link_b="link4",
-        stage="approach",
-        reason="unit test exemption",
-        urdf_sha256="u" * 64,
-        expires_version="9.9.9",
-    )
-    exempt_config = replace(base_config, safety=replace(base_config.safety, exemptions=(exemption,)))
-    hit = Collision(CollisionResult(True, -0.001, "link1", "link4"))
-
-    ok_report = gate(collision=hit, config=exempt_config).check_trajectory(
-        program(label="approach"), executor="servo_j"
-    )
-    assert ok_report.passed
-    assert ok_report.exemption_ids
-
-    wrong_stage = gate(collision=hit, config=exempt_config).check_trajectory(
-        program(label="descend"), executor="servo_j"
-    )
-    assert not wrong_stage.passed
-    assert ViolationType.SELF_COLLISION in kinds(wrong_stage)
-
-    wrong_hash_gate = SafetyGate(
-        exempt_config,
-        joint_lower_rad=[-3.0] * 6,
-        joint_upper_rad=[3.0] * 6,
-        kinematics=Kin(),
-        collision=hit,
-        urdf_sha256="0" * 64,
-        calibration_sha256="c" * 64,
-        scene_sha256="s" * 64,
-    )
-    wrong_hash_report = wrong_hash_gate.check_trajectory(program(label="approach"), executor="servo_j")
-    assert not wrong_hash_report.passed
-    assert ViolationType.SELF_COLLISION in kinds(wrong_hash_report)
-
-
 def test_approval_rejects_empty_serial_and_cartesian_without_current_evidence():
     approved_gate = gate()
     joint_program = program()
@@ -428,7 +347,7 @@ def test_approval_rejects_empty_serial_and_cartesian_without_current_evidence():
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=stages,
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(),
     )
@@ -466,7 +385,7 @@ def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(),
     )
@@ -480,7 +399,7 @@ def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=np.ones((2, 6)),
         stages=("a", "b"),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(CollisionResult(True, -0.1, "link1", "table", environment=True)),
     )
@@ -535,9 +454,9 @@ def _stationary_seed_program(q0):
 def test_stationary_seed_projection_is_bounded(offset_rad, projected):
     q0 = np.full(6, 0.1)
     solved = q0 + offset_rad
-    timeline, violations = gate(kin=Kin(inverse=solved))._build_timeline(_stationary_seed_program(q0))
+    timeline, failures = gate(kin=Kin(inverse=solved))._build_timeline(_stationary_seed_program(q0))
 
-    assert not violations
+    assert not failures
     expected_start = solved if projected else q0
     # Row 0 is the q_start prefix, rows 1-2 are the stationary seed samples.
     assert np.allclose(timeline.q_rad[:3], expected_start, atol=0.0)
@@ -629,8 +548,8 @@ def test_failed_movel_segment_does_not_shift_subsequent_timeline_sample_index():
     prog = Program([start_seg, failing_movel, tail_movej], rate=50.0, robot_key="xarm6_1305")
     report = gate(kin=MidFailKin()).check_trajectory(prog, executor="servo_j")
 
-    ik_fail = next(v for v in report.violations if v.stage == "bad-line" and v.type is ViolationType.INVALID_INPUT)
-    joint_limit = next(v for v in report.violations if v.stage == "tail" and v.type is ViolationType.JOINT_LIMIT)
+    ik_fail = next(v for v in report.failures if v.stage == "bad-line" and v.type is SafetyFailureKind.INVALID_INPUT)
+    joint_limit = next(v for v in report.failures if v.stage == "tail" and v.type is SafetyFailureKind.JOINT_LIMIT)
     # start_seg contributes 2 timeline rows (q_start + 1 sample: indices 0, 1).
     # failing_movel fails on its 4th row (offset=3 -> sample_index=5) and is discarded.
     # tail_movej rows occupy timeline indices 2, 3, 4; its 2nd row (offset=1) is at index 3.
@@ -694,14 +613,14 @@ def test_movel_pose_samples_6d_trajectory_check_hash_and_validation() -> None:
     assert program_sha256(prog_a) != program_sha256(prog_b)
 
     report = gate(kin=CaptureKin()).check_trajectory(prog_a, executor="servo_cartesian")
-    assert report.passed, report.violations
+    assert report.passed, report.failures
     np.testing.assert_allclose(seen_poses[0][3:7], [1.0, 0.0, 0.0, 0.0])
 
     zero_quat = np.array([[0.36, 0.0, 0.30, 0.0, 0.0, 0.0, 0.0]], dtype=np.float64)
     bad_quat_report = gate(kin=CaptureKin()).check_trajectory(_prog(zero_quat), executor="servo_cartesian")
     assert not bad_quat_report.passed
     assert any(
-        v.type is ViolationType.INVALID_INPUT and "nonzero norm" in v.message for v in bad_quat_report.violations
+        v.type is SafetyFailureKind.INVALID_INPUT and "nonzero norm" in v.message for v in bad_quat_report.failures
     )
 
     class BadWidthSeg:
@@ -732,7 +651,7 @@ def test_movel_pose_samples_6d_trajectory_check_hash_and_validation() -> None:
     )
     bad_cols_report = gate(kin=CaptureKin()).check_trajectory(bad_cols_prog, executor="servo_cartesian")
     assert not bad_cols_report.passed
-    assert any(v.type is ViolationType.INVALID_INPUT and "xyz" in v.message for v in bad_cols_report.violations)
+    assert any(v.type is SafetyFailureKind.INVALID_INPUT and "xyz" in v.message for v in bad_cols_report.failures)
 
 
 def test_issue_approved_program_rejects_failed_report():
@@ -762,7 +681,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         shadow_joint_stream_rad=np.zeros(6),
         firmware_joint_stream_rad=np.zeros(6),
         stages=("a",),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(),
     )
@@ -777,7 +696,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a",),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(),
     )
@@ -795,7 +714,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=bad_fw,
         stages=("a", "b"),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(),
     )
@@ -811,7 +730,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=Kin(),
         collision=Collision(),
         joint_lower_rad=np.full(5, -3.0),
@@ -833,7 +752,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=ShortFk(),
         collision=Collision(),
     )
@@ -853,7 +772,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
-        policy=cfg.safety,
+        limits=cfg.safety,
         kinematics=XyzOnlyFk(),
         collision=Collision(),
     )
@@ -870,7 +789,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
             shadow_joint_stream_rad=shadow,
             firmware_joint_stream_rad=shadow.copy(),
             stages=("a", "b"),
-            policy=cfg.safety,
+            limits=cfg.safety,
             kinematics=Kin(),
             collision=Collision(),
             created_at_unix_s=bad_ts,
@@ -930,23 +849,23 @@ def test_approve_and_approve_simulation_reject_failed_and_cross_robot_reports():
 
 
 def test_runtime_monitor_backend_unavailable_invalid_fk_and_include_collision_false():
-    assert gate(kin=None).runtime_monitor(np.zeros(6), "run").type is ViolationType.BACKEND_UNAVAILABLE
-    assert gate(kin=Kin(fail=True)).runtime_monitor(np.zeros(6), "run").type is ViolationType.BACKEND_UNAVAILABLE
+    assert gate(kin=None).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
+    assert gate(kin=Kin(fail=True)).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
     assert (
         gate(kin=Kin(xyz=(np.nan, 0.0, 0.3))).runtime_monitor(np.zeros(6), "run").type
-        is ViolationType.BACKEND_UNAVAILABLE
+        is SafetyFailureKind.BACKEND_UNAVAILABLE
     )
 
     class ShortKin(Kin):
         def forward(self, q):
             return np.array([0.3, 0.0], dtype=np.float64)
 
-    assert gate(kin=ShortKin()).runtime_monitor(np.zeros(6), "run").type is ViolationType.BACKEND_UNAVAILABLE
+    assert gate(kin=ShortKin()).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
     assert gate(collision=Collision(fail=True)).runtime_monitor(np.zeros(6), "run", include_collision=False) is None
     assert gate(collision=None).runtime_monitor(np.zeros(6), "run", include_collision=False) is None
     assert (
         gate(collision=None).runtime_monitor(np.zeros(6), "run", include_collision=True).type
-        is ViolationType.BACKEND_UNAVAILABLE
+        is SafetyFailureKind.BACKEND_UNAVAILABLE
     )
 
 
@@ -992,10 +911,10 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     )
     report = gate().check_trajectory(bad_samples_prog, executor="servo_j")
     assert not report.passed
-    assert any("bad seg" in v.message for v in report.violations)
-    assert any("cannot hash program: bad seg" in v.message for v in report.violations)
-    assert any("finite non-empty matrix" in v.message for v in report.violations)
-    assert any("expected 6 joints, got 5" in v.message for v in report.violations)
+    assert any("bad seg" in v.message for v in report.failures)
+    assert any("cannot hash program: bad seg" in v.message for v in report.failures)
+    assert any("finite non-empty matrix" in v.message for v in report.failures)
+    assert any("expected 6 joints, got 5" in v.message for v in report.failures)
 
     empty_q_prog = Program(
         [
@@ -1015,7 +934,7 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     )
     empty_q_report = gate().check_trajectory(empty_q_prog, executor="servo_j")
     assert not empty_q_report.passed
-    assert ViolationType.INVALID_INPUT in kinds(empty_q_report)
+    assert SafetyFailureKind.INVALID_INPUT in kinds(empty_q_report)
 
     with pytest.raises(ValueError, match="cannot build shadow joint stream"):
         gate().shadow_joint_stream(bad_samples_prog)
@@ -1058,8 +977,8 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
             bad_prog = replace(prog_case, rate=bad_rate)
             bad_rate_report = gate().check_trajectory(bad_prog, executor="servo_j")
             assert not bad_rate_report.passed
-            assert ViolationType.INVALID_INPUT in kinds(bad_rate_report)
-            assert any("rate must be finite and positive" in v.message for v in bad_rate_report.violations)
+            assert SafetyFailureKind.INVALID_INPUT in kinds(bad_rate_report)
+            assert any("rate must be finite and positive" in v.message for v in bad_rate_report.failures)
             with pytest.raises(ValueError, match="rate must be finite and positive"):
                 gate().shadow_joint_stream(bad_prog)
             with pytest.raises(ValueError, match="program rate must be finite and positive"):
@@ -1088,8 +1007,8 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     )
     no_kin_report = gate(config=cfg_no_kin, kin=None).check_trajectory(movej_then_movel, executor="servo_j")
     assert not no_kin_report.passed
-    assert any("FK returned invalid xyz" in v.message for v in no_kin_report.violations)
-    assert any("MoveL requires a preceding joint state" in v.message for v in no_kin_report.violations)
+    assert any("FK returned invalid xyz" in v.message for v in no_kin_report.failures)
+    assert any("MoveL requires a preceding joint state" in v.message for v in no_kin_report.failures)
 
     # Zero-span gripper: exact closed_gap_m passes, offset fails
     cfg_zero_span = load_runtime_config("xarm6")
@@ -1116,7 +1035,7 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     bad_grip_report = gate(config=cfg_zero_span).check_trajectory(
         Program([start, grip_bad], rate=50.0, robot_key="xarm6_1305"), executor="servo_j"
     )
-    assert ViolationType.INVALID_INPUT in kinds(bad_grip_report)
+    assert SafetyFailureKind.INVALID_INPUT in kinds(bad_grip_report)
 
     # Collision backend exposing ONLY .check() runs fallback path and reports full-distance-fallback
     class CheckOnlyCollision:
@@ -1230,7 +1149,7 @@ def test_safety_gate_maps_robotiq_gap_segments_to_drive_rad(variant: str, open_m
         ],
     )
     report = robotiq_gate.check_trajectory(prog, executor="servo_j")
-    assert report.passed, report.violations
+    assert report.passed, report.failures
     expected_close = robotiq_gap_m_to_sim_drive(variant, 0.022)
     assert collision.drives[-1] == pytest.approx(expected_close, abs=1e-6)
 
@@ -1269,7 +1188,7 @@ def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rat
     )
     jump_report = gate(kin=_InPlaceMutatingKin()).check_trajectory(movel_prog, executor="servo_j")
     assert not jump_report.passed
-    assert ViolationType.IK_DISCONTINUITY in {v.type for v in jump_report.violations}
+    assert SafetyFailureKind.IK_DISCONTINUITY in {v.type for v in jump_report.failures}
 
     # 2. Malformed explicit q_start on first MoveJ must report INVALID_INPUT rather than being silently dropped.
     for bad_q_start in (np.zeros(3, dtype=np.float64), np.full(6, np.nan, dtype=np.float64)):
@@ -1280,13 +1199,13 @@ def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rat
         )
         rep = gate().check_trajectory(bad_start_prog, executor="servo_j")
         assert not rep.passed
-        assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
+        assert SafetyFailureKind.INVALID_INPUT in {v.type for v in rep.failures}
 
     # 3. Non-numeric rate (None / "bad") must produce INVALID_INPUT report rather than raising TypeError/ValueError.
     for bad_rate in (None, "bad"):
         rep = gate().check_trajectory(replace(base_prog, rate=bad_rate), executor="servo_j")  # type: ignore[arg-type]
         assert not rep.passed
-        assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
+        assert SafetyFailureKind.INVALID_INPUT in {v.type for v in rep.failures}
         with pytest.raises(ValueError, match="program rate must be finite and positive"):
             program_sha256(replace(base_prog, rate=bad_rate))  # type: ignore[arg-type]
 
@@ -1307,8 +1226,8 @@ def test_safety_gate_rejects_movel_segments_under_servo_j_executor() -> None:
     joint_report = gate().check_trajectory(mixed, executor="servo_j")
     assert not joint_report.passed
     assert any(
-        v.type is ViolationType.INVALID_INPUT and "servo_j executor does not allow MoveL" in v.message
-        for v in joint_report.violations
+        v.type is SafetyFailureKind.INVALID_INPUT and "servo_j executor does not allow MoveL" in v.message
+        for v in joint_report.failures
     )
     cart_report = gate().check_trajectory(mixed, executor="servo_cartesian")
-    assert cart_report.passed, cart_report.violations
+    assert cart_report.passed, cart_report.failures

@@ -73,8 +73,8 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
             calibration_sha256="0" * 64,
             scene_sha256=hashlib.sha256(json.dumps(asdict(config.simulation), sort_keys=True).encode()).hexdigest(),
         )
-        cart_timeline, cart_violations = gate._build_timeline(cartesian_program)
-        assert cart_timeline is not None and not cart_violations, cart_violations
+        cart_timeline, cart_failures = gate._build_timeline(cartesian_program)
+        assert cart_timeline is not None and not cart_failures, cart_failures
         cart_stats = compute_motion_statistics(cart_timeline.q_rad, cart_timeline.xyz_m, rate_hz=cartesian_program.rate)
         assert cart_stats.max_cartesian_acceleration_m_s2 <= config.motion.cartesian_acceleration_m_s2 * 1.001 + 1e-12
         check_report = gate.check_trajectory(program, executor=executor)

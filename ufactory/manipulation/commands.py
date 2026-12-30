@@ -978,16 +978,16 @@ def print_trajectory_check_complete(check_report: Any) -> None:
         print(f"[trajectory-check] warning: {warning}", flush=True)
 
 
-def print_violation_summary(check_report: Any, report_path: Path | None) -> None:
-    """Print every violation group without flooding the terminal per sample."""
+def print_failure_summary(check_report: Any, report_path: Path | None) -> None:
+    """Print every failure group without flooding the terminal per sample."""
 
     groups: dict[tuple[str, str, str], list[Any]] = {}
-    for violation in check_report.violations:
-        subject = violation.link or violation.joint or "-"
-        key = (violation.type.value, violation.stage, subject)
-        groups.setdefault(key, []).append(violation)
+    for failure in check_report.failures:
+        subject = failure.link or failure.joint or "-"
+        key = (failure.type.value, failure.stage, subject)
+        groups.setdefault(key, []).append(failure)
     print(
-        f"violation_summary=grouped total={len(check_report.violations)} groups={len(groups)}",
+        f"failure_summary=grouped total={len(check_report.failures)} groups={len(groups)}",
         file=sys.stderr,
     )
     for (kind, stage, subject), items in sorted(groups.items()):

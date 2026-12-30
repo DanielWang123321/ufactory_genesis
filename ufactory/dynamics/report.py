@@ -20,7 +20,6 @@ Report format version 6 (see ``DynamicsRunConfig.version``):
 from __future__ import annotations
 
 import csv
-import hashlib
 import importlib.metadata
 import json
 import math
@@ -83,14 +82,9 @@ class UrdfDynamicsIssue:
 class DynamicsRunConfig:
     robot_key: str
     urdf_path: str
-    urdf_sha256: str | None = None
     kinematics_yaml_path: str | None = None
-    kinematics_yaml_sha256: str | None = None
-    runtime_config_sha256: str | None = None
-    safety_policy_sha256: str | None = None
     collision_backend: str | None = None
     collision_backend_version: str | None = None
-    collision_exemptions_sha256: str | None = None
     genesis_version: str | None = None
     genesis_backend: str | None = None
     sim_dt: float = SIM_DT
@@ -102,7 +96,6 @@ class DynamicsRunConfig:
     gravity_direction: list[float] | None = None
     dynamics_profile: str | None = None
     dynamics_calibration_path: str | None = None
-    dynamics_calibration_sha256: str | None = None
     joint_armature: list[float] | None = None
     joint_damping: list[float] | None = None
     # Joint-frictionloss actually applied during this run (per joint, Nm).
@@ -180,19 +173,6 @@ class DynamicsSample:
     n_real_samples: int = 0
     skip_reason: str = ""
     notes: list[str] = field(default_factory=list)
-
-
-def sha256_file(path: str | Path | None) -> str | None:
-    if path is None:
-        return None
-    p = Path(path)
-    if not p.exists() or not p.is_file():
-        return None
-    digest = hashlib.sha256()
-    with p.open("rb") as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def current_git_sha(root: str | Path | None = None) -> str | None:
@@ -525,11 +505,8 @@ def make_run_config(
     sim_substeps: int = SIM_SUBSTEPS,
     mode: str,
     session: Any | None = None,
-    runtime_config_sha256: str | None = None,
-    safety_policy_sha256: str | None = None,
     collision_backend: str | None = None,
     collision_backend_version: str | None = None,
-    collision_exemptions_sha256: str | None = None,
 ) -> DynamicsRunConfig:
     genesis_version = None
     genesis_backend = None
@@ -565,14 +542,9 @@ def make_run_config(
     return DynamicsRunConfig(
         robot_key=robot_key,
         urdf_path=str(urdf_path),
-        urdf_sha256=sha256_file(urdf_path),
         kinematics_yaml_path=str(kinematics_yaml_path) if kinematics_yaml_path else None,
-        kinematics_yaml_sha256=sha256_file(kinematics_yaml_path),
-        runtime_config_sha256=runtime_config_sha256,
-        safety_policy_sha256=safety_policy_sha256,
         collision_backend=collision_backend,
         collision_backend_version=collision_backend_version,
-        collision_exemptions_sha256=collision_exemptions_sha256,
         genesis_version=genesis_version,
         genesis_backend=genesis_backend,
         sim_dt=sim_dt,

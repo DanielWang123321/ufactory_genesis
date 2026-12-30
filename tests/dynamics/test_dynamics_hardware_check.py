@@ -468,7 +468,7 @@ def _patch_dynamics_offline_env(monkeypatch, tmp_path):
     monkeypatch.setattr(dyn_cli, "read_joint_frictionloss", lambda *_a: np.zeros(6))
     monkeypatch.setattr(
         dyn_cli,
-        "evaluate_pd_hold_gate",
+        "evaluate_pd_hold_check",
         lambda *_a, **_kw: MagicMock(block_hardware=False, reason="ok"),
     )
     monkeypatch.setattr(dyn_cli, "genesis_sample_for_torque_compare", lambda s, _g: s)

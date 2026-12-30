@@ -32,7 +32,7 @@ from ufactory.config.models import (
     TaskProfile,
     resolve_firmware_control_rate_hz,
 )
-from ufactory.config.safety_policy import CollisionExemption, SafetyPolicy
+from ufactory.config.safety_limits import SafetyLimits
 from ufactory.robots.assembly import (
     AssemblyError,
     parse_assembly_ref,
@@ -646,10 +646,9 @@ def _build_resolved(
                     f"simulation.robotiq.position_mm ({simulation.robotiq.position_mm}) exceeds {gripper.adapter} range [0, {max_gap_mm:g}]"
                 )
     safety_data = data["safety"]
-    exemptions = tuple(CollisionExemption(**item) for item in safety_data.get("exemptions", []))
     workspace_lower = _tuple_floats(safety_data["workspace_lower_m"], field="safety.workspace_lower_m", size=3)
     workspace_upper = _tuple_floats(safety_data["workspace_upper_m"], field="safety.workspace_upper_m", size=3)
-    safety = SafetyPolicy(
+    safety = SafetyLimits(
         format_version=int(safety_data["format_version"]),
         joint_limit_margin_rad=float(safety_data["joint_limit_margin_rad"]),
         workspace_lower_m=(workspace_lower[0], workspace_lower[1], workspace_lower[2]),
@@ -665,7 +664,6 @@ def _build_resolved(
         feedback_stale_periods=float(safety_data["feedback_stale_periods"]),
         require_kinematics=_strict_bool(safety_data["require_kinematics"], field="safety.require_kinematics"),
         require_collision=_strict_bool(safety_data["require_collision"], field="safety.require_collision"),
-        exemptions=exemptions,
     )
     provisional = ResolvedRuntimeConfig(
         format_version=1,

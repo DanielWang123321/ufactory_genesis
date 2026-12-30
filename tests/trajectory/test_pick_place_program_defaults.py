@@ -223,7 +223,7 @@ def test_default_pick_place_program_trajectory_check_passes_servo_j():
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_j")
-    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
+    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.failures]
 
 
 @pytest.mark.parametrize(
@@ -259,13 +259,13 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
         scene_sha256="0" * 64,
     )
     program = _build_program(config, q_home=q_home)
-    timeline, violations = gate._build_timeline(program)
-    assert timeline is not None and not violations, violations
+    timeline, failures = gate._build_timeline(program)
+    assert timeline is not None and not failures, failures
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
     assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
     report = gate.check_trajectory(program, executor="servo_cartesian")
-    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
+    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.failures]
 
 
 @pytest.mark.integration
@@ -288,7 +288,7 @@ def test_lite6_cartesian_trajectory_check_preserves_gripper_down_orientation():
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_cartesian")
-    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
+    assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.failures]
 
     shadow, _stages = gate.shadow_joint_stream(program)
     desired = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
@@ -328,8 +328,8 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
         scene_sha256="b" * 64,
         urdf_path=urdf,
     )
-    timeline, violations = gate._build_timeline(program)
-    assert not violations
+    timeline, failures = gate._build_timeline(program)
+    assert not failures
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
     assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
@@ -379,10 +379,10 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
             scene_sha256="0" * 64,
         )
         program = _build_program(config, q_home=q_home)
-        timeline, violations = gate._build_timeline(program)
-        assert timeline is not None and not violations, violations
+        timeline, failures = gate._build_timeline(program)
+        assert timeline is not None and not failures, failures
         stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
         limit = config.motion.cartesian_acceleration_m_s2
         assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
         report = gate.check_trajectory(program, executor="servo_cartesian")
-        assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
+        assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.failures]

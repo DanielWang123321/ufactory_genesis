@@ -20,7 +20,7 @@ from ufactory.manipulation.workflow import (
     run_manipulation_workflow,
 )
 from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.safety import SafetyViolation, ViolationType
+from ufactory.safety import SafetyFailure, SafetyFailureKind
 from ufactory.safety.gate import sha256_file
 from ufactory.safety.interfaces import CollisionResult
 
@@ -160,12 +160,12 @@ def _prepare_cli_env(
             def _check_trajectory(program: Any, *, executor: str) -> Any:
                 rep = orig_check(program, executor=executor)
                 if trajectory_check_override:
-                    return replace(rep, passed=True, violations=())
+                    return replace(rep, passed=True, failures=())
                 return replace(
                     rep,
                     passed=False,
-                    violations=(
-                        SafetyViolation(ViolationType.CLEARANCE, "descend", "injected trajectory check failure"),
+                    failures=(
+                        SafetyFailure(SafetyFailureKind.CLEARANCE, "descend", "injected trajectory check failure"),
                     ),
                 )
 

@@ -422,7 +422,7 @@ def test_initial_read_state_exception_stops_and_preserves_cause():
     assert any("unconfirmed" in warning.lower() for warning in unconfirmed_result.warnings)
 
 
-def test_execute_real_honors_custom_safety_policy_timing_thresholds():
+def test_execute_real_honors_custom_safety_limits_timing_thresholds():
     config = load_runtime_config(
         "xarm6",
         overrides={
@@ -592,13 +592,13 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         calibration_sha256=bindings.calibration_sha256,
         scene_sha256=bindings.scene_sha256,
         checks=(),
-        violations=(),
+        failures=(),
     )
     forged_mixed = issue_approved_program(
         mixed,
         mixed_report,
         bindings.serial_number,
-        safety_policy=approved.safety_policy,
+        safety_limits=approved.safety_limits,
         expected_dof=6,
     )
     tr_mixed = FakeTransport(FakeClock())
@@ -626,13 +626,13 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         calibration_sha256=bindings.calibration_sha256,
         scene_sha256=bindings.scene_sha256,
         checks=(),
-        violations=(),
+        failures=(),
     )
     approved_grip = issue_approved_program(
         with_gripper,
         grip_report,
         bindings.serial_number,
-        safety_policy=approved.safety_policy,
+        safety_limits=approved.safety_limits,
         expected_dof=6,
     )
     tr_grip = FakeTransport(FakeClock())

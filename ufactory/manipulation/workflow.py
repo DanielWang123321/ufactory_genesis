@@ -23,12 +23,12 @@ from ufactory.manipulation.commands import (
     plan_preposition_program,
     prepare_real_gripper_sender,
     prime_first_movej_sample,
+    print_failure_summary,
     print_real_execution_summary,
     print_sdk_sim_failures,
     print_summary,
     print_trajectory_check_complete,
     print_trajectory_check_start,
-    print_violation_summary,
     read_q,
     sdk_evidence_path,
     sdk_sim_feedback,
@@ -116,7 +116,7 @@ class ManipulationWorkflowHooks:
     create_safety_gate: Callable[..., Any] = create_safety_gate
     print_trajectory_check_start: Callable[[Any, Any], None] = print_trajectory_check_start
     print_trajectory_check_complete: Callable[[Any], None] = print_trajectory_check_complete
-    print_violation_summary: Callable[[Any, Path | None], None] = print_violation_summary
+    print_failure_summary: Callable[[Any, Path | None], None] = print_failure_summary
     write_json: Callable[[Path | None, Any], None] = write_json
     read_tcp_offset: Callable[[Any], FloatArray] = read_tcp_offset
     check_controller_tcp_offset: Callable[..., Any] = check_controller_tcp_offset
@@ -522,7 +522,7 @@ def run_manipulation_workflow(
         if not check_report.passed:
             hooks.write_json(request.report, check_report.to_dict())
             report_written = True
-            hooks.print_violation_summary(check_report, request.report)
+            hooks.print_failure_summary(check_report, request.report)
             return 1
         if request.mode == "dry-run":
             hooks.write_json(request.report, check_report.to_dict())
@@ -618,7 +618,7 @@ def run_manipulation_workflow(
                 print(f"preposition_program_sha256={preposition_check.program_sha256}")
                 print(f"preposition_check={'PASS' if preposition_check.passed else 'FAIL'}")
                 if not preposition_check.passed:
-                    hooks.print_violation_summary(preposition_check, request.report)
+                    hooks.print_failure_summary(preposition_check, request.report)
                     return 1
 
         evidence: Any = None
@@ -644,7 +644,7 @@ def run_manipulation_workflow(
                 shadow_joint_stream_rad=shadow,
                 firmware_joint_stream_rad=firmware,
                 stages=stages,
-                policy=config.safety,
+                limits=config.safety,
                 kinematics=kinematics,
                 collision=collision,
                 allowed_collision=gate.collision_allowed,

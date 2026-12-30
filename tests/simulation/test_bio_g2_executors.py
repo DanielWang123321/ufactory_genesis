@@ -194,7 +194,7 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
     assert not sim_report_path.exists()
     check_report = json.loads(report_path.read_text(encoding="utf-8"))
     assert check_report["passed"] is False
-    assert check_report["violations"]
+    assert check_report["failures"]
 
     def table_collision(*args, **kwargs):
         ticks = orig_sample(*args, **kwargs)
@@ -220,9 +220,9 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
     assert rc2 == 1
     col_check = json.loads(collision_report.read_text(encoding="utf-8"))
     assert col_check["passed"] is False
-    assert any(v["type"] in {"environment_collision", "z_min", "clearance"} for v in col_check["violations"]), (
-        col_check["violations"]
-    )
+    assert any(v["type"] in {"environment_collision", "z_min", "clearance"} for v in col_check["failures"]), col_check[
+        "failures"
+    ]
 
 
 def test_python_and_parser_default_to_servo_cartesian(monkeypatch):
@@ -797,8 +797,8 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
         urdf_path=ft_frames.urdf_path,
     )
     check_report = gate.check_trajectory(prog, executor="servo_cartesian")
-    assert check_report.passed, [v.message for v in check_report.violations[:10]]
-    assert check_report.violations == ()
+    assert check_report.passed, [v.message for v in check_report.failures[:10]]
+    assert check_report.failures == ()
 
     calls: list[dict] = []
     report_path = tmp_path / "ft_trajectory_check.json"

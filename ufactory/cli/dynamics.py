@@ -33,7 +33,7 @@ from ufactory.dynamics.analysis import (
     StaticPoseAnalysis,
     build_dynamics_sample,
     build_static_pose_analysis,
-    evaluate_pd_hold_gate,
+    evaluate_pd_hold_check,
     format_torque_row,
     genesis_sample_for_torque_compare,
     motor_current_to_torque,
@@ -811,13 +811,13 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                                 hardware_abort = True
                                 break
                             continue
-                        gate = evaluate_pd_hold_gate(
+                        hold_check = evaluate_pd_hold_check(
                             genesis_sample,
                             pose.q,
                             runtime_profile=runtime,
                             reference=reference,
                         )
-                        if gate.block_hardware:
+                        if hold_check.block_hardware:
                             status = (
                                 ValidationStatus.NOT_SETTLED
                                 if not genesis_sample.settled
@@ -845,11 +845,11 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             )
                             continue
 
-                        genesis_for_compare = genesis_sample_for_torque_compare(genesis_sample, gate)
-                        if gate.reason == "pd_tracking_saturation":
+                        genesis_for_compare = genesis_sample_for_torque_compare(genesis_sample, hold_check)
+                        if hold_check.reason == "pd_tracking_saturation":
                             print(
                                 f"  [{pose.name}] Genesis PD tracking saturation at joints "
-                                f"{list(gate.tracking_limited_joints)}; ref_G(target) used for theory torque"
+                                f"{list(hold_check.tracking_limited_joints)}; ref_G(target) used for theory torque"
                             )
 
                         print(f"  Moving to [{pose.name}] repeat {repeat_i + 1}/{args.repeats} ...")
@@ -1009,7 +1009,6 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     )
     run_config.dynamics_profile = args.dynamics_profile
     run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
-    run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
     run_config.path_checks = path_checks or None
     write_csv_report(results, csv_path, runtime_profile=runtime)
     write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=urdf_issues, runtime_profile=runtime)
@@ -1173,7 +1172,6 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
     run_config.robot_sn = resolved_sn or run_config.robot_sn
     run_config.dynamics_profile = args.dynamics_profile
     run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
-    run_config.dynamics_calibration_sha256 = dyn_calib.sha256 if dyn_calib is not None else None
 
     with genesis_dynamics_scene(
         urdf_path_str,

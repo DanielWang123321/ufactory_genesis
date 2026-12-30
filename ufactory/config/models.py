@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Mapping
 
-from ufactory.config.safety_policy import SafetyPolicy
+from ufactory.config.safety_limits import SafetyLimits
 
 FloatTuple = tuple[float, ...]
 TcpOffsetTuple = tuple[float, float, float, float, float, float]
@@ -476,7 +476,7 @@ class ResolvedRuntimeConfig:
     task: TaskProfile
     motion: MotionConfig
     simulation: SimulationConfig
-    safety: SafetyPolicy
+    safety: SafetyLimits
     sources: tuple[str, ...]
     sha256: str
     carrier: CarrierProfile | None = None

@@ -17,7 +17,7 @@ from ufactory.safety import (
     CartesianStepController,
     CollisionResult,
     JacobianKinematicsBackend,
-    ViolationType,
+    SafetyFailureKind,
 )
 from ufactory.trajectory.segments import JointLimits, Program, make_movej, make_movel
 from ufactory.trajectory.trajectory_check import create_safety_gate
@@ -118,9 +118,9 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
     )
     rep_off = gate_off.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_off.passed
-    violation_types = {v.type for v in rep_off.violations}
-    assert ViolationType.VELOCITY in violation_types
-    assert ViolationType.ACCELERATION in violation_types
+    violation_types = {v.type for v in rep_off.failures}
+    assert SafetyFailureKind.VELOCITY in violation_types
+    assert SafetyFailureKind.ACCELERATION in violation_types
     tl_off = next(c for c in rep_off.checks if c.name == "timeline")
     assert tl_off.details["allow_approx_motion"] is False
     assert tl_off.details["approx_steps"] == 0
@@ -138,7 +138,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
         urdf_path=urdf,
     )
     rep_on = gate_on.check_trajectory(prog, executor="servo_cartesian")
-    assert rep_on.passed, rep_on.violations
+    assert rep_on.passed, rep_on.failures
     tl_on = next(c for c in rep_on.checks if c.name == "timeline")
     assert tl_on.details["allow_approx_motion"] is True
     assert tl_on.details["approx_steps"] > 0
@@ -166,7 +166,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     )
     rep_plain = gate_plain.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_plain.passed
-    assert ViolationType.BACKEND_UNAVAILABLE in {v.type for v in rep_plain.violations}
+    assert SafetyFailureKind.BACKEND_UNAVAILABLE in {v.type for v in rep_plain.failures}
 
     # 2. config enables approx motion, controller disables it
     ctrl_off = ArmController.from_robot("uf850", allow_approx_motion=False)
@@ -179,7 +179,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     )
     rep_m1 = gate_mismatch_1.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_m1.passed
-    assert ViolationType.INVALID_INPUT in {v.type for v in rep_m1.violations}
+    assert SafetyFailureKind.INVALID_INPUT in {v.type for v in rep_m1.failures}
 
     # 3. config disables approx motion, controller enables it
     ctrl_on = ArmController.from_robot("uf850", allow_approx_motion=True)
@@ -192,7 +192,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     )
     rep_m2 = gate_mismatch_2.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_m2.passed
-    assert ViolationType.INVALID_INPUT in {v.type for v in rep_m2.violations}
+    assert SafetyFailureKind.INVALID_INPUT in {v.type for v in rep_m2.failures}
 
 
 def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_ik(
@@ -220,7 +220,7 @@ def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_i
         urdf_path=urdf,
     )
     rep = gate.check_trajectory(prog, executor="servo_cartesian")
-    assert rep.passed, rep.violations
+    assert rep.passed, rep.failures
     # Verify default config uses allow_approx_motion=False
     cfg_no_req = replace(cfg, safety=replace(cfg.safety, require_collision=False))
     assert cfg_no_req.motion.allow_approx_motion is False

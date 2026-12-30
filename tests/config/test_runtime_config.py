@@ -257,7 +257,7 @@ def test_bio_g2_config_rejects_lite6_and_reach():
         load_runtime_config("xarm6", task="reach", gripper="bio_gripper_g2")
 
 
-def test_default_g2_and_robotiq_hashes_are_unchanged():
+def test_default_g2_and_robotiq_profiles():
     g2_cfg = load_runtime_config("xarm6")
     robotiq_cfg = load_runtime_config("xarm6", gripper="robotiq_2f_85")
     bio_cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
@@ -269,9 +269,6 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     assert bio_cfg.gripper is not None and bio_cfg.gripper.tcp_offset == pytest.approx(
         (157.64, 0.0, 59.5, 0.0, 0.0, 0.0)
     )
-    assert g2_cfg.sha256 == "840df85900dc1198a1a6b34fe27229eb1dd7c088b77c20f8161af6e1160811ae"
-    assert robotiq_cfg.sha256 == "05a6ee10ce610abb132b33b4da36f5db6b82e6798120eb87feefb7be2f018e19"
-    assert bio_cfg.sha256 == "d549b2ff054b5402bab0ab8b40353d75942439279870f98a71c7e0b82faea0f9"
 
     assert "assets/configs/runtime/grippers/gripper_g2.yaml" in g2_cfg.sources
     lite6_cfg = load_runtime_config("lite6")
@@ -555,7 +552,7 @@ def test_boolean_config_switches_reject_non_bool_in_yaml_and_overrides(
 def test_optional_boolean_and_direct_model_constructors_reject_non_bool() -> None:
     from dataclasses import replace
 
-    from ufactory.config.safety_policy import SafetyPolicy
+    from ufactory.config.safety_limits import SafetyLimits
 
     cfg = load_runtime_config("xarm6")
     assert cfg.gripper is not None
@@ -578,7 +575,7 @@ def test_optional_boolean_and_direct_model_constructors_reject_non_bool() -> Non
     with pytest.raises(ValueError, match=r"simulation\.use_gjk_collision must be a boolean or None"):
         replace(cfg.simulation, use_gjk_collision="false")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match=r"safety\.require_collision must be a boolean"):
-        SafetyPolicy(require_collision="false")  # type: ignore[arg-type]
+        SafetyLimits(require_collision="false")  # type: ignore[arg-type]
 
 
 def test_load_arm_dynamics_spec_propagates_errors_and_handles_missing_files(

@@ -8,7 +8,7 @@ from typing import Callable, Literal, TypeVar
 
 import numpy as np
 
-from ufactory.safety import ApprovedProgram, ArmState, ArmTransport, Clock, FaultClass, SafetyViolation, SystemClock
+from ufactory.safety import ApprovedProgram, ArmState, ArmTransport, Clock, FaultClass, SafetyFailure, SystemClock
 from ufactory.safety.gate import program_sha256
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
@@ -49,7 +49,7 @@ class ExecutionRejected(RuntimeError):
     """Approval, identity, or explicit confirmation was invalid."""
 
 
-RuntimeMonitor = Callable[[FloatArray, str], SafetyViolation | None]
+RuntimeMonitor = Callable[[FloatArray, str], SafetyFailure | None]
 TickCallback = Callable[[Segment, int], None]
 
 
@@ -269,11 +269,11 @@ def execute_real(
     commands = _commands(approved)
     _validate_command_contract(approved, commands, gripper_sender=gripper_sender)
     expected_dof = _infer_expected_dof(approved, commands)
-    policy = approved.safety_policy
+    limits = approved.safety_limits
     dt_ns = int(round(1_000_000_000.0 / approved.program.rate))
-    minor_threshold_ns = int(round(dt_ns * float(policy.minor_lateness_ratio)))
-    minor_limit_per_s = int(policy.minor_lateness_limit_per_s)
-    feedback_stale_ns = int(round(dt_ns * float(policy.feedback_stale_periods)))
+    minor_threshold_ns = int(round(dt_ns * float(limits.minor_lateness_ratio)))
+    minor_limit_per_s = int(limits.minor_lateness_limit_per_s)
+    feedback_stale_ns = int(round(dt_ns * float(limits.feedback_stale_periods)))
 
     timing = clock or SystemClock()
     try:
@@ -453,7 +453,7 @@ def execute_real(
                 )
         if runtime_monitor is not None:
             try:
-                violation = runtime_monitor(feedback_q, command.stage)
+                failure = runtime_monitor(feedback_q, command.stage)
             except Exception as exc:
                 return _fault_report(
                     transport,
@@ -466,12 +466,12 @@ def execute_real(
                     max_lateness_ns=max_lateness,
                     cause=exc,
                 )
-            if violation is not None:
+            if failure is not None:
                 return _fault_report(
                     transport,
                     timing,
-                    violation.fault_class,
-                    violation.message,
+                    failure.fault_class,
+                    failure.message,
                     sample_index=index,
                     sent_samples=sent,
                     minor_lateness_count=minor_total,

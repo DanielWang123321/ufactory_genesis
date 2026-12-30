@@ -55,7 +55,6 @@ def test_load_and_apply_dynamics_calibration_orthogonal_to_profiles(tmp_path: Pa
     calib = load_dynamics_calibration(calib_path, robot_key="xarm7", serial_number="XS130510D43A04")
     assert calib.robot_key == "xarm7_1305"
     assert calib.serial_number == "XS130510D43A04"
-    assert len(calib.sha256) == 64
 
     runtime = get_robot_runtime_profile("xarm7")
     base_comp = runtime.arm.resolve_joint_dynamics("compensated")

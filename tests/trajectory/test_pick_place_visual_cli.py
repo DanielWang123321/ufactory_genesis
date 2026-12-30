@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from ufactory.cli import pick_place
-from ufactory.safety import SafetyCheckItem, SafetyViolation, ViolationType
+from ufactory.safety import SafetyCheckItem, SafetyFailure, SafetyFailureKind
 from ufactory.visualization.viewer import start_deferred_viewer
 
 
@@ -140,9 +140,9 @@ def test_visual_start_hold_must_be_non_negative(capsys):
 
 
 def test_trajectory_check_failures_are_grouped_without_losing_counts(capsys):
-    violations = (
-        SafetyViolation(
-            ViolationType.CLEARANCE,
+    failures = (
+        SafetyFailure(
+            SafetyFailureKind.CLEARANCE,
             "descend",
             "unsafe",
             sample_index=4,
@@ -150,8 +150,8 @@ def test_trajectory_check_failures_are_grouped_without_losing_counts(capsys):
             actual=0.004,
             limit=0.005,
         ),
-        SafetyViolation(
-            ViolationType.CLEARANCE,
+        SafetyFailure(
+            SafetyFailureKind.CLEARANCE,
             "descend",
             "unsafe",
             sample_index=5,
@@ -159,9 +159,9 @@ def test_trajectory_check_failures_are_grouped_without_losing_counts(capsys):
             actual=0.003,
             limit=0.005,
         ),
-        SafetyViolation(ViolationType.ACCELERATION, "program", "unsafe", actual=13.0, limit=12.0),
+        SafetyFailure(SafetyFailureKind.ACCELERATION, "program", "unsafe", actual=13.0, limit=12.0),
     )
-    pick_place._print_violation_summary(SimpleNamespace(violations=violations), None)
+    pick_place._print_failure_summary(SimpleNamespace(failures=failures), None)
     err = capsys.readouterr().err
     assert "total=3 groups=2" in err
     assert "finger/object count=2 samples=4-5 min_distance_m=0.003 threshold_m=0.005" in err
@@ -259,7 +259,7 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
         lambda *_args, **_kwargs: SimpleNamespace(
             check_trajectory=lambda _program, executor: SimpleNamespace(
                 passed=True,
-                violations=(),
+                failures=(),
                 program_sha256="p",
                 to_dict=lambda: {},
             ),
@@ -402,7 +402,7 @@ def test_run_sim_rebinds_arm_controller_on_ik_ctx(monkeypatch, has_rebind):
         lambda *_args, **_kwargs: SimpleNamespace(
             check_trajectory=lambda _program, executor: SimpleNamespace(
                 passed=True,
-                violations=(),
+                failures=(),
                 program_sha256="p",
                 to_dict=lambda: {},
             ),

@@ -141,7 +141,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
                 calibration_sha256="",
                 scene_sha256="",
                 checks=(),
-                violations=(),
+                failures=(),
             )
 
         def approve_simulation(self, program, report) -> object:

@@ -1,4 +1,4 @@
-"""Immutable safety policy configuration models shared across config and safety domains."""
+"""Immutable safety limits configuration models shared across config and safety domains."""
 
 from __future__ import annotations
 
@@ -7,23 +7,7 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
-class CollisionExemption:
-    """Version-controlled and narrowly scoped collision exemption."""
-
-    link_a: str
-    link_b: str
-    stage: str
-    reason: str
-    urdf_sha256: str
-    expires_version: str
-
-    def matches(self, link_a: str, link_b: str, stage: str, urdf_sha256: str) -> bool:
-        pair = frozenset((self.link_a, self.link_b))
-        return pair == frozenset((link_a, link_b)) and self.stage == stage and self.urdf_sha256 == urdf_sha256
-
-
-@dataclass(frozen=True)
-class SafetyPolicy:
+class SafetyLimits:
     """Immutable limits used by both offline trajectory checks and live monitoring."""
 
     format_version: int = 1
@@ -41,7 +25,6 @@ class SafetyPolicy:
     feedback_stale_periods: float = 2.0
     require_kinematics: bool = True
     require_collision: bool = True
-    exemptions: tuple[CollisionExemption, ...] = ()
 
     def __post_init__(self) -> None:
         if self.format_version != 1:
@@ -81,4 +64,4 @@ class SafetyPolicy:
                 raise ValueError(f"safety.{flag_name} must be a boolean")
 
 
-__all__ = ["CollisionExemption", "SafetyPolicy"]
+__all__ = ["SafetyLimits"]

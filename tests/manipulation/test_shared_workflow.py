@@ -187,7 +187,7 @@ def _stub_hooks(
         create_safety_gate=lambda *_a, **_kw: events.append("create_safety_gate") or _Gate(),
         print_trajectory_check_start=lambda *_a: events.append("print_trajectory_check_start"),
         print_trajectory_check_complete=lambda *_a: events.append("print_trajectory_check_complete"),
-        print_violation_summary=lambda *_a: events.append("print_violation_summary"),
+        print_failure_summary=lambda *_a: events.append("print_failure_summary"),
         write_json=lambda path, val: (
             (events.append(f"write_json:{path}") or written.setdefault(path, val)) if path is not None else None
         ),
@@ -343,7 +343,7 @@ def test_workflow_trajectory_check_fail_and_sdk_sim_fail_return_1_without_motion
     events_pre: list[str] = []
     hooks_pre, _ = _stub_hooks(events_pre, trajectory_check_passed=False)
     assert run_manipulation_workflow(_base_request(mode="dry-run"), hooks_pre) == 1
-    assert "print_violation_summary" in events_pre
+    assert "print_failure_summary" in events_pre
     assert "connect" not in events_pre
 
     events_sdk: list[str] = []
