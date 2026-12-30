@@ -40,7 +40,7 @@ def down_quat(device=None, dtype=None) -> torch.Tensor:
     dev = device or gs.device
     dt = dtype or gs.tc_float
     x, y, z, w = GRIPPER_DOWN_QUAT_XYZW
-    # Genesis uses WXYZ at its IK boundary; the public kinematics contract is
+    # Genesis uses WXYZ at its IK boundary; the public kinematics convention is
     # XYZW, so convert explicitly instead of defining another orientation.
     return torch.tensor([[w, x, y, z]], device=dev, dtype=dt)
 

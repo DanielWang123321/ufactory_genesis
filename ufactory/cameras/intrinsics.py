@@ -1,4 +1,4 @@
-"""Camera intrinsics, distortion projection/deprojection, canonical rectification, and stereo masks.
+"""Camera intrinsics, distortion projection/deprojection, pinhole rectification, and stereo masks.
 
 All top-level imports stay Torch-free, Genesis-free, and OpenCV-free. ``cv2`` is loaded lazily
 only inside remap helpers so pure math and specs work in minimal CPU environments.
@@ -29,7 +29,7 @@ SUPPORTED_DISTORTION_MODELS = (
 
 
 def normalize_distortion_model(raw: object) -> str:
-    """Normalize SDK-specific distortion enum/string names to canonical lowercase identifiers."""
+    """Normalize SDK-specific distortion enum/string names to normalized lowercase identifiers."""
     text = str(raw if raw is not None else "pinhole").strip()
     if text.startswith("OBCameraDistortionModel."):
         text = text.split(".")[-1].lower()
@@ -183,7 +183,7 @@ def genesis_vfov_from_intrinsics(intrinsics: CameraIntrinsics) -> float:
     return intrinsics.vfov_deg
 
 
-def canonical_genesis_intrinsics(width: int, height: int, vfov_deg: float) -> CameraIntrinsics:
+def genesis_pinhole_intrinsics(width: int, height: int, vfov_deg: float) -> CameraIntrinsics:
     """Return OpenCV-convention intrinsics pixel-identical to Genesis ``Camera(res=(W, H), fov=vfov_deg)``.
 
     Genesis sets ``f = 0.5 * H / tan(vfov / 2)`` and maps pixel index ``u`` via ``(u + 0.5 - W/2) / f``,
@@ -238,7 +238,7 @@ def nominal_intrinsics_for(
     stream_spec = get_stream_spec(camera, stream)
     res_spec = stream_spec.resolution_spec(res)
     if square_pixels:
-        return canonical_genesis_intrinsics(res_spec.width, res_spec.height, res_spec.nominal_vfov_deg)
+        return genesis_pinhole_intrinsics(res_spec.width, res_spec.height, res_spec.nominal_vfov_deg)
     fx = 0.5 * float(res_spec.width) / math.tan(0.5 * math.radians(res_spec.nominal_hfov_deg))
     fy = 0.5 * float(res_spec.height) / math.tan(0.5 * math.radians(res_spec.nominal_vfov_deg))
     return CameraIntrinsics(
@@ -375,7 +375,7 @@ class RectifyMaps:
     depth_z_scale: Float32Array | None = None
 
 
-def compute_canonical_rectify_maps(
+def compute_rectify_maps(
     src_intrinsics: CameraIntrinsics,
     dst_intrinsics: CameraIntrinsics,
     *,
@@ -479,8 +479,8 @@ def reproject_sim_to_real(
     *,
     is_depth: bool = False,
 ) -> NDArray[Any]:
-    """Warp a Genesis canonical render onto raw ``real_intrinsics`` pixel coordinates for visual alignment comparison."""
-    maps = compute_canonical_rectify_maps(sim_intrinsics, real_intrinsics)
+    """Warp a Genesis pinhole render onto raw ``real_intrinsics`` pixel coordinates for visual alignment comparison."""
+    maps = compute_rectify_maps(sim_intrinsics, real_intrinsics)
     if is_depth:
         return rectify_depth(sim_image, maps)
     return rectify_rgb(sim_image, maps)

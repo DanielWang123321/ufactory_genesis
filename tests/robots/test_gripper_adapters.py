@@ -25,7 +25,7 @@ from ufactory.robots.paths import lite6_gripper_movable_visual_urdf
 
 
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
-def test_g2_mapping_and_real_sdk_contract(robot):
+def test_g2_mapping_and_real_sdk_calls(robot):
     g2_defaults = g2_gripper_defaults()
     adapter = create_gripper_adapter(load_robot_config(robot).gripper)
     assert adapter.profile.open_drive == g2_defaults.open_drive
@@ -184,7 +184,7 @@ def _bio_g2_test_profile():
     )
 
 
-def test_bio_g2_adapter_mapping_and_sdk_contract():
+def test_bio_g2_adapter_mapping_and_sdk_calls():
     from ufactory.grippers.adapters import BioG2Adapter
     from ufactory.grippers.bio_g2 import bio_gripper_g2_gap_m_to_sim_drive
 
@@ -279,9 +279,7 @@ def test_bio_g2_tcp_in_flange_constant_matches_composed_urdf_fk():
 
 
 @pytest.mark.parametrize(("variant", "open_m"), [("robotiq_2f_85", 0.085), ("robotiq_2f_140", 0.140)])
-def test_robotiq_adapter_mapping_and_sdk_safety_contract(
-    variant: str, open_m: float, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_robotiq_adapter_mapping_and_sdk_safety(variant: str, open_m: float, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ufactory.grippers.adapters.time.sleep", lambda _s: None)
     config = load_robot_config("xarm6", gripper=variant)
     assert config.gripper is not None

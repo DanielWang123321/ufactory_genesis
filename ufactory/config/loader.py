@@ -137,21 +137,21 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _canonical_payload(config: RobotConfig | dict[str, Any]) -> dict[str, Any]:
+def _config_to_dict(config: RobotConfig | dict[str, Any]) -> dict[str, Any]:
     if isinstance(config, dict):
         return config
-    payload = cast(dict[str, Any], _plain(config))
-    payload.pop("sources", None)
+    data = cast(dict[str, Any], _plain(config))
+    data.pop("sources", None)
     if config.carrier is None:
-        payload.pop("carrier", None)
+        data.pop("carrier", None)
     if config.robot.ft_sensor is None:
-        payload["robot"].pop("ft_sensor", None)
-    payload["robot"]["capabilities"] = sorted(config.robot.capabilities)
+        data["robot"].pop("ft_sensor", None)
+    data["robot"]["capabilities"] = sorted(config.robot.capabilities)
     if config.gripper is not None:
-        payload["gripper"]["allowed_contact_links"] = sorted(config.gripper.allowed_contact_links)
-    payload["task"]["parameters"] = dict(config.task.parameters)
-    payload["task"]["allowed_contacts"] = dict(config.task.allowed_contacts)
-    return payload
+        data["gripper"]["allowed_contact_links"] = sorted(config.gripper.allowed_contact_links)
+    data["task"]["parameters"] = dict(config.task.parameters)
+    data["task"]["allowed_contacts"] = dict(config.task.allowed_contacts)
+    return data
 
 
 def replace_robot_config(config: RobotConfig, **changes: Any) -> RobotConfig:
@@ -265,8 +265,8 @@ def _parse_gripper_config(gripper_data: Mapping[str, Any]) -> GripperConfig:
 
 
 @lru_cache(maxsize=32)
-def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlConfig:
-    yaml_path = root / f"assets/configs/robots/{canonical}.yaml"
+def _load_arm_control_defaults_cached(root: Path, resolved_key: str) -> ArmControlConfig:
+    yaml_path = root / f"assets/configs/robots/{resolved_key}.yaml"
     data = _read_yaml(yaml_path)
     _validate_finite(data)
     dof = int(data["robot"]["dof"])
@@ -274,10 +274,10 @@ def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlC
 
 
 @lru_cache(maxsize=32)
-def _load_default_arm_control_config(canonical: str) -> ArmControlConfig:
+def _load_default_arm_control_config(resolved_key: str) -> ArmControlConfig:
     locator = discover_asset_locator()
-    locator.require(f"assets/configs/robots/{canonical}.yaml")
-    return _load_arm_control_defaults_cached(locator.root.resolve(), canonical)
+    locator.require(f"assets/configs/robots/{resolved_key}.yaml")
+    return _load_arm_control_defaults_cached(locator.root.resolve(), resolved_key)
 
 
 def load_arm_control_defaults(
@@ -286,15 +286,15 @@ def load_arm_control_defaults(
     asset_locator: AssetLocator | None = None,
 ) -> ArmControlConfig:
     """Load default arm control parameters directly from ``assets/configs/robots/<key>.yaml``."""
-    canonical = resolve_robot_key(robot_key)
+    resolved_key = resolve_robot_key(robot_key)
     if asset_locator is None:
-        return _load_default_arm_control_config(canonical)
-    asset_locator.require(f"assets/configs/robots/{canonical}.yaml")
-    return _load_arm_control_defaults_cached(asset_locator.root.resolve(), canonical)
+        return _load_default_arm_control_config(resolved_key)
+    asset_locator.require(f"assets/configs/robots/{resolved_key}.yaml")
+    return _load_arm_control_defaults_cached(asset_locator.root.resolve(), resolved_key)
 
 
 @lru_cache(maxsize=32)
-def _load_gripper_defaults_cached(root: Path, canonical: str, rel_yaml: str) -> GripperConfig:
+def _load_gripper_defaults_cached(root: Path, ee_name: str, rel_yaml: str) -> GripperConfig:
     yaml_path = root / rel_yaml
     data = _read_yaml(yaml_path)
     _validate_finite(data)
@@ -304,11 +304,11 @@ def _load_gripper_defaults_cached(root: Path, canonical: str, rel_yaml: str) -> 
 
 
 @lru_cache(maxsize=32)
-def _load_default_gripper_config(canonical: str) -> GripperConfig:
-    cap = get_end_effector_capability(canonical)
+def _load_default_gripper_config(ee_name: str) -> GripperConfig:
+    cap = get_end_effector_capability(ee_name)
     locator = discover_asset_locator()
     locator.require(cap.config_yaml)
-    return _load_gripper_defaults_cached(locator.root.resolve(), canonical, cap.config_yaml)
+    return _load_gripper_defaults_cached(locator.root.resolve(), ee_name, cap.config_yaml)
 
 
 def load_gripper_defaults(
@@ -318,31 +318,31 @@ def load_gripper_defaults(
 ) -> GripperConfig:
     """Load default gripper parameters directly from ``assets/configs/grippers/<name>.yaml``."""
     try:
-        canonical = resolve_end_effector_name(gripper)
+        ee_name = resolve_end_effector_name(gripper)
     except KeyError as exc:
         raise ConfigError(f"unknown gripper: {gripper}") from exc
     if asset_locator is None:
-        return _load_default_gripper_config(canonical)
-    cap = get_end_effector_capability(canonical)
+        return _load_default_gripper_config(ee_name)
+    cap = get_end_effector_capability(ee_name)
     asset_locator.require(cap.config_yaml)
-    return _load_gripper_defaults_cached(asset_locator.root.resolve(), canonical, cap.config_yaml)
+    return _load_gripper_defaults_cached(asset_locator.root.resolve(), ee_name, cap.config_yaml)
 
 
-def _load_arm_dynamics_spec_from_root(root: Path, canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
-    rel = f"assets/configs/robots/{canonical}.yaml"
+def _load_arm_dynamics_spec_from_root(root: Path, resolved_key: str) -> tuple[str, ArmDynamicsSpec] | None:
+    rel = f"assets/configs/robots/{resolved_key}.yaml"
     yaml_path = root / rel
     if not yaml_path.is_file():
         return None
-    arm = _load_arm_control_defaults_cached(root.resolve(), canonical)
+    arm = _load_arm_control_defaults_cached(root.resolve(), resolved_key)
     if arm.dynamics is None:
         return None
     return arm.dynamics_mode, arm.dynamics
 
 
 @lru_cache(maxsize=32)
-def _load_default_arm_dynamics_spec(canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
+def _load_default_arm_dynamics_spec(resolved_key: str) -> tuple[str, ArmDynamicsSpec] | None:
     locator = discover_asset_locator()
-    return _load_arm_dynamics_spec_from_root(locator.root, canonical)
+    return _load_arm_dynamics_spec_from_root(locator.root, resolved_key)
 
 
 def load_arm_dynamics_spec(
@@ -351,10 +351,10 @@ def load_arm_dynamics_spec(
     asset_locator: AssetLocator | None = None,
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
-    canonical = resolve_robot_key(robot_key)
+    resolved_key = resolve_robot_key(robot_key)
     if asset_locator is None:
-        return _load_default_arm_dynamics_spec(canonical)
-    return _load_arm_dynamics_spec_from_root(asset_locator.root, canonical)
+        return _load_default_arm_dynamics_spec(resolved_key)
+    return _load_arm_dynamics_spec_from_root(asset_locator.root, resolved_key)
 
 
 def _build_resolved(
@@ -681,8 +681,8 @@ def load_robot_config(
     """
 
     locator = asset_locator or discover_asset_locator()
-    canonical = resolve_robot_key(robot_key)
-    robot_path = locator.require(f"assets/configs/robots/{canonical}.yaml")
+    resolved_key = resolve_robot_key(robot_key)
+    robot_path = locator.require(f"assets/configs/robots/{resolved_key}.yaml")
     shared_base_paths = (
         locator.require("assets/configs/motion/default.yaml"),
         locator.require("assets/configs/simulation/default.yaml"),
@@ -751,8 +751,8 @@ def load_robot_config(
         _merge_strict(data, task_overrides)
     sources.append(str(task_path.relative_to(locator.root)))
     for relative in (
-        f"assets/configs/tasks/robots/{canonical}_{task}.yaml",
-        f"assets/configs/safety/robots/{canonical}.yaml",
+        f"assets/configs/tasks/robots/{resolved_key}_{task}.yaml",
+        f"assets/configs/safety/robots/{resolved_key}.yaml",
     ):
         path = locator.root / relative
         if path.is_file():
@@ -768,10 +768,10 @@ def load_robot_config(
             raise ConfigError(f"unknown gripper: {normalized_gripper}")
         if cap.is_base_default_adapter:
             if default_adapter != cap.adapter_key:
-                raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
+                raise ConfigError(f"robot {resolved_key} does not support gripper {normalized_gripper}")
         else:
             try:
-                validate_assembly(canonical, cap.name, root=locator.root)
+                validate_assembly(resolved_key, cap.name, root=locator.root)
             except AssemblyError as exc:
                 raise ConfigError(str(exc)) from exc
             _merge_strict(data, _read_yaml(locator.require(cap.config_yaml)))
@@ -783,7 +783,7 @@ def load_robot_config(
         urdf_ref = parse_assembly_ref(str(data.get("robot", {}).get("urdf", "")))
         try:
             validate_carrier_combination(
-                canonical,
+                resolved_key,
                 carrier,
                 mounting_plate=bool(urdf_ref is not None and urdf_ref.mounting_plate),
             )
@@ -812,8 +812,8 @@ def load_robot_config(
             raise ConfigError(f"unknown scalar configuration override: {dotted}")
         target[leaf] = value
     resolved = _build_resolved(data, tuple(sources), asset_root=locator.root)
-    if resolved.robot.key != canonical:
-        raise ConfigError(f"requested robot {canonical}, but configuration identifies {resolved.robot.key}")
+    if resolved.robot.key != resolved_key:
+        raise ConfigError(f"requested robot {resolved_key}, but configuration identifies {resolved.robot.key}")
     try:
         validate_robot_urdf(
             resolved.robot.key,
@@ -850,10 +850,10 @@ def resolve_robot_config_sources(
 
 
 def robot_config_dict(config: RobotConfig, *, include_sources: bool = True) -> dict[str, Any]:
-    payload = _canonical_payload(config)
+    data = _config_to_dict(config)
     if include_sources:
-        payload["sources"] = list(config.sources)
-    return payload
+        data["sources"] = list(config.sources)
+    return data
 
 
 def dump_robot_config(config: RobotConfig) -> str:

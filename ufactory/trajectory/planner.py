@@ -55,7 +55,7 @@ class TrajectoryPlannerConfig:
         return self.robot_config or load_robot_config(self.robot_key)
 
     @property
-    def canonical_robot_key(self) -> str:
+    def resolved_robot_key(self) -> str:
         return self.resolved_config.robot.key
 
     @property
@@ -103,14 +103,14 @@ def _program(config: TrajectoryPlannerConfig, segments: list[Segment], *, kind: 
     metadata: dict[str, object] = {
         "planner": "ufactory.trajectory.planner",
         "kind": kind,
-        "robot_key": config.canonical_robot_key,
+        "robot_key": config.resolved_robot_key,
         "ee_link": config.resolved_config.robot.ee_link,
     }
     program = Program(
         segments=segments,
         rate=float(config.rate),
         limits=config.limits,
-        robot_key=config.canonical_robot_key,
+        robot_key=config.resolved_robot_key,
         metadata=metadata,
     )
     validate_program(program, z_min_m=config.z_min_m)

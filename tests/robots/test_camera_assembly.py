@@ -1,4 +1,4 @@
-"""Camera stand + depth camera assembly contract tests (assets/urdf/assembly.yaml spacers/cameras)."""
+"""Camera stand + depth camera assembly tests (assets/urdf/assembly.yaml spacers/cameras)."""
 
 from __future__ import annotations
 

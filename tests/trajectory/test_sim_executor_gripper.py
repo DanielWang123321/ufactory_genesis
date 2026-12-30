@@ -48,7 +48,7 @@ def test_g2_trajectory_and_mirror_use_the_actual_joint_angle(gap_m):
     assert gap_m_from_drive(q, g2_params) == pytest.approx(gap_m, abs=1e-12)
 
 
-def test_scene_rejects_ambiguous_or_invalid_object_contract_before_genesis_init():
+def test_scene_rejects_ambiguous_or_invalid_object_before_genesis_init():
     with pytest.raises(ValueError, match="obj_pos_base and obj_xy are mutually exclusive"):
         build_scene(obj_xy=(0.3, 0.0), obj_pos_base=(0.3, 0.0, 0.015))
     with pytest.raises(ValueError, match="place_pos_base and place_xy are mutually exclusive"):

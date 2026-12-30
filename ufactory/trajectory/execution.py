@@ -175,7 +175,7 @@ def _infer_expected_dof(checked: CheckedProgram, commands: tuple[_Command, ...])
     return None
 
 
-def _validate_command_contract(
+def _validate_execution_commands(
     checked: CheckedProgram,
     commands: tuple[_Command, ...],
     *,
@@ -247,7 +247,7 @@ def execute_real(
         raise ExecutionRejected("real motion requires explicit --confirm-real")
     _validate_bindings(checked, bindings)
     commands = _commands(checked)
-    _validate_command_contract(checked, commands, gripper_sender=gripper_sender)
+    _validate_execution_commands(checked, commands, gripper_sender=gripper_sender)
     expected_dof = _infer_expected_dof(checked, commands)
     limits = checked.safety_limits
     dt_ns = int(round(1_000_000_000.0 / checked.program.rate))

@@ -28,7 +28,7 @@ from ufactory.control import (
 )
 
 ALL_ROBOTS = ("xarm5", "xarm6", "xarm7", "lite6", "uf850")
-CANONICAL_ROBOTS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "lite6", "uf850")
+ROBOT_KEYS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "lite6", "uf850")
 
 
 class _ForwardingHardwareArm:
@@ -75,9 +75,9 @@ def test_robot_coefficients_and_alias_parity() -> None:
         np.testing.assert_allclose(coeff.torque_scale[: dof - 2], large_t_scale)
         np.testing.assert_allclose(coeff.torque_scale[dof - 2 :], small_t_scale)
 
-    for canonical, dof in zip(CANONICAL_ROBOTS, (5, 6, 7, 6, 6), strict=True):
-        short = canonical.split("_")[0]
-        c_can = resolve_joint_coefficients(canonical, dof)
+    for robot_key, dof in zip(ROBOT_KEYS, (5, 6, 7, 6, 6), strict=True):
+        short = robot_key.split("_")[0]
+        c_can = resolve_joint_coefficients(robot_key, dof)
         c_short = resolve_joint_coefficients(short, dof)
         np.testing.assert_allclose(c_can.torque_scale, c_short.torque_scale)
         np.testing.assert_allclose(c_can.time_scale, c_short.time_scale)

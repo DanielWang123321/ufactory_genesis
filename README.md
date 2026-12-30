@@ -40,7 +40,7 @@ Supports xArm5, xArm6, xArm7, UF850 and Lite6. See the [robot and gripper combin
 
 ## Reinforcement learning
 
-The `ufactory-genesis[rl]` extra provides the task-agnostic RL framework (`ufactory.training`): `BatchedEnvProtocol`, thin RSL-RL (`>=5.5.0,<7`) and Stable-Baselines3 (`PPO`/`SAC`) adapters, checkpoint metadata and contract verification, Asymmetric PPO zero-privileged-leakage guards, and shared Sim2Real primitives (`ufactory.grippers.g2`, `ufactory.safety.cartesian`).
+The `ufactory-genesis[rl]` extra provides the task-agnostic RL framework (`ufactory.training`): `BatchedEnvProtocol`, thin RSL-RL (`>=5.5.0,<7`) and Stable-Baselines3 (`PPO`/`SAC`) adapters, checkpoint metadata verification, Asymmetric PPO zero-privileged-leakage guards, and shared Sim2Real primitives (`ufactory.grippers.g2`, `ufactory.safety.cartesian`).
 
 Task-level RL and Sim2Real training/inference examples live in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples) (validated on Linux/NVIDIA GPUs; simulation RL examples also support `--backend cpu`):
 

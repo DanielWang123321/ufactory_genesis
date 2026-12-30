@@ -25,15 +25,15 @@ from ufactory.simulation import (  # noqa: E402
     step_arm_servo,
 )
 
-CANONICAL_ROBOTS = ("lite6", "xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850")
+ROBOT_KEYS = ("lite6", "xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850")
 
 
 def test_presets_and_config_validation() -> None:
-    assert set(JOINT_SERVO_LAG_PRESETS.keys()) == set(CANONICAL_ROBOTS)
+    assert set(JOINT_SERVO_LAG_PRESETS.keys()) == set(ROBOT_KEYS)
     assert JOINT_SERVO_LAG_PRESETS["lite6"].delay_ms == (32.0, 36.0, 36.0, 20.0, 36.0, 20.0)
     assert JOINT_SERVO_LAG_PRESETS["xarm6_1305"].lpf_tau_ms == (54.0, 56.0, 56.0, 62.0, 62.0, 62.0)
     assert JOINT_SERVO_LAG_PRESETS["uf850"].delay_ms[:3] == (20.0, 20.0, 20.0)
-    for rkey in CANONICAL_ROBOTS:
+    for rkey in ROBOT_KEYS:
         rt = get_robot_params(rkey)
         spec = JOINT_SERVO_LAG_PRESETS[rkey]
         assert len(spec.delay_ms) == rt.model.dof

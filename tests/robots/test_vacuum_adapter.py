@@ -1,4 +1,4 @@
-"""Mock contract tests for VacuumGripperAdapter and TGPIO pin mapping."""
+"""Mock tests for VacuumGripperAdapter and TGPIO pin mapping."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def test_vacuum_io_pins_rejects_invalid_version(bad_version) -> None:
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_vacuum_adapter_sdk_contract(version: int) -> None:
+def test_vacuum_adapter_sdk_calls(version: int) -> None:
     adapter = VacuumGripperAdapter(hardware_version=version)
     arm = MagicMock()
     arm.get_vacuum_gripper.return_value = (0, 0)

@@ -270,8 +270,8 @@ def _build_index() -> Mapping[str, EndEffectorCapability]:
 _END_EFFECTOR_INDEX: Final[Mapping[str, EndEffectorCapability]] = _build_index()
 
 
-def canonical_end_effectors() -> tuple[str, ...]:
-    """Return canonical ``assembly.yaml`` end-effector keys in registry order."""
+def registered_end_effectors() -> tuple[str, ...]:
+    """Return resolved_key ``assembly.yaml`` end-effector keys in registry order."""
     return tuple(END_EFFECTOR_CAPABILITIES)
 
 
@@ -283,7 +283,7 @@ def find_end_effector_capability(name: str | None) -> EndEffectorCapability | No
 
 
 def resolve_end_effector_name(name: str) -> str:
-    """Resolve an end-effector name, adapter key, or alias to its canonical name."""
+    """Resolve an end-effector name, adapter key, or alias to its resolved_key name."""
     cap = find_end_effector_capability(name)
     if cap is None:
         raise KeyError(f"unknown end effector: {name!r}")
@@ -291,7 +291,7 @@ def resolve_end_effector_name(name: str) -> str:
 
 
 def get_end_effector_capability(name: str) -> EndEffectorCapability:
-    """Return :class:`EndEffectorCapability` for any canonical name, adapter key, or alias."""
+    """Return :class:`EndEffectorCapability` for any resolved_key name, adapter key, or alias."""
     cap = find_end_effector_capability(name)
     if cap is None:
         raise KeyError(f"unknown end effector: {name!r}")
@@ -299,13 +299,13 @@ def get_end_effector_capability(name: str) -> EndEffectorCapability:
 
 
 def task_gripper_choices(task: str, *, include_default: bool = True) -> tuple[str, ...]:
-    """Return CLI ``--gripper`` choices supported by ``task`` in canonical order."""
+    """Return CLI ``--gripper`` choices supported by ``task`` in resolved_key order."""
     matches: list[str] = ["default"] if include_default else []
     # Preserve established CLI choice ordering for pick_place / packaging_showcase.
     preferred = (
         ("gripper_g2", "bio_gripper_g2", "lite6_gripper", "robotiq_2f_85", "robotiq_2f_140", "vacuum_gripper")
         if task == "pick_place"
-        else canonical_end_effectors()
+        else registered_end_effectors()
     )
     for name in preferred:
         cap = END_EFFECTOR_CAPABILITIES[name]
@@ -318,7 +318,7 @@ def task_gripper_choices(task: str, *, include_default: bool = True) -> tuple[st
 
 
 def viewer_demo_grippers() -> tuple[str, ...]:
-    """Return canonical end-effector names supporting ``--gripper-demo``."""
+    """Return resolved_key end-effector names supporting ``--gripper-demo``."""
     order = ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140", "lite6_gripper", "bio_gripper_g2")
     ordered = [n for n in order if END_EFFECTOR_CAPABILITIES[n].supports_viewer_demo]
     for name, cap in END_EFFECTOR_CAPABILITIES.items():
@@ -328,7 +328,7 @@ def viewer_demo_grippers() -> tuple[str, ...]:
 
 
 def calibrated_demo_grippers() -> tuple[str, ...]:
-    """Return canonical end-effector names exposing calibrated demo range tuning flags."""
+    """Return resolved_key end-effector names exposing calibrated demo range tuning flags."""
     order = ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140", "bio_gripper_g2")
     ordered = [n for n in order if END_EFFECTOR_CAPABILITIES[n].demo_tuning is not None]
     for name, cap in END_EFFECTOR_CAPABILITIES.items():
@@ -373,7 +373,7 @@ def supported_robot_names_for_end_effector(name: str, *, root: Path | None = Non
 
 
 def hardware_validated_combinations(family: str) -> frozenset[tuple[str, str, str]]:
-    """Return validated ``(task, robot_name, canonical_gripper)`` tuples for ``family``."""
+    """Return validated ``(task, robot_name, gripper_name)`` tuples for ``family``."""
     out: set[tuple[str, str, str]] = set()
     for cap in _CAPABILITY_ENTRIES:
         if cap.hardware_gate_family == family:
@@ -441,10 +441,10 @@ def validate_carrier_combination(
         )
     from ufactory.robots.registry import resolve_robot_key
 
-    canonical = resolve_robot_key(robot_key)
-    if canonical not in spec.supported_robots:
+    resolved_key = resolve_robot_key(robot_key)
+    if resolved_key not in spec.supported_robots:
         raise ValueError(
-            f"carrier {carrier!r} is not supported on {canonical}; supported robots: {list(spec.supported_robots)}"
+            f"carrier {carrier!r} is not supported on {resolved_key}; supported robots: {list(spec.supported_robots)}"
         )
     if mounting_plate and spec.mutually_exclusive_with_mounting_plate:
         raise ValueError(f"carrier {carrier!r} and mounting_plate are mutually exclusive")

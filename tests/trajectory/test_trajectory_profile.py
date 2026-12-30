@@ -156,7 +156,7 @@ def test_gap_lspb_samples_can_hold_identical_gap_for_requested_duration():
     np.testing.assert_allclose(gaps[:, 0], 0.020)
 
 
-def test_program_segments_share_the_same_sampling_contract():
+def test_program_segments_share_the_same_sampling_rate():
     rate = 20.0
     q0 = np.zeros(6)
     q1 = np.array([0.2, -0.1, 0.05, 0.0, 0.1, -0.05])

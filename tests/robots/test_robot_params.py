@@ -63,7 +63,7 @@ def test_yaml_effort_matches_default_urdf(robot_key: str) -> None:
 
 def test_runtime_profile_matches_yaml_control_params() -> None:
     from ufactory.config import load_gripper_defaults
-    from ufactory.robots.capabilities import canonical_end_effectors
+    from ufactory.robots.capabilities import registered_end_effectors
     from ufactory.robots.params import get_gripper_control_params
     from ufactory.simulation.bio_g2_model import bio_g2_default_pd_gains
     from ufactory.simulation.g2_model import g2_default_pd_gains
@@ -71,7 +71,7 @@ def test_runtime_profile_matches_yaml_control_params() -> None:
 
     robots = ("lite6", "xarm5", "xarm6", "xarm7", "uf850")
     tasks = ("pick_place", "packaging_showcase")
-    candidates = ("default", *canonical_end_effectors())
+    candidates = ("default", *registered_end_effectors())
     for robot in robots:
         supported = set(supported_end_effectors(robot))
         grippers = [g for g in candidates if g == "default" or g in supported]
@@ -105,7 +105,7 @@ def test_runtime_profile_matches_yaml_control_params() -> None:
                 assert runtime.gripper.tcp_offset_mm_deg == pytest.approx(config.gripper.tcp_offset), ctx
 
     # Every registered end effector (including 0-DOF vacuum variants) derives directly from its single YAML.
-    for ee_name in canonical_end_effectors():
+    for ee_name in registered_end_effectors():
         yaml_cfg = load_gripper_defaults(ee_name)
         rt_params = get_gripper_control_params(ee_name)
         assert rt_params.open_pos == pytest.approx(yaml_cfg.open_drive), ee_name

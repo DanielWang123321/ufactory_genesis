@@ -1,4 +1,4 @@
-"""Shared CLI argument groups, canonical choices, and parsing helpers."""
+"""Shared CLI argument groups, registered choices, and parsing helpers."""
 
 from __future__ import annotations
 
@@ -7,10 +7,10 @@ import os
 from collections.abc import Sequence
 from typing import Final
 
-from ufactory.robots.capabilities import canonical_end_effectors, task_gripper_choices
+from ufactory.robots.capabilities import registered_end_effectors, task_gripper_choices
 from ufactory.robots.registry import get_robot_model, robot_cli_choices
 
-CANONICAL_END_EFFECTORS: Final[tuple[str, ...]] = canonical_end_effectors()
+END_EFFECTOR_NAMES: Final[tuple[str, ...]] = registered_end_effectors()
 
 PICK_PLACE_GRIPPER_CHOICES: Final[tuple[str, ...]] = task_gripper_choices("pick_place")
 
@@ -21,8 +21,8 @@ EXECUTION_MODES: Final[tuple[str, ...]] = ("sim", "dry-run", "sdk-sim", "real")
 EXECUTOR_CHOICES: Final[tuple[str, ...]] = ("servo_j", "servo_cartesian")
 
 
-def canonical_robot_name(robot: str) -> str:
-    """Resolve a CLI robot key or alias (e.g. ``xarm6_1305``) to its canonical robot name."""
+def short_robot_name(robot: str) -> str:
+    """Resolve a CLI robot key or alias (e.g. ``xarm6_1305``) to its short robot name."""
     return str(get_robot_model(robot).robot_name)
 
 
@@ -52,7 +52,7 @@ def add_gripper_arg(
     default: str | None = None,
     help: str | None = None,
 ) -> None:
-    """Add the shared canonical ``--gripper`` argument."""
+    """Add the shared ``--gripper`` argument."""
     kwargs: dict[str, object] = {
         "choices": tuple(choices),
         "default": default,

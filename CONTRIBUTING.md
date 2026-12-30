@@ -108,7 +108,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
 | `tests/safety/` | `ufactory.safety` | `test_safety_checker.py`, `test_models.py`, `test_mujoco_mimic_joints.py` |
 | `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_executors.py` |
-| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_contract.py` |
+| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_obs.py` |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
 | `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
 
@@ -157,7 +157,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
 | `ufactory/safety/` | `SafetyChecker`, `CheckedProgram`, Cartesian clearance checks, MuJoCo collision backend, and `sdk-sim` validation |
 | `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |
-| `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric contract helpers, and safe checkpoint artifacts (task examples and contracts live in `ufactory_genesis_examples`) |
+| `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric observation helpers, and safe checkpoint artifacts (task examples and task checks live in `ufactory_genesis_examples`) |
 | `ufactory/visualization/` | GLB/PBR visualization helpers and deferred viewer management |
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/` | Versioned robot/task/safety/motion YAML |

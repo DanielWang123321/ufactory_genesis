@@ -260,8 +260,8 @@ def _resolve_runtime_selections(
 
     cfg_robot_key = str(robot_config.robot.key)
     if robot_key is not None:
-        canonical = resolve_robot_key(robot_key)
-        if canonical != cfg_robot_key:
+        resolved_key = resolve_robot_key(robot_key)
+        if resolved_key != cfg_robot_key:
             raise ValueError(f"robot_key ({robot_key!r}) conflicts with robot_config.robot.key ({cfg_robot_key!r})")
     resolved_robot_key = cfg_robot_key
 

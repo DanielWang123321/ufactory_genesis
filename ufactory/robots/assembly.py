@@ -6,7 +6,7 @@ effector, so the end effector (or the arm's ``link_eef``) moves by the spacer's 
 below ``link_base`` with its top mounting surface at ``z = 0``. Composed files are written to the per-user cache
 directory (``default_composed_dir()``, e.g. ``~/.cache/ufactory_genesis/urdf/composed/``) with resolved POSIX mesh paths
 so neither the source checkout nor ``site-packages`` is mutated at runtime. File names are content-addressed and writes
-are atomic; use :func:`canonical_urdf_bytes` to hash the geometry/topology independent of asset root location.
+are atomic; use :func:`normalized_urdf_bytes` to hash the geometry/topology independent of asset root location.
 
 Runtime configurations and :func:`ufactory.robots.paths.robot_urdf` accept an assembly reference in place of a
 URDF file name::
@@ -643,7 +643,7 @@ def assembly_ref(
     ft_sensor: str | None = None,
     carrier: str | None = None,
 ) -> str:
-    """Canonical reference string, omitting default fields."""
+    """Normalized reference string, omitting default fields."""
     if end_effector is None and ft_sensor is None and accessory is None and not mounting_plate and carrier is None:
         raise AssemblyError(
             "an assembly needs an end effector or an accessory, an F/T sensor, a mounting plate, or a carrier"
@@ -813,7 +813,7 @@ def _resolve_mesh_posix(src_dir_str: str, filename: str) -> str:
     return target.resolve().as_posix()
 
 
-def _canonical_mesh_rel(urdf_dir_str: str, filename: str, asset_root_str: str) -> str | None:
+def _normalize_mesh_rel(urdf_dir_str: str, filename: str, asset_root_str: str) -> str | None:
     target = (Path(urdf_dir_str) / filename).resolve()
     asset_root = Path(asset_root_str)
     if target.is_relative_to(asset_root):
@@ -1073,7 +1073,7 @@ def serialize_assembly(robot: ET.Element) -> bytes:
     return b'<?xml version="1.0" encoding="utf-8"?>\n' + body + b"\n"
 
 
-def canonical_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes:
+def normalized_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes:
     """Serialize a URDF with mesh paths normalized relative to ``root`` for portable hashing."""
     urdf_path = Path(urdf).resolve()
     urdf_dir_str = str(urdf_path.parent)
@@ -1089,7 +1089,7 @@ def canonical_urdf_bytes(urdf: str | Path, *, root: Path | None = None) -> bytes
         if filename in cache:
             rel = cache[filename]
         else:
-            rel = _canonical_mesh_rel(urdf_dir_str, filename, asset_root_str)
+            rel = _normalize_mesh_rel(urdf_dir_str, filename, asset_root_str)
             cache[filename] = rel
         if rel is not None:
             mesh.set("filename", rel)

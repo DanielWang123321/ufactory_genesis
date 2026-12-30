@@ -176,7 +176,7 @@ def solve_spherical_wrist_analytical(
         if q1 is None:
             continue
 
-        # Step 2: u3, u2 in canonical Lite6 planar coordinates
+        # Step 2: u3, u2 in standard Lite6 planar coordinates
         dist_sq = r_planar * r_planar + dz * dz
         cos_u3_plus_phi = (l2 * l2 + l3 * l3 - dist_sq) / (2.0 * l2 * l3)
         if abs(cos_u3_plus_phi) > 1.0 + 1e-7:

@@ -20,7 +20,7 @@ from ufactory.cameras.extrinsics import (
 )
 from ufactory.cameras.intrinsics import (
     CameraIntrinsics,
-    canonical_genesis_intrinsics,
+    genesis_pinhole_intrinsics,
     genesis_vfov_from_intrinsics,
     nominal_intrinsics_for,
     stereo_valid_depth_mask,
@@ -61,7 +61,7 @@ def resolve_wrist_camera_mount(
     stream: str | None = None,
     res: tuple[int, int] | None = None,
     calibration: CameraCalibration | None = None,
-    use_canonical_intrinsics: bool = True,
+    use_pinhole_intrinsics: bool = True,
     near: float = 0.01,
     far: float | None = None,
 ) -> WristCameraMount:
@@ -96,7 +96,7 @@ def resolve_wrist_camera_mount(
 
     fov_v_deg = genesis_vfov_from_intrinsics(intr_base)
     intrinsics = (
-        canonical_genesis_intrinsics(target_res[0], target_res[1], fov_v_deg) if use_canonical_intrinsics else intr_base
+        genesis_pinhole_intrinsics(target_res[0], target_res[1], fov_v_deg) if use_pinhole_intrinsics else intr_base
     )
     resolved_far = float(spec.max_z_m if far is None else far)
     return WristCameraMount(
@@ -138,7 +138,7 @@ def attach_wrist_camera(
         stream=stream,
         res=res,
         calibration=calibration,
-        use_canonical_intrinsics=True,
+        use_pinhole_intrinsics=True,
         near=near,
         far=far,
     )

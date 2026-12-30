@@ -19,8 +19,8 @@ from ufactory.cli.args import (
     add_ip_arg,
     add_robot_arg,
     add_viewer_arg,
-    canonical_robot_name,
     resolve_ip,
+    short_robot_name,
 )
 from ufactory.config import dump_robot_config, load_robot_config
 from ufactory.manipulation.commands import (
@@ -245,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    robot_name = canonical_robot_name(args.robot)
+    robot_name = short_robot_name(args.robot)
     mode_error = gripper_mode_error("packaging", robot_name, args.gripper, args.mode)
     if mode_error is not None:
         parser.error(mode_error)

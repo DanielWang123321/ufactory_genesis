@@ -28,7 +28,7 @@ _WARNED_UNVALIDATED = False
 
 
 class GenesisCompatibilityError(RuntimeError):
-    """Genesis is missing or does not satisfy the project's runtime contract."""
+    """Genesis is missing or does not satisfy the project's version and hook requirements."""
 
 
 @dataclass(frozen=True)

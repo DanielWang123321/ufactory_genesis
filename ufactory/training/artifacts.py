@@ -1,4 +1,4 @@
-"""Strict YAML configuration and contract metadata for RL checkpoints."""
+"""Strict YAML configuration and validation metadata for RL checkpoints."""
 
 from __future__ import annotations
 
@@ -50,12 +50,12 @@ def _finite(value: Any, path: str = "config") -> None:
         raise ArtifactError(f"{path} must be finite")
 
 
-def runtime_env_contract(
+def extract_env_params(
     env: Mapping[str, Any],
     *,
     keys: Sequence[str] | None = None,
 ) -> dict[str, Any]:
-    """Return the normalized runtime environment contract mapping."""
+    """Return the normalized normalized environment parameter mapping."""
 
     if keys is not None:
         return {str(key): _plain(env.get(key)) for key in keys}
@@ -208,7 +208,7 @@ class CheckpointMeta:
     dof: int
     observation_dim: int
     action_dim: int
-    executor_action_contract: str
+    action_mode: str
     code_version: str
     checkpoint_file: str
     framework: str = "rsl_rl"
@@ -224,7 +224,7 @@ _REQUIRED_META_FIELDS = frozenset(
         "dof",
         "observation_dim",
         "action_dim",
-        "executor_action_contract",
+        "action_mode",
         "code_version",
         "checkpoint_file",
     }
@@ -299,7 +299,7 @@ def write_checkpoint_meta(
     checkpoint_path: str | Path,
     *,
     training_config: Mapping[str, Any],
-    executor_action_contract: str,
+    action_mode: str,
     output_path: str | Path | None = None,
     framework: str = "rsl_rl",
     algorithm: str | None = None,
@@ -326,7 +326,7 @@ def write_checkpoint_meta(
         dof=_resolve_robot_dof(training_config),
         observation_dim=int(env["num_obs"]),
         action_dim=int(env["num_actions"]),
-        executor_action_contract=str(executor_action_contract),
+        action_mode=str(action_mode),
         code_version=_code_version(),
         checkpoint_file=checkpoint.name,
         framework=selected_framework,
@@ -384,6 +384,8 @@ def load_checkpoint_meta(path: str | Path) -> CheckpointMeta:
         data = {key: value for key, value in data.items() if key not in _LEGACY_META_HASH_FIELDS}
         if "schema_version" in data and "format_version" not in data:
             data["format_version"] = data.pop("schema_version")
+        if "executor_action_contract" in data and "action_mode" not in data:
+            data["action_mode"] = data.pop("executor_action_contract")
     if not isinstance(data, dict) or not _REQUIRED_META_FIELDS.issubset(data) or not set(data).issubset(allowed):
         raise ArtifactError(
             f"checkpoint metadata missing required or containing unknown fields: {sorted(data) if isinstance(data, dict) else type(data).__name__}"
@@ -436,7 +438,7 @@ def validate_checkpoint_artifacts(
     expected_robot_key: str | None = None,
     expected_env: Mapping[str, Any] | None = None,
     expected_framework: str | None = None,
-    expected_action_contract: str | None = None,
+    expected_action_mode: str | None = None,
     env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[dict[str, Any], CheckpointMeta]:
@@ -451,8 +453,8 @@ def validate_checkpoint_artifacts(
         failures.append("checkpoint filename")
     if expected_framework is not None and meta.framework != normalize_framework_name(expected_framework):
         failures.append("framework")
-    if expected_action_contract is not None and meta.executor_action_contract != str(expected_action_contract):
-        failures.append("executor action contract")
+    if expected_action_mode is not None and meta.action_mode != str(expected_action_mode):
+        failures.append("action mode")
     if meta.vec_normalize_file is not None:
         vec_path = checkpoint.parent / meta.vec_normalize_file
         if not vec_path.is_file():
@@ -468,9 +470,9 @@ def validate_checkpoint_artifacts(
         task_validator(config, meta)
     if expected_env is not None:
         keys = tuple(env_keys) if env_keys is not None else tuple(sorted(expected_env))
-        saved_contract = runtime_env_contract(env, keys=keys)
-        expected_contract = runtime_env_contract(expected_env, keys=keys)
-        mismatched_keys = [key for key in keys if saved_contract.get(key) != expected_contract.get(key)]
+        saved_env = extract_env_params(env, keys=keys)
+        expected_env = extract_env_params(expected_env, keys=keys)
+        mismatched_keys = [key for key in keys if saved_env.get(key) != expected_env.get(key)]
         if mismatched_keys:
             failures.append(f"runtime config body ({', '.join(mismatched_keys)})")
     if int(env["num_obs"]) != meta.observation_dim or int(env["num_actions"]) != meta.action_dim:
@@ -492,13 +494,13 @@ def validate_and_load_rsl_checkpoint(
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
     expected_env: Mapping[str, Any] | None = None,
-    expected_action_contract: str | None = None,
+    expected_action_mode: str | None = None,
     env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], CheckpointMeta]:
-    """Validate checkpoint metadata and contracts before safely loading RSL-RL weights.
+    """Validate checkpoint metadata before safely loading RSL-RL weights.
 
-    PyTorch's ``weights_only`` loader rejects arbitrary pickle globals.  Contract
+    PyTorch's ``weights_only`` loader rejects arbitrary pickle globals.  Metadata
     validation deliberately happens first so a public entry point never asks
     PyTorch to deserialize a mismatched checkpoint.
     """
@@ -511,7 +513,7 @@ def validate_and_load_rsl_checkpoint(
         expected_robot_key=expected_robot_key,
         expected_env=expected_env,
         expected_framework="rsl_rl",
-        expected_action_contract=expected_action_contract,
+        expected_action_mode=expected_action_mode,
         env_keys=env_keys,
         task_validator=task_validator,
     )

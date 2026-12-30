@@ -15,7 +15,7 @@ from ufactory.config import (
     load_robot_config,
     robot_config_dict,
 )
-from ufactory.config.loader import _canonical_payload
+from ufactory.config.loader import _config_to_dict
 from ufactory.grippers.bio_g2 import bio_g2_controller_mode_error
 from ufactory.grippers.robotiq import robotiq_controller_mode_error
 from ufactory.grippers.vacuum import vacuum_controller_mode_error
@@ -27,10 +27,10 @@ from ufactory.robots.capabilities import (
     CarrierCapability,
     available_carriers,
     calibrated_adaptive_adapters,
-    canonical_end_effectors,
     find_end_effector_capability,
     get_end_effector_capability,
     gripper_mode_error,
+    registered_end_effectors,
     render_robot_capability_table,
     resolve_end_effector_name,
     task_gripper_choices,
@@ -48,7 +48,7 @@ _ROBOTS = ROBOT_DISPLAY_ORDER
 
 def test_registry_matches_assembly_yaml_end_effectors_and_aliases() -> None:
     assert set(END_EFFECTOR_CAPABILITIES) == set(assembly.end_effectors())
-    assert canonical_end_effectors() == tuple(END_EFFECTOR_CAPABILITIES)
+    assert registered_end_effectors() == tuple(END_EFFECTOR_CAPABILITIES)
     assert find_end_effector_capability(None) is None
     assert find_end_effector_capability("default") is None
     assert find_end_effector_capability("bare") is None
@@ -100,8 +100,8 @@ def test_registry_syncs_with_yaml_configs_runtime_params_and_standalone_specs() 
     assert set(STANDALONE_TOOL_SPECS) == all_standalone_parts
     assert calibrated_adaptive_adapters() == frozenset({"g2", "robotiq_2f_85", "robotiq_2f_140"})
     assert set(CALIBRATED_DEMO_GRIPPERS) <= set(viewer_demo_grippers())
-    assert set(task_gripper_choices("pick_place", include_default=False)) <= set(canonical_end_effectors())
-    assert set(task_gripper_choices("packaging_showcase", include_default=False)) <= set(canonical_end_effectors())
+    assert set(task_gripper_choices("pick_place", include_default=False)) <= set(registered_end_effectors())
+    assert set(task_gripper_choices("packaging_showcase", include_default=False)) <= set(registered_end_effectors())
 
     for robot in _ROBOTS:
         cfg = load_robot_config(robot, task="packaging_showcase")
@@ -117,7 +117,7 @@ def test_mode_gate_registry_matches_family_wrappers() -> None:
     for task in tasks:
         for robot in _ROBOTS:
             for mode in modes:
-                for gripper in canonical_end_effectors():
+                for gripper in registered_end_effectors():
                     err = gripper_mode_error(task, robot, gripper, mode)
                     if gripper == "bio_gripper_g2":
                         assert err == bio_g2_controller_mode_error(task, robot, gripper, mode)
@@ -157,9 +157,9 @@ def test_reserved_carrier_slot_defaults_empty_and_preserves_hashes() -> None:
     base = load_robot_config("xarm6")
     assert base.carrier is None
     assert "carrier" not in robot_config_dict(base, include_sources=False)
-    assert "carrier" not in _canonical_payload(base)
+    assert "carrier" not in _config_to_dict(base)
 
-    # CarrierConfig stays excluded from canonical payload while None, and participates once populated.
+    # CarrierConfig stays excluded from config dict while None, and participates once populated.
     carrier_spec = CarrierConfig(
         name="linear_motor_al0700",
         joint_names=("al0700_joint",),
@@ -170,9 +170,9 @@ def test_reserved_carrier_slot_defaults_empty_and_preserves_hashes() -> None:
         mount_yaw_rad=-math.pi / 2.0,
         dynamic_visual_plugin="drag_chain",
     )
-    with_carrier_payload = _canonical_payload(type(base)(**{**base.__dict__, "carrier": carrier_spec}))
+    with_carrier_payload = _config_to_dict(type(base)(**{**base.__dict__, "carrier": carrier_spec}))
     assert with_carrier_payload["carrier"]["name"] == "linear_motor_al0700"
-    assert with_carrier_payload != _canonical_payload(base)
+    assert with_carrier_payload != _config_to_dict(base)
 
 
 def test_carrier_slot_assembly_ref_validation_and_fake_catalog(tmp_path: Path) -> None:

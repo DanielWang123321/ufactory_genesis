@@ -1,4 +1,4 @@
-"""CLI contract guards, console-script checks, AST argparse check, and README command validation.
+"""CLI convention guards, console-script checks, AST argparse check, and README command validation.
 
 Runs on CI ``.[dev]`` without Torch, Genesis runtime, or xArm SDK.
 """
@@ -29,13 +29,13 @@ from ufactory.cli import (
 )
 from ufactory.cli.args import (
     BACKEND_CHOICES,
-    CANONICAL_END_EFFECTORS,
+    END_EFFECTOR_NAMES,
     EXECUTION_MODES,
     EXECUTOR_CHOICES,
     PACKAGING_GRIPPER_CHOICES,
     PICK_PLACE_GRIPPER_CHOICES,
-    canonical_robot_name,
     resolve_ip,
+    short_robot_name,
 )
 from ufactory.quality import project_check
 from ufactory.robots.registry import ROBOT_MODELS, robot_cli_choices
@@ -68,21 +68,21 @@ _ALL_PARSERS = (
 )
 
 
-def test_canonical_choices_and_robot_mapping() -> None:
-    assert "gripper_g2" in CANONICAL_END_EFFECTORS
-    assert "lite6_gripper" in CANONICAL_END_EFFECTORS
-    assert "g2" not in CANONICAL_END_EFFECTORS
-    assert "lite6" not in CANONICAL_END_EFFECTORS
-    assert set(CANONICAL_END_EFFECTORS) >= set(PICK_PLACE_GRIPPER_CHOICES) - {"default"}
-    assert set(CANONICAL_END_EFFECTORS) >= set(PACKAGING_GRIPPER_CHOICES) - {"default"}
+def test_registered_choices_and_robot_mapping() -> None:
+    assert "gripper_g2" in END_EFFECTOR_NAMES
+    assert "lite6_gripper" in END_EFFECTOR_NAMES
+    assert "g2" not in END_EFFECTOR_NAMES
+    assert "lite6" not in END_EFFECTOR_NAMES
+    assert set(END_EFFECTOR_NAMES) >= set(PICK_PLACE_GRIPPER_CHOICES) - {"default"}
+    assert set(END_EFFECTOR_NAMES) >= set(PACKAGING_GRIPPER_CHOICES) - {"default"}
     assert BACKEND_CHOICES == ("cpu", "gpu")
     assert EXECUTION_MODES == ("sim", "dry-run", "sdk-sim", "real")
     assert EXECUTOR_CHOICES == ("servo_j", "servo_cartesian")
 
-    assert canonical_robot_name("xarm6") == "xarm6"
-    assert canonical_robot_name("xarm6_1305") == "xarm6"
+    assert short_robot_name("xarm6") == "xarm6"
+    assert short_robot_name("xarm6_1305") == "xarm6"
     for key, profile in ROBOT_MODELS.items():
-        assert canonical_robot_name(key) == profile.robot_name
+        assert short_robot_name(key) == profile.robot_name
 
 
 def test_resolve_ip_precedence_and_error_handling(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -115,7 +115,7 @@ def test_pyproject_console_scripts_import_and_exist() -> None:
 
 
 @pytest.mark.parametrize(("name", "build_fn"), _ROBOT_PARSERS)
-def test_robot_arg_contract_and_default(name: str, build_fn) -> None:
+def test_robot_arg_and_default(name: str, build_fn) -> None:
     parser = build_fn()
     action = parser._option_string_actions["--robot"]
     assert tuple(action.choices) == tuple(robot_cli_choices()), name
@@ -137,7 +137,7 @@ def test_dynamics_sim_and_hardware_checks_accept_backend(build_fn) -> None:
     assert parser.parse_args(["--backend", "gpu"]).backend == "gpu"
 
 
-def test_ft_sensor_subparsers_contract() -> None:
+def test_ft_sensor_subparsers() -> None:
     parser = ft_sensor.build_parser()
     subparsers_action = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     for subcmd, subparser in subparsers_action.choices.items():

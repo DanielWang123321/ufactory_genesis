@@ -1,4 +1,4 @@
-"""Natural-drop diagnostic contracts for packaging."""
+"""Natural-drop diagnostics for packaging."""
 
 from __future__ import annotations
 

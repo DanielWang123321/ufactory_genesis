@@ -19,8 +19,8 @@ from ufactory.cli.args import (
     add_ip_arg,
     add_robot_arg,
     add_viewer_arg,
-    canonical_robot_name,
     resolve_ip,
+    short_robot_name,
 )
 from ufactory.config import (
     dump_robot_config,
@@ -865,7 +865,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    robot_name = canonical_robot_name(args.robot)
+    robot_name = short_robot_name(args.robot)
     if args.visual_start_hold_s < 0.0:
         parser.error("--visual-start-hold-s must be non-negative")
     if args.visual and args.mode in {"dry-run", "sdk-sim"}:

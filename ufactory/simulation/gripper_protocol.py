@@ -139,7 +139,7 @@ class SimGripperProtocol(Protocol):
 
 
 def sim_capabilities_for(name: str) -> GripperSimCapabilities:
-    """Build the canonical :class:`GripperSimCapabilities` for any registered end effector."""
+    """Build the standard :class:`GripperSimCapabilities` for any registered end effector."""
     cap = get_end_effector_capability(name)
     kind = cap.actuation_kind
     if kind in (GripperActuationKind.LINKAGE_SERVO, GripperActuationKind.LEAD_SCREW_PARALLEL):

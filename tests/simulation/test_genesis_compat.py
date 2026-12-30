@@ -1,4 +1,4 @@
-"""Version and private-hook contract tests for the Genesis 1.7.0 baseline."""
+"""Version and private-hook compatibility tests for the Genesis 1.7.0 baseline."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ class _CompatibleMesh:
 
 
 @pytest.mark.parametrize(("version", "expects_warning"), [("1.5.1", True), ("1.6.0", True), ("1.7.0", False)])
-def test_pbr_hook_contract_accepts_required_signatures(monkeypatch, version: str, expects_warning: bool):
+def test_pbr_hook_accepts_required_signatures(monkeypatch, version: str, expects_warning: bool):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: version)
     gs = SimpleNamespace(Mesh=_CompatibleMesh)
     gltf = SimpleNamespace(parse_mesh_glb=_parse_mesh_glb)
@@ -145,7 +145,7 @@ def test_pbr_hook_contract_accepts_required_signatures(monkeypatch, version: str
         assert caught == []
 
 
-def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
+def test_pbr_hook_rejects_changed_signature_before_patch(monkeypatch):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.5.1")
     gs = SimpleNamespace(Mesh=_CompatibleMesh)
     gltf = SimpleNamespace(parse_mesh_glb=lambda path: path)
@@ -155,7 +155,7 @@ def test_pbr_hook_contract_rejects_changed_signature_before_patch(monkeypatch):
             compat.require_pbr_hooks(gs, gltf)
 
 
-def test_present_hold_hook_contract_accepts_required_methods(monkeypatch):
+def test_present_hold_hook_accepts_required_methods(monkeypatch):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _Viewer:
@@ -184,7 +184,7 @@ def test_present_hold_hook_contract_accepts_required_methods(monkeypatch):
     compat.require_present_hold_hooks()
 
 
-def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch):
+def test_present_hold_hook_rejects_unknown_render_signature(monkeypatch):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _Viewer:
@@ -214,7 +214,7 @@ def test_present_hold_hook_contract_rejects_unknown_render_signature(monkeypatch
         compat.require_present_hold_hooks()
 
 
-def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
+def test_present_hold_hook_rejects_missing_refresh(monkeypatch):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     class _Viewer:
@@ -241,7 +241,7 @@ def test_present_hold_hook_contract_rejects_missing_refresh(monkeypatch):
         compat.require_present_hold_hooks()
 
 
-def test_viewer_contract_rejects_missing_private_registry(monkeypatch):
+def test_viewer_rejects_missing_private_registry(monkeypatch):
     monkeypatch.setattr(compat.metadata, "version", lambda _name: "1.7.0")
 
     with pytest.raises(compat.GenesisCompatibilityError, match="_scene_registry"):
@@ -267,7 +267,7 @@ def test_forward_kinematics_missing_solver_raises():
         compat.forward_kinematics(robot, "dummy_qpos")
 
 
-def test_installed_genesis_matches_runtime_and_hook_contracts():
+def test_installed_genesis_matches_runtime_and_hooks():
     gs = pytest.importorskip("genesis")
     gltf_utils = pytest.importorskip("genesis.utils.gltf")
     try:
@@ -276,7 +276,7 @@ def test_installed_genesis_matches_runtime_and_hook_contracts():
         pytest.skip(f"genesis-world metadata unavailable: {exc}")
     if version != compat.VALIDATED_GENESIS_VERSION:
         pytest.skip(
-            f"the full installed-contract assertion targets the reference {compat.VALIDATED_GENESIS_VERSION} baseline"
+            f"the full installed-version assertion targets the reference {compat.VALIDATED_GENESIS_VERSION} baseline"
         )
 
     assert compat.require_genesis_runtime(gs) is gs

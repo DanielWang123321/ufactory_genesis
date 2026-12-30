@@ -37,7 +37,7 @@ def test_safe_checkpoint_meta_and_weights_only_compatible(tmp_path: Path):
     write_checkpoint_meta(
         checkpoint,
         training_config=artifact,
-        executor_action_contract="servo_j",
+        action_mode="servo_j",
     )
     validated, meta = validate_checkpoint_artifacts(
         checkpoint, config_path, expected_task="pick_place", expected_robot_key="xarm6_1305"
@@ -67,7 +67,7 @@ def test_checkpoint_with_conflicting_runtime_body_is_rejected(tmp_path: Path):
     checkpoint = tmp_path / "model_0.pt"
     checkpoint.write_bytes(b"checkpoint integrity fixture")
     artifact = load_training_config(config_path)
-    write_checkpoint_meta(checkpoint, training_config=artifact, executor_action_contract="cartesian_delta")
+    write_checkpoint_meta(checkpoint, training_config=artifact, action_mode="cartesian_delta")
 
     expected_env = dict(saved_env)
     expected_env["workspace_upper"] = [0.60, 0.35, 0.45]
@@ -80,7 +80,7 @@ def test_checkpoint_with_conflicting_runtime_body_is_rejected(tmp_path: Path):
 
 
 @pytest.mark.parametrize("saved_profile", [None, "legacy_profile"])
-def test_checkpoint_generic_contract_keys_action_and_task_validator(
+def test_checkpoint_generic_env_keys_action_mode_and_task_validator(
     tmp_path: Path,
     monkeypatch,
     saved_profile: str | None,
@@ -110,7 +110,7 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
     write_checkpoint_meta(
         checkpoint,
         training_config=artifact,
-        executor_action_contract="cartesian_delta_v1",
+        action_mode="cartesian_delta_v1",
     )
 
     expected_env = {**saved_env, "physics_model": G2_PHYSICS_MODEL, "extra_ignored": "b"}
@@ -122,11 +122,11 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
             env_keys=("num_obs", "physics_model"),
         )
 
-    with pytest.raises(ArtifactError, match="executor action contract"):
+    with pytest.raises(ArtifactError, match="action mode"):
         validate_checkpoint_artifacts(
             checkpoint,
             config_path,
-            expected_action_contract="other_contract",
+            expected_action_mode="other_mode",
         )
 
     called = False
@@ -145,7 +145,7 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
             checkpoint,
             config_path,
             expected_task="custom_task",
-            expected_action_contract="cartesian_delta_v1",
+            expected_action_mode="cartesian_delta_v1",
             task_validator=reject_task,
         )
     assert called is False
@@ -232,7 +232,7 @@ def test_legacy_config_and_checkpoint_meta_ignore_extra_sha256_fields(tmp_path: 
                 "dof": 6,
                 "observation_dim": 18,
                 "action_dim": 4,
-                "executor_action_contract": "cartesian_delta",
+                "action_mode": "cartesian_delta",
                 "code_version": "abc123",
                 "checkpoint_file": "model_0.pt",
                 "config_sha256": "0" * 64,
@@ -274,7 +274,7 @@ def test_validated_rsl_loader_uses_weights_only_mode(tmp_path: Path, monkeypatch
     write_checkpoint_meta(
         checkpoint,
         training_config=artifact,
-        executor_action_contract="cartesian_delta",
+        action_mode="cartesian_delta",
     )
     real_load = torch.load
     calls = []
@@ -320,7 +320,7 @@ def test_validated_rsl_loader_rejects_config_before_deserialization(
     write_checkpoint_meta(
         checkpoint,
         training_config=artifact,
-        executor_action_contract="cartesian_delta",
+        action_mode="cartesian_delta",
     )
     config_path.write_text(
         config_path.read_text(encoding="utf-8").replace("num_obs: 44", "num_obs: 45"),
@@ -357,7 +357,7 @@ def test_checkpoint_meta_separates_robot_dof_from_action_dim(tmp_path: Path, act
     meta_path = write_checkpoint_meta(
         checkpoint,
         training_config=artifact,
-        executor_action_contract="cartesian_delta",
+        action_mode="cartesian_delta",
     )
     _cfg, meta = validate_checkpoint_artifacts(checkpoint, config_path)
     assert meta.dof == 6
@@ -386,7 +386,7 @@ def test_checkpoint_meta_rejects_inconsistent_or_missing_robot_dof(tmp_path: Pat
     ckpt = tmp_path / "m.pt"
     ckpt.write_bytes(b"ckpt")
     with pytest.raises(ArtifactError, match="does not match len"):
-        write_checkpoint_meta(ckpt, training_config=load_training_config(bad_conflict), executor_action_contract="a")
+        write_checkpoint_meta(ckpt, training_config=load_training_config(bad_conflict), action_mode="a")
 
     # Unknown robot_key with no robot.dof or robot.joint_names cannot silently fall back to num_actions.
     bad_missing = tmp_path / "missing.yaml"
@@ -400,4 +400,4 @@ def test_checkpoint_meta_rejects_inconsistent_or_missing_robot_dof(tmp_path: Pat
         train={},
     )
     with pytest.raises(ArtifactError, match="cannot determine robot physical dof"):
-        write_checkpoint_meta(ckpt, training_config=load_training_config(bad_missing), executor_action_contract="a")
+        write_checkpoint_meta(ckpt, training_config=load_training_config(bad_missing), action_mode="a")

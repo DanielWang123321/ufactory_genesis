@@ -339,7 +339,7 @@ _CAMERA_ALIAS_MAP: Final[Mapping[str, str]] = _build_camera_alias_map()
 
 
 def supported_cameras() -> tuple[str, ...]:
-    """Return canonical camera optical specification keys."""
+    """Return registered camera optical specification keys."""
     return tuple(CAMERA_OPTICAL_SPECS)
 
 
@@ -357,7 +357,7 @@ def get_camera_optical_spec(camera: str) -> CameraOpticalSpec:
 
 
 def resolve_stream_name(camera: str, stream: str | None = None) -> str:
-    """Resolve a stream name or alias to its canonical stream key on ``camera``."""
+    """Resolve a stream name or alias to its registered stream key on ``camera``."""
     spec = get_camera_optical_spec(camera)
     if stream is None:
         return spec.default_rgb_stream

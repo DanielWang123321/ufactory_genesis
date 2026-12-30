@@ -202,14 +202,14 @@ class BioGripperG2Model:
 def bio_g2_physics_summary() -> dict:
     model = BioGripperG2Model.load()
     kp, kv = bio_g2_default_pd_gains()
-    payload = asdict(model)
-    payload["urdf_path"] = str(model.urdf_path)
-    payload["physics_model"] = BIO_G2_PHYSICS_MODEL
-    payload["kp_n_m"] = kp
-    payload["kv_n_s_m"] = kv
-    payload["ki_n_m_s"] = BIO_G2_KI
-    payload["sim_rate_hz"] = BIO_G2_SIM_RATE_HZ
-    payload["task_rate_hz"] = float(BIO_G2_RATE_HZ)
-    payload["substeps"] = BIO_G2_SUBSTEPS
-    payload["constraint_time_constant_s"] = BIO_G2_CONSTRAINT_TIMECONST
-    return payload
+    summary = asdict(model)
+    summary["urdf_path"] = str(model.urdf_path)
+    summary["physics_model"] = BIO_G2_PHYSICS_MODEL
+    summary["kp_n_m"] = kp
+    summary["kv_n_s_m"] = kv
+    summary["ki_n_m_s"] = BIO_G2_KI
+    summary["sim_rate_hz"] = BIO_G2_SIM_RATE_HZ
+    summary["task_rate_hz"] = float(BIO_G2_RATE_HZ)
+    summary["substeps"] = BIO_G2_SUBSTEPS
+    summary["constraint_time_constant_s"] = BIO_G2_CONSTRAINT_TIMECONST
+    return summary

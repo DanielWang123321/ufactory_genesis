@@ -62,7 +62,7 @@ def resolve_sb3_algorithm(name: str) -> type[BaseAlgorithm]:
 
 
 def _sb3_model_algorithm_name(model: BaseAlgorithm) -> str:
-    """Resolve the canonical allowlisted algorithm name for a live SB3 model instance."""
+    """Resolve the normalized allowlisted algorithm name for a live SB3 model instance."""
 
     for cls in type(model).__mro__:
         for name, target in _SB3_ALGORITHM_MAP.items():
@@ -529,7 +529,7 @@ def save_sb3_checkpoint(
     checkpoint_path: str | Path,
     *,
     training_config: Mapping[str, Any],
-    executor_action_contract: str,
+    action_mode: str,
     vec_normalize: VecNormalize | None = None,
     algorithm: str | None = None,
 ) -> Path:
@@ -565,7 +565,7 @@ def save_sb3_checkpoint(
     write_checkpoint_meta(
         checkpoint,
         training_config=training_config,
-        executor_action_contract=executor_action_contract,
+        action_mode=action_mode,
         framework="sb3",
         algorithm=actual_algo,
         vec_normalize_path=vec_norm_path,
@@ -583,11 +583,11 @@ def validate_and_load_sb3_checkpoint(
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
     expected_env: Mapping[str, Any] | None = None,
-    expected_action_contract: str | None = None,
+    expected_action_mode: str | None = None,
     env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[BaseAlgorithm, dict[str, Any] | None, dict[str, Any], CheckpointMeta]:
-    """Validate metadata, config, and contract rules strictly BEFORE loading SB3 weights."""
+    """Validate metadata, config, and compatibility rules strictly BEFORE loading SB3 weights."""
 
     checkpoint = Path(checkpoint_path)
     config, meta = validate_checkpoint_artifacts(
@@ -598,7 +598,7 @@ def validate_and_load_sb3_checkpoint(
         expected_robot_key=expected_robot_key,
         expected_env=expected_env,
         expected_framework="sb3",
-        expected_action_contract=expected_action_contract,
+        expected_action_mode=expected_action_mode,
         env_keys=env_keys,
         task_validator=task_validator,
     )
@@ -833,7 +833,7 @@ class ArtifactCheckpointCallback(BaseCallback):
         *,
         log_dir: str | Path,
         training_config: Mapping[str, Any],
-        executor_action_contract: str,
+        action_mode: str,
         save_interval: int = 25,
         start_iteration: int = 0,
         iteration_timesteps: int | None = None,
@@ -848,7 +848,7 @@ class ArtifactCheckpointCallback(BaseCallback):
             raise ValueError(f"iteration_timesteps must be a positive integer, got {iteration_timesteps!r}")
         self.log_dir = Path(log_dir)
         self.training_config = training_config
-        self.executor_action_contract = executor_action_contract
+        self.action_mode = action_mode
         self.save_interval = int(save_interval)
         self.current_iteration = int(start_iteration)
         self.last_saved_iteration: int | None = None
@@ -932,7 +932,7 @@ class ArtifactCheckpointCallback(BaseCallback):
                 self.model,
                 self.log_dir / f"model_{self.current_iteration}.zip",
                 training_config=self.training_config,
-                executor_action_contract=self.executor_action_contract,
+                action_mode=self.action_mode,
                 vec_normalize=self.vec_normalize,
                 algorithm=self.algorithm,
             )

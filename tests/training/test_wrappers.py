@@ -244,7 +244,7 @@ def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
         train_cfg,
         log_dir=str(rsl_dir),
         device="cpu",
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
     )
     runner.checkpoint_training_config = rsl_training_cfg
     runner.checkpoint_env = env
@@ -347,7 +347,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     cb = ArtifactCheckpointCallback(
         log_dir=run_dir,
         training_config=training_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
         save_interval=1,
         vec_normalize=vec_norm,
         algorithm="PPO",
@@ -358,7 +358,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
         model,
         run_dir / "model_final.zip",
         training_config=training_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
         vec_normalize=vec_norm,
         algorithm="PPO",
     )
@@ -392,7 +392,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     assert float(restored_env.obs_rms.count) == pytest.approx(count_before)
     assert restored_model.predict(np.zeros((4, 6), dtype=np.float32), deterministic=True)[0].shape == (4, 3)
 
-    # Explicit apply_vec_normalize_stats contract (valid restore + shape mismatch rejection)
+    # Explicit apply_vec_normalize_stats behavior (valid restore + shape mismatch rejection)
     fresh_norm = VecNormalize(
         Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3)), norm_obs=True, norm_reward=False
     )
@@ -409,18 +409,16 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     dict_action = dict_policy(env.get_observations())
     torch.testing.assert_close(dict_action, action, atol=1e-6, rtol=1e-5)
 
-    # Contract checks: PPO.load must never be called on mismatched framework, action contract, or missing vec_normalize.
+    # Metadata checks: PPO.load must never be called on mismatched framework, action mode, or missing vec_normalize.
     def _forbidden_load(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("PPO.load called before artifact contract verification")
+        raise AssertionError("PPO.load called before artifact metadata verification")
 
     monkeypatch.setattr(PPO, "load", _forbidden_load)
     with pytest.raises(ArtifactError, match="framework"):
         validate_and_load_rsl_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
 
-    with pytest.raises(ArtifactError, match="executor action contract"):
-        validate_and_load_sb3_checkpoint(
-            ckpt_zip, tmp_path / "config_ppo.yaml", expected_action_contract="other_contract"
-        )
+    with pytest.raises(ArtifactError, match="action mode"):
+        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml", expected_action_mode="other_mode")
 
     vec_backup = vec_json.read_text(encoding="utf-8")
     vec_json.unlink()
@@ -534,7 +532,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
             sac_model,
             rejected_zip,
             training_config=sac_cfg,
-            executor_action_contract="normalized_joint_position_delta",
+            action_mode="normalized_joint_position_delta",
             algorithm="PPO",
         )
     assert not rejected_zip.exists()
@@ -543,7 +541,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
             sac_model,
             rejected_zip,
             training_config=ppo_cfg,
-            executor_action_contract="normalized_joint_position_delta",
+            action_mode="normalized_joint_position_delta",
         )
     assert not rejected_zip.exists()
 
@@ -554,7 +552,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
             ddpg_model,
             rejected_zip,
             training_config=_training_config(tmp_path, algorithm="DDPG"),
-            executor_action_contract="normalized_joint_position_delta",
+            action_mode="normalized_joint_position_delta",
             algorithm="TD3",
         )
     assert not rejected_zip.exists()
@@ -564,7 +562,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     cb = ArtifactCheckpointCallback(
         log_dir=run_dir,
         training_config=sac_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
         save_interval=1,
         iteration_timesteps=8,
         vec_normalize=vec_norm,
@@ -591,7 +589,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     write_checkpoint_meta(
         mismatch_zip,
         training_config=ppo_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
         framework="sb3",
         algorithm="SAC",
     )
@@ -632,7 +630,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     resume_cb = ArtifactCheckpointCallback(
         log_dir=run_dir / "resumed",
         training_config=sac_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
         save_interval=1,
         start_iteration=2,
         iteration_timesteps=8,

@@ -89,7 +89,7 @@ class RobotModelSpec:
 
     @property
     def mounting_plate(self) -> str:
-        """Canonical mounting plate name for this arm from ``assets/urdf/assembly.yaml``."""
+        """Standard mounting plate name for this arm from ``assets/urdf/assembly.yaml``."""
         from ufactory.robots.assembly import mounting_plate_for
 
         return mounting_plate_for(self.key).name
@@ -156,7 +156,7 @@ def joint_names(profile: RobotModelSpec) -> tuple[str, ...]:
 
 
 def resolve_robot_key(robot_name: str) -> str:
-    """Resolve a robot name or profile key to a canonical profile key.
+    """Resolve a robot name or profile key to its standard robot key.
 
     Accepts both profile keys (``xarm6_1305``) and short robot names (``xarm6``).
     Short xArm names resolve to the XI1305 profile (``xarm6`` -> ``xarm6_1305``).

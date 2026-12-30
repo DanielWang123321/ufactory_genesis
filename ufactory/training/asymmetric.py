@@ -1,4 +1,4 @@
-"""Framework-agnostic contract helpers for Asymmetric PPO actor-only policies."""
+"""Framework-agnostic observation helpers for Asymmetric PPO actor-only policies."""
 
 from __future__ import annotations
 

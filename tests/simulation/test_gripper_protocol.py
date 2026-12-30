@@ -46,7 +46,7 @@ def test_all_registered_end_effectors_map_to_explicit_actuation_families() -> No
             assert caps.gap_range_mm == pytest.approx(gap_range)
 
 
-def test_capability_and_command_validation_rejects_inconsistent_contracts() -> None:
+def test_capability_and_command_validation_rejects_inconsistent_specs() -> None:
     with pytest.raises(ValueError, match="zero_dof"):
         GripperSimCapabilities(
             actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,

@@ -391,19 +391,19 @@ def run_manipulation_task(
     arm: Any = None
     serial: str | None = None
     check_report: Any = None
-    report_payload: dict[str, Any] | None = None
+    report_data: dict[str, Any] | None = None
     report_written = False
 
     def _record_preposition_failure(reason: str) -> None:
-        if report_payload is not None:
-            report_payload["passed"] = False
-            preposition_info = report_payload.get("preposition")
+        if report_data is not None:
+            report_data["passed"] = False
+            preposition_info = report_data.get("preposition")
             if isinstance(preposition_info, dict):
                 preposition_info["passed"] = False
                 preposition_info["error"] = reason
             else:
-                report_payload["preposition"] = {"passed": False, "error": reason}
-            write_json(options.report, report_payload)
+                report_data["preposition"] = {"passed": False, "error": reason}
+            write_json(options.report, report_data)
 
     try:
         if options.mode in {"sdk-sim", "real"}:
@@ -500,9 +500,9 @@ def run_manipulation_task(
                 start_q = np.asarray(preposition_plan.expected_start_q, dtype=np.float64).copy()
 
             preposition_passed = True if preposition_check is None else bool(preposition_check.passed)
-            report_payload = dict(check_report.to_dict())
-            report_payload["passed"] = bool(check_report.passed and preposition_passed)
-            report_payload["preposition"] = {
+            report_data = dict(check_report.to_dict())
+            report_data["passed"] = bool(check_report.passed and preposition_passed)
+            report_data["preposition"] = {
                 "required": bool(preposition_plan.required),
                 "executor": options.executor,
                 "measured_q_rad": np.asarray(preposition_plan.measured_q, dtype=np.float64).tolist(),
@@ -523,7 +523,7 @@ def run_manipulation_task(
                 "passed": preposition_passed,
                 "trajectory_check": None if preposition_check is None else preposition_check.to_dict(),
             }
-            write_json(options.report, report_payload)
+            write_json(options.report, report_data)
             report_written = True
             if preposition_check is not None:
                 print(f"preposition_check={'PASS' if preposition_check.passed else 'FAIL'}")

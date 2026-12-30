@@ -297,7 +297,7 @@ class GraspObjectSpec:
 
 
 def resolve_manipulation_object_spec(config: RobotConfig | TaskConfig) -> GraspObjectSpec:
-    """Resolve the shared manipulation-object contract from task configuration."""
+    """Resolve the shared manipulation-object spec from task configuration."""
 
     task = config.task if isinstance(config, RobotConfig) else config
     if task.name not in {"pick_place", "packaging_showcase"}:

@@ -1,6 +1,6 @@
 """Validation helpers for trajectory plans.
 
-These checks cover the light, robot-agnostic contract shared by planners and
+These checks cover the light, robot-agnostic rules shared by planners and
 executors: joint-vector dimensionality, Cartesian target shape, optional z-min,
 and gripper segment completeness. Hardware-specific streaming limits are
 enforced by :mod:`ufactory.safety.checker` and :mod:`ufactory.trajectory.execution`.
@@ -56,7 +56,7 @@ def validate_segment(
     runtime: RobotConfig | None = None,
     z_min_m: float | None = None,
 ) -> None:
-    """Validate one trajectory segment against the generic trajectory contract."""
+    """Validate one trajectory segment against the generic trajectory rules."""
     if seg.kind == "movej":
         if seg.q_start is None or seg.q_end is None:
             raise ValueError(f"MoveJ segment {seg.label!r} requires q_start and q_end")

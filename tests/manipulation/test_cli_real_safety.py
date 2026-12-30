@@ -1,4 +1,4 @@
-"""P0 safety contract of the pick-place / packaging CLIs (no Genesis, Torch or controller needed)."""
+"""P0 safety rules of the pick-place / packaging CLIs (no Genesis, Torch or controller needed)."""
 
 from __future__ import annotations
 

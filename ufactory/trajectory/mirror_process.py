@@ -32,7 +32,7 @@ def paced_start_hold(mirror: Any, hold_s: float) -> None:
 
 
 def effective_config_json(config: Any) -> str:
-    """Canonical JSON of the full resolved payload, including post-load overrides such as ``--backend``."""
+    """Normalized JSON of the full resolved config, including post-load overrides such as ``--backend``."""
 
     from ufactory.config import robot_config_dict
 

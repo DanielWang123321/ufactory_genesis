@@ -1,4 +1,4 @@
-"""Runtime URDF assembly (arm + end effector) contract tests."""
+"""Runtime URDF assembly (arm + end effector) tests."""
 
 from __future__ import annotations
 
@@ -111,9 +111,9 @@ def test_composed_urdf_is_deterministic_and_location_independent(tmp_path: Path)
     assert meshes and all(Path(name).is_absolute() and "\\" not in name for name in meshes)
     assert all((first.parent / name).resolve().is_file() for name in meshes)
     custom = Path(compose_robot_urdf("xarm6", "gripper_g2", out_dir=tmp_path))
-    canonical = assembly.canonical_urdf_bytes(first)
-    assert canonical == assembly.canonical_urdf_bytes(custom)
-    canon_meshes = [m.get("filename") or "" for m in ET.fromstring(canonical).iter("mesh")]
+    norm_bytes = assembly.normalized_urdf_bytes(first)
+    assert norm_bytes == assembly.normalized_urdf_bytes(custom)
+    canon_meshes = [m.get("filename") or "" for m in ET.fromstring(norm_bytes).iter("mesh")]
     assert canon_meshes and all(name.startswith("assets/urdf/") for name in canon_meshes)
 
 
@@ -409,7 +409,7 @@ def test_compose_standalone_end_effector_urdf(tmp_path: Path) -> None:
         assembly.compose_standalone_end_effector_urdf("lite6_vacuum_gripper", visual="obj", out_dir=tmp_path)
 
 
-def test_mesh_resolution_and_canonical_bytes_follow_retargeted_symlink(tmp_path: Path) -> None:
+def test_mesh_resolution_and_normalized_bytes_follow_retargeted_symlink(tmp_path: Path) -> None:
     first = tmp_path / "first.stl"
     second = tmp_path / "second.stl"
     first.write_bytes(b"first")
@@ -432,7 +432,7 @@ def test_mesh_resolution_and_canonical_bytes_follow_retargeted_symlink(tmp_path:
     assembly._rebase_meshes(root_first, tmp_path)
     mesh_first = root_first.find(".//mesh")
     assert mesh_first is not None and Path(mesh_first.attrib["filename"]).name == "first.stl"
-    assert b"first.stl" in assembly.canonical_urdf_bytes(urdf, root=tmp_path)
+    assert b"first.stl" in assembly.normalized_urdf_bytes(urdf, root=tmp_path)
 
     link.unlink()
     link.symlink_to(second)
@@ -441,6 +441,6 @@ def test_mesh_resolution_and_canonical_bytes_follow_retargeted_symlink(tmp_path:
     assembly._rebase_meshes(root_second, tmp_path)
     mesh_second = root_second.find(".//mesh")
     assert mesh_second is not None and Path(mesh_second.attrib["filename"]).name == "second.stl"
-    canonical_second = assembly.canonical_urdf_bytes(urdf, root=tmp_path)
-    assert b"second.stl" in canonical_second
-    assert b"first.stl" not in canonical_second
+    norm_second = assembly.normalized_urdf_bytes(urdf, root=tmp_path)
+    assert b"second.stl" in norm_second
+    assert b"first.stl" not in norm_second

@@ -1,4 +1,4 @@
-"""Unit tests for Asymmetric PPO actor-only contract helpers."""
+"""Unit tests for Asymmetric PPO actor-only observation helpers."""
 
 from __future__ import annotations
 

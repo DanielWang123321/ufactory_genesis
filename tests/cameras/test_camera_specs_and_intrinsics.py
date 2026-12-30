@@ -19,16 +19,16 @@ from ufactory.cameras import (
     T_CV_TO_ROBOTICS,
     CameraCalibration,
     CameraIntrinsics,
-    canonical_genesis_intrinsics,
-    compute_canonical_rectify_maps,
     compute_flange_to_optical_cv,
     compute_link_to_frame_transform,
+    compute_rectify_maps,
     cv_to_genesis_camera_offset,
     cv_to_genesis_depth_sensor_offset,
     deproject_pixels,
     evaluate_corner_reprojection,
     evaluate_depth_plane_error,
     from_opengl_intrinsics,
+    genesis_pinhole_intrinsics,
     genesis_vfov_from_intrinsics,
     get_camera_optical_spec,
     get_stream_spec,
@@ -204,7 +204,7 @@ def test_intrinsics_opengl_half_pixel_and_rectify() -> None:
     assert normalize_distortion_model("distortion.inverse_brown_conrady") == "inverse_brown_conrady"
     assert normalize_distortion_model("none") == "pinhole"
 
-    canon = canonical_genesis_intrinsics(848, 480, 43.1)
+    canon = genesis_pinhole_intrinsics(848, 480, 43.1)
     assert canon.to_opengl_principal_point() == pytest.approx((424.0, 240.0))
     assert genesis_vfov_from_intrinsics(canon) == pytest.approx(43.1, abs=1e-9)
     roundtrip = from_opengl_intrinsics(848, 480, canon.fx, canon.fy, 424.0, 240.0)
@@ -213,7 +213,7 @@ def test_intrinsics_opengl_half_pixel_and_rectify() -> None:
     assert scaled.hfov_deg == pytest.approx(canon.hfov_deg, abs=1e-9)
     assert scaled.cx == pytest.approx(211.5, abs=1e-9)
 
-    # Distorted source -> canonical rectify preserves exact step edge in depth via INTER_NEAREST.
+    # Distorted source -> pinhole rectify preserves exact step edge in depth via INTER_NEAREST.
     cv2 = pytest.importorskip("cv2")  # noqa: F841
     src = CameraIntrinsics(
         160,
@@ -225,8 +225,8 @@ def test_intrinsics_opengl_half_pixel_and_rectify() -> None:
         distortion_model="inverse_brown_conrady",
         coeffs=(-0.05, 0.01, 0.0, 0.0, 0.0),
     )
-    dst = canonical_genesis_intrinsics(160, 120, src.vfov_deg)
-    maps = compute_canonical_rectify_maps(src, dst)
+    dst = genesis_pinhole_intrinsics(160, 120, src.vfov_deg)
+    maps = compute_rectify_maps(src, dst)
     assert maps.valid_mask.mean() > 0.7
 
     rgb = np.full((120, 160, 3), 120, dtype=np.uint8)
@@ -246,7 +246,7 @@ def test_intrinsics_opengl_half_pixel_and_rectify() -> None:
 
 
 def test_stereo_valid_depth_mask_and_model() -> None:
-    intr = canonical_genesis_intrinsics(848, 480, 43.1)
+    intr = genesis_pinhole_intrinsics(848, 480, 43.1)
     # At Z = 0.30 m with fx ~ 609 and B = 0.05 m, left blind zone is u < 101.5 px.
     depth = np.full((480, 848), 0.30, dtype=np.float32)
     mask = stereo_valid_depth_mask(depth, intr, baseline_m=0.050, min_z_m=0.105, max_z_m=3.0, max_disparity_px=128.0)
@@ -275,8 +275,8 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
         mount="camera_stand",
         reference_stream="color",
         intrinsics_by_stream={
-            "color": canonical_genesis_intrinsics(848, 480, 43.18),
-            "depth": canonical_genesis_intrinsics(848, 480, 59.38),
+            "color": genesis_pinhole_intrinsics(848, 480, 43.18),
+            "depth": genesis_pinhole_intrinsics(848, 480, 59.38),
         },
         sensor_extrinsics={"depth_to_color": t_d2c},
         t_flange_optical_cv=t_fc,
@@ -382,7 +382,7 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
 
 
 def test_alignment_metrics_and_panel() -> None:
-    intr = canonical_genesis_intrinsics(320, 240, 50.0)
+    intr = genesis_pinhole_intrinsics(320, 240, 50.0)
     t_bo = np.eye(4, dtype=np.float64)
     t_bo[:3, :3] = np.diag([1.0, -1.0, -1.0])
     t_bo[:3, 3] = [0.0, 0.0, 0.5]
@@ -867,7 +867,7 @@ def test_rectify_depth_with_rotation_converts_optical_z_and_rejects_backfacing()
     pytest.importorskip("cv2")
     import math
 
-    from ufactory.cameras import CameraIntrinsics, compute_canonical_rectify_maps, rectify_depth
+    from ufactory.cameras import CameraIntrinsics, compute_rectify_maps, rectify_depth
 
     intr = CameraIntrinsics(width=641, height=481, fx=400.0, fy=400.0, cx=320.0, cy=240.0)
     src_depth = np.ones((481, 641), dtype=np.float32)
@@ -883,19 +883,19 @@ def test_rectify_depth_with_rotation_converts_optical_z_and_rejects_backfacing()
         ],
         dtype=np.float64,
     )
-    maps = compute_canonical_rectify_maps(intr, intr, rotation_dst_from_src=rot_y)
+    maps = compute_rectify_maps(intr, intr, rotation_dst_from_src=rot_y)
     rect_z = rectify_depth(src_depth, maps)
     assert float(rect_z[240, 320]) == pytest.approx(1.0 / math.cos(theta), abs=1e-4)
 
     # Identity rotation preserves valid depth and invalid zero pixels.
-    maps_id = compute_canonical_rectify_maps(intr, intr, rotation_dst_from_src=np.eye(3, dtype=np.float64))
+    maps_id = compute_rectify_maps(intr, intr, rotation_dst_from_src=np.eye(3, dtype=np.float64))
     rect_id = rectify_depth(src_depth, maps_id)
     assert float(rect_id[240, 320]) == pytest.approx(1.0, abs=1e-6)
     assert float(rect_id[240, 0]) == 0.0
 
     # 180 deg rotation makes all destination rays back-facing in source frame -> all invalid.
     rot_flip = np.diag([-1.0, 1.0, -1.0])
-    maps_back = compute_canonical_rectify_maps(intr, intr, rotation_dst_from_src=rot_flip)
+    maps_back = compute_rectify_maps(intr, intr, rotation_dst_from_src=rot_flip)
     assert not np.any(maps_back.valid_mask)
     rect_back = rectify_depth(src_depth, maps_back)
     assert int(np.count_nonzero(rect_back > 0.0)) == 0

@@ -19,9 +19,9 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
     checkpoint_training_config: dict[str, Any] | None = None
     checkpoint_env: Any | None = None
 
-    def __init__(self, *args: Any, executor_action_contract: str, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, action_mode: str, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.executor_action_contract = executor_action_contract
+        self.action_mode = action_mode
         # rsl-rl-lib 6.1+ initializes current_learning_iteration=None and auto-advances
         # from current_learning_iteration + 1 inside learn(); 5.5/6.0 start at 0 and do not.
         self._auto_advances_iteration: bool = getattr(self, "current_learning_iteration", 0) is None
@@ -148,5 +148,5 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
             write_checkpoint_meta(
                 Path(path),
                 training_config=self.checkpoint_training_config,
-                executor_action_contract=self.executor_action_contract,
+                action_mode=self.action_mode,
             )

@@ -1,4 +1,4 @@
-"""Full-pose ArmController IK regressions for the fixed gripper-down contract."""
+"""Full-pose ArmController IK regressions for the fixed gripper-down convention."""
 
 from __future__ import annotations
 
@@ -63,13 +63,13 @@ def test_gripper_down_key_poses_converge_for_every_robot(robot: str):
         (np.asarray([0.3, 0.0, np.nan, 1.0, 0.0, 0.0, 0.0]), "finite"),
     ],
 )
-def test_pose_ik_rejects_invalid_pose_contract(pose: np.ndarray, match: str):
+def test_pose_ik_rejects_invalid_pose(pose: np.ndarray, match: str):
     config, kinematics = _kinematics("xarm6")
     with pytest.raises(ValueError, match=match):
         kinematics.inverse(pose, np.asarray(config.arm.default_qpos_rad, dtype=np.float64))
 
 
-def test_genesis_ik_quaternion_is_converted_from_shared_xyzw_contract():
+def test_genesis_ik_quaternion_is_converted_from_shared_xyzw():
     torch = pytest.importorskip("torch")
     pytest.importorskip("genesis")
     from ufactory.kinematics.genesis import down_quat

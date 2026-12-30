@@ -132,7 +132,7 @@ def test_parse_mounting_plate_refs_round_trip(value: str, expected: AssemblyRef)
     assert str(expected) == value
 
 
-def test_parse_mounting_plate_refs_canonicalizes_and_rejects_malformed() -> None:
+def test_parse_mounting_plate_refs_normalizes_and_rejects_malformed() -> None:
     parsed = parse_assembly_ref("assembly:gripper_g2+mounting_plate+d435:stl")
     assert parsed == AssemblyRef("gripper_g2", "stl", "d435", True)
     assert str(parsed) == "assembly:gripper_g2+d435+mounting_plate:stl"

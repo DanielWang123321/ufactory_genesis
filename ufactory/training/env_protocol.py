@@ -14,7 +14,7 @@ TERMINAL_OBS_ENV_IDS_KEY = "terminal_obs_env_ids"
 
 
 def normalize_framework_name(framework: str) -> str:
-    """Validate and return the canonical RL framework identifier."""
+    """Validate and return the normalized RL framework identifier."""
 
     normalized = str(framework).strip().lower()
     if normalized not in SUPPORTED_FRAMEWORKS:

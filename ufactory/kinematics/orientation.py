@@ -1,4 +1,4 @@
-"""Shared end-effector orientation contracts and pure-NumPy SO(3) primitives."""
+"""Shared end-effector orientation conventions and pure-NumPy SO(3) primitives."""
 
 from __future__ import annotations
 

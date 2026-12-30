@@ -178,7 +178,7 @@ def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_pa
     rsl_meta_path = write_checkpoint_meta(
         rsl_ckpt,
         training_config=training_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
     )
     rsl_raw = json.loads(rsl_meta_path.read_text(encoding="utf-8"))
     assert "framework" not in rsl_raw
@@ -192,7 +192,7 @@ def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_pa
     sb3_meta_path = write_checkpoint_meta(
         sb3_ckpt,
         training_config=training_cfg,
-        executor_action_contract="normalized_joint_position_delta",
+        action_mode="normalized_joint_position_delta",
         framework="sb3",
         algorithm="PPO",
         vec_normalize_path=vec_norm,

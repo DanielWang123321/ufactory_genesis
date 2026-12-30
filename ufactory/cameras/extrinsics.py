@@ -320,7 +320,7 @@ def load_camera_calibration(
 
 
 def save_camera_calibration(path: str | Path, calib: CameraCalibration) -> Path:
-    """Save a :class:`CameraCalibration` in canonical format-v1 YAML format."""
+    """Save a :class:`CameraCalibration` in standard format-v1 YAML format."""
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, Any] = {

@@ -124,12 +124,12 @@ _HARDWARE_DYNAMICS_KEYS = frozenset({"xarm5_1305", "xarm6_1305", "uf850", "lite6
 
 
 @lru_cache(maxsize=32)
-def _gripper_control_params_cached(canonical: str) -> GripperControlParams:
+def _gripper_control_params_cached(ee_name: str) -> GripperControlParams:
     from ufactory.config.loader import load_gripper_defaults
 
-    cap = get_end_effector_capability(canonical)
+    cap = get_end_effector_capability(ee_name)
     profile = load_gripper_defaults(cap.name)
-    # Match canonical family key used across scene/executor paths (e.g. ``bio_gripper_g2`` vs adapter ``bio_g2``).
+    # Match ee_name family key used across scene/executor paths (e.g. ``bio_gripper_g2`` vs adapter ``bio_g2``).
     family = cap.adapter_key if cap.is_base_default_adapter else cap.name
     return GripperControlParams(
         family=family,

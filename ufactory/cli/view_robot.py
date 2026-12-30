@@ -6,7 +6,7 @@ import argparse
 from collections.abc import Sequence
 
 from ufactory.cli.args import (
-    CANONICAL_END_EFFECTORS,
+    END_EFFECTOR_NAMES,
     add_backend_arg,
     add_gripper_arg,
     add_gripper_demo_tuning_args,
@@ -38,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_robot_arg(parser, default="xarm6")
     add_gripper_arg(
         parser,
-        choices=CANONICAL_END_EFFECTORS,
+        choices=END_EFFECTOR_NAMES,
         default=None,
         help="Mount a visual end-effector combo URDF (bare arm when omitted)",
     )

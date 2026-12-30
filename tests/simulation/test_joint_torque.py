@@ -87,7 +87,7 @@ class _FakeRobotEntity:
         return self._pack(self._frictionloss[dof_idx])
 
 
-def test_arm_controller_report_tau_or_i_contract() -> None:
+def test_arm_controller_report_tau_or_i() -> None:
     ctrl = ArmController.from_robot("xarm6_1305")
     assert ctrl.report_tau_or_i == 0
     assert ctrl.get_report_tau_or_i() == (ERROR_NONE, 0)
@@ -894,7 +894,7 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
     assert pkg_torques[0] == pytest.approx(pkg_robot.tau[0], abs=1e-4)
 
 
-def test_build_arm_torque_adapter_contracts() -> None:
+def test_build_arm_torque_adapters() -> None:
     ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="compensated")
     assert ctrl.dynamics is not None
     robot = _FakeRobotEntity(6, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)

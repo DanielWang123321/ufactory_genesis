@@ -10,7 +10,7 @@ task:
     grasp_gap_m: 0.020
     # Lite6 firmware exposes binary open/close commands. Simulation sends the
     # full-open target at the start of this interval, then preserves the same
-    # 0.5 s command/settle contract used by dry-run, SDK simulation and real.
+    # 0.5 s command/settle timing used by dry-run, SDK simulation and real.
     simulation_release_duration_s: 0.500
     simulation_pre_release_relax_gap_m: 0.020
     simulation_pre_release_relax_duration_s: 0.0

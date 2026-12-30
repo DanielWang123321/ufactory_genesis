@@ -37,7 +37,7 @@ class Segment:
     # MoveJ
     q_start: FloatArray | None = None
     q_end: FloatArray | None = None
-    # Optional explicit MoveJ target stream. Same sampling contract as
+    # Optional explicit MoveJ target stream. Same sampling rate as
     # ``joint_lspb_samples``: row 0 is the first target after ``q_start`` and
     # the final row equals ``q_end``.
     q_samples: FloatArray | None = None
