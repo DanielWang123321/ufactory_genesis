@@ -65,10 +65,10 @@ def test_registry_matches_assembly_yaml_end_effectors_and_aliases() -> None:
         resolve_end_effector_name("bare")
 
 
-def test_registry_syncs_with_yaml_overlays_runtime_params_and_standalone_specs() -> None:
+def test_registry_syncs_with_yaml_configs_runtime_params_and_standalone_specs() -> None:
     for name, cap in END_EFFECTOR_CAPABILITIES.items():
-        overlay_path = PROJECT_ROOT / cap.overlay_yaml
-        assert overlay_path.is_file()
+        config_path = PROJECT_ROOT / cap.config_yaml
+        assert config_path.is_file()
         yaml_profile = load_gripper_profile_defaults(name)
         params = get_gripper_control_params(name)
         expected_family = cap.adapter_key if cap.is_base_default_adapter else cap.name
@@ -88,8 +88,8 @@ def test_registry_syncs_with_yaml_overlays_runtime_params_and_standalone_specs()
             cap.name if cap.calibrated_adaptive and cap.sim_section == "robotiq" else None
         )
 
-        overlay = yaml.safe_load(overlay_path.read_text(encoding="utf-8"))
-        assert tuple(float(v) for v in overlay["gripper"]["tcp_offset"]) == pytest.approx(yaml_profile.tcp_offset)
+        gripper_yaml = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        assert tuple(float(v) for v in gripper_yaml["gripper"]["tcp_offset"]) == pytest.approx(yaml_profile.tcp_offset)
 
     all_standalone_parts = (
         set(assembly.end_effectors())

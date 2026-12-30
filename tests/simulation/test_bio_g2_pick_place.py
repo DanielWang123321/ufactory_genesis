@@ -646,11 +646,11 @@ def test_substeps_default_and_config_override(monkeypatch, tmp_path):
     import json
 
     assert json.loads(report_path.read_text(encoding="utf-8"))["passed"] is True
-    overlay = tmp_path / "bio_8.yaml"
-    overlay.write_text("format_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
+    override_yaml = tmp_path / "bio_8.yaml"
+    override_yaml.write_text("format_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
     assert (
         pick_place_cli.main(
-            ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--config", str(overlay)]
+            ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--config", str(override_yaml)]
         )
         == 0
     )

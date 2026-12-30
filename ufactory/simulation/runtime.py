@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 BACKEND_INIT_HINT = (
     "Genesis backend init failed. If this machine has no Genesis-supported GPU "
     "(including older cards that still enumerate under CUDA), use --backend cpu "
-    "or set simulation.backend: cpu in a --config overlay, and install the CPU "
+    "or set simulation.backend: cpu in a --config override file, and install the CPU "
     "PyTorch wheel from https://pytorch.org before 'pip install -e .'."
 )
 

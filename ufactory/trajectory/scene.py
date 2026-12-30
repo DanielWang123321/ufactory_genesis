@@ -450,7 +450,7 @@ def resolve_gripper_control_params(
     base: GripperControlParams | None,
     runtime_config: Any | None,
 ) -> GripperControlParams | None:
-    """Overlay configured YAML gripper parameters onto ``base``."""
+    """Apply configured YAML gripper parameter overrides onto ``base``."""
     if base is None or runtime_config is None:
         return base
     cfg_gripper = getattr(runtime_config, "gripper", None)

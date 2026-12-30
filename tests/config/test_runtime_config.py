@@ -213,7 +213,7 @@ def test_object_mass_override_changes_config_hash():
     ("variant", "open_m", "default_z"),
     [("robotiq_2f_85", 0.085, 0.30), ("robotiq_2f_140", 0.140, 0.36)],
 )
-def test_robotiq_gripper_overlay_resolution_and_validation(variant: str, open_m: float, default_z: float):
+def test_robotiq_gripper_config_resolution_and_validation(variant: str, open_m: float, default_z: float):
     cfg = load_runtime_config("xarm6", gripper=variant)
     assert cfg.gripper is not None
     assert cfg.gripper.adapter == variant
@@ -238,7 +238,7 @@ def test_robotiq_2f_85_rejects_position_mm_above_85():
 
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
 @pytest.mark.parametrize("alias", ["bio_gripper_g2", "bio_g2"])
-def test_bio_g2_overlay_resolution_for_supported_arms(robot: str, alias: str):
+def test_bio_g2_config_resolution_for_supported_arms(robot: str, alias: str):
     cfg = load_runtime_config(robot, gripper=alias)
     assert cfg.gripper is not None
     assert cfg.gripper.adapter == "bio_g2"
@@ -250,7 +250,7 @@ def test_bio_g2_overlay_resolution_for_supported_arms(robot: str, alias: str):
     assert list(cfg.task.parameters["default_ee_position_m"]) == pytest.approx([0.38, -0.12, 0.30])
 
 
-def test_bio_g2_overlay_rejects_lite6_and_reach():
+def test_bio_g2_config_rejects_lite6_and_reach():
     with pytest.raises(ConfigError, match="not supported"):
         load_runtime_config("lite6", gripper="bio_gripper_g2")
     with pytest.raises(ConfigError, match="reach"):
@@ -432,10 +432,10 @@ def test_reach_uses_unified_2_substeps_without_g2_time_constant_leak(robot: str)
 
 def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path: Path) -> None:
     base = load_runtime_config("xarm6", task="reach")
-    overlay = tmp_path / "reach_32.yaml"
-    overlay.write_text("format_version: 1\nsimulation:\n  substeps: 32\n", encoding="utf-8")
+    override_yaml = tmp_path / "reach_32.yaml"
+    override_yaml.write_text("format_version: 1\nsimulation:\n  substeps: 32\n", encoding="utf-8")
 
-    from_yaml = load_runtime_config("xarm6", task="reach", config_path=overlay)
+    from_yaml = load_runtime_config("xarm6", task="reach", config_path=override_yaml)
     from_override = load_runtime_config("xarm6", task="reach", overrides={"simulation.substeps": 32})
 
     assert from_yaml.simulation.substeps == 32
@@ -459,54 +459,58 @@ def test_reach_excludes_gripper_yaml_sources_and_rejects_gripper_config(tmp_path
         load_runtime_config("xarm6", task="reach", config_path=gripper_yaml)
 
 
-def _overlay_values(config: ResolvedRuntimeConfig) -> dict[str, Any]:
+def _config_values(config: ResolvedRuntimeConfig) -> dict[str, Any]:
     return runtime_config_dict(config, include_provenance=False)
 
 
 @pytest.mark.parametrize("robot", ("xarm5", "xarm6", "xarm7", "uf850", "lite6"))
-def test_pick_place_example_overlay_slows_cartesian_motion_on_every_robot(robot: str) -> None:
-    overlay = Path(__file__).resolve().parents[2] / "examples" / "simulation" / "pick_place" / "runtime.example.yaml"
+def test_pick_place_example_override_slows_cartesian_motion_on_every_robot(robot: str) -> None:
+    override_yaml = (
+        Path(__file__).resolve().parents[2] / "examples" / "simulation" / "pick_place" / "runtime.example.yaml"
+    )
     baseline = load_runtime_config(robot, task="pick_place")
-    resolved = load_runtime_config(robot, task="pick_place", config_path=overlay)
+    resolved = load_runtime_config(robot, task="pick_place", config_path=override_yaml)
 
-    # Slower than every robot's own tuning (Lite6 pick-place: 0.12 m/s), so the overlay is visible.
+    # Slower than every robot's own tuning (Lite6 pick-place: 0.12 m/s), so the override is visible.
     assert resolved.motion.cartesian_speed_m_s < baseline.motion.cartesian_speed_m_s
     assert resolved.motion.cartesian_acceleration_m_s2 < baseline.motion.cartesian_acceleration_m_s2
-    expected = _overlay_values(baseline)
+    expected = _config_values(baseline)
     expected["motion"].update(cartesian_speed_m_s=0.100, cartesian_acceleration_m_s2=0.500)
-    assert _overlay_values(resolved) == expected
-    assert resolved.sources[-1] == str(overlay.resolve())
+    assert _config_values(resolved) == expected
+    assert resolved.sources[-1] == str(override_yaml.resolve())
 
 
 @pytest.mark.parametrize("robot", ("xarm5", "xarm6", "xarm7", "uf850", "lite6"))
-def test_packaging_example_overlay_doubles_release_settle_on_every_robot(robot: str) -> None:
-    overlay = Path(__file__).resolve().parents[2] / "examples" / "simulation" / "packaging" / "runtime.example.yaml"
+def test_packaging_example_override_doubles_release_settle_on_every_robot(robot: str) -> None:
+    override_yaml = (
+        Path(__file__).resolve().parents[2] / "examples" / "simulation" / "packaging" / "runtime.example.yaml"
+    )
     baseline = load_runtime_config(robot, task="packaging_showcase")
-    resolved = load_runtime_config(robot, task="packaging_showcase", config_path=overlay)
+    resolved = load_runtime_config(robot, task="packaging_showcase", config_path=override_yaml)
 
     assert baseline.task.parameters["post_release_settle_s"] == pytest.approx(0.500)
-    expected = _overlay_values(baseline)
+    expected = _config_values(baseline)
     expected["task"]["parameters"]["post_release_settle_s"] = 1.000
-    assert _overlay_values(resolved) == expected
-    assert resolved.sources[-1] == str(overlay.resolve())
+    assert _config_values(resolved) == expected
+    assert resolved.sources[-1] == str(override_yaml.resolve())
 
 
-def test_example_style_overlay_rejects_unknown_fields(tmp_path: Path) -> None:
-    overlay = tmp_path / "invalid.yaml"
-    overlay.write_text("format_version: 1\nmotion:\n  unknown_rate: 50\n", encoding="utf-8")
+def test_example_style_override_rejects_unknown_fields(tmp_path: Path) -> None:
+    override_yaml = tmp_path / "invalid.yaml"
+    override_yaml.write_text("format_version: 1\nmotion:\n  unknown_rate: 50\n", encoding="utf-8")
 
     with pytest.raises(ConfigError, match="unknown"):
-        load_runtime_config("xarm6", task="pick_place", config_path=overlay)
+        load_runtime_config("xarm6", task="pick_place", config_path=override_yaml)
 
 
-def test_resolve_runtime_config_sources_handles_builtin_and_absolute_overlay(tmp_path: Path) -> None:
+def test_resolve_runtime_config_sources_handles_builtin_and_absolute_override(tmp_path: Path) -> None:
     from ufactory.config import resolve_runtime_config_sources
 
-    overlay = tmp_path / "reach_overlay.yaml"
-    overlay.write_text("format_version: 1\ntask:\n  parameters:\n    episode_length_s: 0.16\n", encoding="utf-8")
-    cfg = load_runtime_config("xarm6", task="reach", config_path=overlay)
+    override_yaml = tmp_path / "reach_override.yaml"
+    override_yaml.write_text("format_version: 1\ntask:\n  parameters:\n    episode_length_s: 0.16\n", encoding="utf-8")
+    cfg = load_runtime_config("xarm6", task="reach", config_path=override_yaml)
     resolved = resolve_runtime_config_sources(cfg)
-    assert overlay.resolve() in resolved
+    assert override_yaml.resolve() in resolved
     assert len(resolved) == len(set(resolved))
     assert all(p.is_file() for p in resolved)
 

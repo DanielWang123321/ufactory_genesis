@@ -56,7 +56,7 @@ python examples/simulation/packaging/run.py \
 python examples/simulation/packaging/run.py \
   --robot xarm7 --mode dry-run --executor servo_j
 
-# xArm6 + Gripper G2: packaging physics simulation with partial configuration overlay
+# xArm6 + Gripper G2: packaging physics simulation with partial configuration override
 python examples/simulation/packaging/run.py \
   --robot xarm6 --mode sim --executor servo_j \
   --config examples/simulation/packaging/runtime.example.yaml

@@ -1,4 +1,4 @@
-"""Config overlay, mode gates, and offline dry-run trajectory checks for vacuum_gripper in pick_place."""
+"""Gripper configuration, mode gates, and offline dry-run trajectory checks for vacuum_gripper in pick_place."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ def _pick_place_module():
 
 
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
-def test_vacuum_gripper_runtime_config_overlay(robot: str) -> None:
+def test_vacuum_gripper_runtime_config(robot: str) -> None:
     cfg = load_runtime_config(robot, gripper="vacuum_gripper")
     assert cfg.robot.urdf == "assembly:vacuum_gripper"
     assert cfg.gripper is not None
@@ -29,7 +29,7 @@ def test_vacuum_gripper_runtime_config_overlay(robot: str) -> None:
     assert cfg.gripper.closed_gap_m == pytest.approx(0.0)
 
 
-def test_vacuum_gripper_overlay_rejects_lite6_and_reach() -> None:
+def test_vacuum_gripper_config_rejects_lite6_and_reach() -> None:
     with pytest.raises(ConfigError):
         load_runtime_config("lite6", gripper="vacuum_gripper")
     with pytest.raises(ConfigError):

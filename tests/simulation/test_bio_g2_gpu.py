@@ -21,8 +21,8 @@ pytestmark = [pytest.mark.gpu, pytest.mark.slow]
 def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_path: Path) -> dict:
     report_path = tmp_path / f"{robot}_{executor}_{substeps}.json"
     csv_path = report_path.with_suffix(".csv")
-    overlay_path = tmp_path / f"{robot}_{executor}_{substeps}_overlay.yaml"
-    overlay_path.write_text(f"format_version: 1\nsimulation:\n  substeps: {substeps}\n", encoding="utf-8")
+    override_path = tmp_path / f"{robot}_{executor}_{substeps}_override.yaml"
+    override_path.write_text(f"format_version: 1\nsimulation:\n  substeps: {substeps}\n", encoding="utf-8")
     result = subprocess.run(
         [
             sys.executable,
@@ -38,7 +38,7 @@ def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_pat
             "--executor",
             executor,
             "--config",
-            str(overlay_path),
+            str(override_path),
             "--csv",
             str(csv_path),
             "--sim-report",

@@ -200,7 +200,7 @@ dynamics-sim-check --robot xarm6 --random-count 5
 
 ## Pick-place
 
-Multi-robot pick-place in Genesis physics simulation or offline trajectory check. Flags, more commands, and the configuration overlay are in the [pick-place guide](simulation/pick_place/README.md).
+Multi-robot pick-place in Genesis physics simulation or offline trajectory check. Flags, more commands, and configuration overrides are in the [pick-place guide](simulation/pick_place/README.md).
 
 ```bash
 # xArm6 + Gripper G2: offline trajectory and collision check (servo_j)

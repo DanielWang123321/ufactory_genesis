@@ -161,14 +161,14 @@ def _fake_replay(monkeypatch) -> list[dict]:
     return calls
 
 
-def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path):
+def test_bio_sim_takes_backend_from_config_override_and_cli(monkeypatch, tmp_path):
     calls = _fake_replay(monkeypatch)
-    overlay = tmp_path / "cpu.yaml"
-    overlay.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
+    override_yaml = tmp_path / "cpu.yaml"
+    override_yaml.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
 
     assert pick_place.main(BIO_SIM) == 0
-    assert pick_place.main([*BIO_SIM, "--config", str(overlay)]) == 0
-    assert pick_place.main([*BIO_SIM, "--config", str(overlay), "--backend", "gpu"]) == 0
+    assert pick_place.main([*BIO_SIM, "--config", str(override_yaml)]) == 0
+    assert pick_place.main([*BIO_SIM, "--config", str(override_yaml), "--backend", "gpu"]) == 0
 
     assert [call["backend"] for call in calls] == ["gpu", "cpu", "gpu"]
     assert calls[0]["executor"] == "servo_cartesian"
@@ -178,10 +178,10 @@ def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path
 
 def test_bio_sim_honors_config_show_viewer(monkeypatch, tmp_path):
     calls = _fake_replay(monkeypatch)
-    overlay = tmp_path / "viewer.yaml"
-    overlay.write_text("format_version: 1\nsimulation:\n  show_viewer: true\n", encoding="utf-8")
+    override_yaml = tmp_path / "viewer.yaml"
+    override_yaml.write_text("format_version: 1\nsimulation:\n  show_viewer: true\n", encoding="utf-8")
 
-    assert pick_place.main([*BIO_SIM, "--config", str(overlay)]) == 0
+    assert pick_place.main([*BIO_SIM, "--config", str(override_yaml)]) == 0
     assert calls[0]["headless"] is False
 
 

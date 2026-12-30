@@ -1,5 +1,5 @@
 format_version: 1
-# Optional strict overlay used with --config. This example changes only a
+# Optional strict configuration override used with --config. This example changes only a
 # user-facing task setting; robot, safety, and physical defaults stay central.
 # It doubles the settle time after each release (default 0.5 s). --config is
 # merged last for every robot, so its values also replace per-robot tuning.

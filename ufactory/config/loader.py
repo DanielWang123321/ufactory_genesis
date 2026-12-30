@@ -65,8 +65,8 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return cast(dict[str, Any], raw)
 
 
-def _merge_strict(base: dict[str, Any], overlay: Mapping[str, Any], *, path: str = "") -> None:
-    for key, value in overlay.items():
+def _merge_strict(base: dict[str, Any], override: Mapping[str, Any], *, path: str = "") -> None:
+    for key, value in override.items():
         if key == "format_version":
             continue
         dotted = f"{path}.{key}" if path else str(key)
@@ -321,8 +321,8 @@ def _load_gripper_profile_defaults_cached(root: Path, canonical: str, rel_yaml: 
 def _load_default_gripper_profile(canonical: str) -> GripperProfile:
     cap = get_end_effector_capability(canonical)
     store = discover_asset_store()
-    store.require(cap.overlay_yaml)
-    return _load_gripper_profile_defaults_cached(store.root.resolve(), canonical, cap.overlay_yaml)
+    store.require(cap.config_yaml)
+    return _load_gripper_profile_defaults_cached(store.root.resolve(), canonical, cap.config_yaml)
 
 
 def load_gripper_profile_defaults(
@@ -338,8 +338,8 @@ def load_gripper_profile_defaults(
     if asset_store is None:
         return _load_default_gripper_profile(canonical)
     cap = get_end_effector_capability(canonical)
-    asset_store.require(cap.overlay_yaml)
-    return _load_gripper_profile_defaults_cached(asset_store.root.resolve(), canonical, cap.overlay_yaml)
+    asset_store.require(cap.config_yaml)
+    return _load_gripper_profile_defaults_cached(asset_store.root.resolve(), canonical, cap.config_yaml)
 
 
 def _load_arm_dynamics_spec_from_root(root: Path, canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
@@ -733,14 +733,14 @@ def load_runtime_config(
         default_ee = default_ref.end_effector if default_ref is not None else None
         if default_ee is not None:
             default_cap = get_end_effector_capability(default_ee)
-            gripper_layer = _read_yaml(store.require(default_cap.overlay_yaml))
+            gripper_layer = _read_yaml(store.require(default_cap.config_yaml))
             if "gripper" not in gripper_layer or not isinstance(gripper_layer["gripper"], Mapping):
-                raise ConfigError(f"{default_cap.overlay_yaml}: missing required 'gripper' section")
+                raise ConfigError(f"{default_cap.config_yaml}: missing required 'gripper' section")
             merged_gripper = copy.deepcopy(dict(gripper_layer["gripper"]))
             if robot_gripper_override is not None:
                 _merge_strict(merged_gripper, robot_gripper_override, path="gripper")
             data["gripper"] = merged_gripper
-            sources.append(default_cap.overlay_yaml)
+            sources.append(default_cap.config_yaml)
         elif robot_gripper_override is not None:
             data["gripper"] = copy.deepcopy(dict(robot_gripper_override))
 
@@ -780,7 +780,7 @@ def load_runtime_config(
     normalized_gripper = None if gripper in (None, "default") else str(gripper)
     if normalized_gripper is not None:
         if task == "reach":
-            raise ConfigError("reach task does not support a gripper overlay")
+            raise ConfigError("reach task does not support gripper configuration")
         default_adapter = str(data.get("gripper", {}).get("adapter", ""))
         cap = find_end_effector_capability(normalized_gripper)
         if cap is None:
@@ -793,8 +793,8 @@ def load_runtime_config(
                 validate_assembly(canonical, cap.name, root=store.root)
             except AssemblyError as exc:
                 raise ConfigError(str(exc)) from exc
-            _merge_strict(data, _read_yaml(store.require(cap.overlay_yaml)))
-            sources.append(cap.overlay_yaml)
+            _merge_strict(data, _read_yaml(store.require(cap.config_yaml)))
+            sources.append(cap.config_yaml)
             if cap.simulation_override is not None:
                 data["simulation"]["constraint_time_constant_s"] = cap.simulation_override.constraint_time_constant_s
                 data["simulation"]["noslip_iterations"] = cap.simulation_override.noslip_iterations
@@ -850,7 +850,7 @@ def resolve_runtime_config_sources(
     config: ResolvedRuntimeConfig,
     store: AssetStore | None = None,
 ) -> tuple[Path, ...]:
-    """Resolve both built-in asset paths and user-supplied absolute config overlays."""
+    """Resolve both built-in asset paths and user-supplied absolute config override files."""
     asset_store = store or discover_asset_store()
     resolved: list[Path] = []
     seen: set[Path] = set()

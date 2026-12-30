@@ -67,8 +67,8 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
         return {"passed": True, "metrics": {"place_xy_error_mm": 0.4, "home_return_error_mm": 0.1}}
 
     monkeypatch.setattr(replay, "run_bio_g2_pick_place", run)
-    overlay = tmp_path / "substeps_8.yaml"
-    overlay.write_text("format_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
+    override_yaml = tmp_path / "substeps_8.yaml"
+    override_yaml.write_text("format_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
     assert (
         pick_place.main(
             [
@@ -81,7 +81,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
                 "--executor",
                 executor,
                 "--config",
-                str(overlay),
+                str(override_yaml),
                 "--visual",
                 "--csv",
                 str(tmp_path / "samples.csv"),
@@ -772,17 +772,17 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
     assert manifest["ft_sensor_mass_kg"] == pytest.approx(0.6)
     assert manifest["total_mass_kg"] == pytest.approx(manifest["arm_mass_kg"] + manifest["gripper_mass_kg"] + 0.6)
 
-    bad_overlay = tmp_path / "bad_ft.yaml"
-    bad_overlay.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    bad_override = tmp_path / "bad_ft.yaml"
+    bad_override.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
-        load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=bad_overlay)
+        load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=bad_override)
 
-    ft_overlay = tmp_path / "ft_urdf.yaml"
-    ft_overlay.write_text(
+    ft_override = tmp_path / "ft_urdf.yaml"
+    ft_override.write_text(
         "format_version: 1\nrobot:\n  urdf: assembly:bio_gripper_g2+ft_sensor_ai1500\n",
         encoding="utf-8",
     )
-    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=ft_overlay)
+    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=ft_override)
     scfg = replay.bio_g2_safety_config(cfg)
     kin = build_arm_controller(scfg, ft_frames.urdf_path)
     col = BioG2WorkstationCollisionBackend(ft_frames)
@@ -816,7 +816,7 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
             "--mode",
             "sim",
             "--config",
-            str(ft_overlay),
+            str(ft_override),
             "--report",
             str(report_path),
         ]

@@ -479,7 +479,7 @@ def reproject_sim_to_real(
     *,
     is_depth: bool = False,
 ) -> NDArray[Any]:
-    """Warp a Genesis canonical render onto raw ``real_intrinsics`` pixel coordinates for audit overlays."""
+    """Warp a Genesis canonical render onto raw ``real_intrinsics`` pixel coordinates for visual alignment comparison."""
     maps = compute_canonical_rectify_maps(sim_intrinsics, real_intrinsics)
     if is_depth:
         return rectify_depth(sim_image, maps)
