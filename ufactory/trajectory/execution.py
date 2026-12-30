@@ -8,7 +8,7 @@ from typing import Callable, Literal, TypeVar
 
 import numpy as np
 
-from ufactory.safety import ArmState, ArmTransport, CheckedProgram, Clock, FaultClass, SafetyFailure, SystemClock
+from ufactory.safety import ArmDriver, ArmState, CheckedProgram, Clock, FaultClass, SafetyFailure, SystemClock
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 
@@ -84,7 +84,7 @@ def _validate_bindings(checked: CheckedProgram, bindings: ExecutionBindings) -> 
 
 
 def _confirm_fault_state(
-    transport: ArmTransport,
+    driver: ArmDriver,
     clock: Clock,
     fault_class: FaultClass,
     *,
@@ -92,7 +92,7 @@ def _confirm_fault_state(
 ) -> bool:
     expected_state = 3 if fault_class is FaultClass.PAUSE else 4
     try:
-        rc = transport.pause() if fault_class is FaultClass.PAUSE else transport.stop()
+        rc = driver.pause() if fault_class is FaultClass.PAUSE else driver.stop()
     except Exception:
         return False
     if rc != 0:
@@ -100,7 +100,7 @@ def _confirm_fault_state(
     deadline = clock.monotonic_ns() + timeout_ns
     while clock.monotonic_ns() < deadline:
         try:
-            state = transport.read_state()
+            state = driver.read_state()
         except Exception:
             state = None
         if state is not None and state.state_code == expected_state:
@@ -110,7 +110,7 @@ def _confirm_fault_state(
 
 
 def _fault_report(
-    transport: ArmTransport,
+    driver: ArmDriver,
     clock: Clock,
     fault_class: FaultClass,
     message: str,
@@ -121,11 +121,11 @@ def _fault_report(
     max_lateness_ns: int,
     cause: BaseException | None = None,
 ) -> ExecutionReport:
-    confirmed = _confirm_fault_state(transport, clock, fault_class)
+    confirmed = _confirm_fault_state(driver, clock, fault_class)
     warnings: list[str] = []
     if not confirmed:
         try:
-            transport.disconnect()
+            driver.disconnect()
         except Exception:
             pass
         warnings.append(
@@ -143,7 +143,7 @@ def _fault_report(
 
 
 def stop_with_fault_report(
-    transport: ArmTransport,
+    driver: ArmDriver,
     message: str,
     *,
     sample_index: int = 0,
@@ -154,7 +154,7 @@ def stop_with_fault_report(
     """Request a real-arm STOP and return a structured uncompleted ExecutionReport."""
 
     return _fault_report(
-        transport,
+        driver,
         clock or SystemClock(),
         FaultClass.STOP,
         message,
@@ -220,7 +220,7 @@ def _validate_feedback_state(
 def execute_real(
     checked: CheckedProgram,
     *,
-    transport: ArmTransport,
+    driver: ArmDriver,
     bindings: ExecutionBindings,
     confirm_real: bool,
     clock: Clock | None = None,
@@ -257,10 +257,10 @@ def execute_real(
 
     timing = clock or SystemClock()
     try:
-        initial = transport.read_state()
+        initial = driver.read_state()
     except Exception as exc:
         return _fault_report(
-            transport,
+            driver,
             timing,
             FaultClass.STOP,
             f"initial state read raised {type(exc).__name__}: {exc}",
@@ -271,9 +271,9 @@ def execute_real(
             cause=exc,
         )
     if initial.robot_key and initial.robot_key != bindings.robot_key:
-        raise ExecutionRejected("transport robot model does not match approval")
+        raise ExecutionRejected("driver robot model does not match checked program")
     if initial.serial_number and initial.serial_number != bindings.serial_number:
-        raise ExecutionRejected("transport serial number does not match approval")
+        raise ExecutionRejected("driver serial number does not match checked program")
     if initial.error_code != 0:
         raise ExecutionRejected(f"robot has an existing error: {initial.error_code}")
     if not initial.ready:
@@ -286,7 +286,7 @@ def execute_real(
     )
     if initial_error is not None:
         return _fault_report(
-            transport,
+            driver,
             timing,
             FaultClass.STOP,
             f"initial {initial_error}",
@@ -305,7 +305,7 @@ def execute_real(
     for index, command in enumerate(commands):
         if not np.all(np.isfinite(command.target)):
             return _fault_report(
-                transport,
+                driver,
                 timing,
                 FaultClass.STOP,
                 "non-finite approved command encountered",
@@ -318,15 +318,15 @@ def execute_real(
         while True:
             try:
                 if command.kind == "joint":
-                    rc = transport.send_joint_target(command.target)
+                    rc = driver.send_joint_target(command.target)
                 elif command.kind == "cartesian":
-                    rc = transport.send_cartesian_target(command.target)
+                    rc = driver.send_cartesian_target(command.target)
                 else:
                     assert gripper_sender is not None
                     rc = int(gripper_sender(float(command.target.reshape(-1)[0])))
             except Exception as exc:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.STOP,
                     f"SDK send raised {type(exc).__name__}: {exc}",
@@ -341,7 +341,7 @@ def execute_real(
                 break
             if rc not in not_ready_codes:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.STOP,
                     f"SDK send failed with code {rc}",
@@ -352,7 +352,7 @@ def execute_real(
                 )
             if now >= deadline:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.PAUSE,
                     "not-ready persisted until the current deadline",
@@ -365,10 +365,10 @@ def execute_real(
 
         sent += 1
         try:
-            state = transport.read_state()
+            state = driver.read_state()
         except Exception as exc:
             return _fault_report(
-                transport,
+                driver,
                 timing,
                 FaultClass.STOP,
                 f"feedback read raised {type(exc).__name__}: {exc}",
@@ -387,7 +387,7 @@ def execute_real(
         )
         if feedback_error_msg is not None or feedback_q is None:
             return _fault_report(
-                transport,
+                driver,
                 timing,
                 FaultClass.STOP,
                 feedback_error_msg or "invalid feedback state",
@@ -398,7 +398,7 @@ def execute_real(
             )
         if state.error_code != 0 or not state.ready:
             return _fault_report(
-                transport,
+                driver,
                 timing,
                 FaultClass.STOP,
                 f"robot feedback is not safe (error={state.error_code}, ready={state.ready})",
@@ -410,7 +410,7 @@ def execute_real(
         if command.kind == "joint":
             if feedback_q.shape != command.target.shape:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.STOP,
                     f"joint feedback shape {feedback_q.shape} does not match command shape {command.target.shape}",
@@ -422,7 +422,7 @@ def execute_real(
             feedback_error = float(np.max(np.abs(feedback_q - command.target), initial=0.0))
             if feedback_error > max_joint_feedback_error_rad:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.STOP,
                     f"joint feedback error {feedback_error:.6g} rad exceeds {max_joint_feedback_error_rad:.6g} rad",
@@ -436,7 +436,7 @@ def execute_real(
                 failure = runtime_monitor(feedback_q, command.stage)
             except Exception as exc:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.STOP,
                     f"runtime_monitor failed: {type(exc).__name__}: {exc}",
@@ -448,7 +448,7 @@ def execute_real(
                 )
             if failure is not None:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     failure.fault_class,
                     failure.message,
@@ -462,7 +462,7 @@ def execute_real(
                 on_tick(command.segment, command.tick_idx)
             except Exception as exc:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.STOP,
                     f"on_tick failed: {exc}",
@@ -479,7 +479,7 @@ def execute_real(
         max_lateness = max(max_lateness, lateness)
         if lateness > dt_ns:
             return _fault_report(
-                transport,
+                driver,
                 timing,
                 FaultClass.STOP,
                 "scheduler missed more than one full control period",
@@ -496,7 +496,7 @@ def execute_real(
                 minor_window.popleft()
             if len(minor_window) >= minor_limit_per_s:
                 return _fault_report(
-                    transport,
+                    driver,
                     timing,
                     FaultClass.PAUSE,
                     f"{minor_limit_per_s} minor deadline misses occurred within one second",
@@ -509,7 +509,7 @@ def execute_real(
         else:
             deadline += dt_ns
 
-    confirmed = _confirm_fault_state(transport, timing, FaultClass.PAUSE)
+    confirmed = _confirm_fault_state(driver, timing, FaultClass.PAUSE)
     warnings = (
         ()
         if confirmed
@@ -517,7 +517,7 @@ def execute_real(
     )
     if not confirmed:
         try:
-            transport.disconnect()
+            driver.disconnect()
         except Exception:
             pass
     return ExecutionReport(

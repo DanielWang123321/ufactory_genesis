@@ -101,7 +101,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/control/` | `ufactory.control` | `test_arm_controller.py`, `test_collision_detection.py`, `test_dynamics_chain.py` |
 | `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_reports.py`, `test_dynamics_hardware_check.py`, `test_dynamics_sim_regression.py` |
 | `tests/grippers/` | `ufactory.grippers` | `test_g2_sim2real.py` |
-| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_xarm_transport.py`, `test_real_robot_session.py` |
+| `tests/hardware/` | `ufactory.hardware` | `test_xarm_control.py`, `test_xarm_driver.py`, `test_real_robot_session.py` |
 | `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_kinematics_sn.py`, `test_orientation.py`, `test_strict_calibration.py` |
 | `tests/manipulation/` | `ufactory.manipulation` | `test_commands.py`, `test_packaging_drop.py` |
 | `tests/quality/` | `ufactory.quality`, docs, layering | `test_docs_consistency.py`, `test_layering_rules.py`, `test_packaging_readiness.py` |

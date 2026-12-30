@@ -89,18 +89,18 @@ def _stub_hooks(
     class _Evidence:
         passed: bool = sdk_sim_passed
 
-    class _Transport:
+    class _Driver:
         def __init__(self, *_a: Any, **_kw: Any) -> None:
-            events.append("transport.init")
+            events.append("driver.init")
 
         def read_state(self) -> Any:
             return SimpleNamespace(q_rad=q0.copy())
 
         def authorize_motion(self, *, mode: int = 1) -> None:
-            events.append(f"transport.authorize_motion({mode})")
+            events.append(f"driver.authorize_motion({mode})")
 
         def stop(self) -> None:
-            events.append("transport.stop")
+            events.append("driver.stop")
 
     class _Kinematics:
         if with_sync_switches:
@@ -189,7 +189,7 @@ def _stub_hooks(
         read_tcp_offset=lambda _arm: events.append("read_tcp_offset") or np.zeros(6, dtype=np.float64),
         check_controller_tcp_offset=lambda *_a, **_kw: events.append("check_controller_tcp_offset"),
         resolve_tool_tcp_spec=lambda _cfg: SimpleNamespace(tcp_offset_mm_deg=(0.0,) * 6),
-        transport_factory=_Transport,
+        driver_factory=_Driver,
         ensure_program_start=lambda *_a, **_kw: events.append("ensure_program_start") or q0.copy(),
         ensure_cartesian_program_start=lambda *_a, **_kw: events.append("ensure_cartesian_program_start"),
         sdk_sim_feedback=lambda *_a, **_kw: events.append("sdk_sim_feedback") or np.zeros((2, 6), dtype=np.float64),
@@ -329,7 +329,7 @@ def test_workflow_prepare_gripper_error_still_closes_mirror_and_disconnects() ->
         )
 
     assert "execute_real" not in events
-    assert "transport.stop" in events
+    assert "driver.stop" in events
     assert events[-2:] == ["mirror.close", "arm.disconnect"]
 
 
@@ -397,10 +397,10 @@ def test_workflow_abort_stops_before_gripper_shutdown_and_disconnect(
             hooks,
         )
 
-    assert "transport.stop" in events
+    assert "driver.stop" in events
     assert "shutdown_real_gripper" in events
-    assert events.index("execute_real.active") < events.index("transport.stop")
-    assert events.index("transport.stop") < events.index("shutdown_real_gripper")
+    assert events.index("execute_real.active") < events.index("driver.stop")
+    assert events.index("driver.stop") < events.index("shutdown_real_gripper")
     assert events.index("shutdown_real_gripper") < events.index("mirror.close")
     assert events.index("mirror.close") < events.index("arm.disconnect")
     assert "print_real_execution_summary" in events
@@ -481,7 +481,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
         )
 
     def _capture_ensure_start(
-        _transport: Any,
+        _driver: Any,
         _target: Any,
         *,
         allow_preposition: bool,

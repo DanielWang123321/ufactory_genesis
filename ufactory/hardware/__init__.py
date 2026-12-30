@@ -1,5 +1,6 @@
 """Real UFACTORY hardware runtime helpers (xArm5/6/7, Lite6, UF850 via the xArm Python SDK)."""
 
+from ufactory.hardware.arm_driver import XArmDriver
 from ufactory.hardware.ft_sensor import (
     AI1500_COM_FLANGE_MM,
     AI1500_MASS_KG,
@@ -40,7 +41,6 @@ from ufactory.hardware.session import (
     build_axis_sequential_waypoints,
     build_motion_waypoints,
 )
-from ufactory.hardware.transport import XArmTransport
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
@@ -73,7 +73,7 @@ __all__ = [
     "format_arm_status",
     "prepare_arm_for_motion",
     "verify_controller_robot",
-    "XArmTransport",
+    "XArmDriver",
     "AI1500_COM_FLANGE_MM",
     "AI1500_MASS_KG",
     "AI1500_NAME",

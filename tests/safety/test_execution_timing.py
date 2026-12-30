@@ -43,7 +43,7 @@ class FakeClock:
             self.now += self.wait_lateness_ns.popleft()
 
 
-class FakeTransport:
+class FakeArmDriver:
     def __init__(self, clock: FakeClock, *, send_codes=(), stale=False):
         self.clock = clock
         self.send_codes = deque(send_codes)
@@ -130,58 +130,58 @@ def test_minor_lateness_resets_deadline_and_never_catches_up():
     approved, bindings = _approved(3)
     dt = 20_000_000
     clock = FakeClock((dt * 3 // 10, 0, 0))
-    transport = FakeTransport(clock)
-    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    driver = FakeArmDriver(clock)
+    result = execute_real(approved, driver=driver, bindings=bindings, confirm_real=True, clock=clock)
     assert result.completed
     assert result.minor_lateness_count == 1
-    assert transport.send_times == [0, 26_000_000, 46_000_000]
+    assert driver.send_times == [0, 26_000_000, 46_000_000]
 
 
 def test_three_minor_misses_pause_without_auto_resume():
     approved, bindings = _approved(4)
     dt = 20_000_000
     clock = FakeClock((dt * 3 // 10,) * 3)
-    transport = FakeTransport(clock)
-    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    driver = FakeArmDriver(clock)
+    result = execute_real(approved, driver=driver, bindings=bindings, confirm_real=True, clock=clock)
     assert not result.completed
     assert result.fault is not None and result.fault.fault_class is FaultClass.PAUSE
-    assert transport.pause_calls == 1
-    assert transport.stop_calls == 0
+    assert driver.pause_calls == 1
+    assert driver.stop_calls == 0
 
 
 def test_one_full_period_miss_stops():
     approved, bindings = _approved(2)
     clock = FakeClock((20_000_001,))
-    transport = FakeTransport(clock)
-    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    driver = FakeArmDriver(clock)
+    result = execute_real(approved, driver=driver, bindings=bindings, confirm_real=True, clock=clock)
     assert result.fault is not None and result.fault.fault_class is FaultClass.STOP
-    assert transport.stop_calls == 1
+    assert driver.stop_calls == 1
 
 
 def test_not_ready_retries_the_same_target_within_deadline():
     approved, bindings = _approved(1)
     clock = FakeClock()
-    transport = FakeTransport(clock, send_codes=(9, 9, 0))
+    driver = FakeArmDriver(clock, send_codes=(9, 9, 0))
     result = execute_real(
         approved,
-        transport=transport,
+        driver=driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock,
         not_ready_codes=frozenset((9,)),
     )
     assert result.completed
-    assert len(transport.targets) == 3
-    assert all(np.array_equal(transport.targets[0], target) for target in transport.targets[1:])
+    assert len(driver.targets) == 3
+    assert all(np.array_equal(driver.targets[0], target) for target in driver.targets[1:])
 
 
 def test_not_ready_deadline_and_stale_feedback_have_expected_faults():
     approved, bindings = _approved(1)
     clock = FakeClock()
-    transport = FakeTransport(clock, send_codes=(9,) * 30)
+    driver = FakeArmDriver(clock, send_codes=(9,) * 30)
     result = execute_real(
         approved,
-        transport=transport,
+        driver=driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock,
@@ -190,10 +190,10 @@ def test_not_ready_deadline_and_stale_feedback_have_expected_faults():
     assert result.fault is not None and result.fault.fault_class is FaultClass.PAUSE
 
     clock = FakeClock()
-    stale_transport = FakeTransport(clock, stale=True)
+    stale_driver = FakeArmDriver(clock, stale=True)
     stale = execute_real(
         approved,
-        transport=stale_transport,
+        driver=stale_driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock,
@@ -206,7 +206,7 @@ def test_real_execution_requires_explicit_confirmation():
     with pytest.raises(RuntimeError, match="confirm-real"):
         execute_real(
             approved,
-            transport=FakeTransport(FakeClock()),
+            driver=FakeArmDriver(FakeClock()),
             bindings=bindings,
             confirm_real=False,
         )
@@ -215,7 +215,7 @@ def test_real_execution_requires_explicit_confirmation():
 def test_on_tick_receives_segment_and_tick_index():
     approved, bindings = _approved(3)
     clock = FakeClock()
-    transport = FakeTransport(clock)
+    driver = FakeArmDriver(clock)
     seen: list[tuple[str, int]] = []
 
     def on_tick(segment, tick_idx: int) -> None:
@@ -223,7 +223,7 @@ def test_on_tick_receives_segment_and_tick_index():
 
     result = execute_real(
         approved,
-        transport=transport,
+        driver=driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock,
@@ -236,14 +236,14 @@ def test_on_tick_receives_segment_and_tick_index():
 def test_on_tick_exception_becomes_stop_fault():
     approved, bindings = _approved(2)
     clock = FakeClock()
-    transport = FakeTransport(clock)
+    driver = FakeArmDriver(clock)
 
     def on_tick(segment, tick_idx: int) -> None:
         raise RuntimeError("mirror boom")
 
     result = execute_real(
         approved,
-        transport=transport,
+        driver=driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock,
@@ -253,22 +253,22 @@ def test_on_tick_exception_becomes_stop_fault():
     assert result.fault is not None
     assert result.fault.fault_class is FaultClass.STOP
     assert "on_tick failed" in result.fault.message
-    assert transport.stop_calls == 1
+    assert driver.stop_calls == 1
     assert result.sent_samples == 1
 
 
 def test_state_5_deceleration_stop_triggers_not_ready_stop_fault():
     approved, bindings = _approved(3)
     clock = FakeClock()
-    transport = FakeTransport(clock)
+    driver = FakeArmDriver(clock)
 
     def drop_to_state_5(_segment, tick_idx: int) -> None:
         if tick_idx == 0:
-            transport.state_code = 5
+            driver.state_code = 5
 
     result = execute_real(
         approved,
-        transport=transport,
+        driver=driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock,
@@ -278,27 +278,27 @@ def test_state_5_deceleration_stop_triggers_not_ready_stop_fault():
     assert result.fault is not None
     assert result.fault.fault_class is FaultClass.STOP
     assert "ready=False" in result.fault.message
-    assert transport.stop_calls == 1
+    assert driver.stop_calls == 1
 
 
 def test_send_exception_stops_and_preserves_cause():
     approved, bindings = _approved(3)
     clock = FakeClock()
 
-    class SendFailTransport(FakeTransport):
+    class SendFailDriver(FakeArmDriver):
         def send_joint_target(self, q_rad: np.ndarray) -> int:
             super().send_joint_target(q_rad)
             if len(self.send_times) == 2:
                 raise TimeoutError("servo write timed out")
             return 0
 
-    transport = SendFailTransport(clock)
-    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    driver = SendFailDriver(clock)
+    result = execute_real(approved, driver=driver, bindings=bindings, confirm_real=True, clock=clock)
     assert not result.completed
     assert result.sent_samples == 1
-    assert len(transport.send_times) == 2
-    assert transport.stop_calls == 1
-    assert transport.pause_calls == 0
+    assert len(driver.send_times) == 2
+    assert driver.stop_calls == 1
+    assert driver.pause_calls == 0
     assert result.fault is not None
     assert result.fault.fault_class is FaultClass.STOP
     assert result.fault.sample_index == 1
@@ -310,19 +310,19 @@ def test_feedback_read_exception_triggers_stop_and_reports_fault():
     approved, bindings = _approved(3)
     clock = FakeClock()
 
-    class FeedbackTimeoutTransport(FakeTransport):
+    class FeedbackTimeoutDriver(FakeArmDriver):
         def read_state(self) -> ArmState:
             if self.send_times and not (self.stop_calls or self.pause_calls):
                 raise TimeoutError("feedback sample unavailable")
             return super().read_state()
 
-    transport = FeedbackTimeoutTransport(clock)
-    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    driver = FeedbackTimeoutDriver(clock)
+    result = execute_real(approved, driver=driver, bindings=bindings, confirm_real=True, clock=clock)
     assert not result.completed
     assert result.sent_samples == 1
-    assert len(transport.send_times) == 1
-    assert transport.stop_calls == 1
-    assert transport.pause_calls == 0
+    assert len(driver.send_times) == 1
+    assert driver.stop_calls == 1
+    assert driver.pause_calls == 0
     assert result.fault is not None
     assert result.fault.fault_class is FaultClass.STOP
     assert result.fault.sample_index == 0
@@ -334,7 +334,7 @@ def test_stop_confirmation_failure_marks_state_unconfirmed_and_warns():
     approved, bindings = _approved(3)
     clock = FakeClock()
 
-    class UnconfirmedStopTransport(FakeTransport):
+    class UnconfirmedStopDriver(FakeArmDriver):
         def read_state(self) -> ArmState:
             if self.send_times:
                 raise OSError("controller link lost")
@@ -344,14 +344,14 @@ def test_stop_confirmation_failure_marks_state_unconfirmed_and_warns():
             self.stop_calls += 1
             raise OSError("stop rpc failed")
 
-    transport = UnconfirmedStopTransport(clock)
-    result = execute_real(approved, transport=transport, bindings=bindings, confirm_real=True, clock=clock)
+    driver = UnconfirmedStopDriver(clock)
+    result = execute_real(approved, driver=driver, bindings=bindings, confirm_real=True, clock=clock)
     assert not result.completed
     assert result.fault is not None
     assert result.fault.state_confirmed is False
     assert isinstance(result.fault.cause, OSError)
-    assert transport.stop_calls == 1
-    assert transport.disconnect_calls == 1
+    assert driver.stop_calls == 1
+    assert driver.disconnect_calls == 1
     assert any("unconfirmed" in warning.lower() for warning in result.warnings)
 
 
@@ -360,7 +360,7 @@ def test_initial_read_state_exception_stops_and_preserves_cause():
 
     clock_confirmed = FakeClock()
 
-    class InitialReadConfirmTimeoutTransport(FakeTransport):
+    class InitialReadConfirmTimeoutDriver(FakeArmDriver):
         def __init__(self, clock: FakeClock):
             super().__init__(clock)
             self._reads = 0
@@ -371,19 +371,19 @@ def test_initial_read_state_exception_stops_and_preserves_cause():
                 raise TimeoutError("initial state read timed out")
             return super().read_state()
 
-    confirmed_transport = InitialReadConfirmTimeoutTransport(clock_confirmed)
+    confirmed_driver = InitialReadConfirmTimeoutDriver(clock_confirmed)
     confirmed_result = execute_real(
         approved,
-        transport=confirmed_transport,
+        driver=confirmed_driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock_confirmed,
     )
     assert not confirmed_result.completed
     assert confirmed_result.sent_samples == 0
-    assert len(confirmed_transport.send_times) == 0
-    assert confirmed_transport.stop_calls == 1
-    assert confirmed_transport.disconnect_calls == 0
+    assert len(confirmed_driver.send_times) == 0
+    assert confirmed_driver.stop_calls == 1
+    assert confirmed_driver.disconnect_calls == 0
     assert confirmed_result.fault is not None
     assert confirmed_result.fault.fault_class is FaultClass.STOP
     assert confirmed_result.fault.sample_index == 0
@@ -392,22 +392,22 @@ def test_initial_read_state_exception_stops_and_preserves_cause():
 
     clock_unconfirmed = FakeClock()
 
-    class InitialReadAlwaysTimeoutTransport(FakeTransport):
+    class InitialReadAlwaysTimeoutDriver(FakeArmDriver):
         def read_state(self) -> ArmState:
             raise TimeoutError("persistent read timeout")
 
-    unconfirmed_transport = InitialReadAlwaysTimeoutTransport(clock_unconfirmed)
+    unconfirmed_driver = InitialReadAlwaysTimeoutDriver(clock_unconfirmed)
     unconfirmed_result = execute_real(
         approved,
-        transport=unconfirmed_transport,
+        driver=unconfirmed_driver,
         bindings=bindings,
         confirm_real=True,
         clock=clock_unconfirmed,
     )
     assert not unconfirmed_result.completed
     assert unconfirmed_result.sent_samples == 0
-    assert unconfirmed_transport.stop_calls == 1
-    assert unconfirmed_transport.disconnect_calls == 1
+    assert unconfirmed_driver.stop_calls == 1
+    assert unconfirmed_driver.disconnect_calls == 1
     assert unconfirmed_result.fault is not None
     assert unconfirmed_result.fault.fault_class is FaultClass.STOP
     assert unconfirmed_result.fault.sample_index == 0
@@ -461,8 +461,8 @@ def test_execute_real_honors_custom_safety_limits_timing_thresholds():
 
     # 3 ms > 10% of 20 ms (2 ms) with limit=1 must immediately PAUSE on the first minor miss.
     clock_late = FakeClock((3_000_000,))
-    tr_late = FakeTransport(clock_late)
-    res_late = execute_real(approved, transport=tr_late, bindings=bindings, confirm_real=True, clock=clock_late)
+    drv_late = FakeArmDriver(clock_late)
+    res_late = execute_real(approved, driver=drv_late, bindings=bindings, confirm_real=True, clock=clock_late)
     assert not res_late.completed
     assert res_late.minor_lateness_count == 1
     assert res_late.fault is not None and res_late.fault.fault_class is FaultClass.PAUSE
@@ -471,7 +471,7 @@ def test_execute_real_honors_custom_safety_limits_timing_thresholds():
     for age_ms, should_pass in ((19, True), (21, False)):
         clock_age = FakeClock()
 
-        class _AgedTransport(FakeTransport):
+        class _AgedDriver(FakeArmDriver):
             def read_state(self, _age_ms: int = age_ms) -> ArmState:
                 st = super().read_state()
                 if self.targets:
@@ -486,8 +486,8 @@ def test_execute_real_honors_custom_safety_limits_timing_thresholds():
                     )
                 return st
 
-        tr_age = _AgedTransport(clock_age)
-        res_age = execute_real(approved, transport=tr_age, bindings=bindings, confirm_real=True, clock=clock_age)
+        drv_age = _AgedDriver(clock_age)
+        res_age = execute_real(approved, driver=drv_age, bindings=bindings, confirm_real=True, clock=clock_age)
         assert res_age.completed is should_pass
         if not should_pass:
             assert res_age.fault is not None and res_age.fault.fault_class is FaultClass.STOP
@@ -499,7 +499,7 @@ def test_execute_real_rejects_invalid_initial_and_mismatched_shape_feedback(bad_
     approved, bindings = _approved(2)
     clock = FakeClock()
 
-    class _BadFeedbackTransport(FakeTransport):
+    class _BadFeedbackDriver(FakeArmDriver):
         def read_state(self) -> ArmState:
             st = super().read_state()
             if bad_case == "nan_initial" and not self.targets:
@@ -540,14 +540,14 @@ def test_execute_real_rejects_invalid_initial_and_mismatched_shape_feedback(bad_
                 )
             return st
 
-    tr = _BadFeedbackTransport(clock)
-    res = execute_real(approved, transport=tr, bindings=bindings, confirm_real=True, clock=clock)
+    drv = _BadFeedbackDriver(clock)
+    res = execute_real(approved, driver=drv, bindings=bindings, confirm_real=True, clock=clock)
     assert not res.completed
     assert res.fault is not None and res.fault.fault_class is FaultClass.STOP
-    assert tr.stop_calls == 1
+    assert drv.stop_calls == 1
     if bad_case.endswith("_initial"):
         assert res.sent_samples == 0
-        assert len(tr.targets) == 0
+        assert len(drv.targets) == 0
     else:
         assert res.sent_samples == 1
 
@@ -583,10 +583,10 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         safety_limits=approved.safety_limits,
         expected_dof=6,
     )
-    tr_mixed = FakeTransport(FakeClock())
+    drv_mixed = FakeArmDriver(FakeClock())
     with pytest.raises(ExecutionRejected, match="servo_j program cannot execute Cartesian"):
-        execute_real(forged_mixed, transport=tr_mixed, bindings=bindings, confirm_real=True, clock=tr_mixed.clock)
-    assert len(tr_mixed.targets) == 0
+        execute_real(forged_mixed, driver=drv_mixed, bindings=bindings, confirm_real=True, clock=drv_mixed.clock)
+    assert len(drv_mixed.targets) == 0
 
     # 2. Program containing gripper commands requires an explicit gripper_sender.
     with_gripper = Program(
@@ -612,14 +612,14 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         safety_limits=approved.safety_limits,
         expected_dof=6,
     )
-    tr_grip = FakeTransport(FakeClock())
+    drv_grip = FakeArmDriver(FakeClock())
     with pytest.raises(ExecutionRejected, match="gripper_sender"):
         execute_real(
             checked_grip,
-            transport=tr_grip,
+            driver=drv_grip,
             bindings=bindings,
             confirm_real=True,
-            clock=tr_grip.clock,
+            clock=drv_grip.clock,
             gripper_sender=None,
         )
-    assert len(tr_grip.targets) == 0
+    assert len(drv_grip.targets) == 0

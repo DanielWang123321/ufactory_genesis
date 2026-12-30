@@ -23,7 +23,7 @@ from ufactory.cli.args import (
     resolve_ip,
 )
 from ufactory.config import dump_runtime_config, load_runtime_config
-from ufactory.hardware import XArmTransport
+from ufactory.hardware import XArmDriver
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.manipulation.commands import (
     build_packaging_backends as _backends,
@@ -407,7 +407,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         read_tcp_offset=read_tcp_offset,
         check_controller_tcp_offset=check_controller_tcp_offset,
         resolve_tool_tcp_spec=resolve_tool_tcp_spec,
-        transport_factory=XArmTransport,
+        driver_factory=XArmDriver,
         ensure_program_start=_ensure_program_start,
         ensure_cartesian_program_start=_ensure_cartesian_program_start,
         sdk_sim_feedback=_sdk_sim_feedback,

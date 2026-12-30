@@ -13,8 +13,8 @@ from ufactory.safety.cartesian import (
 from ufactory.safety.checked_program import CheckedProgram
 from ufactory.safety.clock import SystemClock
 from ufactory.safety.interfaces import (
+    ArmDriver,
     ArmState,
-    ArmTransport,
     CartesianStepController,
     CartesianStepOutcome,
     Clock,
@@ -55,8 +55,8 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "ArmDriver",
     "ArmState",
-    "ArmTransport",
     "CartesianCheckResult",
     "CartesianStepController",
     "CartesianStepOutcome",

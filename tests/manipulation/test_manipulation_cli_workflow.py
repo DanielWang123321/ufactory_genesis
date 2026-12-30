@@ -209,7 +209,7 @@ def _prepare_cli_env(
     )
 
     clock = _FastStepClock()
-    monkeypatch.setattr("ufactory.hardware.transport.time.monotonic_ns", clock.monotonic_ns)
+    monkeypatch.setattr("ufactory.hardware.arm_driver.time.monotonic_ns", clock.monotonic_ns)
     real_execute = module.execute_real
 
     def _fast_execute(checked: Any, **kwargs: Any) -> Any:
@@ -746,7 +746,7 @@ def test_workflow_servo_j_preposition_drift_blocks_preposition_and_updates_repor
     from ufactory.trajectory.segments import Program, Segment
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    monkeypatch.setattr("ufactory.hardware.transport.time.monotonic_ns", _FastStepClock().monotonic_ns)
+    monkeypatch.setattr("ufactory.hardware.arm_driver.time.monotonic_ns", _FastStepClock().monotonic_ns)
     config = load_runtime_config("xarm6")
     urdf = Path(resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir))
     q_home = np.zeros(6, dtype=np.float64)

@@ -30,7 +30,7 @@ from ufactory.control.lspb import (
     sample_grid,
 )
 from ufactory.grippers import create_gripper_adapter
-from ufactory.hardware import XArmTransport
+from ufactory.hardware import XArmDriver
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
@@ -148,7 +148,7 @@ def _supports_kwarg(fn: Callable[..., Any], name: str) -> bool:
 
 
 def prime_first_movej_sample(
-    transport: XArmTransport,
+    driver: XArmDriver,
     program: Any,
     *,
     executor: str,
@@ -165,17 +165,17 @@ def prime_first_movej_sample(
         first_joint = np.asarray(samples[0], dtype=np.float64)
         break
     if first_joint is not None:
-        if not stop_on_error and _supports_kwarg(transport.prime_joint_stream, "stop_on_error"):
-            transport.prime_joint_stream(first_joint, stop_on_error=False)
+        if not stop_on_error and _supports_kwarg(driver.prime_joint_stream, "stop_on_error"):
+            driver.prime_joint_stream(first_joint, stop_on_error=False)
         else:
-            transport.prime_joint_stream(first_joint)
+            driver.prime_joint_stream(first_joint)
     elif executor == "servo_j":
         raise RuntimeError(missing_message)
 
 
 def prepare_real_gripper_sender(
     arm: Any,
-    transport: XArmTransport,
+    driver: XArmDriver,
     gripper_config: Any,
     *,
     hardware_version: int = 1,
@@ -185,7 +185,7 @@ def prepare_real_gripper_sender(
         try:
             prepare_code = gripper_adapter.prepare_real(arm)
         except Exception:
-            stop = getattr(transport, "stop", None)
+            stop = getattr(driver, "stop", None)
             if callable(stop):
                 try:
                     stop()
@@ -193,7 +193,7 @@ def prepare_real_gripper_sender(
                     pass
             raise
         if prepare_code != 0:
-            transport.stop()
+            driver.stop()
             raise RuntimeError(f"gripper preparation failed with SDK code {prepare_code}; controller stopped")
     current_drive = [float(gripper_config.open_drive)]
 
@@ -356,7 +356,7 @@ def _check_expected_joint_drift(
 
 
 def ensure_program_start(
-    transport: XArmTransport,
+    driver: XArmDriver,
     q_start: FloatArray,
     *,
     allow_preposition: bool,
@@ -403,7 +403,7 @@ def ensure_program_start(
     if not (math.isfinite(eff_tol) and eff_tol >= 0.0):
         raise ValueError("preposition joint tolerance_rad must be finite and non-negative")
 
-    current = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
+    current = np.asarray(driver.read_state().q_rad, dtype=np.float64).reshape(-1)
     target = np.asarray(q_start, dtype=np.float64).reshape(-1)
     if current.size < target.size or not np.all(np.isfinite(current[: target.size])):
         raise RuntimeError("invalid joint feedback before program start")
@@ -423,18 +423,18 @@ def ensure_program_start(
             f"arm is {err:.4f} rad from program start (limit {eff_tol:.4f} rad); "
             "move there manually or pass --confirm-real to allow MODE_POSITION set_servo_angle preposition"
         )
-    reached_err = transport.preposition_joints(
+    reached_err = driver.preposition_joints(
         target,
         speed_rad_s=eff_speed,
         mvacc_rad_s2=eff_mvacc,
         tolerance_rad=eff_tol,
     )
     print(f"  [preposition] mode=0 joint target reached max_err={reached_err:.4f}rad")
-    return transport.read_state().q_rad[: target.size].copy()
+    return driver.read_state().q_rad[: target.size].copy()
 
 
 def ensure_cartesian_program_start(
-    transport: XArmTransport,
+    driver: XArmDriver,
     xyz_m: FloatArray,
     *,
     allow_preposition: bool,
@@ -449,7 +449,7 @@ def ensure_cartesian_program_start(
     """Require the arm at Cartesian home (gripper-down); optionally preposition with set_position.
 
     ``xyz_m`` is the flange position; it is compared with the controller TCP
-    feedback after applying ``transport.tcp_offset``.
+    feedback after applying ``driver.tcp_offset``.
     """
 
     eff_speed = (
@@ -497,15 +497,15 @@ def ensure_cartesian_program_start(
 
     if expected_current_q is not None:
         _check_expected_joint_drift(
-            transport.read_state().q_rad,
+            driver.read_state().q_rad,
             expected_current_q,
             max_drift_rad=max_drift_rad,
         )
-    code, reported = transport.arm.get_position(is_radian=True)
+    code, reported = driver.arm.get_position(is_radian=True)
     target = np.asarray(xyz_m, dtype=np.float64).reshape(3)
     if int(code) != 0:
         raise RuntimeError(f"invalid Cartesian feedback before program start (SDK code={code})")
-    expected_tcp = np.asarray(transport.flange_to_command_pose(target), dtype=np.float64)
+    expected_tcp = np.asarray(driver.flange_to_command_pose(target), dtype=np.float64)
     reported_arr = np.asarray(reported, dtype=np.float64).reshape(-1)
     if reported_arr.size < 6 or not np.all(np.isfinite(reported_arr[:6])):
         raise RuntimeError("invalid Cartesian feedback before program start")
@@ -520,7 +520,7 @@ def ensure_cartesian_program_start(
             f"(limits {eff_tol:.2f} mm / {eff_orient_tol:.4f} rad); "
             "move there manually or pass --confirm-real to allow MODE_POSITION set_position preposition"
         )
-    xyz_err, rpy_err = transport.preposition_cartesian(
+    xyz_err, rpy_err = driver.preposition_cartesian(
         target,
         speed_mm_s=eff_speed,
         mvacc_mm_s2=eff_mvacc,
@@ -558,7 +558,7 @@ class PrepositionPlan:
 
 
 def plan_preposition_program(
-    transport: XArmTransport,
+    driver: XArmDriver,
     *,
     config: Any,
     kinematics: Any,
@@ -577,7 +577,7 @@ def plan_preposition_program(
     """Build a checkable preposition Program from the arm's measured pose without moving hardware."""
 
     dof = int(config.robot.dof)
-    raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
+    raw_q = np.asarray(driver.read_state().q_rad, dtype=np.float64).reshape(-1)
     if raw_q.size < dof or not np.all(np.isfinite(raw_q[:dof])):
         raise RuntimeError("invalid joint feedback before program start")
     measured_q: FloatArray = raw_q[:dof].copy()
@@ -644,7 +644,7 @@ def plan_preposition_program(
     eff_cart_mvacc_mm_s2 = a_lin * 1000.0
     eff_cart_tol_mm = float(cartesian_tolerance_mm)
     eff_orient_tol_rad = float(orient_tolerance_rad)
-    if not hasattr(transport, "arm") or not callable(getattr(kinematics, "forward", None)):
+    if not hasattr(driver, "arm") or not callable(getattr(kinematics, "forward", None)):
         return PrepositionPlan(
             required=False,
             measured_q=measured_q,
@@ -657,10 +657,10 @@ def plan_preposition_program(
             orient_tolerance_rad=eff_orient_tol_rad,
         )
 
-    code, reported = transport.arm.get_position(is_radian=True)
+    code, reported = driver.arm.get_position(is_radian=True)
     if int(code) != 0:
         raise RuntimeError(f"invalid Cartesian feedback before program start (SDK code={code})")
-    expected_tcp = np.asarray(transport.flange_to_command_pose(target_xyz), dtype=np.float64)
+    expected_tcp = np.asarray(driver.flange_to_command_pose(target_xyz), dtype=np.float64)
     reported_arr = np.asarray(reported, dtype=np.float64).reshape(-1)
     if reported_arr.size < 6 or not np.all(np.isfinite(reported_arr[:6])):
         raise RuntimeError("invalid Cartesian feedback before program start")

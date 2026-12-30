@@ -1,4 +1,4 @@
-"""xArm SDK implementation of the pure ArmTransport port."""
+"""xArm SDK implementation of the pure ArmDriver port."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from ufactory.safety.interfaces import ArmState
 from ufactory.types import FloatArray
 
 
-class XArmTransport:
+class XArmDriver:
     """Thin SDK adapter; it never clears errors, warnings, or resumes itself.
 
     Program Cartesian targets are flange (``link6``) poses. The controller
@@ -164,7 +164,7 @@ class XArmTransport:
         self.arm.disconnect()
 
     def ft_sensor(self) -> XArmFTSensor:
-        """Return a safe F/T sensor controller bound to this transport's arm and robot key."""
+        """Return a safe F/T sensor controller bound to this driver's arm and robot key."""
 
         return XArmFTSensor(self.arm, robot_key=self.robot_key)
 

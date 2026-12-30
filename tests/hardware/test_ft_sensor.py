@@ -27,8 +27,8 @@ from ufactory.hardware import (
     FTLoadOffset,
     FTSensorConfigSnapshot,
     FTSensorReading,
+    XArmDriver,
     XArmFTSensor,
-    XArmTransport,
     describe_ft_sensor_error,
 )
 
@@ -339,10 +339,10 @@ def test_collision_and_load_configuration_calls() -> None:
     with pytest.raises(ValueError, match="rebound_distance"):
         ft.configure_collision_detection(rebound_distance=(1.0, 10.0, 10.0, 5.0, 5.0, 5.0), is_radian=False)
 
-    # XArmTransport.ft_sensor factory integrates cleanly.
-    transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI1305000001")
-    assert isinstance(transport.ft_sensor(), XArmFTSensor)
-    assert transport.ft_sensor().robot_key == "xarm6_1305"
+    # XArmDriver.ft_sensor factory integrates cleanly.
+    driver = XArmDriver(arm, robot_key="xarm6_1305", serial_number="XI1305000001")
+    assert isinstance(driver.ft_sensor(), XArmFTSensor)
+    assert driver.ft_sensor().robot_key == "xarm6_1305"
 
 
 def test_ft_sensor_check_cli_mock(

@@ -27,7 +27,7 @@ from ufactory.config import (
     load_runtime_config,
     resolve_pick_place_object_spec,
 )
-from ufactory.hardware import XArmTransport
+from ufactory.hardware import XArmDriver
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation.commands import (
@@ -1049,7 +1049,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         read_tcp_offset=read_tcp_offset,
         check_controller_tcp_offset=check_controller_tcp_offset,
         resolve_tool_tcp_spec=resolve_tool_tcp_spec,
-        transport_factory=XArmTransport,
+        driver_factory=XArmDriver,
         ensure_program_start=_ensure_program_start,
         ensure_cartesian_program_start=_ensure_cartesian_program_start,
         sdk_sim_feedback=_sdk_sim_feedback,

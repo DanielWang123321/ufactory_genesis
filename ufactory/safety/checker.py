@@ -1022,7 +1022,7 @@ class SafetyChecker:
     def prepare_sim(self, program: Program, report: TrajectoryCheckReport) -> CheckedProgram:
         """Bind a passing trajectory report for offline simulation only.
 
-        The synthetic serial prevents this bundle from matching a physical robot transport binding.
+        The synthetic serial prevents this bundle from matching a physical robot driver binding.
         """
 
         if program.robot_key and program.robot_key != self.config.robot.key:

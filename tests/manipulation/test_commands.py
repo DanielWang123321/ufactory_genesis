@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from ufactory.config import load_runtime_config
-from ufactory.hardware.transport import XArmTransport
+from ufactory.hardware.arm_driver import XArmDriver
 from ufactory.manipulation.commands import (
     ensure_cartesian_program_start as _ensure_cartesian_program_start,
 )
@@ -140,26 +140,26 @@ class _FakeSdkSimArm(_FakeArm):
 def test_ensure_program_start_requires_confirm_when_far_from_default():
     start = np.asarray([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
     target = np.asarray([0.0, -0.5, 0.0, 0.0, 0.5, 0.0])
-    transport = XArmTransport(_FakeArm(start), robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    driver = XArmDriver(_FakeArm(start), robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
     with pytest.raises(RuntimeError, match="--confirm-real"):
-        _ensure_program_start(transport, target, allow_preposition=False)
+        _ensure_program_start(driver, target, allow_preposition=False)
 
 
 def test_ensure_program_start_prepositions_when_allowed():
     start = np.asarray([1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
     target = np.asarray([0.0, -0.5, 0.0, 0.0, 0.5, 0.0])
     arm = _FakeArm(start)
-    transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
-    reached = _ensure_program_start(transport, target, allow_preposition=True)
+    driver = XArmDriver(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    reached = _ensure_program_start(driver, target, allow_preposition=True)
     assert np.allclose(reached, target)
     assert any(call[0] == "set_servo_angle" for call in arm.calls)
 
 
 def test_ensure_cartesian_program_start_requires_confirm_when_far():
-    transport = XArmTransport(_FakeArm(np.zeros(6)), robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    driver = XArmDriver(_FakeArm(np.zeros(6)), robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
     with pytest.raises(RuntimeError, match="--confirm-real"):
         _ensure_cartesian_program_start(
-            transport,
+            driver,
             np.asarray([0.30, 0.00, 0.30]),
             allow_preposition=False,
         )
@@ -167,9 +167,9 @@ def test_ensure_cartesian_program_start_requires_confirm_when_far():
 
 def test_ensure_cartesian_program_start_prepositions_when_allowed():
     arm = _FakeArm(np.zeros(6), xyz_mm=np.asarray([100.0, 0.0, 100.0]))
-    transport = XArmTransport(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    driver = XArmDriver(arm, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
     target = np.asarray([0.30, 0.00, 0.30])
-    _ensure_cartesian_program_start(transport, target, allow_preposition=True)
+    _ensure_cartesian_program_start(driver, target, allow_preposition=True)
     assert any(call[0] == "set_position" for call in arm.calls)
     assert np.allclose(arm.xyz_mm, target * 1000.0)
 
@@ -244,13 +244,13 @@ G2_TCP_OFFSET = (0.0, 0.0, 173.5, 0.0, 0.0, 0.0)
 def test_ensure_cartesian_program_start_compares_tcp_feedback():
     # Controller reports the TCP pose; the flange is at z=300 mm when TCP z=126.5 mm.
     arm = _FakeArm(np.zeros(6), xyz_mm=np.asarray([300.0, 0.0, 126.5]))
-    transport = XArmTransport(
+    driver = XArmDriver(
         arm,
         robot_key="xarm6_1305",
         serial_number="XI130506XXXXXX",
         tcp_offset=G2_TCP_OFFSET,
     )
-    _ensure_cartesian_program_start(transport, np.asarray([0.30, 0.00, 0.30]), allow_preposition=False)
+    _ensure_cartesian_program_start(driver, np.asarray([0.30, 0.00, 0.30]), allow_preposition=False)
     assert not any(call[0] == "set_position" for call in arm.calls)
 
 
@@ -316,7 +316,7 @@ def test_validate_robot_identity_accepts_matching_model():
 def test_ensure_cartesian_program_start_checks_orientation_error_too():
     arm = _FakeArm(np.zeros(6), xyz_mm=np.asarray([300.0, 0.0, 126.5]))
     arm.rpy_rad = np.asarray([np.pi, 0.25, 0.0], dtype=np.float64)
-    transport = XArmTransport(
+    driver = XArmDriver(
         arm,
         robot_key="xarm6_1305",
         serial_number="XI130506XXXXXX",
@@ -324,10 +324,10 @@ def test_ensure_cartesian_program_start_checks_orientation_error_too():
     )
     target = np.asarray([0.30, 0.00, 0.30])
     with pytest.raises(RuntimeError, match="--confirm-real"):
-        _ensure_cartesian_program_start(transport, target, allow_preposition=False)
+        _ensure_cartesian_program_start(driver, target, allow_preposition=False)
     assert not any(call[0] == "set_position" for call in arm.calls)
 
-    _ensure_cartesian_program_start(transport, target, allow_preposition=True)
+    _ensure_cartesian_program_start(driver, target, allow_preposition=True)
     assert any(call[0] == "set_position" for call in arm.calls)
     assert np.allclose(arm.rpy_rad, [np.pi, 0.0, 0.0])
 
@@ -336,10 +336,10 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_preposition():
     measured_q = np.zeros(6, dtype=np.float64)
     drifted_q = measured_q + 0.05
     arm_j = _FakeArm(drifted_q)
-    transport_j = XArmTransport(arm_j, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    driver_j = XArmDriver(arm_j, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
     with pytest.raises(RuntimeError, match="arm drifted .* after preposition trajectory check"):
         _ensure_program_start(
-            transport_j,
+            driver_j,
             measured_q,
             allow_preposition=True,
             expected_current_q=measured_q,
@@ -348,10 +348,10 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_preposition():
     assert not any(call[0] == "set_servo_angle" for call in arm_j.calls)
 
     arm_c = _FakeArm(drifted_q, xyz_mm=np.asarray([100.0, 0.0, 100.0]))
-    transport_c = XArmTransport(arm_c, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
+    driver_c = XArmDriver(arm_c, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
     with pytest.raises(RuntimeError, match="arm drifted .* after preposition trajectory check"):
         _ensure_cartesian_program_start(
-            transport_c,
+            driver_c,
             np.asarray([0.30, 0.00, 0.30]),
             allow_preposition=True,
             expected_current_q=measured_q,
@@ -369,7 +369,7 @@ def test_plan_preposition_program_servo_j_and_cartesian():
     home_xyz = np.asarray([0.30, 0.00, 0.30], dtype=np.float64)
 
     # servo_j within tolerance
-    t_at_home = XArmTransport(_FakeArm(q_home + 0.005), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    t_at_home = XArmDriver(_FakeArm(q_home + 0.005), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     plan_ok = _plan_preposition_program(
         t_at_home,
         config=cfg,
@@ -397,7 +397,7 @@ def test_plan_preposition_program_servo_j_and_cartesian():
 
     # servo_j far from q_home
     q_far = q_home + np.asarray([0.2, -0.1, 0.05, 0.0, 0.0, 0.0], dtype=np.float64)
-    t_far = XArmTransport(_FakeArm(q_far), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    t_far = XArmDriver(_FakeArm(q_far), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     plan_j = _plan_preposition_program(
         t_far,
         config=cfg,
@@ -415,7 +415,7 @@ def test_plan_preposition_program_servo_j_and_cartesian():
 
     # servo_cartesian already at home
     arm_cart_home = _FakeArm(q_home, xyz_mm=home_xyz * 1000.0)
-    t_cart_home = XArmTransport(arm_cart_home, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    t_cart_home = XArmDriver(arm_cart_home, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     plan_c_ok = _plan_preposition_program(
         t_cart_home,
         config=cfg,
@@ -432,7 +432,7 @@ def test_plan_preposition_program_servo_j_and_cartesian():
     angle = 0.4
     tilted_quat = np.asarray([np.cos(angle / 2), np.sin(angle / 2), 0.0, 0.0], dtype=np.float64)
     arm_cart_far = _FakeArm(q_far, xyz_mm=np.asarray([100.0, 50.0, 120.0]))
-    t_cart_far = XArmTransport(arm_cart_far, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    t_cart_far = XArmDriver(arm_cart_far, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     plan_c = _plan_preposition_program(
         t_cart_far,
         config=cfg,
@@ -455,12 +455,12 @@ def test_plan_preposition_program_servo_j_and_cartesian():
     assert dot_end == pytest.approx(1.0, abs=1e-9)
 
 
-def test_prepare_real_gripper_sender_stops_transport_on_failure_and_tracks_drive(monkeypatch):
+def test_prepare_real_gripper_sender_stops_driver_on_failure_and_tracks_drive(monkeypatch):
     gripper_cfg = SimpleNamespace(open_drive=0.8)
     stops: list[str] = []
     sent: list[float] = []
 
-    class _Transport:
+    class _Driver:
         def __init__(self, *, fail_stop: bool = False):
             self.fail_stop = fail_stop
 
@@ -483,29 +483,29 @@ def test_prepare_real_gripper_sender_stops_transport_on_failure_and_tracks_drive
             send_real_gap=lambda _arm, gap: sent.append(float(gap)) or 0,
         )
 
-    # Non-zero return stops transport and raises RuntimeError
+    # Non-zero return stops driver and raises RuntimeError
     monkeypatch.setattr(
         "ufactory.manipulation.commands.create_gripper_adapter", lambda *_a, **_kw: _adapter(prepare_result=7)
     )
     with pytest.raises(RuntimeError, match="controller stopped"):
-        _prepare_real_gripper_sender(object(), _Transport(), gripper_cfg)
+        _prepare_real_gripper_sender(object(), _Driver(), gripper_cfg)
     assert stops == ["stop"]
 
-    # Exception during prepare_real stops transport (even if stop raises) and preserves original exception
+    # Exception during prepare_real stops driver (even if stop raises) and preserves original exception
     stops.clear()
     monkeypatch.setattr(
         "ufactory.manipulation.commands.create_gripper_adapter",
         lambda *_a, **_kw: _adapter(prepare_result=TimeoutError("gripper timeout")),
     )
     with pytest.raises(TimeoutError, match="gripper timeout"):
-        _prepare_real_gripper_sender(object(), _Transport(fail_stop=True), gripper_cfg)
+        _prepare_real_gripper_sender(object(), _Driver(fail_stop=True), gripper_cfg)
     assert stops == ["stop"]
 
     # Successful prepare returns drive tracker and sender callback
     monkeypatch.setattr(
         "ufactory.manipulation.commands.create_gripper_adapter", lambda *_a, **_kw: _adapter(prepare_result=0)
     )
-    drive, sender = _prepare_real_gripper_sender(object(), _Transport(), gripper_cfg)
+    drive, sender = _prepare_real_gripper_sender(object(), _Driver(), gripper_cfg)
     assert drive == [0.8]
     assert sender is not None
     assert sender(0.03) == 0
@@ -635,9 +635,9 @@ def test_preposition_plan_propagates_effective_limits_to_preposition(
     home_xyz = np.asarray([0.32, 0.0, 0.30], dtype=np.float64)
 
     arm_j = _FakeArm(q_start)
-    transport_j = XArmTransport(arm_j, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    driver_j = XArmDriver(arm_j, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     plan_j = _plan_preposition_program(
-        transport_j,
+        driver_j,
         config=cfg,
         kinematics=None,
         main_program=dummy_prog,
@@ -651,16 +651,16 @@ def test_preposition_plan_propagates_effective_limits_to_preposition(
     assert plan_j.joint_mvacc_rad_s2 == pytest.approx(expected_j_acc)
     assert plan_j.program.segments[0].v_max == pytest.approx(expected_j_speed)
     assert plan_j.program.segments[0].a_max == pytest.approx(expected_j_acc)
-    _ensure_program_start(transport_j, q_goal, allow_preposition=True, preposition_plan=plan_j)
+    _ensure_program_start(driver_j, q_goal, allow_preposition=True, preposition_plan=plan_j)
     servo_call = next(call for call in arm_j.calls if call[0] == "set_servo_angle")
     assert servo_call[2] == pytest.approx(expected_j_speed)
     assert servo_call[3] == pytest.approx(expected_j_acc)
 
     arm_c = _FakeArm(q_start, xyz_mm=np.asarray([200.0, 0.0, 200.0]))
-    transport_c = XArmTransport(arm_c, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
+    driver_c = XArmDriver(arm_c, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     kin = SimpleNamespace(forward=lambda _q: np.asarray([0.20, 0.0, 0.20, *GRIPPER_DOWN_QUAT_XYZW]))
     plan_c = _plan_preposition_program(
-        transport_c,
+        driver_c,
         config=cfg,
         kinematics=kin,
         main_program=dummy_prog,
@@ -674,13 +674,13 @@ def test_preposition_plan_propagates_effective_limits_to_preposition(
     assert plan_c.cartesian_mvacc_mm_s2 == pytest.approx(expected_c_acc)
     assert plan_c.program.segments[-1].v_max * 1000.0 == pytest.approx(expected_c_speed)
     assert plan_c.program.segments[-1].a_max * 1000.0 == pytest.approx(expected_c_acc)
-    _ensure_cartesian_program_start(transport_c, home_xyz, allow_preposition=True, preposition_plan=plan_c)
+    _ensure_cartesian_program_start(driver_c, home_xyz, allow_preposition=True, preposition_plan=plan_c)
     pos_call = next(call for call in arm_c.calls if call[0] == "set_position")
     assert pos_call[2] == pytest.approx(expected_c_speed)
     assert pos_call[3] == pytest.approx(expected_c_acc)
 
 
-def test_cartesian_7col_pose_matches_across_transport_and_sdk_sim(monkeypatch) -> None:
+def test_cartesian_7col_pose_matches_across_driver_and_sdk_sim(monkeypatch) -> None:
     from ufactory.kinematics.orientation import matrix_to_rpy, quat_xyzw_to_rotation
     from ufactory.kinematics.tcp_offset import flange_target_to_tcp_pose
 
@@ -696,18 +696,18 @@ def test_cartesian_7col_pose_matches_across_transport_and_sdk_sim(monkeypatch) -
     pose6 = np.asarray([0.31, -0.04, 0.28, *rpy_from_q], dtype=np.float64)
     np.testing.assert_allclose(expected_tcp, flange_target_to_tcp_pose(pose6, tcp_offset), atol=1e-9)
 
-    # 1. XArmTransport.send_cartesian_target accepts 7-column xyz+xyzw and sends identical pose
-    sent_transport: list[list[float]] = []
+    # 1. XArmDriver.send_cartesian_target accepts 7-column xyz+xyzw and sends identical pose
+    sent_driver: list[list[float]] = []
     arm = _FakeArm(np.zeros(6, dtype=np.float64))
-    arm.set_servo_cartesian = lambda *, mvpose, **_kw: sent_transport.append(list(mvpose)) or 0
-    transport = XArmTransport(arm, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX", tcp_offset=tcp_offset)
-    assert transport.send_cartesian_target(pose7) == 0
-    np.testing.assert_allclose(sent_transport[0], expected_tcp, atol=1e-9)
+    arm.set_servo_cartesian = lambda *, mvpose, **_kw: sent_driver.append(list(mvpose)) or 0
+    driver = XArmDriver(arm, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX", tcp_offset=tcp_offset)
+    assert driver.send_cartesian_target(pose7) == 0
+    np.testing.assert_allclose(sent_driver[0], expected_tcp, atol=1e-9)
 
     with pytest.raises(ValueError, match="3 \\(xyz\\), 6 \\(xyz\\+rpy\\), or 7"):
-        transport.send_cartesian_target(np.zeros(5, dtype=np.float64))
+        driver.send_cartesian_target(np.zeros(5, dtype=np.float64))
     with pytest.raises(ValueError, match="non-zero norm"):
-        transport.send_cartesian_target(np.asarray([0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0], dtype=np.float64))
+        driver.send_cartesian_target(np.asarray([0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 0.0], dtype=np.float64))
 
     # 2. sdk_sim_feedback converts 7-column MoveL samples identically
     sent_sdk_sim: list[list[float]] = []

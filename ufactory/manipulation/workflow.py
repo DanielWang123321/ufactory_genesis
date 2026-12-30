@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from ufactory.hardware import XArmTransport
+from ufactory.hardware import XArmDriver
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.manipulation.commands import (
     PrepositionPlan,
@@ -119,7 +119,7 @@ class ManipulationWorkflowHooks:
     read_tcp_offset: Callable[[Any], FloatArray] = read_tcp_offset
     check_controller_tcp_offset: Callable[..., Any] = check_controller_tcp_offset
     resolve_tool_tcp_spec: Callable[[Any], Any] = resolve_tool_tcp_spec
-    transport_factory: Callable[..., Any] = XArmTransport
+    driver_factory: Callable[..., Any] = XArmDriver
     plan_preposition_program: Callable[..., PrepositionPlan] = plan_preposition_program
     ensure_program_start: Callable[..., FloatArray] = ensure_program_start
     ensure_cartesian_program_start: Callable[..., None] = ensure_cartesian_program_start
@@ -164,10 +164,10 @@ def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
     )
 
 
-def _stop_on_abort(transport: Any, cause: BaseException) -> Any | None:
+def _stop_on_abort(driver: Any, cause: BaseException) -> Any | None:
     """Request and confirm a real-arm STOP during abnormal exit without masking ``cause``."""
 
-    if not callable(getattr(transport, "stop", None)):
+    if not callable(getattr(driver, "stop", None)):
         return None
     message = (
         f"real execution aborted ({type(cause).__name__}: {cause})"
@@ -176,7 +176,7 @@ def _stop_on_abort(transport: Any, cause: BaseException) -> Any | None:
     )
     try:
         return stop_with_fault_report(
-            transport,
+            driver,
             message,
             sample_index=0,
             sent_samples=0,
@@ -184,7 +184,7 @@ def _stop_on_abort(transport: Any, cause: BaseException) -> Any | None:
         )
     except Exception:
         try:
-            transport.stop()
+            driver.stop()
         except Exception:
             pass
         return None
@@ -224,7 +224,7 @@ def _resolve_real_start_pose(
     request: ManipulationWorkflowRequest,
     hooks: ManipulationWorkflowHooks,
     *,
-    transport: Any,
+    driver: Any,
     q_home: FloatArray | None,
     preposition_plan: PrepositionPlan | None = None,
 ) -> FloatArray:
@@ -255,7 +255,7 @@ def _resolve_real_start_pose(
             if _accepts_kwarg(hooks.ensure_program_start, "preposition_plan"):
                 extra_kwargs["preposition_plan"] = preposition_plan
         return hooks.ensure_program_start(
-            transport,
+            driver,
             q_home,
             allow_preposition=allow_preposition,
             **extra_kwargs,
@@ -284,12 +284,12 @@ def _resolve_real_start_pose(
         if _accepts_kwarg(hooks.ensure_cartesian_program_start, "preposition_plan"):
             extra_kwargs["preposition_plan"] = preposition_plan
     hooks.ensure_cartesian_program_start(
-        transport,
+        driver,
         np.asarray(hooks.home_xyz_m(config), dtype=np.float64),
         allow_preposition=allow_preposition,
         **extra_kwargs,
     )
-    start_q: FloatArray = transport.read_state().q_rad[: config.robot.dof].copy()
+    start_q: FloatArray = driver.read_state().q_rad[: config.robot.dof].copy()
     return start_q
 
 
@@ -299,7 +299,7 @@ def _prepare_and_execute_real(
     *,
     arm: Any,
     serial: str,
-    transport: Any,
+    driver: Any,
     checker: Any,
     program: Any,
     check_report: Any,
@@ -329,7 +329,7 @@ def _prepare_and_execute_real(
         _resolve_real_start_pose(
             request,
             hooks,
-            transport=transport,
+            driver=driver,
             q_home=q_home,
             preposition_plan=preposition_plan,
         )
@@ -351,7 +351,7 @@ def _prepare_and_execute_real(
                 raise RuntimeError("visual mirror requested without start_mirror factory")
             mirror_session = hooks.start_mirror(checked, kinematics, urdf)
 
-        transport.authorize_motion(mode=1)
+        driver.authorize_motion(mode=1)
         servo_active = True
         prime_kwargs: dict[str, Any] = {
             "executor": request.executor,
@@ -361,7 +361,7 @@ def _prepare_and_execute_real(
             prime_kwargs["stop_on_error"] = False
         try:
             hooks.prime_first_movej_sample(
-                transport,
+                driver,
                 checked.program,
                 **prime_kwargs,
             )
@@ -370,7 +370,7 @@ def _prepare_and_execute_real(
                 raise
             servo_active = False
             execution = stop_with_fault_report(
-                transport,
+                driver,
                 f"servo prime failed ({type(exc).__name__}: {exc})",
                 sample_index=0,
                 sent_samples=0,
@@ -383,7 +383,7 @@ def _prepare_and_execute_real(
 
         current_drive, gripper_sender = hooks.prepare_real_gripper_sender(
             arm,
-            transport,
+            driver,
             config.gripper,
             hardware_version=int(request.vacuum_hardware_version),
         )
@@ -398,7 +398,7 @@ def _prepare_and_execute_real(
         with switch_ctx:
             execution = hooks.execute_real(
                 checked,
-                transport=transport,
+                driver=driver,
                 bindings=ExecutionBindings(
                     robot_key=config.robot.key,
                     serial_number=serial,
@@ -430,7 +430,7 @@ def _prepare_and_execute_real(
     except BaseException as exc:
         if servo_active:
             servo_active = False
-            stop_report = _stop_on_abort(transport, exc)
+            stop_report = _stop_on_abort(driver, exc)
             if stop_report is not None:
                 hooks.print_real_execution_summary(stop_report)
         if gripper_prepared:
@@ -523,7 +523,7 @@ def run_manipulation_workflow(
             hooks.resolve_tool_tcp_spec(config).tcp_offset_mm_deg,
             mode=request.mode,
         )
-        transport = hooks.transport_factory(
+        driver = hooks.driver_factory(
             arm,
             robot_key=config.robot.key,
             serial_number=serial,
@@ -551,7 +551,7 @@ def run_manipulation_workflow(
         else:
             home_xyz = np.asarray(hooks.home_xyz_m(config), dtype=np.float64)
             preposition_plan = hooks.plan_preposition_program(
-                transport,
+                driver,
                 config=config,
                 kinematics=kinematics,
                 main_program=program,
@@ -651,7 +651,7 @@ def run_manipulation_workflow(
 
         if request.mode == "real" and request.executor == "servo_j":
             assert preposition_plan is not None
-            raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
+            raw_q = np.asarray(driver.read_state().q_rad, dtype=np.float64).reshape(-1)
             if raw_q.size < config.robot.dof or not np.all(np.isfinite(raw_q[: config.robot.dof])):
                 msg = "invalid joint feedback before program start"
                 _record_preposition_failure(msg)
@@ -667,7 +667,7 @@ def run_manipulation_workflow(
             hooks,
             arm=arm,
             serial=serial,
-            transport=transport,
+            driver=driver,
             checker=checker,
             program=program,
             check_report=check_report,
