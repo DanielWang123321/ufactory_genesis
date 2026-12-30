@@ -7,7 +7,7 @@ sweeps, then 100 random configurations to verify the result). Nothing is
 enabled or moved. The file is written only if it reproduces the controller FK
 within the FK validation limits (1 mm, 0.5 deg).
 
-Output: the strict calibration schema, bound to the full robot serial number:
+Output: the strict calibration format, bound to the full robot serial number:
   joints.joint1..N: {x, y, z, roll, pitch, yaw}  (meters, radians)
 
 SN eligibility (no compensation file expected):
@@ -152,7 +152,7 @@ def _export(arm: Any, args: argparse.Namespace) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
     output_file = output_dir / f"{profile.kinematics_prefix}_kinematics_{args.kinematics_suffix}.yaml"
     data = {
-        "schema_version": 1,
+        "format_version": 1,
         "robot_key": profile.key,
         "serial_number": sn,
         "units": {"position": "m", "angle": "rad"},

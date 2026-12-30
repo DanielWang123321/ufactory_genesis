@@ -81,7 +81,7 @@ def test_analytical_ik_handles_wrist_singularity_and_calibrated_polish(robot: st
     cal_path.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robot_key": nom.robot_key,
                 "serial_number": "TESTSERIAL0001",
                 "units": {"position": "m", "angle": "rad"},
@@ -145,7 +145,7 @@ def test_xarm5_position_priority_ik_tolerates_non_coplanar_calibration(tmp_path:
     cal_path.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robot_key": nom.robot_key,
                 "serial_number": "XF130505TEST05",
                 "units": {"position": "m", "angle": "rad"},

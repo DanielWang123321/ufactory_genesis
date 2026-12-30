@@ -89,17 +89,17 @@ def load_dynamics_calibration(
     robot_key: str,
     serial_number: str | None = None,
 ) -> DynamicsCalibration:
-    """Load schema-v1 per-unit dynamics calibration with strict robot & SN checks."""
+    """Load format-v1 per-unit dynamics calibration with strict robot & SN checks."""
     path = Path(yaml_path).expanduser().resolve()
     raw_bytes = path.read_bytes()
     digest = hashlib.sha256(raw_bytes).hexdigest()
     data = yaml.safe_load(raw_bytes.decode("utf-8"))
     if not isinstance(data, Mapping):
         raise ValueError(f"{path}: dynamics calibration root must be a mapping")
-    if data.get("schema_version") != 1:
-        raise ValueError(f"{path}: schema_version must be 1")
+    if data.get("format_version") != 1:
+        raise ValueError(f"{path}: format_version must be 1")
 
-    allowed_root = {"schema_version", "robot_key", "serial_number", "joints", "source", "temperatures_c_ref"}
+    allowed_root = {"format_version", "robot_key", "serial_number", "joints", "source", "temperatures_c_ref"}
     unknown_root = sorted(set(data.keys()) - allowed_root)
     if unknown_root:
         raise ValueError(f"{path}: unknown top-level field(s): {unknown_root}")

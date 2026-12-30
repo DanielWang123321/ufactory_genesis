@@ -1,4 +1,4 @@
-schema_version: 1
+format_version: 1
 robot:
   key: lite6
   robot_name: lite6

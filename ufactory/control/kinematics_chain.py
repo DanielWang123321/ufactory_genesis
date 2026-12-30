@@ -1,7 +1,7 @@
 """Pure-NumPy rigid kinematics chain with per-unit parameter compensation and TCP offset.
 
 Reuses the repository's nominal URDF parser (:func:`load_nominal_chain`),
-schema-v1 calibration loader (:func:`load_kinematics_calibration`), and SDK TCP
+format-v1 calibration loader (:func:`load_kinematics_calibration`), and SDK TCP
 offset conventions (:mod:`ufactory.kinematics.tcp_offset`). No dependency on
 MuJoCo, Genesis, Torch, or xArm SDK.
 """

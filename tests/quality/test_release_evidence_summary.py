@@ -13,7 +13,7 @@ from ufactory.quality.evidence_summary import build_evidence_document, summarize
 
 def test_summarize_report_redacts_ip_and_serial() -> None:
     report = {
-        "schema_version": 1,
+        "format_version": 1,
         "mode": "hardware",
         "passed": True,
         "generated_at_utc": "2026-07-17T00:00:00+00:00",
@@ -71,7 +71,7 @@ def test_write_evidence_summary_roundtrip(tmp_path: Path) -> None:
     report_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "sim",
                 "passed": True,
                 "generated_at_utc": "2026-07-17T00:00:00+00:00",
@@ -109,7 +109,7 @@ def test_write_evidence_summary_redacts_repo_model_and_legacy_batch_serials(tmp_
     report_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "hardware",
                 "passed": True,
                 "generated_at_utc": "2026-12-21T00:00:00+00:00",
@@ -146,7 +146,7 @@ def test_write_evidence_summary_redacts_underscore_delimited_serial_across_field
     report_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "hardware",
                 "passed": True,
                 "generated_at_utc": "2026-12-22T00:00:00+00:00",
@@ -181,7 +181,7 @@ def _write_report(path: Path, *, passed: bool, mode: str = "sim") -> None:
     path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": mode,
                 "passed": passed,
                 "generated_at_utc": "2026-12-11T00:00:00+00:00",

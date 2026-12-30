@@ -151,7 +151,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/cli/` | Console entry points (`ufactory-pick-place`, `ufactory-packaging-showcase`, dynamics, F/T, kinematics export) |
 | `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
 | `ufactory/control/` | Unified `ArmController`, LSPB trajectories, and C31 collision detection |
-| `ufactory/dynamics/` | Dynamics simulation, validation, reports (schema v5), and CLIs |
+| `ufactory/dynamics/` | Dynamics simulation, validation, reports (format v6), and CLIs |
 | `ufactory/grippers/` | Gripper command conversions, linkage geometry, and controllers |
 | `ufactory/hardware/` | xArm SDK/session helpers, hold-current observation, and lazy real-camera adapters (`RealSense`, `Orbbec`, `ZED`) |
 | `ufactory/kinematics/` | Calibration, pure-NumPy SO(3)/RPY orientation helpers, and Genesis FK/IK validation |

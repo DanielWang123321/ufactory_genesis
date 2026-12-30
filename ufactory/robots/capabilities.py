@@ -436,7 +436,9 @@ def validate_carrier_combination(
         raise ValueError(f"unknown carrier: {carrier!r} (available: {sorted(table)})")
     spec = table[carrier]
     if not spec.available:
-        raise ValueError(f"carrier {carrier!r} is reserved in schema but assets/controller support are not yet enabled")
+        raise ValueError(
+            f"carrier {carrier!r} is reserved in configuration but assets/controller support are not yet enabled"
+        )
     from ufactory.robots.registry import get_profile_key_for_robot_name
 
     canonical = get_profile_key_for_robot_name(robot_key)

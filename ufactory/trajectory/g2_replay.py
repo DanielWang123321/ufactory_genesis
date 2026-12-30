@@ -134,7 +134,7 @@ def _record(ctx, adapter, output, phase: str, time_s: float, previous_gap: float
         "right_normal_n": right,
         "sensor_force_n": (left + right) / 2,
     }
-    # Enforce the shared record schema before the arm-specific keys are added.
+    # Enforce the shared record format before the arm-specific keys are added.
     row = asdict(G2Telemetry(**row))
     position, tool = ctx.obj.get_pos(), ctx.ik_link.get_pos()
     inverse = ctx.ik_link.get_quat().clone()

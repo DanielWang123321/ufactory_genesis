@@ -79,7 +79,7 @@ def _standalone_urdfs() -> dict[str, str]:
 
 def build_snapshot() -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "format_version": 1,
         "runtime_configs": _runtime_configs(),
         "view_robot_urdfs": _view_robot_urdfs(),
         "standalone_urdfs": _standalone_urdfs(),

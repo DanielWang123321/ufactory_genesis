@@ -39,7 +39,7 @@ ROBOTIQ_BASE_TCP_Z_M = {"robotiq_2f_85": 0.162253, "robotiq_2f_140": 0.234466}
 ROBOTIQ_TOOL_TIP_Z_M = {"robotiq_2f_85": 0.1093, "robotiq_2f_140": 0.1403}
 
 
-# --- catalog and schema -------------------------------------------------------------------------------------------
+# --- catalog and format -------------------------------------------------------------------------------------------
 
 
 def test_catalog_declares_robotiq_mounting_for_xarm_and_uf850_only() -> None:
@@ -76,22 +76,22 @@ def test_catalog_declares_robotiq_mounting_for_xarm_and_uf850_only() -> None:
         get_adapter("missing_adapter")
 
 
-def _write_adapter_schema(tmp_path: Path, body: str) -> Path:
+def _write_adapter_catalog(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "assembly.yaml"
     path.write_text(
-        f"schema_version: 5\nflanges:\n  xarm:\n    robots: [xarm6]\n  lite6:\n    robots: [lite6]\n{body}",
+        f"format_version: 5\nflanges:\n  xarm:\n    robots: [xarm6]\n  lite6:\n    robots: [lite6]\n{body}",
         encoding="utf-8",
     )
     return path
 
 
-def test_adapter_schema_validation_rejects_bad_configs(tmp_path: Path) -> None:
+def test_adapter_catalog_validation_rejects_bad_configs(tmp_path: Path) -> None:
     unknown_adapter = (
         "end_effectors:\n"
         "  rq:\n    source: rq.urdf\n    base_link: b\n    mount_joint: j\n    flange: xarm\n    adapter: nope\n"
     )
     with pytest.raises(AssemblyError, match="unknown adapter"):
-        assembly._load_catalog(_write_adapter_schema(tmp_path, unknown_adapter), 1)
+        assembly._load_catalog(_write_adapter_catalog(tmp_path, unknown_adapter), 1)
 
     wrong_flange = (
         "adapters:\n"
@@ -100,14 +100,14 @@ def test_adapter_schema_validation_rejects_bad_configs(tmp_path: Path) -> None:
         "  l6:\n    source: l6.urdf\n    base_link: b\n    mount_joint: j\n    flange: lite6\n    adapter: ad\n"
     )
     with pytest.raises(AssemblyError, match="is on flange 'xarm', not 'lite6'"):
-        assembly._load_catalog(_write_adapter_schema(tmp_path, wrong_flange), 2)
+        assembly._load_catalog(_write_adapter_catalog(tmp_path, wrong_flange), 2)
 
     neg_lift = (
         "adapters:\n"
         "  ad:\n    source: ad.urdf\n    base_link: ad\n    mount_joint: aj\n    flange: xarm\n    tool_lift_m: -0.001\n"
     )
     with pytest.raises(AssemblyError, match="tool_lift_m must be non-negative"):
-        assembly._load_catalog(_write_adapter_schema(tmp_path, neg_lift), 3)
+        assembly._load_catalog(_write_adapter_catalog(tmp_path, neg_lift), 3)
 
     clash = (
         "adapters:\n"
@@ -116,7 +116,7 @@ def test_adapter_schema_validation_rejects_bad_configs(tmp_path: Path) -> None:
         "  dup:\n    source: e.urdf\n    base_link: e\n    mount_joint: ej\n    flange: xarm\n"
     )
     with pytest.raises(AssemblyError, match="part names must be unique"):
-        assembly._load_catalog(_write_adapter_schema(tmp_path, clash), 4)
+        assembly._load_catalog(_write_adapter_catalog(tmp_path, clash), 4)
 
 
 # --- asset integrity ----------------------------------------------------------------------------------------------

@@ -68,8 +68,8 @@ def _load_and_validate_manifest(
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise AssetLayoutError("asset manifest root must be a mapping")
-    if data.get("schema_version") != 1:
-        raise AssetLayoutError("unsupported assets/manifest.json schema_version")
+    if data.get("format_version") != 1:
+        raise AssetLayoutError("unsupported assets/manifest.json format_version")
     declared = data.get("required_paths")
     if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
         raise AssetLayoutError("asset manifest required_paths must be a string list")

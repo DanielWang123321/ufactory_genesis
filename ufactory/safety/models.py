@@ -84,7 +84,7 @@ class PreflightCheck:
 class PreflightReport:
     """Complete, serializable result of all safety preflight checks."""
 
-    schema_version: int
+    format_version: int
     passed: bool
     program_sha256: str
     robot_key: str
@@ -105,7 +105,7 @@ class PreflightReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "schema_version": self.schema_version,
+            "format_version": self.format_version,
             "passed": self.passed,
             "program_sha256": self.program_sha256,
             "robot_key": self.robot_key,

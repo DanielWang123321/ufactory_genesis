@@ -13,7 +13,7 @@ from ufactory.dynamics.calibration import (
     resolve_arm_joint_dynamics,
 )
 from ufactory.dynamics.report import (
-    REPORT_SCHEMA_VERSION,
+    REPORT_VERSION,
     DynamicsRunConfig,
     DynamicsSample,
     GenesisDynamicsSample,
@@ -25,7 +25,7 @@ from ufactory.dynamics.report import (
 __all__ = [
     "DynamicsCalibration",
     "JointDynamicsOverride",
-    "REPORT_SCHEMA_VERSION",
+    "REPORT_VERSION",
     "DynamicsRunConfig",
     "DynamicsSample",
     "GenesisDynamicsSample",

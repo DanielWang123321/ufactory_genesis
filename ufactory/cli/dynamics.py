@@ -453,7 +453,7 @@ def build_hardware_check_parser() -> argparse.ArgumentParser:
         "--dynamics-calibration",
         type=str,
         default=None,
-        help="Optional per-unit schema-v1 dynamics calibration YAML (validated against robot & SN)",
+        help="Optional per-unit format-v1 dynamics calibration YAML (validated against robot & SN)",
     )
     parser.add_argument(
         "--zero-joint-frictionloss",
@@ -1079,7 +1079,7 @@ def build_sim_check_parser() -> argparse.ArgumentParser:
         "--dynamics-calibration",
         type=str,
         default=None,
-        help="Optional per-unit schema-v1 dynamics calibration YAML (validated against robot & SN)",
+        help="Optional per-unit format-v1 dynamics calibration YAML (validated against robot & SN)",
     )
     parser.add_argument(
         "--zero-joint-frictionloss",

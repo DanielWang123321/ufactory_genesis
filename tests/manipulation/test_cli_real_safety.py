@@ -131,7 +131,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
 
         def preflight(self, program, *, executor: str) -> PreflightReport:
             return PreflightReport(
-                schema_version=1,
+                format_version=1,
                 passed=True,
                 program_sha256=program_sha256(program),
                 robot_key=self.config.robot.key,
@@ -164,7 +164,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
 def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path):
     calls = _fake_replay(monkeypatch)
     overlay = tmp_path / "cpu.yaml"
-    overlay.write_text("schema_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
+    overlay.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
 
     assert pick_place.main(BIO_SIM) == 0
     assert pick_place.main([*BIO_SIM, "--config", str(overlay)]) == 0
@@ -179,7 +179,7 @@ def test_bio_sim_takes_backend_from_config_overlay_and_cli(monkeypatch, tmp_path
 def test_bio_sim_honors_config_show_viewer(monkeypatch, tmp_path):
     calls = _fake_replay(monkeypatch)
     overlay = tmp_path / "viewer.yaml"
-    overlay.write_text("schema_version: 1\nsimulation:\n  show_viewer: true\n", encoding="utf-8")
+    overlay.write_text("format_version: 1\nsimulation:\n  show_viewer: true\n", encoding="utf-8")
 
     assert pick_place.main([*BIO_SIM, "--config", str(overlay)]) == 0
     assert calls[0]["headless"] is False

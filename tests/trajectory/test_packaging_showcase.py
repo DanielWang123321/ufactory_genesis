@@ -741,7 +741,7 @@ def _write_synthetic_calibration(
         }
     cal_path = tmp_path / f"{robot_key}_synthetic_cal.yaml"
     payload = {
-        "schema_version": 1,
+        "format_version": 1,
         "robot_key": robot_key,
         "serial_number": serial,
         "units": {"position": "m", "angle": "rad"},

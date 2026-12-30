@@ -51,7 +51,7 @@
 #   robots          robot profile keys fitting this plate (each robot appears in at most one mounting plate)
 #   thickness_m     plate thickness (m); the plate occupies z in [-thickness_m, 0]
 #   mount           base_link pose {xyz, rpy} in the arm's link_base frame
-schema_version: 6
+format_version: 6
 flanges:
   xarm:
     # One part on xArm5/6/7; same layout on UF850: PCD 50 mm, 4 x M6 at 45/135/225/315 deg,

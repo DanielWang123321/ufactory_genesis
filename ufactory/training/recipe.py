@@ -54,9 +54,9 @@ def load_training_recipe(path: str | Path) -> dict[str, Any]:
         raise ArtifactError(f"cannot read training recipe {source}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ArtifactError("training recipe root must be a mapping")
-    required = {"schema_version", "environment", "reward", "train"}
-    if set(raw) != required or raw.get("schema_version") != 1:
-        raise ArtifactError(f"training recipe fields must be exactly {sorted(required)} with schema_version 1")
+    required = {"format_version", "environment", "reward", "train"}
+    if set(raw) != required or raw.get("format_version") != 1:
+        raise ArtifactError(f"training recipe fields must be exactly {sorted(required)} with format_version 1")
     for section in ("environment", "reward", "train"):
         if not isinstance(raw[section], dict):
             raise ArtifactError(f"training recipe {section} must be a mapping")

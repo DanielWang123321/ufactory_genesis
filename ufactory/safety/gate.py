@@ -84,7 +84,7 @@ def program_sha256(program: Program) -> str:
         raise ValueError("program rate must be finite and positive")
     digest = hashlib.sha256()
     header = {
-        "schema_version": 1,
+        "format_version": 1,
         "rate_hz": rate,
         "robot_key": program.robot_key,
         "metadata": program.metadata,
@@ -632,7 +632,7 @@ class SafetyGate:
             ).hexdigest()
             checks.append(PreflightCheck("total", False, 0, (time.perf_counter_ns() - started) / 1e6))
             return PreflightReport(
-                schema_version=1,
+                format_version=1,
                 passed=False,
                 program_sha256=digest,
                 robot_key=self.config.robot.key,
@@ -948,7 +948,7 @@ class SafetyGate:
             )
         )
         return PreflightReport(
-            schema_version=1,
+            format_version=1,
             passed=not violations and all(check.passed for check in checks),
             program_sha256=digest,
             robot_key=self.config.robot.key,

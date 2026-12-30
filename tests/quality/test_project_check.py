@@ -151,7 +151,7 @@ def _valid_evidence_report(mode: str, commit: str, *, dirty: bool = False) -> di
     else:
         raise ValueError(mode)
     return {
-        "schema_version": 1,
+        "format_version": 1,
         "mode": mode,
         "passed": True,
         "git": {"commit": commit, "dirty": dirty},
@@ -239,7 +239,7 @@ def test_release_rejects_dirty_and_legacy_reports_and_reuses_clean_docs_descenda
     legacy_deep.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "deep",
                 "passed": True,
                 "git": {"commit": "head2"},
@@ -443,7 +443,7 @@ def test_hardware_inventory_requires_confirm_real(tmp_path: Path) -> None:
     inv.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robots": [
                     {"robot_key": key, "serial_number": "XI130504L56A13", "hardware_commands": [["echo", "ok"]]}
                     for key in ROBOT_KEYS
@@ -631,7 +631,7 @@ def test_packaging_orchestration_missing_tools_dirty_source_and_clean_flow(
     assert clean.report()["passed"] is True
 
 
-def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_reports(tmp_path: Path) -> None:
+def test_collect_evidence_rejects_renamed_empty_wrong_format_version_and_incomplete_reports(tmp_path: Path) -> None:
     import json
 
     from ufactory.quality.project_check import ROBOT_KEYS, ProjectCheck
@@ -644,7 +644,7 @@ def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_repo
     (evidence / "renamed_hardware.json").write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "fast",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -657,7 +657,7 @@ def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_repo
     (evidence / "missing_robot_hardware.json").write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "hardware",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -670,7 +670,7 @@ def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_repo
     (evidence / "failed_item_hardware.json").write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "hardware",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -682,15 +682,15 @@ def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_repo
         ),
         encoding="utf-8",
     )
-    # 4. Wrong schema_version
-    bad_schema = _valid_evidence_report("sim", commit)
-    bad_schema["schema_version"] = 2
-    (evidence / "bad_schema_sim.json").write_text(json.dumps(bad_schema), encoding="utf-8")
+    # 4. Wrong format_version
+    bad_version = _valid_evidence_report("sim", commit)
+    bad_version["format_version"] = 2
+    (evidence / "bad_version_sim.json").write_text(json.dumps(bad_version), encoding="utf-8")
     # 5. Sim report missing pytest-sim
     (evidence / "no_pytest_sim.json").write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "sim",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -703,7 +703,7 @@ def test_collect_evidence_rejects_renamed_empty_wrong_schema_and_incomplete_repo
     (evidence / "empty_deep.json").write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "deep",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -738,7 +738,7 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
     dup_sn_inv.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robots": [
                     {
                         "robot_key": key,
@@ -770,7 +770,7 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
     dup_ip_inv.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robots": [
                     {
                         "robot_key": key,
@@ -801,7 +801,7 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
     abort_inv.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robots": [
                     {
                         "robot_key": key,
@@ -854,7 +854,7 @@ def test_verify_evidence_summary_and_publish_workflow_guards(tmp_path: Path) -> 
     fast_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "fast",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -866,7 +866,7 @@ def test_verify_evidence_summary_and_publish_workflow_guards(tmp_path: Path) -> 
     pkg_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "packaging",
                 "passed": True,
                 "git": {"commit": commit, "dirty": False},
@@ -897,7 +897,7 @@ def test_verify_evidence_summary_and_publish_workflow_guards(tmp_path: Path) -> 
     dirty_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "mode": "fast",
                 "passed": True,
                 "git": {"commit": commit, "dirty": True},

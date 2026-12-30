@@ -39,7 +39,7 @@ def test_override_simulation_backend_cpu(tmp_path: Path) -> None:
 
     via_override = load_runtime_config("xarm6", overrides={"simulation.backend": "cpu"})
     yaml_cfg = tmp_path / "cpu.yaml"
-    yaml_cfg.write_text("schema_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
+    yaml_cfg.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
     via_yaml = load_runtime_config("xarm6", config_path=yaml_cfg)
     assert overridden.sha256 == via_override.sha256 == via_yaml.sha256
 

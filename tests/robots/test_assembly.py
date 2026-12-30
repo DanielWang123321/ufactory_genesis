@@ -202,25 +202,25 @@ def test_flanges_partition_registry_and_define_compatibility() -> None:
     }
 
 
-def _write_schema(tmp_path: Path, flanges: str, flange: str, *, extra: str = "") -> Path:
+def _write_catalog(tmp_path: Path, flanges: str, flange: str, *, extra: str = "") -> Path:
     path = tmp_path / "assembly.yaml"
     path.write_text(
-        f"schema_version: 4\nflanges:\n{flanges}end_effectors:\n  p:\n    source: s.urdf\n    base_link: b\n"
+        f"format_version: 4\nflanges:\n{flanges}end_effectors:\n  p:\n    source: s.urdf\n    base_link: b\n"
         f"    mount_joint: j\n    flange: {flange}\n{extra}",
         encoding="utf-8",
     )
     return path
 
 
-def test_flange_schema_rejects_shared_robots_and_unknown_flanges(tmp_path: Path) -> None:
+def test_flange_catalog_rejects_shared_robots_and_unknown_flanges(tmp_path: Path) -> None:
     shared = "  a:\n    robots: [xarm6]\n  b:\n    robots: [xarm6_1305]\n"
     with pytest.raises(AssemblyError, match="listed under flanges"):
-        assembly._load_catalog(_write_schema(tmp_path, shared, "a"), 0)
+        assembly._load_catalog(_write_catalog(tmp_path, shared, "a"), 0)
     with pytest.raises(AssemblyError, match="unknown flange"):
-        assembly._load_catalog(_write_schema(tmp_path, "  a:\n    robots: [lite6]\n", "c"), 1)
+        assembly._load_catalog(_write_catalog(tmp_path, "  a:\n    robots: [lite6]\n", "c"), 1)
 
 
-def test_mounting_plate_schema_rejects_shared_robots_invalid_thickness_and_clashes(tmp_path: Path) -> None:
+def test_mounting_plate_catalog_rejects_shared_robots_invalid_thickness_and_clashes(tmp_path: Path) -> None:
     flanges = "  a:\n    robots: [xarm6, lite6]\n"
     shared_plate = (
         "mounting_plates:\n"
@@ -230,7 +230,7 @@ def test_mounting_plate_schema_rejects_shared_robots_invalid_thickness_and_clash
         "    robots: [xarm6_1305]\n    thickness_m: 0.008\n"
     )
     with pytest.raises(AssemblyError, match="listed under mounting_plates"):
-        assembly._load_catalog(_write_schema(tmp_path, flanges, "a", extra=shared_plate), 0)
+        assembly._load_catalog(_write_catalog(tmp_path, flanges, "a", extra=shared_plate), 0)
 
     zero_thick = (
         "mounting_plates:\n"
@@ -238,7 +238,7 @@ def test_mounting_plate_schema_rejects_shared_robots_invalid_thickness_and_clash
         "    robots: [lite6]\n    thickness_m: 0.0\n"
     )
     with pytest.raises(AssemblyError, match="thickness_m must be positive"):
-        assembly._load_catalog(_write_schema(tmp_path, flanges, "a", extra=zero_thick), 1)
+        assembly._load_catalog(_write_catalog(tmp_path, flanges, "a", extra=zero_thick), 1)
 
     name_clash = (
         "mounting_plates:\n"
@@ -246,7 +246,7 @@ def test_mounting_plate_schema_rejects_shared_robots_invalid_thickness_and_clash
         "    robots: [lite6]\n    thickness_m: 0.005\n"
     )
     with pytest.raises(AssemblyError, match="part names must be unique"):
-        assembly._load_catalog(_write_schema(tmp_path, flanges, "a", extra=name_clash), 2)
+        assembly._load_catalog(_write_catalog(tmp_path, flanges, "a", extra=name_clash), 2)
 
 
 @pytest.mark.parametrize("end_effector", sorted(end_effectors()))

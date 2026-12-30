@@ -582,7 +582,7 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         robot_key="xarm6_1305",
     )
     mixed_report = PreflightReport(
-        schema_version=1,
+        format_version=1,
         passed=True,
         program_sha256=program_sha256(mixed),
         robot_key=bindings.robot_key,
@@ -616,7 +616,7 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         robot_key="xarm6_1305",
     )
     grip_report = PreflightReport(
-        schema_version=1,
+        format_version=1,
         passed=True,
         program_sha256=program_sha256(with_gripper),
         robot_key=bindings.robot_key,

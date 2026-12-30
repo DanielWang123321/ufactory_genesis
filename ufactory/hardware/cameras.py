@@ -197,7 +197,7 @@ class RealSenseCamera:
             if self.enable_depth:
                 streams["depth"] = depth_intr
         return CameraCalibration(
-            schema_version=1,
+            format_version=1,
             camera_model=self._camera_model,
             camera_sn=self._active_serial,
             reference_stream=ref_stream,
@@ -412,7 +412,7 @@ class OrbbecCamera:
         if getattr(param, "depth_intrinsic", None) is not None and getattr(param, "depth_distortion", None) is not None:
             streams["depth"] = _ob_intrinsics_to_model(param.depth_intrinsic, param.depth_distortion)
         return CameraCalibration(
-            schema_version=1,
+            format_version=1,
             camera_model="gemini_305",
             camera_sn=self._active_serial,
             reference_stream="left",
@@ -538,7 +538,7 @@ class ZedCamera:
             coeffs=(),
         )
         return CameraCalibration(
-            schema_version=1,
+            format_version=1,
             camera_model="zed_x_nano",
             camera_sn=self._active_serial,
             reference_stream="left",

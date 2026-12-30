@@ -26,7 +26,7 @@ class CollisionExemption:
 class SafetyPolicy:
     """Immutable limits used by both static preflight and live monitoring."""
 
-    schema_version: int = 1
+    format_version: int = 1
     joint_limit_margin_rad: float = 0.02
     workspace_lower_m: tuple[float, float, float] = (-0.8, -0.8, 0.0)
     workspace_upper_m: tuple[float, float, float] = (0.8, 0.8, 1.2)
@@ -44,8 +44,8 @@ class SafetyPolicy:
     exemptions: tuple[CollisionExemption, ...] = ()
 
     def __post_init__(self) -> None:
-        if self.schema_version != 1:
-            raise ValueError(f"unsupported safety schema_version: {self.schema_version}")
+        if self.format_version != 1:
+            raise ValueError(f"unsupported safety format_version: {self.format_version}")
         finite = {
             "joint_limit_margin_rad": self.joint_limit_margin_rad,
             "z_min_m": self.z_min_m,

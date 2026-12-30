@@ -181,7 +181,7 @@ def _passed_check_names(report: dict[str, Any]) -> set[str] | None:
 
 
 def _report_complete(report: dict[str, Any], *, mode: str, required_names: Sequence[str]) -> bool:
-    if "schema_version" in report and report.get("schema_version") != 1:
+    if "format_version" in report and report.get("format_version") != 1:
         return False
     if report.get("mode") != mode or report.get("passed") is not True:
         return False
@@ -192,8 +192,8 @@ def _report_complete(report: dict[str, Any], *, mode: str, required_names: Seque
 
 
 def _evidence_report_complete(report: dict[str, Any], required: str) -> bool:
-    """Validate schema, mode, non-empty PASS check list, and required checks for release evidence."""
-    if report.get("schema_version") != 1:
+    """Validate format, mode, non-empty PASS check list, and required checks for release evidence."""
+    if report.get("format_version") != 1:
         return False
     if report.get("mode") != required or report.get("passed") is not True:
         return False
@@ -599,8 +599,8 @@ class ProjectCheck:
             self.incomplete(f"{mode}-inventory", "an operator-maintained --inventory YAML is required")
             return
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("schema_version") != 1:
-            self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason="invalid inventory schema"))
+        if not isinstance(data, dict) or data.get("format_version") != 1:
+            self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason="invalid inventory format"))
             return
         robots = data.get("robots")
         if not isinstance(robots, list):
@@ -1052,7 +1052,7 @@ class ProjectCheck:
     def report(self) -> dict[str, Any]:
         passed = bool(self.results) and all(result.status == "PASS" for result in self.results)
         return {
-            "schema_version": 1,
+            "format_version": 1,
             "mode": self.mode,
             "passed": passed,
             "generated_at_utc": datetime.now(timezone.utc).isoformat(),

@@ -244,16 +244,16 @@ def test_tracked_docs_contain_no_real_serials_or_lab_ips() -> None:
     assert not hits, "\n".join(hits)
 
 
-def test_dynamics_readme_matches_report_schema_version() -> None:
-    from ufactory.dynamics.report import REPORT_SCHEMA_VERSION
+def test_dynamics_readme_matches_report_version() -> None:
+    from ufactory.dynamics.report import REPORT_VERSION
 
     en = (ROOT / "ufactory/dynamics/README.md").read_text(encoding="utf-8")
     zh = (ROOT / "ufactory/dynamics/README_zh.md").read_text(encoding="utf-8")
-    assert f"## Report schema v{REPORT_SCHEMA_VERSION}" in en
-    assert f"## 报告 schema v{REPORT_SCHEMA_VERSION}" in zh
+    assert f"## Report format v{REPORT_VERSION}" in en
+    assert f"## 报告格式 v{REPORT_VERSION}" in zh
     for label, text in (("README.md", en), ("README_zh.md", zh)):
-        assert f'`schema_version = "{REPORT_SCHEMA_VERSION}"`' in text, label
-        assert f'`data.version = "{REPORT_SCHEMA_VERSION}"`' in text, label
+        assert f'`report_version = "{REPORT_VERSION}"`' in text, label
+        assert f'`data.version = "{REPORT_VERSION}"`' in text, label
 
 
 def test_tracked_docs_have_no_dead_test_script_or_stale_version_refs() -> None:

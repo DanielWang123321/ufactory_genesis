@@ -9,7 +9,7 @@ oracle, then asserts the invariants the regression checks care about:
 * the mass matrix is symmetric and positive-definite
 * L1/L2b/L3a layer metrics are finite
 * the gravity oracle is non-trivial (``ref_G_l2`` > threshold)
-* the report is schema version 4, while still accepting legacy schema v2/v3 records,
+* the report is format version 6 (JSONL ``run_config.version`` matches ``REPORT_VERSION``),
   and records a joint_frictionloss run value
 
 This is a GPU/Genesis-dependent test by design (it actually runs the solver); the
@@ -32,7 +32,7 @@ pytestmark = pytest.mark.gpu
 
 from ufactory.cli.dynamics import main_sim_check  # noqa: E402
 from ufactory.dynamics.poses import dynamics_default_configs  # noqa: E402
-from ufactory.dynamics.report import REPORT_SCHEMA_VERSION  # noqa: E402
+from ufactory.dynamics.report import REPORT_VERSION  # noqa: E402
 from ufactory.robots.runtime import get_robot_runtime_profile  # noqa: E402
 
 _HARDWARE_DYNAMICS_ROBOTS = ("xarm5", "xarm6", "xarm7", "lite6", "uf850")
@@ -114,7 +114,7 @@ def _assert_dynamics_sim_regression(
     assert csv_path.is_file()
     expected_poses = dynamics_default_configs(robot_key)
     assert len(samples) == len(expected_poses), f"expected {len(expected_poses)} poses, got {len(samples)}"
-    assert run_config["version"] == REPORT_SCHEMA_VERSION
+    assert run_config["version"] == REPORT_VERSION
     expected_profile = dynamics_profile or "compensated"
     assert run_config["dynamics_profile"] == expected_profile
     actual_fl = np.asarray(run_config["joint_frictionloss"], dtype=np.float64)

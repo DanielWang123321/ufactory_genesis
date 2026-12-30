@@ -148,7 +148,7 @@ def test_mode0_and_mode1_singularity_c24_vs_approx_motion_with_calibrated_uf850(
     cal.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robot_key": cfg.robot.key,
                 "serial_number": "FX851000TEST01",
                 "units": {"position": "m", "angle": "rad"},

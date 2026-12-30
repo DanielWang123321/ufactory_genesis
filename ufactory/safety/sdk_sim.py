@@ -19,7 +19,7 @@ from ufactory.safety.models import SafetyPolicy
 from ufactory.types import FloatArray
 
 SDK_SIMULATION_EVIDENCE_MAX_AGE_S = 300.0
-SDK_SIMULATION_EVIDENCE_SCHEMA_VERSION = 2
+SDK_SIMULATION_EVIDENCE_VERSION = 2
 # servo_cartesian commands a full pose (6 DoF). An arm with more joints is
 # redundant: its firmware may resolve the extra DoF (xArm7 elbow) differently
 # from the host IK while the end effector stays on the commanded pose.
@@ -36,7 +36,7 @@ def stream_sha256(stream: FloatArray) -> str:
 
 @dataclass(frozen=True)
 class SdkSimulationEvidence:
-    schema_version: int
+    format_version: int
     passed: bool
     robot_key: str
     serial_number: str
@@ -245,7 +245,7 @@ def validate_sdk_simulation(
     if not math.isfinite(created_at) or created_at <= 0.0:
         failures.append("SDK simulation evidence creation time is invalid")
     return SdkSimulationEvidence(
-        schema_version=SDK_SIMULATION_EVIDENCE_SCHEMA_VERSION,
+        format_version=SDK_SIMULATION_EVIDENCE_VERSION,
         passed=not failures,
         robot_key=robot_key,
         serial_number=serial_number.strip(),
@@ -276,6 +276,6 @@ def load_sdk_simulation_evidence(path: str | Path) -> SdkSimulationEvidence:
         raise ValueError(f"SDK evidence fields must be exactly {sorted(expected)}")
     data["failures"] = tuple(data["failures"])
     evidence = SdkSimulationEvidence(**data)
-    if evidence.schema_version != SDK_SIMULATION_EVIDENCE_SCHEMA_VERSION:
-        raise ValueError("unsupported SDK simulation evidence schema")
+    if evidence.format_version != SDK_SIMULATION_EVIDENCE_VERSION:
+        raise ValueError("unsupported SDK simulation evidence format version")
     return evidence

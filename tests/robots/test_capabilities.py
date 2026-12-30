@@ -189,7 +189,7 @@ def test_carrier_slot_assembly_ref_validation_and_fake_catalog(tmp_path: Path) -
 
     # Synthetic assembly.yaml + CarrierCapability entry mirroring AL0700 spec (xarm5/6/7 only, exclusive with plate).
     base_yaml = yaml.safe_load((PROJECT_ROOT / "assets/urdf/assembly.yaml").read_text(encoding="utf-8"))
-    base_yaml["schema_version"] = 7
+    base_yaml["format_version"] = 7
     base_yaml["carriers"] = {
         "linear_motor_al0700": {
             "source": "linear_motor_al0700/al0700.urdf",

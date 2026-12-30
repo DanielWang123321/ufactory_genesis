@@ -1,4 +1,4 @@
-schema_version: 1
+format_version: 1
 # Optional strict overlay used with --config. Core defaults remain under
 # assets/configs/runtime and omitted fields inherit from those defaults.
 # This example slows Cartesian motion below the defaults (0.15 m/s, 0.8 m/s^2).

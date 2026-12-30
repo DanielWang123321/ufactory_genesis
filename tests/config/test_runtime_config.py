@@ -26,7 +26,7 @@ ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 )
 def test_invalid_geometry_exclusions_are_rejected(tmp_path: Path, value: str) -> None:
     path = tmp_path / "bad_pairs.yaml"
-    path.write_text(f"schema_version: 1\ngripper:\n  excluded_geometry_pairs: {value}\n")
+    path.write_text(f"format_version: 1\ngripper:\n  excluded_geometry_pairs: {value}\n")
     with pytest.raises(ValueError, match="excluded_geometry_pairs"):
         load_runtime_config("lite6", config_path=path)
 
@@ -42,7 +42,7 @@ def test_collision_pair_settings_left_preflight(tmp_path: Path) -> None:
         ("lite6", "safety:\n  excluded_geometry_pairs: [[uflite_finger1_0, uflite_finger2_0]]\n"),
     ):
         path = tmp_path / f"{robot}_old_pairs.yaml"
-        path.write_text(f"schema_version: 1\n{text}")
+        path.write_text(f"format_version: 1\n{text}")
         with pytest.raises(ValueError, match="unknown configuration field"):
             load_runtime_config(robot, config_path=path)
 
@@ -58,7 +58,7 @@ def test_all_default_robot_configs_are_stable_and_assets_exist():
 
 def test_unknown_config_field_is_rejected(tmp_path: Path):
     path = tmp_path / "bad.yaml"
-    path.write_text("schema_version: 1\nmotion:\n  mystery: 3\n", encoding="utf-8")
+    path.write_text("format_version: 1\nmotion:\n  mystery: 3\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="unknown configuration field"):
         load_runtime_config("xarm6", config_path=path)
 
@@ -67,7 +67,7 @@ def test_unknown_config_field_is_rejected(tmp_path: Path):
 def test_non_finite_config_is_rejected(tmp_path: Path, value: str):
     path = tmp_path / "bad.yaml"
     path.write_text(
-        f"schema_version: 1\nmotion:\n  joint_speed_rad_s: {value}\n",
+        f"format_version: 1\nmotion:\n  joint_speed_rad_s: {value}\n",
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="finite"):
@@ -85,7 +85,7 @@ def test_cli_scalar_override_changes_hash_and_xarm_ip_does_not(monkeypatch: pyte
 
 def test_dump_config_contains_sources_and_hash_without_importing_genesis():
     text = dump_runtime_config(load_runtime_config("xarm6"))
-    assert "schema_version: 1" in text
+    assert "format_version: 1" in text
     assert "sources:" in text
     assert "sha256:" in text
 
@@ -114,7 +114,7 @@ def test_g2_robots_use_unified_noslip_default(robot: str) -> None:
 
 def test_g2_noslip_default_can_be_overridden_by_user_config(tmp_path: Path) -> None:
     path = tmp_path / "noslip.yaml"
-    path.write_text("schema_version: 1\nsimulation:\n  noslip_iterations: 5\n", encoding="utf-8")
+    path.write_text("format_version: 1\nsimulation:\n  noslip_iterations: 5\n", encoding="utf-8")
     assert load_runtime_config("xarm6", config_path=path).simulation.noslip_iterations == 5
 
 
@@ -123,7 +123,7 @@ def test_simulation_substeps_must_be_a_positive_integer(tmp_path: Path, value: o
     path = tmp_path / "bad_substeps.yaml"
     yaml_value = f"'{value}'" if isinstance(value, str) else str(value).lower()
     path.write_text(
-        f"schema_version: 1\nsimulation:\n  substeps: {yaml_value}\n",
+        f"format_version: 1\nsimulation:\n  substeps: {yaml_value}\n",
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match=r"simulation\.substeps must be a positive integer"):
@@ -137,7 +137,7 @@ def test_simulation_substeps_must_be_a_positive_integer(tmp_path: Path, value: o
 def test_legacy_task_substep_fields_are_rejected(tmp_path: Path, task: str, legacy_field: str) -> None:
     path = tmp_path / "legacy_substeps.yaml"
     path.write_text(
-        f"schema_version: 1\ntask:\n  parameters:\n    {legacy_field}: 32\n",
+        f"format_version: 1\ntask:\n  parameters:\n    {legacy_field}: 32\n",
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match=rf"unknown configuration field: task\.parameters\.{legacy_field}"):
@@ -156,7 +156,7 @@ def test_legacy_task_substep_fields_are_rejected(tmp_path: Path, task: str, lega
 )
 def test_invalid_rigid_contact_configuration_is_rejected(tmp_path: Path, body: str, match: str) -> None:
     path = tmp_path / "bad_physics.yaml"
-    path.write_text(f"schema_version: 1\nsimulation:\n  {body}\n", encoding="utf-8")
+    path.write_text(f"format_version: 1\nsimulation:\n  {body}\n", encoding="utf-8")
     with pytest.raises(ValueError, match=match):
         load_runtime_config("xarm6", config_path=path)
 
@@ -197,7 +197,7 @@ def test_grasp_object_spec_defensively_freezes_values():
 )
 def test_invalid_grasp_object_configuration_is_rejected(tmp_path: Path, body: str, match: str):
     path = tmp_path / "bad_object.yaml"
-    path.write_text(f"schema_version: 1\ntask:\n  parameters:\n    {body}\n", encoding="utf-8")
+    path.write_text(f"format_version: 1\ntask:\n  parameters:\n    {body}\n", encoding="utf-8")
     with pytest.raises(ConfigError, match=match):
         load_runtime_config("xarm6", config_path=path)
 
@@ -269,9 +269,9 @@ def test_default_g2_and_robotiq_hashes_are_unchanged():
     assert bio_cfg.gripper is not None and bio_cfg.gripper.tcp_offset == pytest.approx(
         (157.64, 0.0, 59.5, 0.0, 0.0, 0.0)
     )
-    assert g2_cfg.sha256 == "751b43396458efd89657c689841c2cafb72490e21f8d23de4948c616dc7386fe"
-    assert robotiq_cfg.sha256 == "4f893e365d68dd19304615fba048222965ba2b0deaede33a0e3349a225581db8"
-    assert bio_cfg.sha256 == "5bd118b5cff5ef9b1db465575f9312781ba226ad60558fb81c8ce6fbdbbb4fc3"
+    assert g2_cfg.sha256 == "840df85900dc1198a1a6b34fe27229eb1dd7c088b77c20f8161af6e1160811ae"
+    assert robotiq_cfg.sha256 == "05a6ee10ce610abb132b33b4da36f5db6b82e6798120eb87feefb7be2f018e19"
+    assert bio_cfg.sha256 == "d549b2ff054b5402bab0ab8b40353d75942439279870f98a71c7e0b82faea0f9"
 
     assert "assets/configs/runtime/grippers/gripper_g2.yaml" in g2_cfg.sources
     lite6_cfg = load_runtime_config("lite6")
@@ -367,7 +367,7 @@ def test_allow_approx_motion_and_sim_rate_overrides_change_hash_and_validate(tmp
             load_runtime_config("xarm7", overrides={"task.parameters.place_object_bottom_clearance_m": bad_clearance})
 
     bad_yaml = tmp_path / "bad_approx.yaml"
-    bad_yaml.write_text("schema_version: 1\nmotion:\n  allow_approx_motion: 1\n", encoding="utf-8")
+    bad_yaml.write_text("format_version: 1\nmotion:\n  allow_approx_motion: 1\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="boolean"):
         load_runtime_config("uf850", config_path=bad_yaml)
 
@@ -402,7 +402,7 @@ def test_invalid_dynamics_profile_and_values_are_rejected(tmp_path: Path) -> Non
 
     bad_neg = tmp_path / "bad_dyn.yaml"
     bad_neg.write_text(
-        "schema_version: 1\narm:\n  dynamics:\n    profiles:\n      raw:\n        frictionloss: [-1.0, 0, 0, 0, 0, 0]\n",
+        "format_version: 1\narm:\n  dynamics:\n    profiles:\n      raw:\n        frictionloss: [-1.0, 0, 0, 0, 0, 0]\n",
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="non-negative"):
@@ -410,7 +410,7 @@ def test_invalid_dynamics_profile_and_values_are_rejected(tmp_path: Path) -> Non
 
     bad_dr = tmp_path / "bad_dr.yaml"
     bad_dr.write_text(
-        "schema_version: 1\narm:\n  dynamics:\n    domain_randomization:\n      damping_rel_range: [1.5, 0.5]\n",
+        "format_version: 1\narm:\n  dynamics:\n    domain_randomization:\n      damping_rel_range: [1.5, 0.5]\n",
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="0 < low <= high"):
@@ -433,7 +433,7 @@ def test_reach_uses_unified_2_substeps_without_g2_time_constant_leak(robot: str)
 def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path: Path) -> None:
     base = load_runtime_config("xarm6", task="reach")
     overlay = tmp_path / "reach_32.yaml"
-    overlay.write_text("schema_version: 1\nsimulation:\n  substeps: 32\n", encoding="utf-8")
+    overlay.write_text("format_version: 1\nsimulation:\n  substeps: 32\n", encoding="utf-8")
 
     from_yaml = load_runtime_config("xarm6", task="reach", config_path=overlay)
     from_override = load_runtime_config("xarm6", task="reach", overrides={"simulation.substeps": 32})
@@ -454,7 +454,7 @@ def test_reach_excludes_gripper_yaml_sources_and_rejects_gripper_config(tmp_path
         load_runtime_config("xarm6", task="reach", overrides={"gripper.kp": 50.0})
 
     gripper_yaml = tmp_path / "reach_with_gripper.yaml"
-    gripper_yaml.write_text("schema_version: 1\ngripper:\n  kp: 50.0\n", encoding="utf-8")
+    gripper_yaml.write_text("format_version: 1\ngripper:\n  kp: 50.0\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="reach task does not support gripper"):
         load_runtime_config("xarm6", task="reach", config_path=gripper_yaml)
 
@@ -493,7 +493,7 @@ def test_packaging_example_overlay_doubles_release_settle_on_every_robot(robot: 
 
 def test_example_style_overlay_rejects_unknown_fields(tmp_path: Path) -> None:
     overlay = tmp_path / "invalid.yaml"
-    overlay.write_text("schema_version: 1\nmotion:\n  unknown_rate: 50\n", encoding="utf-8")
+    overlay.write_text("format_version: 1\nmotion:\n  unknown_rate: 50\n", encoding="utf-8")
 
     with pytest.raises(ConfigError, match="unknown"):
         load_runtime_config("xarm6", task="pick_place", config_path=overlay)
@@ -503,7 +503,7 @@ def test_resolve_runtime_config_sources_handles_builtin_and_absolute_overlay(tmp
     from ufactory.config import resolve_runtime_config_sources
 
     overlay = tmp_path / "reach_overlay.yaml"
-    overlay.write_text("schema_version: 1\ntask:\n  parameters:\n    episode_length_s: 0.16\n", encoding="utf-8")
+    overlay.write_text("format_version: 1\ntask:\n  parameters:\n    episode_length_s: 0.16\n", encoding="utf-8")
     cfg = load_runtime_config("xarm6", task="reach", config_path=overlay)
     resolved = resolve_runtime_config_sources(cfg)
     assert overlay.resolve() in resolved
@@ -536,12 +536,12 @@ def test_boolean_config_switches_reject_non_bool_in_yaml_and_overrides(
             load_runtime_config("xarm6", overrides={dotted: bad_value})
 
     bad_yaml = tmp_path / f"bad_{yaml_section}_{yaml_key}.yaml"
-    bad_yaml.write_text(f'schema_version: 1\n{yaml_section}:\n  {yaml_key}: "false"\n', encoding="utf-8")
+    bad_yaml.write_text(f'format_version: 1\n{yaml_section}:\n  {yaml_key}: "false"\n', encoding="utf-8")
     with pytest.raises(ConfigError, match=dotted.replace(".", r"\.")):
         load_runtime_config("xarm6", config_path=bad_yaml)
 
     good_yaml = tmp_path / f"good_{yaml_section}_{yaml_key}.yaml"
-    good_yaml.write_text(f"schema_version: 1\n{yaml_section}:\n  {yaml_key}: false\n", encoding="utf-8")
+    good_yaml.write_text(f"format_version: 1\n{yaml_section}:\n  {yaml_key}: false\n", encoding="utf-8")
     cfg = load_runtime_config("xarm6", config_path=good_yaml)
     if dotted == "gripper.real_command":
         assert cfg.gripper is not None and cfg.gripper.real_command is False
@@ -609,7 +609,7 @@ def test_load_arm_dynamics_spec_propagates_errors_and_handles_missing_files(
     no_dyn_yaml = no_dyn_root / "assets" / "configs" / "runtime" / "robots" / "xarm6_1305.yaml"
     no_dyn_yaml.parent.mkdir(parents=True)
     no_dyn_yaml.write_text(
-        "schema_version: 1\n"
+        "format_version: 1\n"
         "robot:\n"
         "  dof: 6\n"
         "arm:\n"
@@ -627,7 +627,7 @@ def test_load_arm_dynamics_spec_propagates_errors_and_handles_missing_files(
     corrupt_root = tmp_path / "corrupt_store"
     corrupt_yaml = corrupt_root / "assets" / "configs" / "runtime" / "robots" / "xarm6_1305.yaml"
     corrupt_yaml.parent.mkdir(parents=True)
-    corrupt_yaml.write_text("schema_version: 1\narm: [unclosed\n", encoding="utf-8")
+    corrupt_yaml.write_text("format_version: 1\narm: [unclosed\n", encoding="utf-8")
     corrupt_store = RepositoryAssetStore(root=corrupt_root)
     with pytest.raises(ConfigError, match="failed to read configuration"):
         load_arm_dynamics_spec("xarm6", asset_store=corrupt_store)
@@ -636,7 +636,7 @@ def test_load_arm_dynamics_spec_propagates_errors_and_handles_missing_files(
     invalid_yaml = invalid_root / "assets" / "configs" / "runtime" / "robots" / "xarm6_1305.yaml"
     invalid_yaml.parent.mkdir(parents=True)
     invalid_yaml.write_text(
-        "schema_version: 1\n"
+        "format_version: 1\n"
         "robot:\n"
         "  dof: 6\n"
         "arm:\n"

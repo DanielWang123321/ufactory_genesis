@@ -243,7 +243,7 @@ def prepare_robotiq_program(program: Any, settings: Any, variant: str = "robotiq
 class G2Telemetry:
     """One sampled control period, shared by trajectory replay and standalone runs.
 
-    Field names and order are the recorded schema; both producers build their
+    Field names and order are the recorded format; both producers build their
     CSV rows from this dataclass so a new field cannot drift between them.
     """
 

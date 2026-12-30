@@ -61,15 +61,15 @@ def test_catalog_registers_ft_sensor_ai1500_for_xarm_and_uf850_only() -> None:
         get_ft_sensor("ft_sensor_missing")
 
 
-def test_ft_sensor_schema_validation_rejects_invalid_configs(tmp_path: Path) -> None:
-    def write_schema(body: str) -> Path:
+def test_ft_sensor_catalog_validation_rejects_invalid_configs(tmp_path: Path) -> None:
+    def write_catalog(body: str) -> Path:
         p = tmp_path / "assembly.yaml"
-        p.write_text(f"schema_version: 6\nflanges:\n  xarm:\n    robots: [xarm6]\n{body}", encoding="utf-8")
+        p.write_text(f"format_version: 6\nflanges:\n  xarm:\n    robots: [xarm6]\n{body}", encoding="utf-8")
         return p
 
     bad_prefix = "ft_sensors:\n  ai1500:\n    source: s.urdf\n    base_link: b\n    output_link: o\n    mount_joint: j\n    flange: xarm\n"
     with pytest.raises(AssemblyError, match="must start with 'ft_sensor_'"):
-        assembly._load_catalog(write_schema(bad_prefix), 1)
+        assembly._load_catalog(write_catalog(bad_prefix), 1)
 
     bad_lift = (
         "ft_sensors:\n"
@@ -77,7 +77,7 @@ def test_ft_sensor_schema_validation_rejects_invalid_configs(tmp_path: Path) -> 
         "    mount_joint: j\n    flange: xarm\n    tool_lift_m: -0.01\n"
     )
     with pytest.raises(AssemblyError, match="tool_lift_m must be non-negative"):
-        assembly._load_catalog(write_schema(bad_lift), 2)
+        assembly._load_catalog(write_catalog(bad_lift), 2)
 
     missing_out = (
         "ft_sensors:\n"
@@ -85,7 +85,7 @@ def test_ft_sensor_schema_validation_rejects_invalid_configs(tmp_path: Path) -> 
         "    mount_joint: j\n    flange: xarm\n"
     )
     with pytest.raises(AssemblyError, match="output_link is required"):
-        assembly._load_catalog(write_schema(missing_out), 3)
+        assembly._load_catalog(write_catalog(missing_out), 3)
 
 
 def test_ft_sensor_ai1500_assets_and_urdf_integrity() -> None:
@@ -518,7 +518,7 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
         load_runtime_config("lite6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
 
     ft_yaml = tmp_path / "reach_ft.yaml"
-    ft_yaml.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    ft_yaml.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
     cfg = load_runtime_config("xarm6", task="reach", config_path=ft_yaml)
     resolved_ft_urdf = robot_urdf(cfg.robot.key, cfg.robot.urdf, ft_sensor=cfg.robot.ft_sensor)
     assert "ft_sensor_ai1500_output" in {

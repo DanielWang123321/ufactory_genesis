@@ -1,18 +1,20 @@
 """Dataclasses, report I/O and run-configuration for dynamics validation.
 
-This module owns the report schema (dataclasses, enum + JSONL/CSV writers and
+This module owns the report format (dataclasses, enum + JSONL/CSV writers and
 readers, report comparison) and the run-config factory. It deliberately has no
 runtime dependency on the analysis/probe/cli submodules so importers can pick
 just the report types without pulling the simulation stack.
 
-Report schema version 5 (see ``DynamicsRunConfig.version``):
+Report format version 6 (see ``DynamicsRunConfig.version``):
+* ``report_version`` replaces the legacy report-version key and CSV column
+  (JSONL ``run_config.version = "6"``; ``read_report_records`` still parses
+  historical JSONL reports via ``run_config.version``).
 * L2b is ``pd_hold_tau vs ref_G(q_actual)`` (neutral reference naming:
-  ``ref_G_l2`` / ``ref_G_l2_nm`` replace schema-4 ``pin_G_l2`` / ``pin_G_l2_nm``)
+  ``ref_G_l2`` / ``ref_G_l2_nm`` replace earlier ``pin_G_l2`` / ``pin_G_l2_nm``)
 * ``clamp_slack_est``/``clamp_slack_l2`` replace the old ``pd_residual_est``/
   ``gravity_est`` (kept only as a saturation diagnostic)
 * armature-aligned mass comparison (``armature`` field on the genesis sample)
-* CSV/JSONL expose human-readable torque fields with explicit units, while
-  readers remain compatible with v1–v4 reports.
+* CSV/JSONL expose human-readable torque fields with explicit units.
 """
 
 from __future__ import annotations
@@ -48,7 +50,7 @@ SATURATION_MARGIN = 0.995
 ABS_ERR_LIMITS = np.array((17.94445, 17.94445, 9.2, 8.1558, 3.06, 3.06), dtype=np.float64)
 L2_ERR_LIMIT = float(np.linalg.norm(ABS_ERR_LIMITS))
 REL_ERR_LIMIT = 0.15  # fraction of effort limit
-REPORT_SCHEMA_VERSION = "5"
+REPORT_VERSION = "6"
 REPORT_STEM = "dyn_ver"
 
 
@@ -107,7 +109,7 @@ class DynamicsRunConfig:
     joint_frictionloss: list[float] | None = None
     path_checks: list[dict[str, Any]] | None = None
     git_sha: str | None = None
-    version: str = REPORT_SCHEMA_VERSION
+    version: str = REPORT_VERSION
     timestamp_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     mode: str = "dry-run"
 
@@ -481,7 +483,7 @@ def sample_json_record(
     data = _jsonable(sample)
     summary = torque_summary(sample, runtime_profile=runtime_profile)
     rows = joint_torque_rows(sample, runtime_profile=runtime_profile)
-    data["schema_version"] = REPORT_SCHEMA_VERSION
+    data["report_version"] = REPORT_VERSION
     data.update(summary)
     data["torque_compare"] = {
         "source_theory": "genesis_pd_hold_tau",
@@ -627,7 +629,7 @@ def write_csv_report(
     with p.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         header = [
-            "schema_version",
+            "report_version",
             "pose",
             "ee_z_mm",
             "settled",
@@ -677,7 +679,7 @@ def write_csv_report(
         for result in results:
             summary = torque_summary(result, runtime_profile=runtime_profile)
             row = [
-                REPORT_SCHEMA_VERSION,
+                REPORT_VERSION,
                 result.pose,
                 f"{result.ee_z_mm:.3f}",
                 int(result.settled),
@@ -733,15 +735,15 @@ def read_report_records(path: str | Path) -> list[dict[str, Any]]:
     p = Path(path)
     if p.suffix == ".jsonl":
         records = []
-        schema_version = "1"
+        report_version = "1"
         with p.open("r", encoding="utf-8") as f:
             for line in f:
                 item = json.loads(line)
                 if item.get("type") == "run_config" and isinstance(item.get("data"), dict):
-                    schema_version = str(item["data"].get("version", schema_version))
+                    report_version = str(item["data"].get("version", report_version))
                 elif item.get("type") == "sample":
                     data = item["data"]
-                    data.setdefault("_schema_version", schema_version)
+                    data.setdefault("_report_version", report_version)
                     records.append(data)
         return records
 
@@ -749,14 +751,14 @@ def read_report_records(path: str | Path) -> list[dict[str, Any]]:
         rows = list(csv.DictReader(f))
     records = []
     for row in rows:
-        schema_version = row.get("schema_version") or "1"
-        l2_value = row.get("torque_l2_err_nm") if schema_version in {"3", "4", "5"} else row.get("l2_err")
+        report_version = row.get("report_version") or "1"
+        l2_value = row.get("torque_l2_err_nm") if report_version not in {"1", "2"} else row.get("l2_err")
         rec: dict[str, Any] = {
             "pose": row.get("pose"),
             "status": row.get("status") or ("PASS" if row.get("passed") == "1" else "FAIL_MODEL"),
             "l2_err": float(l2_value) if l2_value else None,
             "torque_l2_err_nm": float(l2_value) if l2_value else None,
-            "schema_version": schema_version,
+            "report_version": report_version,
             "abs_err": [],
             "signed_err": [],
         }

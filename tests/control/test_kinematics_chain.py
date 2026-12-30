@@ -133,7 +133,7 @@ def test_parameter_compensation_yaml_updates_fk(tmp_path: Path) -> None:
     cal_file.write_text(
         yaml.safe_dump(
             {
-                "schema_version": 1,
+                "format_version": 1,
                 "robot_key": "uf850",
                 "serial_number": "FX851005TEST1234",
                 "units": {"position": "m", "angle": "rad"},

@@ -469,7 +469,7 @@ class CarrierProfile:
 class ResolvedRuntimeConfig:
     """Fully merged configuration plus reproducibility provenance."""
 
-    schema_version: int
+    format_version: int
     robot: RobotSpec
     arm: ArmControlProfile
     gripper: GripperProfile | None
@@ -482,8 +482,8 @@ class ResolvedRuntimeConfig:
     carrier: CarrierProfile | None = None
 
     def __post_init__(self) -> None:
-        if self.schema_version != 1:
-            raise ValueError(f"unsupported runtime schema_version: {self.schema_version}")
+        if self.format_version != 1:
+            raise ValueError(f"unsupported runtime format_version: {self.format_version}")
         expected_rate = resolve_firmware_control_rate_hz(has_ft_sensor=self.robot.has_ft_sensor)
         if not math.isclose(float(self.simulation.rate_hz), expected_rate, rel_tol=1e-9, abs_tol=1e-9):
             ft_label = "with" if self.robot.has_ft_sensor else "without"

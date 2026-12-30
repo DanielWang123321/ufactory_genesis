@@ -151,7 +151,7 @@ store = ufactory.config.discover_asset_store()
 assert isinstance(store, ufactory.config.PackageAssetStore), f"got {type(store)}"
 assert not isinstance(store, ufactory.config.RepositoryAssetStore)
 manifest = store.validate_manifest()
-assert manifest.get("schema_version") == 1
+assert manifest.get("format_version") == 1
 
 reach_cfg = ufactory.config.load_runtime_config("xarm6_1305", task="reach")
 pick_cfg = ufactory.config.load_runtime_config("xarm6_1305", task="pick_place")

@@ -75,7 +75,7 @@ def _write_synthetic_recipe(
     if sb3 is not None:
         train["sb3"] = sb3
     payload = {
-        "schema_version": 1,
+        "format_version": 1,
         "environment": {"num_envs": 4},
         "reward": {"progress": 1.0},
         "train": train,
@@ -188,7 +188,7 @@ def test_checkpoint_manifest_legacy_compat_and_sb3_vec_normalize_verification(tm
     sb3_ckpt = tmp_path / "model_0.zip"
     sb3_ckpt.write_bytes(b"sb3 zip archive")
     vec_norm = tmp_path / "model_0.vec_normalize.json"
-    vec_norm.write_text('{"schema_version": 1}', encoding="utf-8")
+    vec_norm.write_text('{"format_version": 1}', encoding="utf-8")
     sb3_manifest_path = write_checkpoint_manifest(
         sb3_ckpt,
         training_config=training_cfg,
@@ -209,7 +209,7 @@ def test_checkpoint_manifest_legacy_compat_and_sb3_vec_normalize_verification(tm
     with pytest.raises(ArtifactError, match="framework"):
         validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="rsl_rl")
 
-    vec_norm.write_text('{"schema_version": 2}', encoding="utf-8")
+    vec_norm.write_text('{"format_version": 2}', encoding="utf-8")
     with pytest.raises(ArtifactError, match="vec_normalize hash"):
         validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")
 

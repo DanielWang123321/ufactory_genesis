@@ -68,7 +68,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
 
     monkeypatch.setattr(replay, "run_bio_g2_pick_place", run)
     overlay = tmp_path / "substeps_8.yaml"
-    overlay.write_text("schema_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
+    overlay.write_text("format_version: 1\nsimulation:\n  substeps: 8\n", encoding="utf-8")
     assert (
         pick_place.main(
             [
@@ -769,13 +769,13 @@ def test_bio_g2_ft_sensor_assembly_frames_preflight_and_cli_passthrough(monkeypa
     assert manifest["total_mass_kg"] == pytest.approx(manifest["arm_mass_kg"] + manifest["gripper_mass_kg"] + 0.6)
 
     bad_overlay = tmp_path / "bad_ft.yaml"
-    bad_overlay.write_text("schema_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
+    bad_overlay.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
         load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=bad_overlay)
 
     ft_overlay = tmp_path / "ft_urdf.yaml"
     ft_overlay.write_text(
-        "schema_version: 1\nrobot:\n  urdf: assembly:bio_gripper_g2+ft_sensor_ai1500\n",
+        "format_version: 1\nrobot:\n  urdf: assembly:bio_gripper_g2+ft_sensor_ai1500\n",
         encoding="utf-8",
     )
     cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=ft_overlay)

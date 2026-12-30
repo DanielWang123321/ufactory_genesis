@@ -370,7 +370,7 @@ def save_vec_normalize_stats(vec_normalize: VecNormalize, path: str | Path) -> P
     ret_rms_payload = None if ret_rms_raw is None else _rms_to_dict(ret_rms_raw)
     norm_obs_keys = getattr(vec_normalize, "norm_obs_keys", None)
     payload = {
-        "schema_version": 1,
+        "format_version": 1,
         "norm_obs": bool(vec_normalize.norm_obs),
         "norm_reward": bool(vec_normalize.norm_reward),
         "clip_obs": float(vec_normalize.clip_obs),
@@ -398,7 +398,7 @@ def load_vec_normalize_stats(path: str | Path) -> dict[str, Any]:
     except (OSError, json.JSONDecodeError) as exc:
         raise ArtifactError(f"cannot read VecNormalize statistics {source}: {exc}") from exc
     required = {
-        "schema_version",
+        "format_version",
         "norm_obs",
         "norm_reward",
         "clip_obs",
@@ -409,8 +409,8 @@ def load_vec_normalize_stats(path: str | Path) -> dict[str, Any]:
         "obs_rms",
         "ret_rms",
     }
-    if not isinstance(data, dict) or set(data) != required or data.get("schema_version") != 1:
-        raise ArtifactError(f"invalid VecNormalize statistics schema in {source}")
+    if not isinstance(data, dict) or set(data) != required or data.get("format_version") != 1:
+        raise ArtifactError(f"invalid VecNormalize statistics format in {source}")
     for key in ("clip_obs", "clip_reward", "gamma", "epsilon"):
         val = data[key]
         if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):

@@ -188,7 +188,7 @@ def _infer_camera_model(raw_name: str) -> str:
 class CameraCalibration:
     """Validated per-unit camera intrinsics, inter-sensor extrinsics, and optional hand-eye transform."""
 
-    schema_version: int
+    format_version: int
     camera_model: str
     camera_sn: str
     robot_key: str | None = None
@@ -235,7 +235,7 @@ def _parse_camera_tool_calibration(data: dict[str, Any], path: Path, digest: str
     robot_model = data.get("robot_model") or data.get("robot_profile")
     depth_scale = float(cam_cfg.get("sdk_depth_unit_m", 0.001)) * float(cam_cfg.get("depth_scale_correction", 1.0))
     return CameraCalibration(
-        schema_version=1,
+        format_version=1,
         camera_model=cam_model,
         camera_sn=serial,
         robot_key=str(robot_model) if robot_model else None,
@@ -252,9 +252,9 @@ def _parse_camera_tool_calibration(data: dict[str, Any], path: Path, digest: str
     )
 
 
-def _parse_schema_v1_calibration(data: dict[str, Any], path: Path, digest: str) -> CameraCalibration:
-    if data.get("schema_version") != 1:
-        raise ValueError(f"{path}: unsupported schema_version {data.get('schema_version')!r}")
+def _parse_format_v1_calibration(data: dict[str, Any], path: Path, digest: str) -> CameraCalibration:
+    if data.get("format_version") != 1:
+        raise ValueError(f"{path}: unsupported format_version {data.get('format_version')!r}")
     cam_model = resolve_camera_name(str(data["camera_model"]))
     cam_sn = str(data.get("camera_sn", "")).strip()
     if not cam_sn:
@@ -272,7 +272,7 @@ def _parse_schema_v1_calibration(data: dict[str, Any], path: Path, digest: str) 
     if isinstance(hand_eye, dict) and hand_eye.get("T_flange_optical_cv") is not None:
         t_fc = validate_se3(hand_eye["T_flange_optical_cv"], label="hand_eye.T_flange_optical_cv")
     return CameraCalibration(
-        schema_version=1,
+        format_version=1,
         camera_model=cam_model,
         camera_sn=cam_sn,
         robot_key=str(data["robot_key"]) if data.get("robot_key") else None,
@@ -297,7 +297,7 @@ def load_camera_calibration(
     expected_robot_sn: str | None = None,
     require_robot_sn: bool = False,
 ) -> CameraCalibration:
-    """Load a schema-v1 camera calibration YAML or a ``camera_tool`` ``eye_in_hand*.yaml``."""
+    """Load a format-v1 camera calibration YAML or a ``camera_tool`` ``eye_in_hand*.yaml``."""
     resolved = Path(path).expanduser().resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Camera calibration YAML not found: {resolved}")
@@ -307,8 +307,8 @@ def load_camera_calibration(
     if not isinstance(data, dict):
         raise ValueError(f"{resolved}: expected YAML mapping")
 
-    if "schema_version" in data:
-        calib = _parse_schema_v1_calibration(data, resolved, digest)
+    if "format_version" in data:
+        calib = _parse_format_v1_calibration(data, resolved, digest)
     elif data.get("calibration_mode") == "eye_in_hand" and "extrinsics" in data:
         calib = _parse_camera_tool_calibration(data, resolved, digest)
     else:
@@ -326,11 +326,11 @@ def load_camera_calibration(
 
 
 def save_camera_calibration(path: str | Path, calib: CameraCalibration) -> Path:
-    """Save a :class:`CameraCalibration` in canonical schema-v1 YAML format."""
+    """Save a :class:`CameraCalibration` in canonical format-v1 YAML format."""
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload: dict[str, Any] = {
-        "schema_version": 1,
+        "format_version": 1,
         "camera_model": calib.camera_model,
         "camera_sn": calib.camera_sn,
         "robot_key": calib.robot_key,

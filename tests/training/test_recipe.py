@@ -29,7 +29,7 @@ def _minimal_recipe(
 ) -> dict[str, object]:
     dims = [128, 128] if hidden_dims is None else hidden_dims
     return {
-        "schema_version": 1,
+        "format_version": 1,
         "environment": {"num_envs": num_envs},
         "reward": {"progress": 1.0},
         "train": {
@@ -94,7 +94,7 @@ def test_recipe_rejects_unknown_top_level_and_runtime_owned_fields(tmp_path: Pat
 def test_recipe_rejects_non_finite_values(tmp_path: Path) -> None:
     invalid = tmp_path / "invalid.yaml"
     invalid.write_text(
-        "schema_version: 1\nenvironment: {num_envs: 1}\nreward: {keypoints: .nan}\ntrain: {}\n",
+        "format_version: 1\nenvironment: {num_envs: 1}\nreward: {keypoints: .nan}\ntrain: {}\n",
         encoding="utf-8",
     )
     with pytest.raises(ArtifactError, match="must be finite"):

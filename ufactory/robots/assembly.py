@@ -254,8 +254,8 @@ def _str_map(value: Any) -> dict[str, str]:
 @lru_cache(maxsize=8)
 def _load_catalog(path: Path, mtime_ns: int) -> _Catalog:
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or data.get("schema_version") not in (3, 4, 5, 6, 7):
-        raise AssemblyError(f"{path}: unsupported assembly schema")
+    if not isinstance(data, dict) or data.get("format_version") not in (3, 4, 5, 6, 7):
+        raise AssemblyError(f"{path}: unsupported assembly format version")
     flanges = _load_flanges(data, path)
 
     def flange_of(name: str, spec: Mapping[str, Any]) -> str:

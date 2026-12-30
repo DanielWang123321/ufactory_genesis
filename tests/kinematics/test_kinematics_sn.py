@@ -26,7 +26,7 @@ def test_robot_name_from_firmware_falls_back_to_xarm_naming(robot_dof, robot_typ
 
 def _lite6_user_yaml(path: Path, *, serial: str = "LI100307XXXXXX") -> Path:
     data = {
-        "schema_version": 1,
+        "format_version": 1,
         "robot_key": "lite6",
         "serial_number": serial,
         "units": {"position": "m", "angle": "rad"},

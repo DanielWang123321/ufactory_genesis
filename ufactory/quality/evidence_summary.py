@@ -43,7 +43,7 @@ def summarize_report(report: dict[str, Any], *, source: str) -> dict[str, Any]:
     git_map: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
     return {
         "source_file": scrub_text(Path(source).name),
-        "schema_version": report.get("schema_version"),
+        "format_version": report.get("format_version"),
         "mode": report.get("mode"),
         "passed": report.get("passed"),
         "generated_at_utc": report.get("generated_at_utc"),
@@ -81,7 +81,7 @@ def build_evidence_document(
             raise ValueError(f"report must be a JSON object: {path}")
         summaries.append(summarize_report(payload, source=str(path)))
     doc: dict[str, Any] = {
-        "schema_version": 1,
+        "format_version": 1,
         "kind": "ufactory_genesis_release_evidence_summary",
         "all_passed": bool(summaries) and all(item.get("passed") is True for item in summaries),
         "reports": summaries,
@@ -121,8 +121,8 @@ def verify_evidence_summary(
         raise ValueError(f"cannot read evidence summary {source}: {exc}") from exc
     if not isinstance(data, dict):
         raise ValueError("evidence summary root must be a JSON object")
-    if data.get("schema_version") != 1:
-        raise ValueError(f"unsupported evidence summary schema_version: {data.get('schema_version')!r}")
+    if data.get("format_version") != 1:
+        raise ValueError(f"unsupported evidence summary format_version: {data.get('format_version')!r}")
     if data.get("kind") != "ufactory_genesis_release_evidence_summary":
         raise ValueError(f"unexpected evidence summary kind: {data.get('kind')!r}")
     if data.get("all_passed") is not True:
@@ -140,8 +140,8 @@ def verify_evidence_summary(
     for idx, report in enumerate(reports):
         if not isinstance(report, dict):
             raise ValueError(f"evidence summary report[{idx}] must be an object")
-        if report.get("schema_version") != 1 or report.get("passed") is not True:
-            raise ValueError(f"evidence summary report[{idx}] did not pass with schema_version=1")
+        if report.get("format_version") != 1 or report.get("passed") is not True:
+            raise ValueError(f"evidence summary report[{idx}] did not pass with format_version=1")
         git_info = report.get("git")
         if not isinstance(git_info, dict) or git_info.get("dirty") is not False:
             raise ValueError(f"evidence summary report[{idx}] must come from a clean worktree")

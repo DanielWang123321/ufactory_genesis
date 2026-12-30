@@ -19,19 +19,19 @@ Implementation of dynamics simulation checks, hardware torque comparison and rep
 
 CLI implementations live in `ufactory.cli.dynamics`: `dynamics-sim-check`, `dynamics-sim-collision-check`, `dynamics-hardware-check`, `dynamics-report-compare`.
 
-## Report schema v5
+## Report format v6
 
-`schema_version = "5"`. CSV and JSONL use distinct layouts with explicit unit names on primary verdict fields:
+`report_version = "6"`. CSV and JSONL use distinct layouts with explicit unit names on primary verdict fields:
 
-- **CSV**: flat columns including `schema_version`, `torque_l2_err_nm` (`sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))`), `status_reason`, `worst_joint`, `worst_abs_err_nm`, and per-joint columns `genesis_tau_J{i}_nm`, `sdk_tau_mean_J{i}_nm`, `abs_err_J{i}_nm`, `rel_err_J{i}`.
+- **CSV**: flat columns including `report_version`, `torque_l2_err_nm` (`sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))`), `status_reason`, `worst_joint`, `worst_abs_err_nm`, and per-joint columns `genesis_tau_J{i}_nm`, `sdk_tau_mean_J{i}_nm`, `abs_err_J{i}_nm`, `rel_err_J{i}`.
 - **JSONL**: line-delimited `{"type": ..., "data": ...}` records of three kinds:
-  - `run_config`: run metadata including `data.version = "5"` and pre-motion path check records `data.path_checks`.
+  - `run_config`: run metadata including `data.version = "6"` and pre-motion path check records `data.path_checks`.
   - `urdf_issue` (optional): emitted per URDF dynamics issue when present.
-  - `sample`: top-level summary fields (`schema_version`, `torque_l2_err_nm`, `status_reason`, `worst_joint`, `worst_abs_err_nm`, etc.) plus per-joint entries in `data.torque_compare.joints[]` (`joint`, `genesis_tau_nm`, `sdk_tau_mean_nm`, `abs_err_nm`, `rel_err`).
+  - `sample`: top-level summary fields (`report_version`, `torque_l2_err_nm`, `status_reason`, `worst_joint`, `worst_abs_err_nm`, etc.) plus per-joint entries in `data.torque_compare.joints[]` (`joint`, `genesis_tau_nm`, `sdk_tau_mean_nm`, `abs_err_nm`, `rel_err`).
 - L2/L3 static layers are kept as diagnostic fields; they do not affect Overall unless `--strict-static` is set.
 
 Default output is archived per robot identity:
 `reports/dyn_ver_<SN or robot_key>/<YYYYMMDD_HHMM>/dyn_ver_<SN or robot_key>_<YYYYMMDD_HHMMSS>.*`.
 A same-named `_torque.png` is written only when valid finite SDK torque data is present (skipped on `--dry-run` or if no pose collected valid SDK torque).
 
-`read_report_records` is version-aware: CSV reads the `schema_version` column, JSONL reads `run_config.version`; v1–v4 reports still parse and work with `compare_report_records`. New reports are always written as v5.
+`read_report_records` is version-aware: CSV reads the `report_version` column, JSONL reads `run_config.version`; historical JSONL reports still parse and work with `compare_report_records`. New reports are always written as v6.

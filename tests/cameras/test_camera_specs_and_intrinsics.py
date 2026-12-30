@@ -267,7 +267,7 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
     t_d2c[:3, 3] = [0.015, 0.0, 0.0]
 
     calib = CameraCalibration(
-        schema_version=1,
+        format_version=1,
         camera_model="d435",
         camera_sn="147122076712",
         robot_key="xarm6_1305",
@@ -303,7 +303,7 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
 
     # Reverse key (color_to_depth = inv(depth_to_color)) must yield the exact same transform.
     calib_rev = CameraCalibration(
-        schema_version=1,
+        format_version=1,
         camera_model="d435",
         camera_sn="147122076712",
         reference_stream="color",
@@ -315,7 +315,7 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
 
     # Missing robot_sn is rejected when require_robot_sn=True.
     calib_no_rsn = CameraCalibration(
-        schema_version=1,
+        format_version=1,
         camera_model="d435",
         camera_sn="147122076712",
         robot_sn=None,
@@ -370,7 +370,7 @@ def test_calibration_yaml_roundtrip_and_camera_tool_import(tmp_path: Path) -> No
     factory_d2c = np.eye(4, dtype=np.float64)
     factory_d2c[:3, 3] = [0.015118332579731941, -0.0001827167288865894, 2.604026667540893e-05]
     calib_factory = CameraCalibration(
-        schema_version=1,
+        format_version=1,
         camera_model="d435",
         camera_sn="147122076712",
         reference_stream="color",

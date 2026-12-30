@@ -45,7 +45,7 @@ def _write_synthetic_calibration(
     serial_number: str,
     deltas: dict[str, dict[str, float]],
 ) -> Path:
-    """Write a deterministic synthetic schema-v1 calibration YAML for CI-safe testing."""
+    """Write a deterministic synthetic format-v1 calibration YAML for CI-safe testing."""
     cfg = load_runtime_config(robot_type)
     nominal_urdf, _, _ = model_and_hashes(cfg, None, None)
     chain = load_nominal_chain(nominal_urdf, cfg.robot.joint_names)
@@ -57,7 +57,7 @@ def _write_synthetic_calibration(
         for name, row in zip(chain.joint_names, chain.origins, strict=True)
     }
     payload = {
-        "schema_version": 1,
+        "format_version": 1,
         "robot_key": cfg.robot.key,
         "serial_number": serial_number,
         "units": {"position": "m", "angle": "rad"},

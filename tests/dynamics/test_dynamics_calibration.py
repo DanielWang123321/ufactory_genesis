@@ -39,7 +39,7 @@ def _write_xarm7_calib(path: Path, *, sn: str = "XS130510D43A04", include_armatu
             entry["armature"] = float(idx) * 0.1
         joints[f"joint{idx}"] = entry
     payload = {
-        "schema_version": 1,
+        "format_version": 1,
         "robot_key": "xarm7_1305",
         "serial_number": sn,
         "source": "unit_test",

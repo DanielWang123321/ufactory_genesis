@@ -33,7 +33,7 @@ def test_domain_models_validate_and_serialize():
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"schema_version": 2},
+        {"format_version": 2},
         {"workspace_lower_m": (0.0, 0.0)},
         {"workspace_lower_m": (0.0, 0.0, 0.0), "workspace_upper_m": (0.0, 1.0, 1.0)},
         {"z_min_m": 2.0},

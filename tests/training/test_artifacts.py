@@ -227,7 +227,7 @@ def test_artifact_inventory_contains_resolved_config_and_checkpoint_hash(tmp_pat
     )
 
     inventory = yaml.safe_load(output.read_text(encoding="utf-8"))
-    assert inventory["schema_version"] == 1
+    assert inventory["format_version"] == 1
     assert inventory["training_config"] == artifact
     assert inventory["selected_checkpoint"] == "model_0.pt"
     assert inventory["checkpoints"][0]["file"] == "model_0.pt"

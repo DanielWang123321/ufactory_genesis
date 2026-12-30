@@ -149,7 +149,7 @@ def write_run_provenance(
         pass
 
     body = {
-        "schema_version": 1,
+        "format_version": 1,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "python": {
             "version": sys.version,
@@ -181,7 +181,7 @@ def write_training_config(
 ) -> str:
     target = Path(path)
     body = {
-        "schema_version": 1,
+        "format_version": 1,
         "task": str(task),
         "robot_key": str(robot_key),
         "env": _plain(env),
@@ -201,11 +201,11 @@ def load_training_config(path: str | Path) -> dict[str, Any]:
         data = yaml.safe_load(source.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ArtifactError(f"cannot read training config {source}: {exc}") from exc
-    required = {"schema_version", "task", "robot_key", "env", "reward", "robot", "train", "config_sha256"}
+    required = {"format_version", "task", "robot_key", "env", "reward", "robot", "train", "config_sha256"}
     if not isinstance(data, dict) or set(data) != required:
         raise ArtifactError(f"training config fields must be exactly {sorted(required)}")
-    if data["schema_version"] != 1:
-        raise ArtifactError("unsupported training config schema")
+    if data["format_version"] != 1:
+        raise ArtifactError("unsupported training config format version")
     _finite(data)
     claimed = str(data.pop("config_sha256"))
     actual = _canonical_sha256(data)
@@ -220,7 +220,7 @@ def load_training_config(path: str | Path) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class CheckpointManifest:
-    schema_version: int
+    format_version: int
     task: str
     robot_key: str
     dof: int
@@ -239,7 +239,7 @@ class CheckpointManifest:
 
 _REQUIRED_MANIFEST_FIELDS = frozenset(
     {
-        "schema_version",
+        "format_version",
         "task",
         "robot_key",
         "dof",
@@ -339,7 +339,7 @@ def write_checkpoint_manifest(
 
     env = training_config["env"]
     manifest = CheckpointManifest(
-        schema_version=1,
+        format_version=1,
         task=str(training_config["task"]),
         robot_key=str(training_config["robot_key"]),
         dof=_resolve_robot_dof(training_config),
@@ -378,7 +378,7 @@ def write_artifact_inventory(
     """Write the complete resolved config and deterministic checkpoint inventory."""
 
     body = {
-        "schema_version": 1,
+        "format_version": 1,
         "training_config": _plain(training_config),
         "checkpoints": [
             {
@@ -408,8 +408,8 @@ def load_checkpoint_manifest(path: str | Path) -> CheckpointManifest:
             f"checkpoint manifest missing required or containing unknown fields: {sorted(data) if isinstance(data, dict) else type(data).__name__}"
         )
     manifest = CheckpointManifest(**data)
-    if manifest.schema_version != 1 or len(manifest.checkpoint_sha256) != 64:
-        raise ArtifactError("invalid checkpoint manifest schema or hash")
+    if manifest.format_version != 1 or len(manifest.checkpoint_sha256) != 64:
+        raise ArtifactError("invalid checkpoint manifest format or hash")
     if manifest.framework not in SUPPORTED_FRAMEWORKS:
         raise ArtifactError(f"unsupported framework in checkpoint manifest: {manifest.framework!r}")
     if (manifest.vec_normalize_file is None) != (manifest.vec_normalize_sha256 is None):

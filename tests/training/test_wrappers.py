@@ -365,7 +365,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     vec_json = ckpt_zip.with_suffix(".vec_normalize.json")
     assert vec_json.is_file()
     loaded_stats = load_vec_normalize_stats(vec_json)
-    assert loaded_stats["schema_version"] == 1
+    assert loaded_stats["format_version"] == 1
 
     # Read-only inference must not mutate obs_rms.count
     count_before = float(vec_norm.obs_rms.count)

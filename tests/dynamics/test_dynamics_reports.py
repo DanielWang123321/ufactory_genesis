@@ -13,7 +13,7 @@ from ufactory.dynamics.plot import torque_plot_layout, write_torque_plot
 from ufactory.dynamics.poses import dynamics_default_configs, xarm6_default_dynamics_configs
 from ufactory.dynamics.report import (
     ABS_ERR_LIMITS,
-    REPORT_SCHEMA_VERSION,
+    REPORT_VERSION,
     DynamicsRunConfig,
     GenesisDynamicsSample,
     SafePose,
@@ -117,13 +117,13 @@ def test_report_jsonl_and_csv_roundtrip(tmp_path: Path):
     assert read_report_records(jsonl)[0]["pose"] == "0"
     assert read_report_records(csv)[0]["pose"] == "0"
     csv_text = csv.read_text(encoding="utf-8")
-    assert "schema_version,pose" in csv_text
+    assert "report_version,pose" in csv_text
     assert "torque_l2_err_nm" in csv_text
     assert "genesis_tau_J1_nm" in csv_text
     assert "sdk_tau_mean_J1_nm" in csv_text
     assert "l2a_l2_err_nm" in csv_text
     assert "l3a_mass_rel_fro" in csv_text
-    assert read_report_records(csv)[0]["schema_version"] == REPORT_SCHEMA_VERSION
+    assert read_report_records(csv)[0]["report_version"] == REPORT_VERSION
 
 
 def test_default_dynamics_report_paths_use_identity_and_run_stamps(tmp_path: Path):
@@ -197,36 +197,36 @@ def test_v3_report_rows_expose_human_readable_torque_fields(tmp_path: Path):
 def test_read_report_records_supports_legacy_v2_csv(tmp_path: Path):
     csv = tmp_path / "legacy.csv"
     csv.write_text(
-        "schema_version,pose,status,l2_err,q1,pd_hold_tau1,tau_real1,abs_err1\n2,home,PASS,1.0,0.0,3.0,1.0,2.0\n",
+        "report_version,pose,status,l2_err,q1,pd_hold_tau1,tau_real1,abs_err1\n2,home,PASS,1.0,0.0,3.0,1.0,2.0\n",
         encoding="utf-8",
     )
 
     record = read_report_records(csv)[0]
-    assert record["schema_version"] == "2"
+    assert record["report_version"] == "2"
     assert record["signed_err"] == [2.0]
     assert record["abs_err"] == [2.0]
 
 
-def test_read_report_records_distinguishes_v4_and_v5_csv_and_jsonl(tmp_path: Path):
+def test_read_report_records_distinguishes_v4_and_v6_csv_and_jsonl(tmp_path: Path):
     import json
 
-    assert REPORT_SCHEMA_VERSION == "5"
+    assert REPORT_VERSION == "6"
     csv_v4 = tmp_path / "v4.csv"
     csv_v4.write_text(
-        "schema_version,pose,status,torque_l2_err_nm,pin_G_l2_nm,q_cmd_J1_rad,genesis_tau_J1_nm,sdk_tau_mean_J1_nm,abs_err_J1_nm\n"
+        "report_version,pose,status,torque_l2_err_nm,pin_G_l2_nm,q_cmd_J1_rad,genesis_tau_J1_nm,sdk_tau_mean_J1_nm,abs_err_J1_nm\n"
         "4,home,PASS,1.5,12.0,0.0,3.5,2.0,1.5\n",
         encoding="utf-8",
     )
-    csv_v5 = tmp_path / "v5.csv"
-    csv_v5.write_text(
-        "schema_version,pose,status,torque_l2_err_nm,ref_G_l2_nm,q_cmd_J1_rad,genesis_tau_J1_nm,sdk_tau_mean_J1_nm,abs_err_J1_nm\n"
-        "5,home,PASS,1.2,12.0,0.0,3.2,2.0,1.2\n",
+    csv_v6 = tmp_path / "v6.csv"
+    csv_v6.write_text(
+        "report_version,pose,status,torque_l2_err_nm,ref_G_l2_nm,q_cmd_J1_rad,genesis_tau_J1_nm,sdk_tau_mean_J1_nm,abs_err_J1_nm\n"
+        "6,home,PASS,1.2,12.0,0.0,3.2,2.0,1.2\n",
         encoding="utf-8",
     )
     rec_v4 = read_report_records(csv_v4)[0]
-    rec_v5 = read_report_records(csv_v5)[0]
-    assert rec_v4["schema_version"] == "4" and rec_v4["l2_err"] == pytest.approx(1.5)
-    assert rec_v5["schema_version"] == "5" and rec_v5["l2_err"] == pytest.approx(1.2)
+    rec_v6 = read_report_records(csv_v6)[0]
+    assert rec_v4["report_version"] == "4" and rec_v4["l2_err"] == pytest.approx(1.5)
+    assert rec_v6["report_version"] == "6" and rec_v6["l2_err"] == pytest.approx(1.2)
 
     jsonl_v4 = tmp_path / "v4.jsonl"
     jsonl_v4.write_text(
@@ -236,18 +236,18 @@ def test_read_report_records_distinguishes_v4_and_v5_csv_and_jsonl(tmp_path: Pat
         + "\n",
         encoding="utf-8",
     )
-    jsonl_v5 = tmp_path / "v5.jsonl"
-    jsonl_v5.write_text(
-        json.dumps({"type": "run_config", "data": {"version": "5"}})
+    jsonl_v6 = tmp_path / "v6.jsonl"
+    jsonl_v6.write_text(
+        json.dumps({"type": "run_config", "data": {"version": "6"}})
         + "\n"
         + json.dumps({"type": "sample", "data": {"pose": "home", "ref_G_l2": 12.0, "l2_err": 1.2}})
         + "\n",
         encoding="utf-8",
     )
     j4 = read_report_records(jsonl_v4)[0]
-    j5 = read_report_records(jsonl_v5)[0]
-    assert j4["_schema_version"] == "4" and "pin_G_l2" in j4
-    assert j5["_schema_version"] == "5" and "ref_G_l2" in j5
+    j6 = read_report_records(jsonl_v6)[0]
+    assert j4["_report_version"] == "4" and "pin_G_l2" in j4
+    assert j6["_report_version"] == "6" and "ref_G_l2" in j6
 
 
 def test_failure_detail_prints_theory_sdk_and_thresholds(capsys):

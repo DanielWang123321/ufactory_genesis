@@ -29,7 +29,7 @@ _CALIBRATION_FIELDS = frozenset(("x", "y", "z", "roll", "pitch", "yaw"))
 class KinematicsCalibration:
     """Strictly validated, robot-bound kinematic calibration."""
 
-    schema_version: int
+    format_version: int
     robot_key: str
     serial_number: str
     position_unit: str
@@ -84,7 +84,7 @@ def load_kinematics_calibration(
     serial_number: str | None = None,
     joint_names: tuple[str, ...] | None = None,
 ) -> KinematicsCalibration:
-    """Load schema-v1 calibration with exact robot, serial, units and joints."""
+    """Load format-v1 calibration with exact robot, serial, units and joints."""
     try:
         import yaml
     except ImportError as e:
@@ -99,19 +99,19 @@ def load_kinematics_calibration(
         data = yaml.safe_load(stream)
     if not isinstance(data, Mapping):
         raise ValueError(f"Invalid kinematics YAML root: {yaml_path}")
-    expected_root = {"schema_version", "robot_key", "serial_number", "units", "joints"}
+    expected_root = {"format_version", "robot_key", "serial_number", "units", "joints"}
     if set(map(str, data)) != expected_root:
         actual_root = set(map(str, data))
         if actual_root == {"kinematics"}:
             raise ValueError(
-                f"{yaml_path}: legacy calibration schema with root 'kinematics' is not accepted; "
+                f"{yaml_path}: legacy calibration format with root 'kinematics' is not accepted; "
                 "regenerate this robot-bound file with "
                 "'ufactory-gen-kinematics-params --ip <robot-ip>' so it includes "
-                "schema_version, robot_key, full serial_number, units and joints"
+                "format_version, robot_key, full serial_number, units and joints"
             )
         raise ValueError(f"{yaml_path}: root fields must be exactly {sorted(expected_root)}, got {sorted(actual_root)}")
-    if data["schema_version"] != 1:
-        raise ValueError(f"{yaml_path}: schema_version must be 1")
+    if data["format_version"] != 1:
+        raise ValueError(f"{yaml_path}: format_version must be 1")
     if str(data["robot_key"]) != profile.key:
         raise ValueError(f"{yaml_path}: robot_key {data['robot_key']!r} does not match {profile.key!r}")
     file_serial = str(data["serial_number"]).strip()
@@ -129,7 +129,7 @@ def load_kinematics_calibration(
         raise ValueError(f"{yaml_path}: joints must be a mapping")
     validated = _validate_joint_mapping(joints, joint_names=expected_joints, source=str(yaml_path))
     return KinematicsCalibration(
-        schema_version=1,
+        format_version=1,
         robot_key=profile.key,
         serial_number=file_serial,
         position_unit="m",
@@ -294,7 +294,7 @@ def build_calibrated_urdf(
     tree.write(str(output_path), encoding="utf-8", xml_declaration=False)
     output_sha256 = _sha256(output_path)
     manifest = {
-        "schema_version": 1,
+        "format_version": 1,
         "base_urdf": str(base),
         "base_urdf_sha256": _sha256(base),
         "calibration_sha256": calibration_sha256,

@@ -182,7 +182,7 @@ def test_invalid_packaging_yaml_is_rejected(
     message: str,
 ) -> None:
     path = tmp_path / "invalid_packaging.yaml"
-    path.write_text(f"schema_version: 1\ntask:\n  parameters:\n    {body}\n", encoding="utf-8")
+    path.write_text(f"format_version: 1\ntask:\n  parameters:\n    {body}\n", encoding="utf-8")
 
     with pytest.raises(ConfigError, match=message):
         load_runtime_config(robot, task="packaging_showcase", config_path=path)

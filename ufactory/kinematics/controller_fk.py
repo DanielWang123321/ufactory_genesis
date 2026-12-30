@@ -3,7 +3,7 @@
 The controller's FK is a rigid chain: every joint is a fixed screw axis. With
 all other joints at 0, moving one joint shows its axis directly, so the zero
 pose plus a few single-joint sweeps identify the whole chain (product of
-exponentials). This module turns those axes into schema-v1 calibration joint
+exponentials). This module turns those axes into format-v1 calibration joint
 origins (``joint<i>: {x, y, z, roll, pitch, yaw}``) for the project URDF:
 
 * joints 1..N-1: the nominal joint frame, minimally rotated onto the

@@ -1,4 +1,4 @@
-schema_version: 1
+format_version: 1
 task:
   name: pick_place
   parameters:

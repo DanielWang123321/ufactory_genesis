@@ -872,17 +872,17 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         assert not ev_ts.passed
         assert any("creation time is invalid" in f for f in ev_ts.failures)
 
-    # Loader errors: missing file, invalid JSON, unsupported schema_version
+    # Loader errors: missing file, invalid JSON, unsupported format_version
     with pytest.raises(ValueError, match="cannot read SDK simulation evidence"):
         load_sdk_simulation_evidence(tmp_path / "missing.json")
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{not-json", encoding="utf-8")
     with pytest.raises(ValueError, match="cannot read SDK simulation evidence"):
         load_sdk_simulation_evidence(bad_json)
-    bad_schema = tmp_path / "schema.json"
-    bad_schema.write_text(json.dumps({**ev_xyz.__dict__, "schema_version": 999, "failures": []}), encoding="utf-8")
-    with pytest.raises(ValueError, match="unsupported SDK simulation evidence schema"):
-        load_sdk_simulation_evidence(bad_schema)
+    bad_version = tmp_path / "format.json"
+    bad_version.write_text(json.dumps({**ev_xyz.__dict__, "format_version": 999, "failures": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="unsupported SDK simulation evidence format version"):
+        load_sdk_simulation_evidence(bad_version)
 
 
 @pytest.mark.parametrize(

@@ -11,7 +11,7 @@ from ufactory.kinematics import load_kinematics_calibration
 
 def _data() -> dict:
     return {
-        "schema_version": 1,
+        "format_version": 1,
         "robot_key": "xarm6_1305",
         "serial_number": "XI130506XXXXXX",
         "units": {"position": "m", "angle": "rad"},
@@ -65,7 +65,7 @@ def test_legacy_calibration_error_explains_safe_regeneration(tmp_path: Path):
     legacy = {"kinematics": _data()["joints"]}
     path = _write(tmp_path / "xarm6_kinematics_legacy.yaml", legacy)
 
-    with pytest.raises(ValueError, match=r"legacy calibration schema.*ufactory-gen-kinematics-params"):
+    with pytest.raises(ValueError, match=r"legacy calibration format.*ufactory-gen-kinematics-params"):
         load_kinematics_calibration(
             str(path),
             robot_key="xarm6",

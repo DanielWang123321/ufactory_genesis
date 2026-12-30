@@ -60,14 +60,14 @@ def _read_yaml(path: Path) -> dict[str, Any]:
         raise ConfigError(f"failed to read configuration {path}: {exc}") from exc
     if not isinstance(raw, dict):
         raise ConfigError(f"configuration root must be a mapping: {path}")
-    if raw.get("schema_version") != 1:
-        raise ConfigError(f"{path}: schema_version must be 1")
+    if raw.get("format_version") != 1:
+        raise ConfigError(f"{path}: format_version must be 1")
     return cast(dict[str, Any], raw)
 
 
 def _merge_strict(base: dict[str, Any], overlay: Mapping[str, Any], *, path: str = "") -> None:
     for key, value in overlay.items():
-        if key == "schema_version":
+        if key == "format_version":
             continue
         dotted = f"{path}.{key}" if path else str(key)
         if key not in base:
@@ -650,7 +650,7 @@ def _build_resolved(
     workspace_lower = _tuple_floats(safety_data["workspace_lower_m"], field="safety.workspace_lower_m", size=3)
     workspace_upper = _tuple_floats(safety_data["workspace_upper_m"], field="safety.workspace_upper_m", size=3)
     safety = SafetyPolicy(
-        schema_version=int(safety_data["schema_version"]),
+        format_version=int(safety_data["format_version"]),
         joint_limit_margin_rad=float(safety_data["joint_limit_margin_rad"]),
         workspace_lower_m=(workspace_lower[0], workspace_lower[1], workspace_lower[2]),
         workspace_upper_m=(workspace_upper[0], workspace_upper[1], workspace_upper[2]),
@@ -668,7 +668,7 @@ def _build_resolved(
         exemptions=exemptions,
     )
     provisional = ResolvedRuntimeConfig(
-        schema_version=1,
+        format_version=1,
         robot=robot,
         arm=arm,
         gripper=gripper,
@@ -708,13 +708,13 @@ def load_runtime_config(
         store.require("assets/configs/runtime/safety/default.yaml"),
     )
     task_path = store.require(f"assets/configs/runtime/tasks/{task}.yaml")
-    data: dict[str, Any] = {"schema_version": 1}
+    data: dict[str, Any] = {"format_version": 1}
     sources: list[str] = []
 
     robot_layer = _read_yaml(robot_path)
     robot_gripper_override: Mapping[str, Any] | None = None
     for key, value in robot_layer.items():
-        if key == "schema_version":
+        if key == "format_version":
             continue
         if key == "gripper":
             if not isinstance(value, Mapping):
@@ -754,7 +754,7 @@ def load_runtime_config(
                 )
                 layer["simulation"]["noslip_iterations"] = base_cap.simulation_override.noslip_iterations
         for key, value in layer.items():
-            if key != "schema_version":
+            if key != "format_version":
                 if key in data:
                     raise ConfigError(f"duplicate default configuration section: {key}")
                 data[key] = value
@@ -765,7 +765,7 @@ def load_runtime_config(
     if "task" not in task_layer:
         raise ConfigError(f"{task_path}: missing required 'task' section")
     data["task"] = task_layer["task"]
-    task_overrides = {key: value for key, value in task_layer.items() if key not in {"schema_version", "task"}}
+    task_overrides = {key: value for key, value in task_layer.items() if key not in {"format_version", "task"}}
     if task_overrides:
         _merge_strict(data, task_overrides)
     sources.append(str(task_path.relative_to(store.root)))

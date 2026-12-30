@@ -1,4 +1,4 @@
-schema_version: 1
+format_version: 1
 motion:
   # Mode 1 servo streaming rate (Hz); xArm SDK supports 30-250 Hz (default 50 Hz).
   rate_hz: 50.0

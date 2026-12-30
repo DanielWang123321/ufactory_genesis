@@ -1,4 +1,4 @@
-schema_version: 1
+format_version: 1
 # Copy this file to dev/hardware/hardware_inventory.yaml and keep the real
 # inventory local. Replace REQUIRED and the empty command lists only with
 # operator-approved values. This placeholder intentionally reports INCOMPLETE.

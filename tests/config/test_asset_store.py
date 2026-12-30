@@ -27,7 +27,7 @@ def test_discover_asset_store_prefers_repository_checkout() -> None:
     assert (store.root / "pyproject.toml").is_file()
     assert store.assets_dir.is_dir()
     manifest = store.validate_manifest()
-    assert manifest.get("schema_version") == 1
+    assert manifest.get("format_version") == 1
 
 
 def test_repository_discover_matches_discover_asset_store() -> None:
@@ -132,7 +132,7 @@ def test_wheel_inside_host_project_prefers_bundled_assets_and_ignores_host_asset
     (host_proj / "assets").mkdir(parents=True)
     (host_proj / "pyproject.toml").write_text('[project]\nname = "host-project"\n', encoding="utf-8")
     (host_proj / "assets" / "manifest.json").write_text(
-        '{"schema_version": 1, "required_paths": []}\n', encoding="utf-8"
+        '{"format_version": 1, "required_paths": []}\n', encoding="utf-8"
     )
 
     # Simulated wheel unpacked under host_project/.venv/lib/python3.13/site-packages/ufactory/

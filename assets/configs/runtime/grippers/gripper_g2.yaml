@@ -1,4 +1,4 @@
-schema_version: 1
+format_version: 1
 robot:
   urdf: "assembly:gripper_g2"
 gripper:
