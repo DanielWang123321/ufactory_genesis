@@ -1,6 +1,6 @@
 format_version: 1
-# Copy this file to dev/hardware/hardware_inventory.yaml and keep the real
-# inventory local. Replace REQUIRED and the empty command lists only with
+# Copy this file to dev/hardware/hardware_devices.yaml and keep the real
+# device list local. Replace REQUIRED and the empty command lists only with
 # operator-approved values. This placeholder intentionally reports INCOMPLETE.
 robots:
   - robot_key: xarm5_1305

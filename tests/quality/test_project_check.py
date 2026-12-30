@@ -1,4 +1,4 @@
-"""Unit tests for project-check helpers (no GPU / inventory)."""
+"""Unit tests for project-check helpers (no GPU / hardware devices)."""
 
 from __future__ import annotations
 
@@ -434,13 +434,13 @@ def test_uv_export_extras_match_pyproject() -> None:
     assert set(UV_EXPORT_EXTRAS) == set(pyproject["project"]["optional-dependencies"])
 
 
-def test_hardware_inventory_requires_confirm_real(tmp_path: Path) -> None:
+def test_hardware_devices_requires_confirm_real(tmp_path: Path) -> None:
     import yaml
 
     from ufactory.quality.project_check import ROBOT_KEYS, ProjectCheck
 
-    inv = tmp_path / "inventory.yaml"
-    inv.write_text(
+    devices_yaml = tmp_path / "devices.yaml"
+    devices_yaml.write_text(
         yaml.safe_dump(
             {
                 "format_version": 1,
@@ -453,7 +453,7 @@ def test_hardware_inventory_requires_confirm_real(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     checker = ProjectCheck(tmp_path, "hardware")
-    checker._inventory(inv, "hardware", confirm_real=False)
+    checker._run_device_checks(devices_yaml, "hardware", confirm_real=False)
     assert any(r.name == "hardware-confirmation" and r.status == "FAIL" for r in checker.results)
 
 
@@ -725,7 +725,7 @@ def test_collect_evidence_rejects_renamed_empty_wrong_format_version_and_incompl
     assert checker._collect_evidence("hardware") == [str(valid_hw)]
 
 
-def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failure(
+def test_device_checks_reject_duplicate_physical_devices_and_abort_on_first_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -734,8 +734,8 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
     from ufactory.quality.project_check import ROBOT_KEYS, CheckResult, ProjectCheck
 
     # 1. Duplicate serial number across distinct robot keys must fail before running any command.
-    dup_sn_inv = tmp_path / "dup_sn.yaml"
-    dup_sn_inv.write_text(
+    dup_sn_devices = tmp_path / "dup_sn.yaml"
+    dup_sn_devices.write_text(
         yaml.safe_dump(
             {
                 "format_version": 1,
@@ -758,16 +758,16 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
         "command",
         lambda name, cmd, **_kw: executed.append(list(cmd)) or CheckResult(name, "PASS", 0.0),
     )
-    checker_sn._inventory(dup_sn_inv, "sdk-sim", confirm_real=False)
+    checker_sn._run_device_checks(dup_sn_devices, "sdk-sim", confirm_real=False)
     assert executed == []
     assert any(
-        r.name == "sdk-sim-inventory-conflict" and r.status == "FAIL" and "duplicate serial_number" in r.reason
+        r.name == "sdk-sim-device-conflict" and r.status == "FAIL" and "duplicate serial_number" in r.reason
         for r in checker_sn.results
     )
 
     # 2. Duplicate controller IP across distinct robot keys must fail before running any command.
-    dup_ip_inv = tmp_path / "dup_ip.yaml"
-    dup_ip_inv.write_text(
+    dup_ip_devices = tmp_path / "dup_ip.yaml"
+    dup_ip_devices.write_text(
         yaml.safe_dump(
             {
                 "format_version": 1,
@@ -789,16 +789,16 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
         "command",
         lambda name, cmd, **_kw: executed.append(list(cmd)) or CheckResult(name, "PASS", 0.0),
     )
-    checker_ip._inventory(dup_ip_inv, "sdk-sim", confirm_real=False)
+    checker_ip._run_device_checks(dup_ip_devices, "sdk-sim", confirm_real=False)
     assert executed == []
     assert any(
-        r.name == "sdk-sim-inventory-conflict" and r.status == "FAIL" and "duplicate controller IP" in r.reason
+        r.name == "sdk-sim-device-conflict" and r.status == "FAIL" and "duplicate controller IP" in r.reason
         for r in checker_ip.results
     )
 
     # 3. Failing first command on one robot aborts remaining commands on that robot only.
-    abort_inv = tmp_path / "abort.yaml"
-    abort_inv.write_text(
+    abort_devices = tmp_path / "abort.yaml"
+    abort_devices.write_text(
         yaml.safe_dump(
             {
                 "format_version": 1,
@@ -827,7 +827,7 @@ def test_inventory_rejects_duplicate_physical_devices_and_aborts_on_first_failur
         return CheckResult(name, status, 0.0, command=list(cmd))
 
     monkeypatch.setattr(checker_abort, "command", _fake_cmd)
-    checker_abort._inventory(abort_inv, "sdk-sim", confirm_real=False)
+    checker_abort._run_device_checks(abort_devices, "sdk-sim", confirm_real=False)
 
     assert "sdk-sim-xarm6_1305-0" in ran_cmds
     assert "sdk-sim-xarm6_1305-1" not in ran_cmds

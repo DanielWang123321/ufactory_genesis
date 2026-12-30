@@ -39,7 +39,7 @@ def test_summarize_report_redacts_ip_and_serial() -> None:
                 "name": "hardware-xarm7",
                 "status": "INCOMPLETE",
                 "duration_s": 0.0,
-                "reason": "missing inventory",
+                "reason": "missing devices config",
             },
             {
                 "name": "hardware-uf850",
@@ -224,7 +224,7 @@ def test_project_check_evidence_summary_cli_pass_and_fail(tmp_path: Path, capsys
         ["evidence-summary", "r1.json"],
         ["evidence-summary", "r1.json", "-o", "out.json", "--version", "0.3.13"],
         ["evidence-summary", "r1.json", "-o", "out.json", "--report", "r.json"],
-        ["evidence-summary", "r1.json", "-o", "out.json", "--inventory", "inv.yaml"],
+        ["evidence-summary", "r1.json", "-o", "out.json", "--devices", "devices.yaml"],
         ["evidence-summary", "r1.json", "-o", "out.json", "--confirm-real"],
         ["fast", "r1.json"],
         ["fast", "-o", "out.json"],

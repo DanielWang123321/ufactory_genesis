@@ -1,7 +1,7 @@
 """xArm6 representative subprocess smoke for public example entry points.
 
 Five-robot physical CLI evidence belongs in ``project-check sdk-sim`` (parallel by IP).
-Real-robot release evidence uses ``project-check hardware --inventory`` (or individual CLIs).
+Real-robot release evidence uses ``project-check hardware --devices`` (or individual CLIs).
 """
 
 from __future__ import annotations

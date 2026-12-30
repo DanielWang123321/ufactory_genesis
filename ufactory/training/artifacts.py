@@ -368,14 +368,14 @@ def write_checkpoint_manifest(
     return target
 
 
-def write_artifact_inventory(
+def write_checkpoint_index(
     path: str | Path,
     *,
     training_config: Mapping[str, Any],
     checkpoints: list[Path],
     selected_checkpoint: Path | None = None,
 ) -> Path:
-    """Write the complete resolved config and deterministic checkpoint inventory."""
+    """Write the complete resolved config and deterministic checkpoint index."""
 
     body = {
         "format_version": 1,

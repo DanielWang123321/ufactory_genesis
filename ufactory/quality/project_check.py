@@ -559,7 +559,7 @@ class ProjectCheck:
             ),
         )
 
-    def _run_inventory_command(
+    def _run_device_command(
         self,
         name: str,
         command: list[str],
@@ -572,7 +572,7 @@ class ProjectCheck:
         return result
 
     @staticmethod
-    def _extract_inventory_ips(row: dict[str, Any], commands: Sequence[Sequence[str]]) -> set[str]:
+    def _extract_device_ips(row: dict[str, Any], commands: Sequence[Sequence[str]]) -> set[str]:
         ips: set[str] = set()
         raw_ip = row.get("ip")
         if isinstance(raw_ip, str) and raw_ip.strip():
@@ -594,17 +594,17 @@ class ProjectCheck:
                 idx += 1
         return ips
 
-    def _inventory(self, path: Path | None, mode: str, *, confirm_real: bool) -> None:
+    def _run_device_checks(self, path: Path | None, mode: str, *, confirm_real: bool) -> None:
         if path is None or not path.is_file():
-            self.incomplete(f"{mode}-inventory", "an operator-maintained --inventory YAML is required")
+            self.incomplete(f"{mode}-devices", "an operator-maintained --devices YAML is required")
             return
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict) or data.get("format_version") != 1:
-            self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason="invalid inventory format"))
+            self.results.append(CheckResult(f"{mode}-devices", "FAIL", 0.0, reason="invalid devices format"))
             return
         robots = data.get("robots")
         if not isinstance(robots, list):
-            self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason="robots must be a list"))
+            self.results.append(CheckResult(f"{mode}-devices", "FAIL", 0.0, reason="robots must be a list"))
             return
         by_key: dict[str, dict[str, Any]] = {}
         duplicate_keys: list[str] = []
@@ -618,7 +618,7 @@ class ProjectCheck:
         if duplicate_keys:
             self.results.append(
                 CheckResult(
-                    f"{mode}-inventory",
+                    f"{mode}-devices",
                     "FAIL",
                     0.0,
                     reason=f"duplicate robot_key entries: {sorted(set(duplicate_keys))}",
@@ -627,7 +627,7 @@ class ProjectCheck:
             return
         missing = sorted(set(ROBOT_KEYS) - set(by_key))
         if missing:
-            self.results.append(CheckResult(f"{mode}-inventory", "FAIL", 0.0, reason=f"missing robots: {missing}"))
+            self.results.append(CheckResult(f"{mode}-devices", "FAIL", 0.0, reason=f"missing robots: {missing}"))
             return
         if mode == "hardware" and not confirm_real:
             self.results.append(CheckResult("hardware-confirmation", "FAIL", 0.0, reason="--confirm-real is required"))
@@ -643,12 +643,12 @@ class ProjectCheck:
             row = by_key[key]
             serial = str(row.get("serial_number", "")).strip()
             if len(serial) < 8 or serial == "REQUIRED":
-                self.incomplete(f"{mode}-{key}-identity", "inventory requires the complete robot serial number")
+                self.incomplete(f"{mode}-{key}-identity", "devices file requires the complete robot serial number")
                 continue
             serial_owners.setdefault(serial.upper(), []).append(key)
             commands = row.get(f"{mode}_commands")
             if not isinstance(commands, list) or not commands:
-                self.incomplete(f"{mode}-{key}", "inventory has no approved command matrix")
+                self.incomplete(f"{mode}-{key}", "devices file has no approved command matrix")
                 continue
             normalized: list[list[str]] = []
             invalid = False
@@ -661,7 +661,7 @@ class ProjectCheck:
                     break
                 normalized.append(list(command))
             if not invalid:
-                for ip in self._extract_inventory_ips(row, normalized):
+                for ip in self._extract_device_ips(row, normalized):
                     ip_owners.setdefault(ip, []).append(key)
                 jobs.append((key, serial, normalized))
 
@@ -675,7 +675,7 @@ class ProjectCheck:
         if conflicts:
             self.results.append(
                 CheckResult(
-                    f"{mode}-inventory-conflict",
+                    f"{mode}-device-conflict",
                     "FAIL",
                     0.0,
                     reason="; ".join(conflicts),
@@ -704,7 +704,7 @@ class ProjectCheck:
                         )
                     )
                     continue
-                res = self._run_inventory_command(
+                res = self._run_device_command(
                     cmd_name,
                     command,
                     robot_key=key,
@@ -722,9 +722,9 @@ class ProjectCheck:
                 self.results.extend(future.result())
 
         # Stable report order: robot key then command index.
-        inventory_prefix = f"{mode}-"
-        inventory_results = [item for item in self.results if item.name.startswith(inventory_prefix)]
-        other_results = [item for item in self.results if not item.name.startswith(inventory_prefix)]
+        device_prefix = f"{mode}-"
+        device_results = [item for item in self.results if item.name.startswith(device_prefix)]
+        other_results = [item for item in self.results if not item.name.startswith(device_prefix)]
 
         def _sort_key(result: CheckResult) -> tuple[str, int]:
             match = re.fullmatch(rf"{re.escape(mode)}-(.+)-(\d+)", result.name)
@@ -732,7 +732,7 @@ class ProjectCheck:
                 return (result.name, 0)
             return (match.group(1), int(match.group(2)))
 
-        self.results = other_results + sorted(inventory_results, key=_sort_key)
+        self.results = other_results + sorted(device_results, key=_sort_key)
 
     def _find_reusable_report(
         self,
@@ -1078,7 +1078,7 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         help="project-check JSON reports (evidence-summary mode)",
     )
-    parser.add_argument("--inventory", type=Path)
+    parser.add_argument("--devices", type=Path)
     parser.add_argument("--confirm-real", action="store_true")
     parser.add_argument("--version")
     parser.add_argument("--dist-dir", type=Path, help="pre-built dist directory to verify (packaging mode)")
@@ -1106,7 +1106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.output is None:
             parser.error("evidence-summary requires -o/--output")
         if (
-            args.inventory is not None
+            args.devices is not None
             or args.confirm_real
             or args.version is not None
             or args.dist_dir is not None
@@ -1130,9 +1130,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif args.mode == "deep":
         check.deep()
     elif args.mode == "sdk-sim":
-        check._inventory(args.inventory, "sdk-sim", confirm_real=False)
+        check._run_device_checks(args.devices, "sdk-sim", confirm_real=False)
     elif args.mode == "hardware":
-        check._inventory(args.inventory, "hardware", confirm_real=args.confirm_real)
+        check._run_device_checks(args.devices, "hardware", confirm_real=args.confirm_real)
     elif args.mode == "packaging":
         check.packaging(dist_dir=args.dist_dir, no_isolation=args.no_isolation)
     else:

@@ -10,7 +10,7 @@ Do not disclose a suspected vulnerability in a public issue when it could enable
 
 ## Trust boundaries
 
-- Treat YAML, URDF, external checkpoints, SDK feedback and inventory commands as untrusted.
+- Treat YAML, URDF, external checkpoints, SDK feedback and `--devices` command lists as untrusted.
 - Public RL entries require a hashed `config.yaml` and `*.checkpoint_manifest.json` (plus any declared `*.vec_normalize.json`) and validate format, hashes, and task contracts before deserialization. **RSL-RL** (`.pt`) loads weights via `torch.load(..., weights_only=True)`; **Stable-Baselines3** (`.zip`) loads allowlisted algorithms (`PPO`, `SAC`, `TD3`, `A2C`, `DDPG`) via SB3's native `algo_cls.load()` (normalization stats use pickle-free JSON, while `.zip` metadata deserialization can invoke `cloudpickle`). Manifest hashes catch corruption, config mismatch, and post-export tampering, not a malicious checkpoint paired with a forged manifest from an untrusted source — load SB3 `.zip` checkpoints only from trusted sources and never bypass manifest checks.
 - The public tree does not ship a legacy pickle migration CLI. If a private checkout still contains one, use it only when `--trusted-input` truthfully applies.
 - Never weaken `ApprovedProgram` binding, collision checks, complete-serial calibration binding, or explicit real-motion confirmation.

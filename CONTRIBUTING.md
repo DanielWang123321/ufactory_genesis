@@ -49,8 +49,8 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 |------|---------|------|
 | **fast** (default for PRs / daily) | `project-check fast` | Seconds to ~1 min; parallelized via `pytest-xdist` on CPU |
 | **sim** (pre-release GPU) | `project-check sim` | Reuses clean same-commit `fast` (or runs `fast`) + `-m "gpu and not slow and not integration and not display and not hardware"`; minutes |
-| **sdk-sim** | `project-check sdk-sim --inventory <yaml>` | Five-robot cabinet evidence |
-| **hardware** | `project-check hardware --inventory <yaml> --confirm-real` | Real robot acceptance |
+| **sdk-sim** | `project-check sdk-sim --devices <yaml>` | Five-robot cabinet evidence |
+| **hardware** | `project-check hardware --devices <yaml> --confirm-real` | Real robot acceptance |
 | **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
 | **release** | `project-check release --version X.Y.Z` | Requires a clean worktree (`git.dirty == false`). Reuses or runs clean same-commit `fast` + `packaging`, verifies clean PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep` — exact commit or earlier commit differing only in `EVIDENCE_CARRY_PATH_PREFIXES`), and runs lock `pip-audit` (`--no-deps`, parallel with snapshot) |
 | **deep** (release evidence) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |
@@ -67,8 +67,8 @@ project-check sim
 project-check deep
 # equivalent: pytest -m "(slow or integration or display) and not hardware"
 
-# Hardware acceptance via inventory (template: assets/configs/quality/hardware_inventory.example.yaml):
-# project-check hardware --inventory path/to/hardware_inventory.yaml --confirm-real
+# Hardware acceptance via device list (template: assets/configs/quality/hardware_devices.example.yaml):
+# project-check hardware --devices path/to/hardware_devices.yaml --confirm-real
 #
 # Standalone read-only controller FK/IK checks (no motor enable or controller setting writes):
 python examples/kinematics/verify_fk.py --robot xarm6 --ip 192.168.1.xx
@@ -77,7 +77,7 @@ python examples/kinematics/verify_ik.py --robot lite6 --ip 192.168.1.xx
 
 Every real-robot entry point (`dynamics-hardware-check`, `dynamics-sim-collision-check`, `observe-hold-current`, FK/IK verification, pick-place and packaging `sdk-sim`/`real`) compares the controller-reported model with `--robot` before sending any command and refuses a mismatch.
 
-**Parallelism boundary:** `sdk-sim` / `hardware` inventory runs **one worker per `robot_key`** (commands within each robot run serially; the scheduler does not parse or deduplicate IP addresses, so maintainers must verify that distinct robot entries in the inventory point to distinct controller IPs). In-process `@gpu` multi-robot matrices stay **serial** on a single GPU (Genesis one owner per process; 8GB VRAM). Five-robot CLI smoke is **not** re-run in `deep`; use `sdk-sim`.
+**Parallelism boundary:** `sdk-sim` / `hardware` device checks run **one worker per `robot_key`** (commands within each robot run serially; distinct robot entries in `--devices` must point to distinct serial numbers and controller IPs, which the runner enforces before starting motion). In-process `@gpu` multi-robot matrices stay **serial** on a single GPU (Genesis one owner per process; 8GB VRAM). Five-robot CLI smoke is **not** re-run in `deep`; use `sdk-sim`.
 
 Online real-policy deployment, random-action real modes, and the `ufactory.deploy` package were removed in v0.2.7; see [SECURITY.md](SECURITY.md).
 
@@ -85,7 +85,7 @@ Online real-policy deployment, random-action real modes, and the `ufactory.deplo
 
 | Marker | Meaning |
 |--------|---------|
-| `hardware` | Reserved marker for pytest tests requiring a real UFACTORY robot or xArm SDK (`XARM_IP`); current real-robot acceptance runs via `project-check hardware --inventory ... --confirm-real`, and standalone read-only FK/IK checks use `examples/kinematics/verify_fk.py` / `verify_ik.py` |
+| `hardware` | Reserved marker for pytest tests requiring a real UFACTORY robot or xArm SDK (`XARM_IP`); current real-robot acceptance runs via `project-check hardware --devices ... --confirm-real`, and standalone read-only FK/IK checks use `examples/kinematics/verify_fk.py` / `verify_ik.py` |
 | `gpu` | In-process Genesis GPU simulation |
 | `integration` | Subprocess smoke tests (`examples/` public entries); xArm6 representative + cheap `--print-config` |
 | `display` | Visual subprocess dry-run (`DISPLAY` required) |

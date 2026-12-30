@@ -12,7 +12,7 @@ from ufactory.training import (
     load_training_config,
     validate_and_load_rsl_checkpoint,
     validate_checkpoint_artifacts,
-    write_artifact_inventory,
+    write_checkpoint_index,
     write_checkpoint_manifest,
     write_run_provenance,
     write_training_config,
@@ -200,7 +200,7 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
     assert called is False
 
 
-def test_artifact_inventory_contains_resolved_config_and_checkpoint_hash(tmp_path: Path):
+def test_checkpoint_index_contains_resolved_config_and_checkpoint_hash(tmp_path: Path):
     config_path = tmp_path / "config.yaml"
     write_training_config(
         config_path,
@@ -219,19 +219,19 @@ def test_artifact_inventory_contains_resolved_config_and_checkpoint_hash(tmp_pat
     checkpoint = tmp_path / "model_0.pt"
     checkpoint.write_bytes(b"checkpoint integrity fixture")
     artifact = load_training_config(config_path)
-    output = write_artifact_inventory(
+    output = write_checkpoint_index(
         tmp_path / "evaluation_artifacts.yaml",
         training_config=artifact,
         checkpoints=[checkpoint],
         selected_checkpoint=checkpoint,
     )
 
-    inventory = yaml.safe_load(output.read_text(encoding="utf-8"))
-    assert inventory["format_version"] == 1
-    assert inventory["training_config"] == artifact
-    assert inventory["selected_checkpoint"] == "model_0.pt"
-    assert inventory["checkpoints"][0]["file"] == "model_0.pt"
-    assert len(inventory["checkpoints"][0]["sha256"]) == 64
+    ckpt_index = yaml.safe_load(output.read_text(encoding="utf-8"))
+    assert ckpt_index["format_version"] == 1
+    assert ckpt_index["training_config"] == artifact
+    assert ckpt_index["selected_checkpoint"] == "model_0.pt"
+    assert ckpt_index["checkpoints"][0]["file"] == "model_0.pt"
+    assert len(ckpt_index["checkpoints"][0]["sha256"]) == 64
 
 
 def test_run_provenance_records_quadrants_runtime_version(tmp_path: Path) -> None:
