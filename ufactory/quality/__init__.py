@@ -1,1 +1,1 @@
-"""Local quality and release checks."""
+"""Local quality and packaging checks."""

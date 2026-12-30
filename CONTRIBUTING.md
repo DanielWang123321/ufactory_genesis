@@ -52,9 +52,7 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 | **sdk-sim** | `project-check sdk-sim --devices <yaml>` | Five-robot cabinet evidence |
 | **hardware** | `project-check hardware --devices <yaml> --confirm-real` | Real robot acceptance |
 | **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
-| **release** | `project-check release --version X.Y.Z` | Requires a clean worktree (`git.dirty == false`). Reuses or runs clean same-commit `fast` + `packaging`, verifies clean PASS evidence (`sim`, `sdk-sim`, `hardware`, `deep` — exact commit or earlier commit differing only in `EVIDENCE_CARRY_PATH_PREFIXES`), and runs lock `pip-audit` (`--no-deps`, parallel with snapshot) |
-| **deep** (release evidence) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |
-| **evidence-summary** | `project-check evidence-summary <reports...> -o <out>` | Build a sanitized GitHub Release attachment from local reports |
+| **deep** (heavy suite) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |
 
 ```bash
 # Daily / before push
@@ -63,7 +61,7 @@ project-check fast
 # Pre-release GPU (excludes @pytest.mark.slow)
 project-check sim
 
-# Deep regression; release requires a clean worktree and clean PASS evidence (`fast` and `packaging` must match the release commit; `sim`/`sdk-sim`/`hardware`/`deep` may reuse an earlier commit when only `EVIDENCE_CARRY_PATH_PREFIXES` docs changed)
+# Deep regression (slow / integration / display, excluding hardware)
 project-check deep
 # equivalent: pytest -m "(slow or integration or display) and not hardware"
 
@@ -107,7 +105,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/kinematics/` | `ufactory.kinematics` | `test_arm_controller_pose_ik.py`, `test_kinematics_sn.py`, `test_orientation.py`, `test_strict_calibration.py` |
 | `tests/manipulation/` | `ufactory.manipulation` | `test_commands.py`, `test_packaging_drop.py` |
 | `tests/quality/` | `ufactory.quality`, docs, layering | `test_docs_consistency.py`, `test_layering_rules.py`, `test_packaging_readiness.py` |
-| `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py`, `test_baseline_snapshot.py` |
+| `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
 | `tests/safety/` | `ufactory.safety` | `test_gate_failures.py`, `test_models.py`, `test_mujoco_mimic_joints.py` |
 | `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_executors.py` |
 | `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_contract.py` |
@@ -117,8 +115,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 - Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
 - `tests/cli/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
-- `tests/robots/test_baseline_snapshot.py` — byte-level baseline of every runtime configuration and composed URDF (`tests/robots/fixtures/baseline_snapshot.json`). Refactors keep it unchanged; for an intended change, regenerate with `UFACTORY_UPDATE_BASELINE=1 pytest tests/robots/test_baseline_snapshot.py` and review the diff
-- `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, `ROADMAP.md` root exports
+- `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, capability tables, privacy scan, dynamics report version
 - `tests/dynamics/test_dynamics_*.py` — dynamics validation helpers and regressions
 
 ## Code Style
@@ -156,7 +153,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/hardware/` | xArm SDK/session helpers, hold-current observation, and lazy real-camera adapters (`RealSense`, `Orbbec`, `ZED`) |
 | `ufactory/kinematics/` | Calibration, pure-NumPy SO(3)/RPY orientation helpers, and Genesis FK/IK validation |
 | `ufactory/manipulation/`, `ufactory/trajectory/` | Trajectory planning/checking/execution and reusable task helpers |
-| `ufactory/quality/` | Local `project-check` reports, packaging checks, and sanitized release-evidence summaries |
+| `ufactory/quality/` | Local `project-check` reports and packaging checks |
 | `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
 | `ufactory/safety/` | `SafetyGate`, `ApprovedProgram`, Cartesian clearance checks, MuJoCo collision backend, and `sdk-sim` validation |
 | `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |

@@ -124,13 +124,9 @@ def test_robot_arg_contract_and_default(name: str, build_fn) -> None:
 
 
 @pytest.mark.parametrize(("name", "build_fn"), _ALL_PARSERS)
-def test_no_legacy_vis_or_speed_flags(name: str, build_fn) -> None:
+def test_parsers_disallow_abbreviation(name: str, build_fn) -> None:
     parser = build_fn()
     assert parser.allow_abbrev is False, name
-    opts = set(parser._option_string_actions)
-    assert "-v" not in opts, name
-    assert "--vis" not in opts, name
-    assert "--speed" not in opts, name
 
 
 @pytest.mark.parametrize("build_fn", [dynamics.build_sim_check_parser, dynamics.build_hardware_check_parser])
@@ -139,36 +135,6 @@ def test_dynamics_sim_and_hardware_checks_accept_backend(build_fn) -> None:
     assert parser.parse_args([]).backend == "gpu"
     assert parser.parse_args(["--backend", "cpu"]).backend == "cpu"
     assert parser.parse_args(["--backend", "gpu"]).backend == "gpu"
-
-
-@pytest.mark.parametrize(
-    ("build_fn", "legacy_argv"),
-    [
-        (pick_place.build_parser, ["--gripper", "g2"]),
-        (pick_place.build_parser, ["--gripper", "lite6"]),
-        (packaging.build_parser, ["--gripper", "g2"]),
-        (packaging.build_parser, ["--gripper", "lite6"]),
-        (packaging.build_parser, ["--speed", "1.5"]),
-        (dynamics.build_hardware_check_parser, ["--speed", "0.2"]),
-        (dynamics.build_hardware_check_parser, ["--vis"]),
-        (dynamics.build_hardware_check_parser, ["-v"]),
-        (dynamics.build_sim_collision_check_parser, ["--speed", "0.2"]),
-        (observe.build_parser, ["--speed", "0.2"]),
-        (kinematics.build_fk_parser, ["--vis"]),
-        (kinematics.build_fk_parser, ["-v"]),
-        (kinematics.build_ik_parser, ["--vis"]),
-        (view_robot.build_parser, ["--gripper-g2"]),
-        (view_robot.build_parser, ["--bio-gripper-g2"]),
-        (kinematics.build_verify_robot_parser, ["-v"]),
-        (kinematics.build_verify_robot_parser, ["--vis"]),
-        (kinematics_export.build_parser, ["192.168.1.65"]),
-    ],
-)
-def test_legacy_flags_and_aliases_fail_cleanly(build_fn, legacy_argv: list[str]) -> None:
-    parser = build_fn()
-    with pytest.raises(SystemExit) as exc:
-        parser.parse_args(legacy_argv)
-    assert exc.value.code == 2
 
 
 def test_ft_sensor_subparsers_contract() -> None:

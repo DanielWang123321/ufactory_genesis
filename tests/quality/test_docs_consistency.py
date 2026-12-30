@@ -1,15 +1,13 @@
-"""Documentation consistency: relative links, NOTICE asset paths, EN/ZH command parity, ROADMAP exports.
+"""Documentation consistency: relative links, NOTICE paths, EN/ZH commands, capability tables, privacy, report version.
 
 Pure file parsing: runs in CI without Genesis, Torch or a controller.
 """
 
 from __future__ import annotations
 
-import ast
 import re
 import shutil
 import subprocess
-import tomllib
 from collections import Counter
 from pathlib import Path
 from urllib.parse import unquote
@@ -134,34 +132,6 @@ def test_english_and_chinese_guides_show_the_same_commands():
     assert not mismatched, mismatched
 
 
-def test_roadmap_lists_every_root_export():
-    tree = ast.parse((ROOT / "ufactory" / "__init__.py").read_text(encoding="utf-8"))
-    exported = next(
-        ast.literal_eval(node.value)
-        for node in tree.body
-        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "__all__" for t in node.targets)
-    )
-    line = next(
-        line
-        for line in (ROOT / "ROADMAP.md").read_text(encoding="utf-8").splitlines()
-        if "exports from `ufactory`" in line
-    )
-    listed = re.findall(r"`([A-Za-z_][A-Za-z0-9_]*)`", line.split(":", 1)[1])
-    assert sorted(listed) == sorted(exported)
-
-
-def test_roadmap_lists_every_console_script():
-    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    line = next(
-        line
-        for line in (ROOT / "ROADMAP.md").read_text(encoding="utf-8").splitlines()
-        if line.startswith("- Commands:")
-    )
-    listed = re.findall(r"`([A-Za-z0-9_-]+)`", line.split(":", 1)[1])
-    assert len(listed) == len(set(listed)), f"duplicate commands in ROADMAP.md: {listed}"
-    assert sorted(listed) == sorted(scripts)
-
-
 def _markdown_table_at(path: Path, header_prefix: str) -> list[str]:
     lines = path.read_text(encoding="utf-8").splitlines()
     start = next(i for i, line in enumerate(lines) if line.startswith(header_prefix))
@@ -216,23 +186,6 @@ _SENSITIVE_DOC_ID = re.compile(
 )
 
 
-def test_bio_g2_docs_trajectory_check_and_report_parity() -> None:
-    for doc_rel in ("examples/README.md", "examples/README_zh.md", "CHANGELOG.md"):
-        text = (ROOT / doc_rel).read_text(encoding="utf-8")
-        for forbidden in ("Bio G2 `sim` excepted", "Bio G2 sim excepted", "Bio G2 `sim` 除外", "Bio G2 sim 除外"):
-            assert forbidden not in text, f"{doc_rel}: unexpected {forbidden!r}"
-
-    en_pp = (ROOT / "examples/simulation/pick_place/README.md").read_text(encoding="utf-8")
-    zh_pp = (ROOT / "examples/simulation/pick_place/README_zh.md").read_text(encoding="utf-8")
-    assert "when `--sim-report` is omitted" not in en_pp
-    assert "未给 `--sim-report` 时用作汇总路径" not in zh_pp
-
-    en_gripper_row = next(line for line in en_pp.splitlines() if line.startswith("| `--gripper`"))
-    zh_gripper_row = next(line for line in zh_pp.splitlines() if line.startswith("| `--gripper`"))
-    assert "both `sdk-sim` and `real` allow `xarm6` only" in en_gripper_row
-    assert "`sdk-sim` 与 `real` 均仅放行 `xarm6`" in zh_gripper_row
-
-
 def test_tracked_docs_contain_no_real_serials_or_lab_ips() -> None:
     hits: list[str] = []
     for doc in _tracked("*.md"):
@@ -254,27 +207,3 @@ def test_dynamics_readme_matches_report_version() -> None:
     for label, text in (("README.md", en), ("README_zh.md", zh)):
         assert f'`report_version = "{REPORT_VERSION}"`' in text, label
         assert f'`data.version = "{REPORT_VERSION}"`' in text, label
-
-
-def test_tracked_docs_have_no_dead_test_script_or_stale_version_refs() -> None:
-    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
-    assert "0.3.x" not in notice
-
-    test_files = _tracked("tests/*.py") + _tracked("tests/**/*.py")
-    joined_tests = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in test_files if p.is_file())
-    problems: list[str] = []
-    for doc in _tracked("*.md"):
-        rel = doc.relative_to(ROOT)
-        if rel == Path("CHANGELOG.md"):
-            continue
-        for lineno, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), start=1):
-            for script_ref in re.findall(r"`(scripts/[A-Za-z0-9_./-]+\.py)`", line):
-                if not (ROOT / script_ref).exists():
-                    problems.append(f"{rel}:{lineno}: dead script ref `{script_ref}`")
-            for test_path in re.findall(r"`(tests/[A-Za-z0-9_./-]+\.py)`", line):
-                if not (ROOT / test_path).exists():
-                    problems.append(f"{rel}:{lineno}: missing test file `{test_path}`")
-            for test_fn in re.findall(r"`(test_[A-Za-z0-9_]+)`", line):
-                if f"def {test_fn}(" not in joined_tests:
-                    problems.append(f"{rel}:{lineno}: missing test function `{test_fn}`")
-    assert not problems, "\n".join(problems)

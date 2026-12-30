@@ -8,7 +8,7 @@
 
 `ufactory` 库、内置 URDF/网格资产与非仓库运维类命令行入口可直接从 [PyPI](https://pypi.org/project/ufactory-genesis/) 安装（先预装 `torch>=2.8`，再执行 `pip install ufactory-genesis`；运行时缓存自动写入 `~/.cache/ufactory_genesis`）。使用 wheel 安装时存在以下限制：
 
-- `project-check` 除 `evidence-summary` 外，其余全部模式（`fast`、`sim`、`sdk-sim`、`hardware`、`packaging`、`release`、`deep`）均需要完整源码仓库。
+- `project-check` 全部模式（`fast`、`sim`、`sdk-sim`、`hardware`、`packaging`、`deep`）均需要完整源码仓库。
 - `ufactory-gen-kinematics-params` 在 wheel 安装下应传入 `--output-dir <可写目录>`，避免尝试写入只读的 `site-packages` 内置资产目录。
 - 运行 `examples/` 脚本或使用未打包进轮子的第三方相机 CAD 网格（`gemini_305`、`zed_x_nano`）同样需要克隆源码仓库安装：
 

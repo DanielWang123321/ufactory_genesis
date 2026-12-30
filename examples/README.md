@@ -8,7 +8,7 @@ Validated with Python 3.12/3.13/3.14 and Genesis World 1.7.0, the minimum Genesi
 
 The `ufactory` library, bundled URDF/mesh assets, and non-repo console scripts can be installed directly from [PyPI](https://pypi.org/project/ufactory-genesis/) (`pip install ufactory-genesis` after pre-installing `torch>=2.8`; runtime caches write to `~/.cache/ufactory_genesis`). Note the following wheel limitations:
 
-- `project-check` requires a full source checkout for every mode except `evidence-summary`.
+- `project-check` requires a full source checkout for all modes (`fast`, `sim`, `sdk-sim`, `hardware`, `packaging`, `deep`).
 - When running `ufactory-gen-kinematics-params` from a wheel install, pass `--output-dir <writable-dir>` so exported calibration YAML does not attempt to write inside `site-packages`.
 - Running the `examples/` scripts below or using excluded vendor CAD camera meshes (`gemini_305`, `zed_x_nano`) also requires a source checkout:
 

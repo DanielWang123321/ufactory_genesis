@@ -15,4 +15,4 @@ Current commands, example directories and `ufactory` root exports are listed bel
 
 ## Out of scope for public CI
 
-Public CI covers the **fast** CPU check (Python 3.12–3.14) and the **packaging** build/clean-venv check (Python 3.13). Full GPU matrices and real-robot acceptance stay on maintainer machines (`project-check sim` / `sdk-sim` / `hardware` / `deep`); sanitized evidence summaries may attach to GitHub Releases.
+Public CI covers the **fast** CPU check (Python 3.12–3.14) and the **packaging** build/clean-venv check (Python 3.13). Full GPU matrices and real-robot acceptance stay on maintainer machines (`project-check sim` / `sdk-sim` / `hardware` / `deep`).

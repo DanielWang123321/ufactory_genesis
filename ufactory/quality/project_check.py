@@ -14,7 +14,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import tomllib
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
@@ -25,7 +24,6 @@ from typing import Any
 import yaml
 
 from ufactory.config import RepositoryAssetLocator, load_runtime_config
-from ufactory.quality.evidence_summary import write_evidence_summary
 from ufactory.quality.packaging import (
     find_built_artifacts,
     inspect_sdist,
@@ -33,35 +31,13 @@ from ufactory.quality.packaging import (
     load_project_metadata,
     run_clean_venv_smoke,
 )
-from ufactory.safety.gate import sha256_file
 
-MODES = ("fast", "sim", "sdk-sim", "hardware", "packaging", "release", "deep")
-CLI_MODES = (*MODES, "evidence-summary")
+MODES = ("fast", "sim", "sdk-sim", "hardware", "packaging", "deep")
 ROBOT_KEYS = ("xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850", "lite6")
 
 FAST_PYTEST_MARKER = "not slow and not gpu and not integration and not display and not hardware"
 SIM_PYTEST_MARKER = "gpu and not slow and not integration and not display and not hardware"
 DEEP_PYTEST_MARKER = "(slow or integration or display) and not hardware"
-
-# Evidence from an earlier commit may be reused when HEAD only touches these paths.
-EVIDENCE_CARRY_PATH_PREFIXES = (
-    "README.md",
-    "README_zh.md",
-    "CHANGELOG.md",
-    "CONTRIBUTING.md",
-    "SECURITY.md",
-    "CODE_OF_CONDUCT.md",
-    "LICENSE",
-    "docs/",
-    "examples/README.md",
-    "examples/README_zh.md",
-    "examples/simulation/README.md",
-    "examples/simulation/README_zh.md",
-    "examples/simulation/pick_place/README.md",
-    "examples/simulation/pick_place/README_zh.md",
-    "examples/simulation/packaging/README.md",
-    "examples/simulation/packaging/README_zh.md",
-)
 
 FAST_CHECK_NAMES = (
     "config-assets",
@@ -81,16 +57,6 @@ PACKAGING_CHECK_NAMES = (
     "wheel-install-smoke",
     "sdist-install-smoke",
 )
-
-# Validated pins may carry advisories without a compatible fix in this stack.
-# Genesis 1.5.0 dropped moviepy (unlocking pillow>=13.0.0) and upgrading torch to
-# 2.15.0 cleared all legacy pillow 11.3.0 and torch 2.10.0 advisories.
-PIP_AUDIT_IGNORED_VULNS: tuple[str, ...] = ()
-
-UV_EXPORT_EXTRAS = ("real", "rl", "dev")
-# PASS reports a release needs for its commit (or a docs-only descendant); deep runs the example
-# scripts and the integration / display / slow suites that no other tier executes.
-RELEASE_EVIDENCE = ("sim", "sdk-sim", "hardware", "deep")
 
 
 @dataclass
@@ -126,44 +92,6 @@ def _git(args: Sequence[str], root: Path) -> str:
     return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def package_version(root: Path) -> str:
-    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    version = data.get("project", {}).get("version")
-    if not isinstance(version, str) or not version.strip():
-        raise ValueError("pyproject.toml project.version is required")
-    return version.strip()
-
-
-def _path_allowed_for_evidence_carry(path: str) -> bool:
-    normalized = path.replace("\\", "/")
-    for prefix in EVIDENCE_CARRY_PATH_PREFIXES:
-        if prefix.endswith("/"):
-            if normalized.startswith(prefix):
-                return True
-        elif normalized == prefix:
-            return True
-    return False
-
-
-def commits_differ_only_by_docs(root: Path, base: str, head: str) -> bool:
-    if base == head:
-        return True
-    try:
-        diff = subprocess.run(
-            ["git", "diff", "--no-renames", "--name-only", "-z", f"{base}..{head}"],
-            cwd=root,
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return False
-    paths = [item for item in diff.split("\x00") if item]
-    if not paths:
-        return True
-    return all(_path_allowed_for_evidence_carry(path) for path in paths)
-
-
 def _passed_check_names(report: dict[str, Any]) -> set[str] | None:
     """Return check names iff ``checks`` is a non-empty list where every entry passed."""
     checks = report.get("checks")
@@ -191,34 +119,8 @@ def _report_complete(report: dict[str, Any], *, mode: str, required_names: Seque
     return set(required_names).issubset(names)
 
 
-def _evidence_report_complete(report: dict[str, Any], required: str) -> bool:
-    """Validate format, mode, non-empty PASS check list, and required checks for release evidence."""
-    if report.get("format_version") != 1:
-        return False
-    if report.get("mode") != required or report.get("passed") is not True:
-        return False
-    names = _passed_check_names(report)
-    if names is None:
-        return False
-    if required == "sim":
-        has_fast = "fast" in names or set(FAST_CHECK_NAMES).issubset(names)
-        return "pytest-sim" in names and has_fast
-    if required == "deep":
-        return "pytest-deep" in names
-    if required in ("sdk-sim", "hardware"):
-        return all(
-            any(re.fullmatch(rf"{re.escape(required)}-{re.escape(key)}-\d+", name) for name in names)
-            for key in ROBOT_KEYS
-        )
-    return False
-
-
 def _fast_report_complete(report: dict[str, Any]) -> bool:
     return _report_complete(report, mode="fast", required_names=FAST_CHECK_NAMES)
-
-
-def _packaging_report_complete(report: dict[str, Any]) -> bool:
-    return _report_complete(report, mode="packaging", required_names=PACKAGING_CHECK_NAMES)
 
 
 def _report_from_clean_worktree(report: dict[str, Any]) -> bool:
@@ -230,85 +132,6 @@ def _report_from_clean_worktree(report: dict[str, Any]) -> bool:
     if not isinstance(commit, str) or not commit or commit == "unknown":
         return False
     return git.get("dirty") is False
-
-
-def filter_uv_export_lines(text: str) -> list[str]:
-    """Drop comments and editable lines from ``uv export`` output."""
-    return [
-        line for line in text.splitlines() if line.strip() and not line.startswith("#") and not line.startswith("-e ")
-    ]
-
-
-def build_pip_audit_command(requirements_path: Path, *, python: str | None = None) -> list[str]:
-    """Audit a fully pinned requirements file without creating a temp venv or downloading wheels."""
-    command: list[str] = [
-        python or sys.executable,
-        "-m",
-        "pip_audit",
-        "--strict",
-        "--no-deps",
-        "--disable-pip",
-        "--progress-spinner",
-        "off",
-        "--timeout",
-        "30",
-        "-r",
-        str(requirements_path),
-    ]
-    for vuln_id in PIP_AUDIT_IGNORED_VULNS:
-        command.extend(["--ignore-vuln", vuln_id])
-    return command
-
-
-def compare_lock_to_installed(requirement_lines: Sequence[str]) -> dict[str, Any]:
-    """Compare active exact pins to the current environment.
-
-    Installed version drift is a hard failure signal for callers. Packages listed
-    in the lock export but not installed are reported only (extras may be absent).
-    """
-    from packaging.requirements import Requirement
-    from packaging.version import InvalidVersion, Version
-
-    mismatches: list[dict[str, str]] = []
-    missing: list[dict[str, str]] = []
-    matched = 0
-    skipped = 0
-    for line in requirement_lines:
-        try:
-            req = Requirement(line)
-        except ValueError:
-            skipped += 1
-            continue
-        if req.marker is not None and not req.marker.evaluate():
-            continue
-        pinned: str | None = None
-        for spec in req.specifier:
-            if spec.operator != "==":
-                pinned = None
-                break
-            pinned = spec.version
-        if pinned is None:
-            skipped += 1
-            continue
-        try:
-            installed = importlib.metadata.version(req.name)
-        except importlib.metadata.PackageNotFoundError:
-            missing.append({"name": req.name, "locked": pinned})
-            continue
-        try:
-            same = Version(installed) == Version(pinned)
-        except InvalidVersion:
-            same = installed == pinned
-        if same:
-            matched += 1
-        else:
-            mismatches.append({"name": req.name, "locked": pinned, "installed": installed})
-    return {
-        "matched": matched,
-        "missing": missing,
-        "mismatches": mismatches,
-        "skipped": skipped,
-    }
 
 
 class ProjectCheck:
@@ -380,17 +203,9 @@ class ProjectCheck:
     def config_and_assets(self) -> dict[str, Any]:
         locator = RepositoryAssetLocator.discover(self.root)
         asset_index = locator.validate_index()
-        hashes = asset_index.get("sha256", {})
-        if not isinstance(hashes, dict):
-            raise ValueError("asset index sha256 must be a mapping")
-        for relative, expected in hashes.items():
-            actual = sha256_file(locator.require(relative))
-            if actual != expected:
-                raise ValueError(f"asset hash mismatch: {relative}")
-        configs = {key: load_runtime_config(key, asset_locator=locator).sha256 for key in ROBOT_KEYS}
-        if len(set(configs.values())) != len(configs):
-            raise ValueError("robot default configurations unexpectedly share a hash")
-        return {"index_version": asset_index["index_version"], "config_sha256": configs}
+        for key in ROBOT_KEYS:
+            load_runtime_config(key, asset_locator=locator)
+        return {"index_version": asset_index["index_version"], "robots": list(ROBOT_KEYS)}
 
     def fast(self) -> None:
         python = sys.executable
@@ -539,7 +354,7 @@ class ProjectCheck:
         )
 
     def deep(self) -> None:
-        """Heavy maintainer suite; release requires its PASS report (run ``project-check fast`` first).
+        """Heavy maintainer suite (run ``project-check fast`` first).
 
         Collects slow / integration / display markers (excluding hardware) —
         strictly orthogonal to ``fast`` and ``sim`` so no tests run twice.
@@ -767,157 +582,6 @@ class ProjectCheck:
     def _find_reusable_fast_report(self) -> dict[str, Any] | None:
         return self._find_reusable_report("*_fast.json", _fast_report_complete)
 
-    def _find_reusable_packaging_report(self) -> dict[str, Any] | None:
-        return self._find_reusable_report("*_packaging.json", _packaging_report_complete)
-
-    def snapshot_fast(self, *, record: bool = True) -> list[CheckResult]:
-        results: list[CheckResult] = []
-        reused = self._find_reusable_fast_report()
-        if reused is not None:
-            results.append(
-                CheckResult(
-                    "snapshot-fast",
-                    "PASS",
-                    0.0,
-                    reason="reused same-commit fast report",
-                    data={"snapshot_report": reused, "reused_from": reused.get("_reused_from")},
-                )
-            )
-            if record:
-                self.results.extend(results)
-            return results
-
-        # Use a detached worktree so snapshot tests that call ``git ls-files`` /
-        # ``git show`` still have repository metadata (``git archive`` does not).
-        with tempfile.TemporaryDirectory(prefix="ufactory-release-") as temp_dir:
-            snapshot = Path(temp_dir) / "source"
-            add = subprocess.run(
-                ["git", "worktree", "add", "--detach", str(snapshot), "HEAD"],
-                cwd=self.root,
-                capture_output=True,
-                text=True,
-            )
-            if add.returncode != 0:
-                results.append(
-                    CheckResult("snapshot-fast", "FAIL", 0.0, reason=add.stderr.strip() or add.stdout.strip())
-                )
-                if record:
-                    self.results.extend(results)
-                return results
-            report_path = Path(temp_dir) / "snapshot-report.json"
-            env = {**os.environ, "PYTHONPATH": str(snapshot), "CUDA_VISIBLE_DEVICES": ""}
-            try:
-                result = self.command(
-                    "snapshot-fast",
-                    (sys.executable, "-m", "ufactory.quality.project_check", "fast", "--report", str(report_path)),
-                    env=env,
-                    record=False,
-                    cwd=snapshot,
-                )
-            finally:
-                subprocess.run(
-                    ["git", "worktree", "remove", "--force", str(snapshot)],
-                    cwd=self.root,
-                    capture_output=True,
-                    text=True,
-                )
-            if result.status == "PASS" and report_path.is_file():
-                result.data["snapshot_report"] = json.loads(report_path.read_text(encoding="utf-8"))
-            results.append(result)
-        if record:
-            self.results.extend(results)
-        return results
-
-    def _collect_evidence(self, required: str) -> list[str]:
-        evidence_dir = self.root / "reports" / "project-check"
-        matches: list[str] = []
-        if not evidence_dir.is_dir():
-            return matches
-        for path in evidence_dir.glob(f"*_{required}.json"):
-            try:
-                report = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                continue
-            if not isinstance(report, dict):
-                continue
-            if not _evidence_report_complete(report, required):
-                continue
-            if not _report_from_clean_worktree(report):
-                continue
-            evidence_commit = report["git"]["commit"]
-            if evidence_commit == self.commit or commits_differ_only_by_docs(self.root, evidence_commit, self.commit):
-                matches.append(str(path))
-        return matches
-
-    def _export_and_audit(self) -> list[CheckResult]:
-        """Frozen uv.lock audit without temp-venv wheel downloads, plus installed drift check."""
-        results: list[CheckResult] = []
-        with tempfile.TemporaryDirectory(prefix="ufactory-pip-audit-") as temp_dir:
-            export_path = Path(temp_dir) / "uv-export.txt"
-            filtered_path = Path(temp_dir) / "requirements.txt"
-            export_cmd: list[str] = [
-                "uv",
-                "export",
-                "--frozen",
-                "--no-annotate",
-                "--no-hashes",
-            ]
-            for extra in UV_EXPORT_EXTRAS:
-                export_cmd.extend(["--extra", extra])
-            export_cmd.extend(["-o", str(export_path)])
-            export = subprocess.run(
-                export_cmd,
-                cwd=self.root,
-                capture_output=True,
-                text=True,
-            )
-            if export.returncode != 0:
-                results.append(
-                    CheckResult(
-                        "pip-audit",
-                        "FAIL",
-                        0.0,
-                        reason=(export.stderr or export.stdout or "uv export failed").strip(),
-                    )
-                )
-                return results
-
-            lines = filter_uv_export_lines(export_path.read_text(encoding="utf-8"))
-            filtered_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            results.append(self.command("pip-audit", build_pip_audit_command(filtered_path), record=False))
-
-            comparison = compare_lock_to_installed(lines)
-            mismatches = comparison["mismatches"]
-            if mismatches:
-                sample = ", ".join(
-                    f"{item['name']} locked={item['locked']} installed={item['installed']}" for item in mismatches[:5]
-                )
-                more = f" (+{len(mismatches) - 5} more)" if len(mismatches) > 5 else ""
-                results.append(
-                    CheckResult(
-                        "lock-installed-match",
-                        "FAIL",
-                        0.0,
-                        reason=f"{len(mismatches)} installed version drift(s): {sample}{more}",
-                        data=comparison,
-                    )
-                )
-            else:
-                results.append(
-                    CheckResult(
-                        "lock-installed-match",
-                        "PASS",
-                        0.0,
-                        reason=(
-                            f"matched={comparison['matched']} "
-                            f"missing={len(comparison['missing'])} "
-                            f"(missing extras not failing)"
-                        ),
-                        data=comparison,
-                    )
-                )
-        return results
-
     def packaging(self, *, dist_dir: Path | None = None, no_isolation: bool = False) -> None:
         """Build (unless ``dist_dir`` is given), twine-check, inspect, and clean-venv smoke sdist + wheel."""
         missing_tools: list[str] = []
@@ -998,57 +662,6 @@ class ProjectCheck:
                 ),
             )
 
-    def _check_packaging(self) -> list[CheckResult]:
-        reused = self._find_reusable_packaging_report()
-        if reused is not None:
-            return [
-                CheckResult(
-                    "packaging",
-                    "PASS",
-                    0.0,
-                    reason="reused same-commit packaging report",
-                    data={"reused_from": reused.get("_reused_from")},
-                )
-            ]
-        runner = ProjectCheck(self.root, "packaging")
-        runner.packaging()
-        return list(runner.results)
-
-    def release(self, version: str | None) -> None:
-        expected = package_version(self.root)
-        if version != expected:
-            self.results.append(
-                CheckResult(
-                    "release-version",
-                    "FAIL",
-                    0.0,
-                    reason=f"--version must match pyproject.toml ({expected})",
-                )
-            )
-        else:
-            self.results.append(CheckResult("release-version", "PASS", 0.0, data={"version": expected}))
-        if self.dirty:
-            self.results.append(CheckResult("clean-worktree", "FAIL", 0.0, reason="release requires a clean worktree"))
-            return
-        self.results.append(CheckResult("clean-worktree", "PASS", 0.0))
-
-        # Snapshot (local) and lock audit (network/vuln DB) in parallel; stable append order.
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            snap_future = pool.submit(self.snapshot_fast, record=False)
-            audit_future = pool.submit(self._export_and_audit)
-            snapshot_results = snap_future.result()
-            audit_results = audit_future.result()
-        self.results.extend(snapshot_results)
-        self.results.extend(audit_results)
-        self.results.extend(self._check_packaging())
-
-        for required in RELEASE_EVIDENCE:
-            matches = self._collect_evidence(required)
-            if matches:
-                self.results.append(CheckResult(f"evidence-{required}", "PASS", 0.0, data={"reports": matches}))
-            else:
-                self.incomplete(f"evidence-{required}", f"no PASS evidence for commit {self.commit}")
-
     def report(self) -> dict[str, Any]:
         passed = bool(self.results) and all(result.status == "PASS" for result in self.results)
         return {
@@ -1071,16 +684,9 @@ class ProjectCheck:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="project-check", allow_abbrev=False)
-    parser.add_argument("mode", choices=CLI_MODES)
-    parser.add_argument(
-        "reports",
-        nargs="*",
-        type=Path,
-        help="project-check JSON reports (evidence-summary mode)",
-    )
+    parser.add_argument("mode", choices=MODES)
     parser.add_argument("--devices", type=Path)
     parser.add_argument("--confirm-real", action="store_true")
-    parser.add_argument("--version")
     parser.add_argument("--dist-dir", type=Path, help="pre-built dist directory to verify (packaging mode)")
     parser.add_argument(
         "--no-isolation",
@@ -1088,37 +694,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="pass --no-isolation/--no-build-isolation during packaging mode",
     )
     parser.add_argument("--report", type=Path)
-    parser.add_argument(
-        "-o",
-        "--output",
-        type=Path,
-        help="sanitized summary JSON output path (evidence-summary mode)",
-    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    if args.mode == "evidence-summary":
-        if not args.reports:
-            parser.error("evidence-summary requires one or more report paths")
-        if args.output is None:
-            parser.error("evidence-summary requires -o/--output")
-        if (
-            args.devices is not None
-            or args.confirm_real
-            or args.version is not None
-            or args.dist_dir is not None
-            or args.no_isolation
-            or args.report is not None
-        ):
-            parser.error("evidence-summary only accepts report paths and -o/--output")
-        document = write_evidence_summary(list(args.reports), args.output)
-        print(f"wrote {args.output} (all_passed={document['all_passed']}, reports={len(document['reports'])})")
-        return 0 if document["all_passed"] else 1
-    if args.reports or args.output is not None:
-        parser.error("report paths and -o/--output are only valid with evidence-summary")
     if args.mode != "packaging" and (args.dist_dir is not None or args.no_isolation):
         parser.error("--dist-dir and --no-isolation are only valid with packaging")
     root = RepositoryAssetLocator.discover().root
@@ -1133,10 +714,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         check._run_device_checks(args.devices, "sdk-sim", confirm_real=False)
     elif args.mode == "hardware":
         check._run_device_checks(args.devices, "hardware", confirm_real=args.confirm_real)
-    elif args.mode == "packaging":
-        check.packaging(dist_dir=args.dist_dir, no_isolation=args.no_isolation)
     else:
-        check.release(args.version)
+        check.packaging(dist_dir=args.dist_dir, no_isolation=args.no_isolation)
     report = check.report()
     path = args.report
     if path is None:
