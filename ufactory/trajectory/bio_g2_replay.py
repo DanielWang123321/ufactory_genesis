@@ -1941,7 +1941,7 @@ class BioG2SimContext:
 
     backend: str = "gpu"
     headless: bool = True
-    preflight_sha256: str | None = None
+    checked_program_sha256: str | None = None
     has_ft_sensor: bool = False
     ft_sensor: str | None = None
 
@@ -2347,10 +2347,10 @@ def replay_bio_g2(
     if ft_sensor == "":
         ft_sensor = None
     has_ft_sensor = bool(getattr(ctx, "has_ft_sensor", False) or ft_sensor is not None)
-    preflight_sha256 = getattr(ctx, "preflight_sha256", None)
+    checked_sha256 = getattr(ctx, "checked_program_sha256", None)
     actual_sha256 = program_sha256(program)
-    if preflight_sha256 is not None and actual_sha256 != str(preflight_sha256):
-        raise ExecutionRejected("Bio G2 program changed after preflight")
+    if checked_sha256 is not None and actual_sha256 != str(checked_sha256):
+        raise ExecutionRejected("Bio G2 program changed after trajectory check")
 
     resolved_csv = Path(csv_path) if csv_path is not None else None  # type: ignore[arg-type]
     resolved_report = Path(sim_report_path) if sim_report_path is not None else None  # type: ignore[arg-type]
@@ -2373,8 +2373,8 @@ def replay_bio_g2(
         run_kwargs["ft_sensor"] = ft_sensor
     summary = run_bio_g2_pick_place(**run_kwargs)
     summary["executed_program_sha256"] = actual_sha256
-    if preflight_sha256 is not None:
-        summary["preflight_program_sha256"] = str(preflight_sha256)
+    if checked_sha256 is not None:
+        summary["checked_program_sha256"] = str(checked_sha256)
     if resolved_report is not None:
         resolved_report.parent.mkdir(parents=True, exist_ok=True)
         resolved_report.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

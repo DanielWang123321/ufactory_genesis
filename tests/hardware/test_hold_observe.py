@@ -469,7 +469,7 @@ def test_observe_hold_current_direct_blocks_secondary_drift_with_real_session(mo
     _, arm = _setup_real_observe_stub(
         monkeypatch,
         [
-            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # preflight q1
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # path-check q1
             (0, ([math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0], [0.0] * 7, [1.0] * 7)),  # move_to q2 drift
         ],
     )
@@ -521,7 +521,7 @@ def test_observe_hold_current_chain_blocks_interstep_drift_with_real_session(mon
     _, arm = _setup_real_observe_stub(
         monkeypatch,
         [
-            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # preflight q1
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # path-check q1
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # step 0 move_to q2 == q1
             (0, ([*drifted_after_step0.tolist(), 0.0], [0.0] * 7, [1.0] * 7)),  # step 1 move_to q2 drifted
         ],
@@ -569,11 +569,11 @@ def test_observe_hold_current_blocks_return_home_secondary_drift_and_fails(monke
     _, arm = _setup_real_observe_stub(
         monkeypatch,
         [
-            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # preflight q1
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # path-check q1
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # observe_at_hold -> move_to q2
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # wait_until_settled
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # collect_hold_timeseries
-            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # return_home preflight q1
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # return_home path-check q1
             (0, ([math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0], [0.0] * 7, [1.0] * 7)),  # return_home move_to q2 drift
         ],
     )

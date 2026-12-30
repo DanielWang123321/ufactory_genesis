@@ -3,7 +3,7 @@ task:
   parameters:
     fixed_object_position_m: [0.200, 0.000, 0.015]
     # With the SN-calibrated URDF, Y=0.220 still clips finger2 on descend.
-    # Y=0.280 clears the full sampled preflight while keeping the fixed box size.
+    # Y=0.280 clears the full sampled trajectory check while keeping the fixed box size.
     fixed_target_position_m: [0.200, 0.280, 0.018]
     default_ee_position_m: [0.200, 0.000, 0.200]
     box_center_xy_m: [0.200, 0.280]

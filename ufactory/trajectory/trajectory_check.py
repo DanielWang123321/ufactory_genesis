@@ -1,4 +1,4 @@
-"""Application service joining runtime config, assets, and safety preflight/approval."""
+"""Application service joining runtime config, assets, and trajectory checking/approval."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ufactory.config import ResolvedRuntimeConfig, discover_asset_store
 from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.safety import CollisionBackend, KinematicsBackend, PreflightReport, SafetyGate
+from ufactory.safety import CollisionBackend, KinematicsBackend, SafetyGate, TrajectoryCheckReport
 from ufactory.safety.gate import sha256_file
 from ufactory.trajectory.segments import Program
 
@@ -72,7 +72,7 @@ def create_safety_gate(
     )
 
 
-def preflight_program(
+def check_trajectory(
     program: Program,
     config: ResolvedRuntimeConfig,
     *,
@@ -82,7 +82,7 @@ def preflight_program(
     calibration_sha256: str,
     scene_sha256: str,
     urdf_path: str | Path | None = None,
-) -> PreflightReport:
+) -> TrajectoryCheckReport:
     """Return the full report; issue approval separately through the same SafetyGate."""
 
     gate = create_safety_gate(
@@ -93,4 +93,4 @@ def preflight_program(
         scene_sha256=scene_sha256,
         urdf_path=urdf_path,
     )
-    return gate.preflight(program, executor=executor)
+    return gate.check_trajectory(program, executor=executor)

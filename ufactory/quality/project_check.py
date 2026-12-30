@@ -453,7 +453,7 @@ class ProjectCheck:
                 "ufactory/trajectory/planner.py",
                 "ufactory/trajectory/validation.py",
                 "ufactory/trajectory/execution.py",
-                "ufactory/trajectory/preflight.py",
+                "ufactory/trajectory/trajectory_check.py",
                 "ufactory/trajectory/bio_g2_frames.py",
                 "ufactory/trajectory/g2_confirmation.py",
                 "ufactory/simulation/bio_g2_workstation.py",

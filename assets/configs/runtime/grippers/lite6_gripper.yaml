@@ -21,7 +21,7 @@ gripper:
   closed_loop: false
   allowed_contact_links: [uflite_finger1, uflite_finger2]
   # Genesis physics only: the finger-root boxes (URDF collision index 0; index 1 is the pad) meet when the gripper
-  # closes fully, so contact between them is disabled. Safety preflight skips every pair below the flange anyway.
+  # closes fully, so contact between them is disabled. Trajectory collision checks skip every pair below the flange anyway.
   excluded_geometry_pairs: [[uflite_finger1_0, uflite_finger2_0]]
   grasp_table_clearance_m: 0.006
   grasp_height_extra_m: 0.015

@@ -1,6 +1,6 @@
 """Parts fixed to the flange never collide with each other over the full gripper stroke, except by design.
 
-Safety preflight skips every pair inside the flange subtree (flange link, camera stand, cameras, end effector;
+Trajectory collision checks skip every pair inside the flange subtree (flange link, camera stand, cameras, end effector;
 ``MujocoCollisionBackend(tool_root_link=...)``): their relative poses depend only on the gripper drive, never on
 the arm trajectory. This test is the check that replaces it: for every end-effector / accessory combination it sweeps
 the single independent drive joint over its full URDF range and allows only the designed contacts.

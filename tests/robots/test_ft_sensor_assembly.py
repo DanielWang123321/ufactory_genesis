@@ -450,7 +450,7 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
 def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
     from ufactory.config import ConfigError, discover_asset_store, load_runtime_config
     from ufactory.manipulation.commands import model_and_hashes
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     store = discover_asset_store()
     profile = get_robot_profile("xarm6_1305")

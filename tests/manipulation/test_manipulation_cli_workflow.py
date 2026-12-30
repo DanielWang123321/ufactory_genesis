@@ -91,7 +91,7 @@ def _prepare_cli_env(
     tcp_offset: np.ndarray | None = None,
     device_type: int = 6,
     serial: str = "XI130606XXXXXX",
-    preflight_override: bool | None = None,
+    trajectory_check_override: bool | None = None,
     fail_on_servo_angle_j: bool = False,
     drift_after_sdk_sim: bool = False,
     fail_on_execute_sample: int | None = None,
@@ -154,20 +154,22 @@ def _prepare_cli_env(
     def _wrapped_gate(*args: Any, **kwargs: Any) -> Any:
         events.append("cli.create_safety_gate")
         gate = real_create_gate(*args, **kwargs)
-        if preflight_override is not None:
-            orig_preflight = gate.preflight
+        if trajectory_check_override is not None:
+            orig_check = gate.check_trajectory
 
-            def _preflight(program: Any, *, executor: str) -> Any:
-                rep = orig_preflight(program, executor=executor)
-                if preflight_override:
+            def _check_trajectory(program: Any, *, executor: str) -> Any:
+                rep = orig_check(program, executor=executor)
+                if trajectory_check_override:
                     return replace(rep, passed=True, violations=())
                 return replace(
                     rep,
                     passed=False,
-                    violations=(SafetyViolation(ViolationType.CLEARANCE, "descend", "injected preflight failure"),),
+                    violations=(
+                        SafetyViolation(ViolationType.CLEARANCE, "descend", "injected trajectory check failure"),
+                    ),
                 )
 
-            monkeypatch.setattr(gate, "preflight", _preflight)
+            monkeypatch.setattr(gate, "check_trajectory", _check_trajectory)
         orig_approve = gate.approve
 
         def _approve(*a: Any, **kw: Any) -> Any:
@@ -372,7 +374,7 @@ def test_cli_real_mode_call_order_with_and_without_visual(
 
 
 @pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
-def test_cli_preflight_fail_stops_before_tcp_and_disconnects(
+def test_cli_trajectory_check_fail_stops_before_tcp_and_disconnects(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     cli_name: str,
@@ -383,7 +385,7 @@ def test_cli_preflight_fail_stops_before_tcp_and_disconnects(
         cli_name=cli_name,
         robot="xarm6",
         events=events,
-        preflight_override=False,
+        trajectory_check_override=False,
     )
     rc = module.main(
         [
@@ -575,7 +577,7 @@ def test_cli_execute_real_exception_shuts_down_gripper_closes_mirror_and_disconn
 
 @pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
-def test_cli_preposition_preflight_failure_records_zero_displacements(
+def test_cli_preposition_trajectory_check_failure_records_zero_displacements(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     cli_name: str,
@@ -743,8 +745,8 @@ def test_workflow_servo_j_preposition_drift_blocks_preposition_and_updates_repor
         read_q,
     )
     from ufactory.trajectory.execution import execute_real
-    from ufactory.trajectory.preflight import create_safety_gate
     from ufactory.trajectory.segments import Program, Segment
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     monkeypatch.setattr("ufactory.hardware.transport.time.monotonic_ns", _FastStepClock().monotonic_ns)
     config = load_runtime_config("xarm6")

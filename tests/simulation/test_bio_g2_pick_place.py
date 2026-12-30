@@ -621,7 +621,7 @@ def test_substeps_default_and_config_override(monkeypatch, tmp_path):
         "run_bio_g2_pick_place",
         lambda **kwargs: seen.append(kwargs) or {"passed": True, "metrics": {}},
     )
-    report_path = tmp_path / "preflight.json"
+    report_path = tmp_path / "trajectory_check.json"
     sim_report_path = tmp_path / "sim.json"
     assert (
         pick_place_cli.main(
@@ -872,7 +872,7 @@ def test_bio_cli_accepts_four_robots_and_passes_safety_gate(monkeypatch, robot, 
     monkeypatch.setattr(
         pick_place, "run_bio_g2_pick_place", lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}
     )
-    report_path = tmp_path / f"{robot}_{executor}_preflight.json"
+    report_path = tmp_path / f"{robot}_{executor}_trajectory_check.json"
     assert (
         cli_module.main(
             [

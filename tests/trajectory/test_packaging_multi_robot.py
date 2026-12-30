@@ -14,7 +14,7 @@ from ufactory.manipulation.packaging import (
     packaging_scene_sha256,
 )
 from ufactory.robots.runtime import get_robot_runtime_profile
-from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_gate
 
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 G2_ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850")
@@ -144,7 +144,7 @@ def test_packaging_scene_hash_covers_effective_gripper_configuration() -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize("robot", ROBOTS)
-def test_servo_cartesian_packaging_preflight_passes_for_all_robots(robot: str) -> None:
+def test_servo_cartesian_packaging_trajectory_check_passes_for_all_robots(robot: str) -> None:
     config = load_runtime_config(robot, task="packaging_showcase")
     urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
     kinematics, collision = _backends(config, urdf)
@@ -158,7 +158,7 @@ def test_servo_cartesian_packaging_preflight_passes_for_all_robots(robot: str) -
         urdf_path=urdf,
     )
 
-    report = gate.preflight(program, executor="servo_cartesian")
+    report = gate.check_trajectory(program, executor="servo_cartesian")
 
     assert report.passed, [violation.message for violation in report.violations[:10]]
 
@@ -213,7 +213,7 @@ def test_packaging_sdk_report_name_is_robot_specific() -> None:
     assert _sdk_evidence_path(None, "xarm6") == Path("reports/sdk_sim_xarm6_packaging.json")
     assert _sdk_evidence_path(None, "lite6") == Path("reports/sdk_sim_lite6_packaging.json")
     explicit = Path("reports/custom.json")
-    # The --report file keeps the preflight result; SDK evidence goes beside it.
+    # The --report file keeps the trajectory check result; SDK evidence goes beside it.
     assert _sdk_evidence_path(explicit, "lite6") == Path("reports/custom_sdk_sim.json")
 
 
@@ -371,7 +371,7 @@ def test_multi_robot_packaging_physics_one_cycle(robot: str) -> None:
 
 
 @pytest.mark.parametrize("gripper", ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140"))
-def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_preflight(gripper: str) -> None:
+def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_trajectory_check(gripper: str) -> None:
     base_config = load_runtime_config("xarm6", gripper=gripper, task="packaging_showcase")
     ft_config = load_runtime_config(
         "xarm6",
@@ -400,7 +400,7 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_preflight(gr
         scene_sha256=packaging_scene_sha256(ft_config),
         urdf_path=urdf,
     )
-    report = gate.preflight(program, executor="servo_cartesian")
+    report = gate.check_trajectory(program, executor="servo_cartesian")
     assert report.passed, [violation.message for violation in report.violations[:10]]
     assert report.violations == ()
 

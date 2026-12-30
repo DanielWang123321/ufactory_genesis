@@ -1,4 +1,4 @@
-"""Config overlay, mode gates, and offline dry-run preflight for vacuum_gripper in pick_place."""
+"""Config overlay, mode gates, and offline dry-run trajectory checks for vacuum_gripper in pick_place."""
 
 from __future__ import annotations
 

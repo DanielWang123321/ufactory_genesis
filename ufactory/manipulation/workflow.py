@@ -23,12 +23,12 @@ from ufactory.manipulation.commands import (
     plan_preposition_program,
     prepare_real_gripper_sender,
     prime_first_movej_sample,
-    print_preflight_complete,
-    print_preflight_start,
-    print_preflight_violation_summary,
     print_real_execution_summary,
     print_sdk_sim_failures,
     print_summary,
+    print_trajectory_check_complete,
+    print_trajectory_check_start,
+    print_violation_summary,
     read_q,
     sdk_evidence_path,
     sdk_sim_feedback,
@@ -40,7 +40,7 @@ from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_
 from ufactory.safety import validate_sdk_simulation
 from ufactory.safety.gate import program_sha256
 from ufactory.trajectory.execution import ExecutionBindings, execute_real, stop_with_fault_report
-from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_gate
 from ufactory.types import FloatArray
 
 _WORKFLOW_MODES = frozenset({"dry-run", "sdk-sim", "real"})
@@ -114,9 +114,9 @@ class ManipulationWorkflowHooks:
     validate_robot_identity: Callable[[Any, Any, str], None] = validate_robot_identity
     model_and_hashes: Callable[[Any, Path | None, str | None], tuple[Path, str, str]] = model_and_hashes
     create_safety_gate: Callable[..., Any] = create_safety_gate
-    print_preflight_start: Callable[[Any, Any], None] = print_preflight_start
-    print_preflight_complete: Callable[[Any], None] = print_preflight_complete
-    print_preflight_violation_summary: Callable[[Any, Path | None], None] = print_preflight_violation_summary
+    print_trajectory_check_start: Callable[[Any, Any], None] = print_trajectory_check_start
+    print_trajectory_check_complete: Callable[[Any], None] = print_trajectory_check_complete
+    print_violation_summary: Callable[[Any, Path | None], None] = print_violation_summary
     write_json: Callable[[Path | None, Any], None] = write_json
     read_tcp_offset: Callable[[Any], FloatArray] = read_tcp_offset
     check_controller_tcp_offset: Callable[..., Any] = check_controller_tcp_offset
@@ -305,7 +305,7 @@ def _approve_and_execute_real(
     transport: Any,
     gate: Any,
     program: Any,
-    preflight: Any,
+    check_report: Any,
     evidence: Any,
     kinematics: Any,
     urdf: Path,
@@ -315,24 +315,24 @@ def _approve_and_execute_real(
     q_home: FloatArray | None,
     expected_start_q: FloatArray,
     preposition_plan: PrepositionPlan | None,
-    preposition_preflight: Any,
+    preposition_check: Any,
     on_preposition_error: Callable[[str], None] | None = None,
 ) -> int:
     # Defense in depth: verify explicit real confirmation immediately before approval.
     if not request.confirm_real:
         raise RuntimeError("real motion requires --confirm-real")
-    if preposition_plan is not None and preposition_plan.program is not None and preposition_preflight is not None:
-        if hooks.program_sha256(preposition_plan.program) != preposition_preflight.program_sha256:
-            raise RuntimeError("preposition program changed after preflight")
+    if preposition_plan is not None and preposition_plan.program is not None and preposition_check is not None:
+        if hooks.program_sha256(preposition_plan.program) != preposition_check.program_sha256:
+            raise RuntimeError("preposition program changed after trajectory check")
     config = request.config
     approved = gate.approve(
         program,
-        preflight,
+        check_report,
         expected_serial_number=serial,
         sdk_evidence=evidence,
     )
     print(
-        "[hardware] preflight and approval complete; --confirm-real permits start prepositioning",
+        "[hardware] trajectory check and approval complete; --confirm-real permits start prepositioning",
         flush=True,
     )
     try:
@@ -466,7 +466,7 @@ def run_manipulation_workflow(
     request: ManipulationWorkflowRequest,
     hooks: ManipulationWorkflowHooks,
 ) -> int:
-    """Execute the shared connect → preflight → TCP → SDK sim → approve → real pipeline."""
+    """Execute the shared connect → trajectory check → TCP → SDK sim → approve → real pipeline."""
 
     _validate_request(request)
     config = request.config
@@ -474,7 +474,7 @@ def run_manipulation_workflow(
 
     arm: Any = None
     serial: str | None = None
-    preflight: Any = None
+    check_report: Any = None
     report_payload: dict[str, Any] | None = None
     report_written = False
 
@@ -496,7 +496,7 @@ def run_manipulation_workflow(
             serial = hooks.get_robot_sn(arm)
             hooks.validate_robot_identity(arm, config, serial)
             print(
-                "[hardware] identity verified; motion remains disabled until preflight PASS",
+                "[hardware] identity verified; motion remains disabled until trajectory_check PASS",
                 flush=True,
             )
 
@@ -514,22 +514,22 @@ def run_manipulation_workflow(
             scene_sha256=scene_hash,
             urdf_path=urdf,
         )
-        hooks.print_preflight_start(program, config)
-        preflight = gate.preflight(program, executor=request.executor)
-        print(f"program_sha256={preflight.program_sha256}")
-        print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
-        hooks.print_preflight_complete(preflight)
-        if not preflight.passed:
-            hooks.write_json(request.report, preflight.to_dict())
+        hooks.print_trajectory_check_start(program, config)
+        check_report = gate.check_trajectory(program, executor=request.executor)
+        print(f"program_sha256={check_report.program_sha256}")
+        print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
+        hooks.print_trajectory_check_complete(check_report)
+        if not check_report.passed:
+            hooks.write_json(request.report, check_report.to_dict())
             report_written = True
-            hooks.print_preflight_violation_summary(preflight, request.report)
+            hooks.print_violation_summary(check_report, request.report)
             return 1
         if request.mode == "dry-run":
-            hooks.write_json(request.report, preflight.to_dict())
+            hooks.write_json(request.report, check_report.to_dict())
             report_written = True
             return 0
         if request.mode == "sdk-sim":
-            hooks.write_json(request.report, preflight.to_dict())
+            hooks.write_json(request.report, check_report.to_dict())
             report_written = True
 
         assert arm is not None and serial is not None
@@ -562,7 +562,7 @@ def run_manipulation_workflow(
             return q_stream, stgs, None
 
         preposition_plan: PrepositionPlan | None = None
-        preposition_preflight: Any = None
+        preposition_check: Any = None
         if request.mode == "sdk-sim":
             shadow, stages, shadow_drives = _extract_shadow(program)
             start_q: FloatArray = shadow[0].copy()
@@ -578,8 +578,8 @@ def run_manipulation_workflow(
                 home_xyz_m=home_xyz,
             )
             if preposition_plan.program is not None:
-                preposition_preflight = gate.preflight(preposition_plan.program, executor=request.executor)
-                if preposition_preflight.passed and request.executor == "servo_cartesian":
+                preposition_check = gate.check_trajectory(preposition_plan.program, executor=request.executor)
+                if preposition_check.passed and request.executor == "servo_cartesian":
                     prep_shadow, _ = gate.shadow_joint_stream(preposition_plan.program)
                     start_q = prep_shadow[-1].copy()
                 else:
@@ -587,9 +587,9 @@ def run_manipulation_workflow(
             else:
                 start_q = np.asarray(preposition_plan.expected_start_q, dtype=np.float64).copy()
 
-            preposition_passed = True if preposition_preflight is None else bool(preposition_preflight.passed)
-            report_payload = dict(preflight.to_dict())
-            report_payload["passed"] = bool(preflight.passed and preposition_passed)
+            preposition_passed = True if preposition_check is None else bool(preposition_check.passed)
+            report_payload = dict(check_report.to_dict())
+            report_payload["passed"] = bool(check_report.passed and preposition_passed)
             report_payload["preposition"] = {
                 "required": bool(preposition_plan.required),
                 "executor": request.executor,
@@ -608,17 +608,17 @@ def run_manipulation_workflow(
                 "joint_mvacc_rad_s2": preposition_plan.joint_mvacc_rad_s2,
                 "cartesian_speed_mm_s": preposition_plan.cartesian_speed_mm_s,
                 "cartesian_mvacc_mm_s2": preposition_plan.cartesian_mvacc_mm_s2,
-                "program_sha256": None if preposition_preflight is None else preposition_preflight.program_sha256,
+                "program_sha256": None if preposition_check is None else preposition_check.program_sha256,
                 "passed": preposition_passed,
-                "preflight": None if preposition_preflight is None else preposition_preflight.to_dict(),
+                "trajectory_check": None if preposition_check is None else preposition_check.to_dict(),
             }
             hooks.write_json(request.report, report_payload)
             report_written = True
-            if preposition_preflight is not None:
-                print(f"preposition_program_sha256={preposition_preflight.program_sha256}")
-                print(f"preposition_preflight={'PASS' if preposition_preflight.passed else 'FAIL'}")
-                if not preposition_preflight.passed:
-                    hooks.print_preflight_violation_summary(preposition_preflight, request.report)
+            if preposition_check is not None:
+                print(f"preposition_program_sha256={preposition_check.program_sha256}")
+                print(f"preposition_check={'PASS' if preposition_check.passed else 'FAIL'}")
+                if not preposition_check.passed:
+                    hooks.print_violation_summary(preposition_check, request.report)
                     return 1
 
         evidence: Any = None
@@ -680,7 +680,7 @@ def run_manipulation_workflow(
                 raise RuntimeError(msg)
             drift = float(np.max(np.abs(raw_q[: config.robot.dof] - preposition_plan.measured_q)))
             if drift > float(request.max_start_drift_rad):
-                msg = "robot moved after preposition preflight; cannot prove preflighted start matches real run"
+                msg = "robot moved after preposition trajectory check; cannot prove checked start matches real run"
                 _record_preposition_failure(msg)
                 raise RuntimeError(msg)
 
@@ -692,7 +692,7 @@ def run_manipulation_workflow(
             transport=transport,
             gate=gate,
             program=program,
-            preflight=preflight,
+            check_report=check_report,
             evidence=evidence,
             kinematics=kinematics,
             urdf=urdf,
@@ -702,12 +702,12 @@ def run_manipulation_workflow(
             q_home=q_home,
             expected_start_q=start_q,
             preposition_plan=preposition_plan,
-            preposition_preflight=preposition_preflight,
+            preposition_check=preposition_check,
             on_preposition_error=_record_preposition_failure,
         )
     except BaseException:
-        if preflight is not None and not report_written:
-            hooks.write_json(request.report, preflight.to_dict())
+        if check_report is not None and not report_written:
+            hooks.write_json(request.report, check_report.to_dict())
         raise
     finally:
         if arm is not None and getattr(arm, "connected", False):

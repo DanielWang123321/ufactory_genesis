@@ -1,4 +1,4 @@
-"""Predictive, fail-closed safety preflight and approval for mixed trajectory programs."""
+"""Predictive, fail-closed trajectory safety checks and approval for mixed trajectory programs."""
 
 from __future__ import annotations
 
@@ -24,9 +24,9 @@ from ufactory.safety.interfaces import (
     KinematicsBackend,
 )
 from ufactory.safety.models import (
-    PreflightCheck,
-    PreflightReport,
+    SafetyCheckItem,
     SafetyViolation,
+    TrajectoryCheckReport,
     ViolationType,
 )
 from ufactory.safety.sdk_sim import (
@@ -250,7 +250,7 @@ class SafetyGate:
             return None, violations
         if self.kinematics is None and self.config.safety.require_kinematics:
             violations.append(
-                _violation(ViolationType.BACKEND_UNAVAILABLE, "preflight", "kinematics backend is required")
+                _violation(ViolationType.BACKEND_UNAVAILABLE, "trajectory_check", "kinematics backend is required")
             )
             return None, violations
         step_controller = self.kinematics if isinstance(self.kinematics, CartesianStepController) else None
@@ -259,7 +259,7 @@ class SafetyGate:
                 violations.append(
                     _violation(
                         ViolationType.BACKEND_UNAVAILABLE,
-                        "preflight",
+                        "trajectory_check",
                         "allow_approx_motion requires a CartesianStepController kinematics backend",
                     )
                 )
@@ -268,7 +268,7 @@ class SafetyGate:
                 violations.append(
                     _violation(
                         ViolationType.INVALID_INPUT,
-                        "preflight",
+                        "trajectory_check",
                         "controller allow_approx_motion does not match runtime configuration",
                     )
                 )
@@ -277,7 +277,7 @@ class SafetyGate:
             violations.append(
                 _violation(
                     ViolationType.INVALID_INPUT,
-                    "preflight",
+                    "trajectory_check",
                     "controller allow_approx_motion is enabled while runtime configuration disables it",
                 )
             )
@@ -593,10 +593,10 @@ class SafetyGate:
             for exemption in self.config.safety.exemptions
         )
 
-    def preflight(self, program: Program, *, executor: str) -> PreflightReport:
+    def check_trajectory(self, program: Program, *, executor: str) -> TrajectoryCheckReport:
         started = time.perf_counter_ns()
         violations: list[SafetyViolation] = []
-        checks: list[PreflightCheck] = []
+        checks: list[SafetyCheckItem] = []
         if executor not in {"servo_j", "servo_cartesian"}:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", f"unknown executor: {executor}"))
         if program.robot_key and program.robot_key != self.config.robot.key:
@@ -614,7 +614,7 @@ class SafetyGate:
         if not math.isfinite(rate) or rate <= 0.0:
             violations.append(_violation(ViolationType.INVALID_INPUT, "program", "rate must be finite and positive"))
             checks.append(
-                PreflightCheck(
+                SafetyCheckItem(
                     "timeline",
                     False,
                     0,
@@ -630,8 +630,8 @@ class SafetyGate:
             digest = hashlib.sha256(
                 f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:invalid rate".encode()
             ).hexdigest()
-            checks.append(PreflightCheck("total", False, 0, (time.perf_counter_ns() - started) / 1e6))
-            return PreflightReport(
+            checks.append(SafetyCheckItem("total", False, 0, (time.perf_counter_ns() - started) / 1e6))
+            return TrajectoryCheckReport(
                 format_version=1,
                 passed=False,
                 program_sha256=digest,
@@ -684,7 +684,7 @@ class SafetyGate:
                 f"max_rot_err={math.degrees(timeline.max_approx_orientation_error_rad):.3f} deg)"
             )
         checks.append(
-            PreflightCheck(
+            SafetyCheckItem(
                 "timeline",
                 timeline is not None and not build_violations,
                 0 if timeline is None else len(timeline.q_rad),
@@ -713,7 +713,7 @@ class SafetyGate:
                             )
                         )
             checks.append(
-                PreflightCheck(
+                SafetyCheckItem(
                     "joint_limits",
                     len(violations) == before,
                     len(timeline.q_rad),
@@ -739,7 +739,7 @@ class SafetyGate:
                         )
                     )
             checks.append(
-                PreflightCheck(
+                SafetyCheckItem(
                     "orientation",
                     len(violations) == before,
                     len(timeline.q_rad),
@@ -772,7 +772,7 @@ class SafetyGate:
                         )
                     )
             checks.append(
-                PreflightCheck(
+                SafetyCheckItem(
                     "workspace",
                     len(violations) == before,
                     len(timeline.q_rad),
@@ -842,7 +842,7 @@ class SafetyGate:
                 violations.append(_violation(ViolationType.INVALID_INPUT, "program", str(exc)))
                 details = {}
             checks.append(
-                PreflightCheck(
+                SafetyCheckItem(
                     "motion_limits",
                     len(violations) == before,
                     len(timeline.q_rad),
@@ -861,7 +861,9 @@ class SafetyGate:
             if self.collision is None:
                 if self.config.safety.require_collision:
                     violations.append(
-                        _violation(ViolationType.BACKEND_UNAVAILABLE, "preflight", "collision backend is required")
+                        _violation(
+                            ViolationType.BACKEND_UNAVAILABLE, "trajectory_check", "collision backend is required"
+                        )
                     )
             else:
                 for index, q in enumerate(timeline.q_rad):
@@ -915,7 +917,7 @@ class SafetyGate:
                                 )
                             )
             checks.append(
-                PreflightCheck(
+                SafetyCheckItem(
                     "collision",
                     len(violations) == before,
                     len(timeline.q_rad),
@@ -940,14 +942,14 @@ class SafetyGate:
                 f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:{exc}".encode()
             ).hexdigest()
         checks.append(
-            PreflightCheck(
+            SafetyCheckItem(
                 "total",
                 not violations,
                 0 if timeline is None else len(timeline.q_rad),
                 (time.perf_counter_ns() - started) / 1e6,
             )
         )
-        return PreflightReport(
+        return TrajectoryCheckReport(
             format_version=1,
             passed=not violations and all(check.passed for check in checks),
             program_sha256=digest,
@@ -997,7 +999,7 @@ class SafetyGate:
         """Fail-closed feedback check suitable for ``execute_real``.
 
         Full MuJoCo collision checks can take several milliseconds across trajectories
-        and may exceed a 50 Hz servo budget. Callers that already preflighted the
+        and may exceed a 50 Hz servo budget. Callers that already checked the
         approved timeline may pass ``include_collision=False`` for stream ticks.
         """
 
@@ -1062,7 +1064,7 @@ class SafetyGate:
     def approve(
         self,
         program: Program,
-        report: PreflightReport,
+        report: TrajectoryCheckReport,
         *,
         expected_serial_number: str,
         sdk_evidence: SdkSimulationEvidence | None = None,
@@ -1080,7 +1082,7 @@ class SafetyGate:
         if mismatches:
             raise ValueError(f"cannot approve: changed bindings: {', '.join(mismatches)}")
         if report.robot_key != self.config.robot.key or not report.passed:
-            raise ValueError("cannot approve a failed or cross-robot preflight")
+            raise ValueError("cannot approve a failed or cross-robot trajectory check")
         if not expected_serial_number.strip():
             raise ValueError("approval must bind a complete robot serial number")
         if report.executor == "servo_cartesian":
@@ -1112,7 +1114,7 @@ class SafetyGate:
             expected_dof=self.config.robot.dof,
         )
 
-    def approve_simulation(self, program: Program, report: PreflightReport) -> ApprovedProgram:
+    def approve_simulation(self, program: Program, report: TrajectoryCheckReport) -> ApprovedProgram:
         """Issue a hash-bound approval for offline simulation only.
 
         Firmware evidence remains mandatory in :meth:`approve` for hardware
@@ -1131,7 +1133,7 @@ class SafetyGate:
         if mismatches:
             raise ValueError(f"cannot approve simulation: changed bindings: {', '.join(mismatches)}")
         if report.robot_key != self.config.robot.key or not report.passed:
-            raise ValueError("cannot approve a failed or cross-robot simulation preflight")
+            raise ValueError("cannot approve a failed or cross-robot simulation trajectory check")
         return issue_approved_program(
             program,
             report,

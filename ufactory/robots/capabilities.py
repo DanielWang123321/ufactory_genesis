@@ -461,12 +461,12 @@ def render_robot_capability_table(lang: str = "en", *, root: Path | None = None)
     sep = ", " if lang == "en" else "、"
     if lang == "en":
         lines = [
-            "| Robot | End effectors | Camera stand compatibility | Sim & preflight | Real packaging |",
+            "| Robot | End effectors | Camera stand compatibility | Sim & trajectory check | Real packaging |",
             "|---|---|---|---|---|",
         ]
     else:
         lines = [
-            "| 机械臂 | 可用末端 | 相机支架适配 | 仿真与预检 | 真机装箱 |",
+            "| 机械臂 | 可用末端 | 相机支架适配 | 仿真与轨迹检查 | 真机装箱 |",
             "|---|---|---|---|---|",
         ]
     for robot_name in ROBOT_DISPLAY_ORDER:

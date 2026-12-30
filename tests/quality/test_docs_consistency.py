@@ -216,7 +216,7 @@ _SENSITIVE_DOC_ID = re.compile(
 )
 
 
-def test_bio_g2_docs_preflight_and_report_parity() -> None:
+def test_bio_g2_docs_trajectory_check_and_report_parity() -> None:
     for doc_rel in ("examples/README.md", "examples/README_zh.md", "CHANGELOG.md"):
         text = (ROOT / doc_rel).read_text(encoding="utf-8")
         for forbidden in ("Bio G2 `sim` excepted", "Bio G2 sim excepted", "Bio G2 `sim` 除外", "Bio G2 sim 除外"):

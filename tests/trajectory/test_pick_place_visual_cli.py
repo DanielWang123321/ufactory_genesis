@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from ufactory.cli import pick_place
-from ufactory.safety import PreflightCheck, SafetyViolation, ViolationType
+from ufactory.safety import SafetyCheckItem, SafetyViolation, ViolationType
 from ufactory.visualization.viewer import start_deferred_viewer
 
 
@@ -139,7 +139,7 @@ def test_visual_start_hold_must_be_non_negative(capsys):
     assert "--visual-start-hold-s must be non-negative" in err
 
 
-def test_preflight_failures_are_grouped_without_losing_counts(capsys):
+def test_trajectory_check_failures_are_grouped_without_losing_counts(capsys):
     violations = (
         SafetyViolation(
             ViolationType.CLEARANCE,
@@ -161,7 +161,7 @@ def test_preflight_failures_are_grouped_without_losing_counts(capsys):
         ),
         SafetyViolation(ViolationType.ACCELERATION, "program", "unsafe", actual=13.0, limit=12.0),
     )
-    pick_place._print_preflight_violation_summary(SimpleNamespace(violations=violations), None)
+    pick_place._print_violation_summary(SimpleNamespace(violations=violations), None)
     err = capsys.readouterr().err
     assert "total=3 groups=2" in err
     assert "finger/object count=2 samples=4-5 min_distance_m=0.003 threshold_m=0.005" in err
@@ -176,22 +176,22 @@ def test_preparation_progress_logs_include_samples_margin_and_timings(capsys):
     )
     program = SimpleNamespace(rate=50.0, segments=(segment,))
     config = SimpleNamespace(safety=SimpleNamespace(min_collision_distance_m=0.005))
-    preflight = SimpleNamespace(
+    check_report = SimpleNamespace(
         passed=True,
         checks=(
-            PreflightCheck("collision", True, 3, 625.0),
-            PreflightCheck("total", True, 3, 675.0),
+            SafetyCheckItem("collision", True, 3, 625.0),
+            SafetyCheckItem("total", True, 3, 675.0),
         ),
     )
 
     pick_place._print_ik_compile_complete(program, elapsed_s=7.25)
-    pick_place._print_preflight_start(program, config)
-    pick_place._print_preflight_complete(preflight)
+    pick_place._print_trajectory_check_start(program, config)
+    pick_place._print_trajectory_check_complete(check_report)
 
     assert capsys.readouterr().out.splitlines() == [
         "[ik-compile] complete samples=3 elapsed_s=7.25",
-        "[preflight] checking samples=3 collision_margin_mm=5.0...",
-        "[preflight] complete status=PASS collision_s=0.625 total_s=0.675",
+        "[trajectory-check] checking samples=3 collision_margin_mm=5.0...",
+        "[trajectory-check] complete status=PASS collision_s=0.625 total_s=0.675",
     ]
 
 
@@ -257,13 +257,13 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
         pick_place,
         "create_safety_gate",
         lambda *_args, **_kwargs: SimpleNamespace(
-            preflight=lambda _program, executor: SimpleNamespace(
+            check_trajectory=lambda _program, executor: SimpleNamespace(
                 passed=True,
                 violations=(),
                 program_sha256="p",
                 to_dict=lambda: {},
             ),
-            approve_simulation=lambda program, preflight: program,
+            approve_simulation=lambda program, check_report: program,
         ),
     )
 
@@ -320,12 +320,12 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
     monkeypatch.setattr(pick_place, "_write_json", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         pick_place,
-        "_print_preflight_start",
+        "_print_trajectory_check_start",
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr(
         pick_place,
-        "_print_preflight_complete",
+        "_print_trajectory_check_complete",
         lambda *_args, **_kwargs: None,
     )
 
@@ -400,13 +400,13 @@ def test_run_sim_rebinds_arm_controller_on_ik_ctx(monkeypatch, has_rebind):
         pick_place,
         "create_safety_gate",
         lambda *_args, **_kwargs: SimpleNamespace(
-            preflight=lambda _program, executor: SimpleNamespace(
+            check_trajectory=lambda _program, executor: SimpleNamespace(
                 passed=True,
                 violations=(),
                 program_sha256="p",
                 to_dict=lambda: {},
             ),
-            approve_simulation=lambda program, preflight: program,
+            approve_simulation=lambda program, check_report: program,
         ),
     )
 
@@ -443,8 +443,8 @@ def test_run_sim_rebinds_arm_controller_on_ik_ctx(monkeypatch, has_rebind):
         SimpleNamespace(replay_sim=lambda *_args, **_kwargs: None),
     )
     monkeypatch.setattr(pick_place, "_write_json", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pick_place, "_print_preflight_start", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pick_place, "_print_preflight_complete", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pick_place, "_print_trajectory_check_start", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pick_place, "_print_trajectory_check_complete", lambda *_args, **_kwargs: None)
 
     rc = pick_place.main(["--robot", "lite6", "--mode", "sim", "--executor", "servo_cartesian"])
     assert rc == 0

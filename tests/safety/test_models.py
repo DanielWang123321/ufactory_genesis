@@ -9,25 +9,25 @@ import ufactory.safety.clock as clock_module
 from ufactory.safety import (
     CollisionExemption,
     FaultClass,
-    PreflightCheck,
-    PreflightReport,
+    SafetyCheckItem,
     SafetyPolicy,
     SafetyViolation,
+    TrajectoryCheckReport,
     ViolationType,
 )
 
 
 def test_domain_models_validate_and_serialize():
     violation = SafetyViolation(ViolationType.TIMING, "run", "late", fault_class=FaultClass.PAUSE, actual=1, limit=2)
-    check = PreflightCheck("timing", False, 1, 0.1, {"late": True})
-    report = PreflightReport(1, False, "p", "robot", "servo_j", "c", "u", "k", "s", (check,), (violation,))
+    check = SafetyCheckItem("timing", False, 1, 0.1, {"late": True})
+    report = TrajectoryCheckReport(1, False, "p", "robot", "servo_j", "c", "u", "k", "s", (check,), (violation,))
     assert report.to_dict()["violations"][0]["fault_class"] == "pause"
     with pytest.raises(ValueError, match="finite"):
         SafetyViolation(ViolationType.TIMING, "run", "bad", actual=math.inf)
     with pytest.raises(ValueError, match="metrics"):
-        PreflightCheck("bad", True, -1)
+        SafetyCheckItem("bad", True, -1)
     with pytest.raises(ValueError, match="does not match"):
-        PreflightReport(1, True, "p", "r", "e", "c", "u", "k", "s", (check,), ())
+        TrajectoryCheckReport(1, True, "p", "r", "e", "c", "u", "k", "s", (check,), ())
 
 
 @pytest.mark.parametrize(

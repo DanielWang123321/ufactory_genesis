@@ -68,15 +68,15 @@ def test_pick_place_servo_j_dry_run_compiles_host_ik_representative():
     )
     assert "[ik-compile] compiling servo_j trajectory with ArmController..." in result.stdout
     assert "[ik-compile] complete samples=" in result.stdout
-    assert "[preflight] checking samples=" in result.stdout
-    assert "preflight=PASS" in result.stdout
-    assert "[preflight] complete status=PASS" in result.stdout
+    assert "[trajectory-check] checking samples=" in result.stdout
+    assert "trajectory_check=PASS" in result.stdout
+    assert "[trajectory-check] complete status=PASS" in result.stdout
 
 
 def test_packaging_dry_run_representative():
     result = _run([PYTHON, PACKAGING, "--robot", REPRESENTATIVE, "--mode", "dry-run", "--executor", "servo_j"])
     assert result.returncode == 0, result.stderr[-3000:]
-    assert "preflight=PASS" in result.stdout
+    assert "trajectory_check=PASS" in result.stdout
 
 
 def test_dynamics_hardware_dry_run_cli_representative():

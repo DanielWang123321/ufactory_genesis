@@ -1,4 +1,4 @@
-"""Default shared pick-place program shape, start, and preflight tests."""
+"""Default shared pick-place program shape, start, and trajectory check tests."""
 
 from __future__ import annotations
 
@@ -169,12 +169,12 @@ def test_default_pick_place_layout_matches_reference_sequence():
     assert zero_place.pose_end[2] == pytest.approx(zero_descend.pose_end[2], abs=1e-9)
 
 
-def test_default_pick_place_program_preflight_passes_servo_j():
+def test_default_pick_place_program_trajectory_check_passes_servo_j():
     pytest.importorskip("mujoco")
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
     from ufactory.trajectory.ik import ArmIKContext, compile_cartesian_program_to_joint_stream, solve_arm_home_q
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config("xarm6")
     store = RepositoryAssetStore.discover()
@@ -222,7 +222,7 @@ def test_default_pick_place_program_preflight_passes_servo_j():
         scene_sha256="b" * 64,
         urdf_path=urdf,
     )
-    report = gate.preflight(program, executor="servo_j")
+    report = gate.check_trajectory(program, executor="servo_j")
     assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
 
 
@@ -235,12 +235,12 @@ def test_default_pick_place_program_preflight_passes_servo_j():
         ("lite6", "lite6_gripper"),
     ],
 )
-def test_home_pose_is_program_start_point_and_passes_preflight(robot: str, gripper: str) -> None:
+def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str, gripper: str) -> None:
     pytest.importorskip("mujoco")
     from ufactory.cli.pick_place import _backends
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.trajectory.ik import solve_arm_home_q
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config(robot, gripper=gripper)
     store = RepositoryAssetStore.discover()
@@ -264,16 +264,16 @@ def test_home_pose_is_program_start_point_and_passes_preflight(robot: str, gripp
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
     assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
-    report = gate.preflight(program, executor="servo_cartesian")
+    report = gate.check_trajectory(program, executor="servo_cartesian")
     assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
 
 
 @pytest.mark.integration
-def test_lite6_cartesian_preflight_preserves_gripper_down_orientation():
+def test_lite6_cartesian_trajectory_check_preserves_gripper_down_orientation():
     pytest.importorskip("mujoco")
     from ufactory.cli.pick_place import _backends, _model_and_hashes
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config("lite6")
     urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
@@ -287,7 +287,7 @@ def test_lite6_cartesian_preflight_preserves_gripper_down_orientation():
         scene_sha256="b" * 64,
         urdf_path=urdf,
     )
-    report = gate.preflight(program, executor="servo_cartesian")
+    report = gate.check_trajectory(program, executor="servo_cartesian")
     assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
 
     shadow, _stages = gate.shadow_joint_stream(program)
@@ -306,7 +306,7 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config("xarm7")
     urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
@@ -349,7 +349,7 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
     from ufactory.cli.pick_place import _backends, _build_ik_scene
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config(robot, gripper=gripper)
     with GenesisRuntimeManager(config.simulation):
@@ -384,5 +384,5 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
         stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
         limit = config.motion.cartesian_acceleration_m_s2
         assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
-        report = gate.preflight(program, executor="servo_cartesian")
+        report = gate.check_trajectory(program, executor="servo_cartesian")
         assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]

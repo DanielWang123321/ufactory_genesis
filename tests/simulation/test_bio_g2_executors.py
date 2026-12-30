@@ -59,7 +59,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
 
     _stub_bio_g2_collision(monkeypatch)
     calls = []
-    report_path = tmp_path / "preflight.json"
+    report_path = tmp_path / "trajectory_check.json"
     sim_report_path = tmp_path / "sim_report.json"
 
     def run(**kwargs):
@@ -97,19 +97,19 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
     assert calls[0]["substeps"] == 8
     assert calls[0]["headless"] is False
     assert calls[0]["summary_path"] == sim_report_path
-    preflight = json.loads(report_path.read_text(encoding="utf-8"))
-    assert preflight["passed"] is True
+    check_report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert check_report["passed"] is True
     sim_summary = json.loads(sim_report_path.read_text(encoding="utf-8"))
-    assert sim_summary["preflight_program_sha256"] == preflight["program_sha256"]
+    assert sim_summary["checked_program_sha256"] == check_report["program_sha256"]
 
 
-def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatch, tmp_path):
+def test_cli_bio_g2_sim_report_does_not_fall_back_to_trajectory_check_report(monkeypatch, tmp_path):
     pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
 
     _stub_bio_g2_collision(monkeypatch)
     calls = []
-    report_path = tmp_path / "preflight_only.json"
+    report_path = tmp_path / "trajectory_check_only.json"
 
     def run(**kwargs):
         calls.append(kwargs)
@@ -131,10 +131,10 @@ def test_cli_bio_g2_sim_report_does_not_fall_back_to_preflight_report(monkeypatc
     assert rc == 0
     assert len(calls) == 1
     assert calls[0]["summary_path"] is None
-    preflight = json.loads(report_path.read_text(encoding="utf-8"))
-    assert preflight["passed"] is True
-    assert "program_sha256" in preflight
-    assert "metrics" not in preflight
+    check_report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert check_report["passed"] is True
+    assert "program_sha256" in check_report
+    assert "metrics" not in check_report
 
 
 def test_bio_g2_sim_requires_mujoco(monkeypatch):
@@ -172,7 +172,7 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
         "run_bio_g2_pick_place",
         lambda **_kw: pytest.fail("SafetyGate must reject unsafe Bio G2 trajectory before execution"),
     )
-    report_path = tmp_path / "rejected_preflight.json"
+    report_path = tmp_path / "rejected_trajectory_check.json"
     sim_report_path = tmp_path / "must_not_exist.json"
     rc = pick_place.main(
         [
@@ -192,9 +192,9 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
     )
     assert rc == 1
     assert not sim_report_path.exists()
-    preflight = json.loads(report_path.read_text(encoding="utf-8"))
-    assert preflight["passed"] is False
-    assert preflight["violations"]
+    check_report = json.loads(report_path.read_text(encoding="utf-8"))
+    assert check_report["passed"] is False
+    assert check_report["violations"]
 
     def table_collision(*args, **kwargs):
         ticks = orig_sample(*args, **kwargs)
@@ -202,7 +202,7 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
         return ticks
 
     monkeypatch.setattr(replay, "sample_cartesian_trajectory", table_collision)
-    collision_report = tmp_path / "collision_preflight.json"
+    collision_report = tmp_path / "collision_trajectory_check.json"
     rc2 = pick_place.main(
         [
             "--robot",
@@ -218,10 +218,10 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
         ]
     )
     assert rc2 == 1
-    col_preflight = json.loads(collision_report.read_text(encoding="utf-8"))
-    assert col_preflight["passed"] is False
-    assert any(v["type"] in {"environment_collision", "z_min", "clearance"} for v in col_preflight["violations"]), (
-        col_preflight["violations"]
+    col_check = json.loads(collision_report.read_text(encoding="utf-8"))
+    assert col_check["passed"] is False
+    assert any(v["type"] in {"environment_collision", "z_min", "clearance"} for v in col_check["violations"]), (
+        col_check["violations"]
     )
 
 
@@ -520,9 +520,9 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     from ufactory.simulation.bio_g2_model import gap_to_q, q_to_gap
     from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
     from ufactory.trajectory.execution import execute_sim
-    from ufactory.trajectory.preflight import create_safety_gate
     from ufactory.trajectory.segments import Program
     from ufactory.trajectory.sim_executor import replay_sim
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     frames = BioG2TaskFrames.load("xarm6")
     safety_config = replay.bio_g2_safety_config(load_runtime_config("xarm6", gripper="bio_gripper_g2"))
@@ -713,20 +713,24 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
         ("a", prog_a, 75.0, 145.0),
         ("b", prog_b, 92.0, 138.0),
     ):
-        preflight = gate.preflight(prog, executor="servo_cartesian")
-        assert preflight.passed
-        approved = gate.approve_simulation(prog, preflight)
+        check_report = gate.check_trajectory(prog, executor="servo_cartesian")
+        assert check_report.passed
+        approved = gate.approve_simulation(prog, check_report)
         csv_path = tmp_path / f"{label}.csv"
         sim_report_path = tmp_path / f"{label}.json"
-        ctx = replay.BioG2SimContext(backend="cpu", headless=True, preflight_sha256=preflight.program_sha256)
+        ctx = replay.BioG2SimContext(
+            backend="cpu",
+            headless=True,
+            checked_program_sha256=check_report.program_sha256,
+        )
         rep = execute_sim(
             approved,
             lambda p, _ctx=ctx, _csv=csv_path, _rep=sim_report_path: replay_sim(
                 p, _ctx, csv_path=_csv, sim_report_path=_rep
             ),
         )
-        assert rep.acceptance["preflight_program_sha256"] == preflight.program_sha256
-        assert rep.acceptance["executed_program_sha256"] == preflight.program_sha256
+        assert rep.acceptance["checked_program_sha256"] == check_report.program_sha256
+        assert rep.acceptance["executed_program_sha256"] == check_report.program_sha256
         grip_info = rep.acceptance["gripper_phases"]["grip"]
         rel_info = rep.acceptance["gripper_phases"]["release"]
         assert grip_info["planned_first_mm"] == pytest.approx(expected_grip)
@@ -748,14 +752,14 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     assert seen["b"] == (92.0, 138.0)
 
 
-def test_bio_g2_ft_sensor_assembly_frames_preflight_and_cli_passthrough(monkeypatch, tmp_path):
+def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(monkeypatch, tmp_path):
     pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
     from ufactory.config import ConfigError, load_runtime_config
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
     from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     base_frames = BioG2TaskFrames.load("xarm6")
     ft_frames = BioG2TaskFrames.load("xarm6", ft_sensor="ft_sensor_ai1500")
@@ -792,12 +796,12 @@ def test_bio_g2_ft_sensor_assembly_frames_preflight_and_cli_passthrough(monkeypa
         scene_sha256="bio_ft_test",
         urdf_path=ft_frames.urdf_path,
     )
-    preflight = gate.preflight(prog, executor="servo_cartesian")
-    assert preflight.passed, [v.message for v in preflight.violations[:10]]
-    assert preflight.violations == ()
+    check_report = gate.check_trajectory(prog, executor="servo_cartesian")
+    assert check_report.passed, [v.message for v in check_report.violations[:10]]
+    assert check_report.violations == ()
 
     calls: list[dict] = []
-    report_path = tmp_path / "ft_preflight.json"
+    report_path = tmp_path / "ft_trajectory_check.json"
     monkeypatch.setattr(
         replay,
         "run_bio_g2_pick_place",

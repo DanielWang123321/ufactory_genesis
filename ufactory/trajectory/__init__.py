@@ -1,4 +1,4 @@
-"""Trajectory planning, preflight, and execution application API.
+"""Trajectory planning, safety checking, and execution application API.
 
 Real execution requires an :class:`ufactory.safety.ApprovedProgram`.
 """
@@ -10,14 +10,14 @@ from typing import Any
 
 __all__ = [
     "plan_mixed_waypoints",
-    "preflight_program",
+    "check_trajectory",
     "execute_sim",
     "execute_real",
 ]
 
 _PUBLIC = {
     "plan_mixed_waypoints": ("ufactory.trajectory.planner", "plan_mixed_waypoints"),
-    "preflight_program": ("ufactory.trajectory.preflight", "preflight_program"),
+    "check_trajectory": ("ufactory.trajectory.trajectory_check", "check_trajectory"),
     "execute_sim": ("ufactory.trajectory.execution", "execute_sim"),
     "execute_real": ("ufactory.trajectory.execution", "execute_real"),
 }

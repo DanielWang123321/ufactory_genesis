@@ -1,4 +1,4 @@
-"""Failure-path coverage for every predictive safety preflight check."""
+"""Failure-path coverage for every predictive trajectory safety check."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from ufactory.safety.sdk_sim import (
     load_sdk_simulation_evidence,
     validate_sdk_simulation,
 )
-from ufactory.trajectory.preflight import create_safety_gate
 from ufactory.trajectory.segments import Program, Segment
+from ufactory.trajectory.trajectory_check import create_safety_gate
 
 
 class Kin:
@@ -115,9 +115,9 @@ def kinds(report):
     return {item.type for item in report.violations}
 
 
-def test_preflight_prefers_margin_collision_capability_and_reports_query_details():
+def test_trajectory_check_prefers_margin_collision_capability_and_reports_query_details():
     collision = MarginCollision()
-    report = gate(collision=collision).preflight(program(), executor="servo_j")
+    report = gate(collision=collision).check_trajectory(program(), executor="servo_j")
 
     assert report.passed
     assert collision.margin_calls == [0.005, 0.005, 0.005]
@@ -129,8 +129,8 @@ def test_preflight_prefers_margin_collision_capability_and_reports_query_details
     }
 
 
-def test_preflight_margin_query_failure_is_fail_closed_without_exact_fallback():
-    report = gate(collision=MarginCollision(fail=True)).preflight(program(), executor="servo_j")
+def test_trajectory_check_margin_query_failure_is_fail_closed_without_exact_fallback():
+    report = gate(collision=MarginCollision(fail=True)).check_trajectory(program(), executor="servo_j")
 
     assert not report.passed
     assert ViolationType.BACKEND_UNAVAILABLE in kinds(report)
@@ -174,7 +174,7 @@ def test_constructor_rejects_bad_bounds():
 
 
 def test_identity_executor_rate_and_required_backend_fail_closed():
-    report = gate(kin=None, collision=None).preflight(program(rate=25.0, robot="lite6"), executor="bad")
+    report = gate(kin=None, collision=None).check_trajectory(program(rate=25.0, robot="lite6"), executor="bad")
     assert {
         ViolationType.IDENTITY,
         ViolationType.TIMING,
@@ -192,7 +192,7 @@ def test_joint_workspace_orientation_and_motion_limits_are_reported():
     )
     calls = iter(((0.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0)))
     kin = Kin(xyz=(2.0, 0.0, -0.1), quaternion=lambda _q: next(calls))
-    report = gate(kin=kin, config=cfg).preflight(program([[2.99] * 6, [2.98] * 6]), executor="servo_j")
+    report = gate(kin=kin, config=cfg).check_trajectory(program([[2.99] * 6, [2.98] * 6]), executor="servo_j")
     assert {
         ViolationType.JOINT_LIMIT,
         ViolationType.Z_MIN,
@@ -213,13 +213,13 @@ def test_joint_workspace_orientation_and_motion_limits_are_reported():
     ],
 )
 def test_collision_failure_classes(result, expected):
-    report = gate(collision=Collision(result)).preflight(program(), executor="servo_j")
+    report = gate(collision=Collision(result)).check_trajectory(program(), executor="servo_j")
     assert expected in kinds(report)
 
 
 def test_collision_exception_and_runtime_monitor_fail_closed():
     failing = gate(collision=Collision(fail=True))
-    assert ViolationType.BACKEND_UNAVAILABLE in kinds(failing.preflight(program(), executor="servo_j"))
+    assert ViolationType.BACKEND_UNAVAILABLE in kinds(failing.check_trajectory(program(), executor="servo_j"))
     assert failing.runtime_monitor(np.zeros(6), "run").type is ViolationType.BACKEND_UNAVAILABLE
     assert gate().runtime_monitor(np.full(6, np.nan), "run").type is ViolationType.FEEDBACK
     assert gate().runtime_monitor(np.full(6, 3.1), "run").type is ViolationType.JOINT_LIMIT
@@ -254,35 +254,37 @@ def test_movel_ik_jump_and_invalid_results():
         samples_count=1,
     )
     mixed = Program([start, line], rate=50.0, robot_key="xarm6_1305")
-    report = gate(kin=Kin(inverse=[1.0] * 6)).preflight(mixed, executor="servo_j")
+    report = gate(kin=Kin(inverse=[1.0] * 6)).check_trajectory(mixed, executor="servo_j")
     assert ViolationType.IK_DISCONTINUITY in kinds(report)
-    report = gate(kin=Kin(inverse=[np.nan] * 6)).preflight(mixed, executor="servo_j")
+    report = gate(kin=Kin(inverse=[np.nan] * 6)).check_trajectory(mixed, executor="servo_j")
     assert ViolationType.INVALID_INPUT in kinds(report)
-    report = gate(kin=Kin(fail=True)).preflight(mixed, executor="servo_j")
+    report = gate(kin=Kin(fail=True)).check_trajectory(mixed, executor="servo_j")
     assert ViolationType.INVALID_INPUT in kinds(report)
 
 
 def test_segment_order_gripper_range_and_fk_outputs_fail_closed():
     line_only = _line_program()
-    assert ViolationType.INVALID_INPUT in kinds(gate().preflight(line_only, executor="servo_j"))
+    assert ViolationType.INVALID_INPUT in kinds(gate().check_trajectory(line_only, executor="servo_j"))
 
     grip = Segment("gripper", 0.02, 1.0, 1.0, "grasp", gap_start=0.2, gap_end=0.2, samples_count=1)
     assert ViolationType.INVALID_INPUT in kinds(
-        gate().preflight(Program([grip], rate=50.0, robot_key="xarm6_1305"), executor="servo_j")
+        gate().check_trajectory(Program([grip], rate=50.0, robot_key="xarm6_1305"), executor="servo_j")
     )
 
     q = np.zeros(6)
     start = Segment("movej", 0.02, 1.0, 2.0, "start", q_start=q, q_end=q, q_samples=q[None, :], samples_count=1)
     out_of_range = Program([start, grip], rate=50.0, robot_key="xarm6_1305")
-    assert ViolationType.INVALID_INPUT in kinds(gate().preflight(out_of_range, executor="servo_j"))
+    assert ViolationType.INVALID_INPUT in kinds(gate().check_trajectory(out_of_range, executor="servo_j"))
     no_gripper = replace(load_runtime_config("xarm6"), gripper=None)
-    assert ViolationType.INVALID_INPUT in kinds(gate(config=no_gripper).preflight(out_of_range, executor="servo_j"))
+    assert ViolationType.INVALID_INPUT in kinds(
+        gate(config=no_gripper).check_trajectory(out_of_range, executor="servo_j")
+    )
 
     for kin in (Kin(fail=True), Kin(xyz=(np.nan, 0.0, 0.0)), Kin(quaternion=(0.0, 0.0, 0.0, 0.0))):
-        assert ViolationType.INVALID_INPUT in kinds(gate(kin=kin).preflight(program(), executor="servo_j"))
+        assert ViolationType.INVALID_INPUT in kinds(gate(kin=kin).check_trajectory(program(), executor="servo_j"))
 
 
-def test_g2_preflight_timeline_uses_geometric_joint_angles():
+def test_g2_trajectory_check_timeline_uses_geometric_joint_angles():
     from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
 
     path = program(samples=[[0.0] * 6])
@@ -315,14 +317,14 @@ def _line_program():
 def test_allowed_task_contacts_and_optional_collision_backend():
     finger = next(iter(load_runtime_config("xarm6").gripper.allowed_contact_links))
     allowed = Collision(CollisionResult(True, -0.001, finger, "object", environment=True))
-    assert gate(collision=allowed).preflight(program(label="grip"), executor="servo_j").passed
+    assert gate(collision=allowed).check_trajectory(program(label="grip"), executor="servo_j").passed
 
     object_table = Collision(CollisionResult(True, -0.001, "object", "table", environment=True))
-    assert gate(collision=object_table).preflight(program(label="place-descend"), executor="servo_j").passed
+    assert gate(collision=object_table).check_trajectory(program(label="place-descend"), executor="servo_j").passed
 
     cfg = load_runtime_config("xarm6")
     optional = replace(cfg, safety=replace(cfg.safety, require_collision=False))
-    assert gate(config=optional, collision=None).preflight(program(), executor="servo_j").passed
+    assert gate(config=optional, collision=None).check_trajectory(program(), executor="servo_j").passed
 
 
 @pytest.mark.parametrize("simulation_model", [False, True], ids=["nominal", "simulation-glb"])
@@ -349,7 +351,7 @@ def test_lite6_has_no_link_wide_contact_exemption(simulation_model):
         "release",
     }
     assert config.safety.exemptions == ()
-    # A Genesis physics filter owned by the gripper; preflight skips finger pairs through the flange subtree rule.
+    # A Genesis physics filter owned by the gripper; trajectory check skips finger pairs through the flange subtree rule.
     assert config.gripper is not None
     assert config.gripper.excluded_geometry_pairs == (("uflite_finger1_0", "uflite_finger2_0"),)
     for stage in (*expected_stages, "start", "home->pregrasp", "descend", "retreat", "return-home", "grasp", "place"):
@@ -378,11 +380,15 @@ def test_collision_exemption_requires_exact_urdf_hash_and_stage():
     exempt_config = replace(base_config, safety=replace(base_config.safety, exemptions=(exemption,)))
     hit = Collision(CollisionResult(True, -0.001, "link1", "link4"))
 
-    ok_report = gate(collision=hit, config=exempt_config).preflight(program(label="approach"), executor="servo_j")
+    ok_report = gate(collision=hit, config=exempt_config).check_trajectory(
+        program(label="approach"), executor="servo_j"
+    )
     assert ok_report.passed
     assert ok_report.exemption_ids
 
-    wrong_stage = gate(collision=hit, config=exempt_config).preflight(program(label="descend"), executor="servo_j")
+    wrong_stage = gate(collision=hit, config=exempt_config).check_trajectory(
+        program(label="descend"), executor="servo_j"
+    )
     assert not wrong_stage.passed
     assert ViolationType.SELF_COLLISION in kinds(wrong_stage)
 
@@ -396,7 +402,7 @@ def test_collision_exemption_requires_exact_urdf_hash_and_stage():
         calibration_sha256="c" * 64,
         scene_sha256="s" * 64,
     )
-    wrong_hash_report = wrong_hash_gate.preflight(program(label="approach"), executor="servo_j")
+    wrong_hash_report = wrong_hash_gate.check_trajectory(program(label="approach"), executor="servo_j")
     assert not wrong_hash_report.passed
     assert ViolationType.SELF_COLLISION in kinds(wrong_hash_report)
 
@@ -404,11 +410,11 @@ def test_collision_exemption_requires_exact_urdf_hash_and_stage():
 def test_approval_rejects_empty_serial_and_cartesian_without_current_evidence():
     approved_gate = gate()
     joint_program = program()
-    report = approved_gate.preflight(joint_program, executor="servo_j")
+    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
     with pytest.raises(ValueError, match="complete robot serial"):
         approved_gate.approve(joint_program, report, expected_serial_number=" ")
 
-    cart_report = approved_gate.preflight(joint_program, executor="servo_cartesian")
+    cart_report = approved_gate.check_trajectory(joint_program, executor="servo_cartesian")
     with pytest.raises(ValueError, match="requires passing"):
         approved_gate.approve(joint_program, cart_report, expected_serial_number="XI130506XXXXXX")
 
@@ -543,7 +549,7 @@ def test_approved_program_constructor_is_private_and_hash_tamper_is_rejected():
 
     approved_gate = gate()
     joint_program = program()
-    report = approved_gate.preflight(joint_program, executor="servo_j")
+    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
     assert report.passed
     approved = approved_gate.approve(joint_program, report, expected_serial_number="XI130506XXXXXX")
     with pytest.raises(TypeError, match="only be created"):
@@ -558,7 +564,7 @@ def test_cartesian_simulation_approval_does_not_weaken_hardware_evidence_gate():
 
     approved_gate = gate()
     joint_program = program()
-    report = approved_gate.preflight(joint_program, executor="servo_cartesian")
+    report = approved_gate.check_trajectory(joint_program, executor="servo_cartesian")
 
     simulated = approved_gate.approve_simulation(joint_program, report)
     assert simulated.expected_serial_number == "SIMULATED-xarm6_1305"
@@ -621,7 +627,7 @@ def test_failed_movel_segment_does_not_shift_subsequent_timeline_sample_index():
         samples_count=3,
     )
     prog = Program([start_seg, failing_movel, tail_movej], rate=50.0, robot_key="xarm6_1305")
-    report = gate(kin=MidFailKin()).preflight(prog, executor="servo_j")
+    report = gate(kin=MidFailKin()).check_trajectory(prog, executor="servo_j")
 
     ik_fail = next(v for v in report.violations if v.stage == "bad-line" and v.type is ViolationType.INVALID_INPUT)
     joint_limit = next(v for v in report.violations if v.stage == "tail" and v.type is ViolationType.JOINT_LIMIT)
@@ -632,7 +638,7 @@ def test_failed_movel_segment_does_not_shift_subsequent_timeline_sample_index():
     assert joint_limit.sample_index == 3
 
 
-def test_movel_pose_samples_6d_preflight_hash_and_validation() -> None:
+def test_movel_pose_samples_6d_trajectory_check_hash_and_validation() -> None:
     from ufactory.safety.gate import program_sha256
 
     q0 = np.zeros(6, dtype=np.float64)
@@ -687,12 +693,12 @@ def test_movel_pose_samples_6d_preflight_hash_and_validation() -> None:
     prog_b = _prog(poses_b)
     assert program_sha256(prog_a) != program_sha256(prog_b)
 
-    report = gate(kin=CaptureKin()).preflight(prog_a, executor="servo_cartesian")
+    report = gate(kin=CaptureKin()).check_trajectory(prog_a, executor="servo_cartesian")
     assert report.passed, report.violations
     np.testing.assert_allclose(seen_poses[0][3:7], [1.0, 0.0, 0.0, 0.0])
 
     zero_quat = np.array([[0.36, 0.0, 0.30, 0.0, 0.0, 0.0, 0.0]], dtype=np.float64)
-    bad_quat_report = gate(kin=CaptureKin()).preflight(_prog(zero_quat), executor="servo_cartesian")
+    bad_quat_report = gate(kin=CaptureKin()).check_trajectory(_prog(zero_quat), executor="servo_cartesian")
     assert not bad_quat_report.passed
     assert any(
         v.type is ViolationType.INVALID_INPUT and "nonzero norm" in v.message for v in bad_quat_report.violations
@@ -724,7 +730,7 @@ def test_movel_pose_samples_6d_preflight_hash_and_validation() -> None:
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    bad_cols_report = gate(kin=CaptureKin()).preflight(bad_cols_prog, executor="servo_cartesian")
+    bad_cols_report = gate(kin=CaptureKin()).check_trajectory(bad_cols_prog, executor="servo_cartesian")
     assert not bad_cols_report.passed
     assert any(v.type is ViolationType.INVALID_INPUT and "xyz" in v.message for v in bad_cols_report.violations)
 
@@ -733,11 +739,11 @@ def test_issue_approved_program_rejects_failed_report():
     from ufactory.safety.approved import issue_approved_program
 
     joint_program = program()
-    failed = gate(collision=Collision(CollisionResult(True, -0.01, "link1", "link4"))).preflight(
+    failed = gate(collision=Collision(CollisionResult(True, -0.01, "link1", "link4"))).check_trajectory(
         joint_program, executor="servo_j"
     )
     assert not failed.passed
-    with pytest.raises(ValueError, match="cannot approve a failed preflight report"):
+    with pytest.raises(ValueError, match="cannot approve a failed trajectory check report"):
         issue_approved_program(joint_program, failed, "XI130506XXXXXX")
 
 
@@ -898,7 +904,7 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
 def test_approve_and_approve_simulation_reject_all_hash_mismatches(field, label):
     approved_gate = gate()
     joint_program = program()
-    report = approved_gate.preflight(joint_program, executor="servo_j")
+    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
     assert report.passed
     tampered = replace(report, **{field: "f" * 64})
     with pytest.raises(ValueError, match=f"changed bindings: {label}"):
@@ -910,8 +916,8 @@ def test_approve_and_approve_simulation_reject_all_hash_mismatches(field, label)
 def test_approve_and_approve_simulation_reject_failed_and_cross_robot_reports():
     approved_gate = gate()
     joint_program = program()
-    report = approved_gate.preflight(joint_program, executor="servo_j")
-    failed = gate(collision=Collision(CollisionResult(True, -0.01, "link1", "link4"))).preflight(
+    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
+    failed = gate(collision=Collision(CollisionResult(True, -0.01, "link1", "link4"))).check_trajectory(
         joint_program, executor="servo_j"
     )
     cross_robot = replace(report, robot_key="lite6")
@@ -944,7 +950,7 @@ def test_runtime_monitor_backend_unavailable_invalid_fk_and_include_collision_fa
     )
 
 
-def test_preflight_segment_validation_fallback_collision_and_shadow_stream_errors():
+def test_trajectory_check_segment_validation_fallback_collision_and_shadow_stream_errors():
     import math
 
     class RaisingSeg:
@@ -984,7 +990,7 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    report = gate().preflight(bad_samples_prog, executor="servo_j")
+    report = gate().check_trajectory(bad_samples_prog, executor="servo_j")
     assert not report.passed
     assert any("bad seg" in v.message for v in report.violations)
     assert any("cannot hash program: bad seg" in v.message for v in report.violations)
@@ -1007,7 +1013,7 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    empty_q_report = gate().preflight(empty_q_prog, executor="servo_j")
+    empty_q_report = gate().check_trajectory(empty_q_prog, executor="servo_j")
     assert not empty_q_report.passed
     assert ViolationType.INVALID_INPUT in kinds(empty_q_report)
 
@@ -1050,7 +1056,7 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
     for prog_case in (program(), unsampled_movej, unsampled_movel):
         for bad_rate in (0.0, -50.0, math.inf, -math.inf, math.nan):
             bad_prog = replace(prog_case, rate=bad_rate)
-            bad_rate_report = gate().preflight(bad_prog, executor="servo_j")
+            bad_rate_report = gate().check_trajectory(bad_prog, executor="servo_j")
             assert not bad_rate_report.passed
             assert ViolationType.INVALID_INPUT in kinds(bad_rate_report)
             assert any("rate must be finite and positive" in v.message for v in bad_rate_report.violations)
@@ -1080,7 +1086,7 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    no_kin_report = gate(config=cfg_no_kin, kin=None).preflight(movej_then_movel, executor="servo_j")
+    no_kin_report = gate(config=cfg_no_kin, kin=None).check_trajectory(movej_then_movel, executor="servo_j")
     assert not no_kin_report.passed
     assert any("FK returned invalid xyz" in v.message for v in no_kin_report.violations)
     assert any("MoveL requires a preceding joint state" in v.message for v in no_kin_report.violations)
@@ -1104,10 +1110,10 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
     grip_bad = Segment("gripper", 0.02, 1.0, 1.0, "suction", gap_start=0.01, gap_end=0.01, samples_count=1)
     assert (
         gate(config=cfg_zero_span)
-        .preflight(Program([start, grip_ok], rate=50.0, robot_key="xarm6_1305"), executor="servo_j")
+        .check_trajectory(Program([start, grip_ok], rate=50.0, robot_key="xarm6_1305"), executor="servo_j")
         .passed
     )
-    bad_grip_report = gate(config=cfg_zero_span).preflight(
+    bad_grip_report = gate(config=cfg_zero_span).check_trajectory(
         Program([start, grip_bad], rate=50.0, robot_key="xarm6_1305"), executor="servo_j"
     )
     assert ViolationType.INVALID_INPUT in kinds(bad_grip_report)
@@ -1122,7 +1128,7 @@ def test_preflight_segment_validation_fallback_collision_and_shadow_stream_error
             return CollisionResult(False, 1.0, "link1", "link3")
 
     check_only = CheckOnlyCollision()
-    fb_report = gate(collision=check_only).preflight(program(), executor="servo_j")
+    fb_report = gate(collision=check_only).check_trajectory(program(), executor="servo_j")
     assert fb_report.passed and check_only.calls == 3
     collision_check = next(check for check in fb_report.checks if check.name == "collision")
     assert collision_check.details["query_mode"] == "full-distance-fallback"
@@ -1223,7 +1229,7 @@ def test_safety_gate_maps_robotiq_gap_segments_to_drive_rad(variant: str, open_m
             Segment("gripper", 0.1, 0.0, 0.0, gap_start=open_m, gap_end=0.022, label="grip"),
         ],
     )
-    report = robotiq_gate.preflight(prog, executor="servo_j")
+    report = robotiq_gate.check_trajectory(prog, executor="servo_j")
     assert report.passed, report.violations
     expected_close = robotiq_gap_m_to_sim_drive(variant, 0.022)
     assert collision.drives[-1] == pytest.approx(expected_close, abs=1e-6)
@@ -1261,7 +1267,7 @@ def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rat
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    jump_report = gate(kin=_InPlaceMutatingKin()).preflight(movel_prog, executor="servo_j")
+    jump_report = gate(kin=_InPlaceMutatingKin()).check_trajectory(movel_prog, executor="servo_j")
     assert not jump_report.passed
     assert ViolationType.IK_DISCONTINUITY in {v.type for v in jump_report.violations}
 
@@ -1272,13 +1278,13 @@ def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rat
             rate=50.0,
             robot_key="xarm6_1305",
         )
-        rep = gate().preflight(bad_start_prog, executor="servo_j")
+        rep = gate().check_trajectory(bad_start_prog, executor="servo_j")
         assert not rep.passed
         assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
 
     # 3. Non-numeric rate (None / "bad") must produce INVALID_INPUT report rather than raising TypeError/ValueError.
     for bad_rate in (None, "bad"):
-        rep = gate().preflight(replace(base_prog, rate=bad_rate), executor="servo_j")  # type: ignore[arg-type]
+        rep = gate().check_trajectory(replace(base_prog, rate=bad_rate), executor="servo_j")  # type: ignore[arg-type]
         assert not rep.passed
         assert ViolationType.INVALID_INPUT in {v.type for v in rep.violations}
         with pytest.raises(ValueError, match="program rate must be finite and positive"):
@@ -1298,11 +1304,11 @@ def test_safety_gate_rejects_movel_segments_under_servo_j_executor() -> None:
             samples_count=1,
         )
     )
-    joint_report = gate().preflight(mixed, executor="servo_j")
+    joint_report = gate().check_trajectory(mixed, executor="servo_j")
     assert not joint_report.passed
     assert any(
         v.type is ViolationType.INVALID_INPUT and "servo_j executor does not allow MoveL" in v.message
         for v in joint_report.violations
     )
-    cart_report = gate().preflight(mixed, executor="servo_cartesian")
+    cart_report = gate().check_trajectory(mixed, executor="servo_cartesian")
     assert cart_report.passed, cart_report.violations

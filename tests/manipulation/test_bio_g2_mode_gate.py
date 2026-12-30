@@ -1,4 +1,4 @@
-"""Mode gates, flange offset, and dry-run preflight for Bio Gripper G2 in pick_place."""
+"""Mode gates, flange offset, and dry-run trajectory checks for Bio Gripper G2 in pick_place."""
 
 from __future__ import annotations
 

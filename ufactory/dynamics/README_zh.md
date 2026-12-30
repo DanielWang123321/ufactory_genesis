@@ -25,7 +25,7 @@ CLI 实现位于 `ufactory.cli.dynamics`：`dynamics-sim-check`、`dynamics-sim-
 
 - **CSV**：扁平每关节列与汇总列——含 `report_version`、`torque_l2_err_nm`（`sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))`）、`status_reason`、`worst_joint`、`worst_abs_err_nm`，以及每关节列 `genesis_tau_J{i}_nm`、`sdk_tau_mean_J{i}_nm`、`abs_err_J{i}_nm`、`rel_err_J{i}`。
 - **JSONL**：按行写入 `{"type": ..., "data": ...}` 记录，包含三类记录：
-  - `run_config`：`data` 包含运行元数据、`data.version = "6"` 以及路径预检结果列表 `data.path_checks`。
+  - `run_config`：`data` 包含运行元数据、`data.version = "6"` 以及运动前路径检查结果列表 `data.path_checks`。
   - `urdf_issue`（可选）：存在 URDF 动力学问题时逐条输出。
   - `sample`：`data` 包含顶层汇总字段（`report_version`、`torque_l2_err_nm`、`status_reason`、`worst_joint`、`worst_abs_err_nm` 等）及逐关节对象列表 `data.torque_compare.joints[]`（每项含 `joint`、`genesis_tau_nm`、`sdk_tau_mean_nm`、`abs_err_nm`、`rel_err`）。
 - L2/L3 静态层作为诊断字段保留；默认不影响 Overall，除非启用 `--strict-static`。

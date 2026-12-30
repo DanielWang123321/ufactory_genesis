@@ -1,4 +1,4 @@
-"""Pure domain models for trajectory preflight and runtime safety.
+"""Pure domain models for offline trajectory checks and runtime safety.
 
 This module deliberately has no dependency on Genesis, Torch, xArm SDK, or a
 specific kinematics implementation.  Hardware and simulation adapters depend
@@ -45,7 +45,7 @@ class ViolationType(StrEnum):
 
 @dataclass(frozen=True)
 class SafetyViolation:
-    """One machine-readable preflight or runtime safety failure."""
+    """One machine-readable trajectory-check or runtime safety failure."""
 
     type: ViolationType
     stage: str
@@ -65,7 +65,7 @@ class SafetyViolation:
 
 
 @dataclass(frozen=True)
-class PreflightCheck:
+class SafetyCheckItem:
     """Result of one named check, including optional timing data."""
 
     name: str
@@ -81,8 +81,8 @@ class PreflightCheck:
 
 
 @dataclass(frozen=True)
-class PreflightReport:
-    """Complete, serializable result of all safety preflight checks."""
+class TrajectoryCheckReport:
+    """Complete, serializable result of all offline trajectory safety checks."""
 
     format_version: int
     passed: bool
@@ -93,7 +93,7 @@ class PreflightReport:
     urdf_sha256: str
     calibration_sha256: str
     scene_sha256: str
-    checks: tuple[PreflightCheck, ...]
+    checks: tuple[SafetyCheckItem, ...]
     violations: tuple[SafetyViolation, ...]
     warnings: tuple[str, ...] = ()
     exemption_ids: tuple[str, ...] = ()
@@ -101,7 +101,7 @@ class PreflightReport:
     def __post_init__(self) -> None:
         expected = not self.violations and all(check.passed for check in self.checks)
         if self.passed != expected:
-            raise ValueError("PreflightReport.passed does not match checks and violations")
+            raise ValueError("TrajectoryCheckReport.passed does not match checks and violations")
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -1,4 +1,4 @@
-"""Task-agnostic Cartesian straight-line and corner-blend collision preflight helpers."""
+"""Task-agnostic Cartesian straight-line and corner-blend collision check helpers."""
 
 from __future__ import annotations
 
@@ -17,8 +17,8 @@ IKSolverFn = Callable[[FloatArray, FloatArray], tuple[FloatArray, float, float]]
 
 
 @dataclass(frozen=True)
-class CartesianPreflightResult:
-    """Summary of a fail-closed Cartesian line or corner-blend preflight check."""
+class CartesianCheckResult:
+    """Summary of a fail-closed Cartesian line or corner-blend trajectory check."""
 
     label: str
     max_dq_deg: float
@@ -235,8 +235,8 @@ def check_cartesian_segment_clearance(
     max_step_deg: float = 20.0,
     joint_abs_limits_deg: Mapping[int, float] | None = None,
     gripper_drives: Sequence[float | None] | None = None,
-) -> CartesianPreflightResult:
-    """Fail-closed Cartesian straight-line IK continuity and collision preflight."""
+) -> CartesianCheckResult:
+    """Fail-closed Cartesian straight-line IK continuity and collision check."""
     if int(samples) < 1:
         raise ValueError(f"samples must be >= 1, got {samples!r}")
     p0 = _require_finite_array(pos_start_m, f"Cartesian segment {label!r} pos_start_m").reshape(3)
@@ -287,13 +287,13 @@ def check_cartesian_segment_clearance(
             closest_env = bool(res.environment)
         if res.colliding or res.min_distance_m < min_clear:
             raise RuntimeError(
-                f"Cartesian segment {label!r} failed collision preflight at step {i}: "
+                f"Cartesian segment {label!r} failed collision check at step {i}: "
                 f"{res.min_distance_m * 1000:.1f} mm < {min_clear * 1000:.1f} mm "
                 f"({res.link_a}<->{res.link_b}, env={res.environment})"
             )
         max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_init)))))
         q_prev = q_i.copy()
-    return CartesianPreflightResult(
+    return CartesianCheckResult(
         label=label,
         max_dq_deg=max_dq_deg,
         min_ee_z_mm=min_ee_z * 1000.0,
@@ -349,8 +349,8 @@ def check_blended_corner_clearance(
     max_step_deg: float = 20.0,
     joint_abs_limits_deg: Mapping[int, float] | None = None,
     gripper_drives: Sequence[float | None] | None = None,
-) -> CartesianPreflightResult:
-    """Fail-closed quadratic Bezier corner-blend IK continuity and collision preflight."""
+) -> CartesianCheckResult:
+    """Fail-closed quadratic Bezier corner-blend IK continuity and collision check."""
     if int(samples) < 1:
         raise ValueError(f"samples must be >= 1, got {samples!r}")
     pa = _require_finite_array(pos_a_m, f"Blended corner {label!r} pos_a_m").reshape(3)
@@ -430,7 +430,7 @@ def check_blended_corner_clearance(
             closest_env = bool(res.environment)
         if res.colliding or res.min_distance_m < min_clear:
             raise RuntimeError(
-                f"Blended corner {label!r} failed collision preflight at step {i}: "
+                f"Blended corner {label!r} failed collision check at step {i}: "
                 f"{res.min_distance_m * 1000:.1f} mm < {min_clear * 1000:.1f} mm "
                 f"({res.link_a}<->{res.link_b}, env={res.environment})"
             )
@@ -438,7 +438,7 @@ def check_blended_corner_clearance(
             q_ref = q_i.copy()
         max_dq_deg = max(max_dq_deg, float(np.max(np.abs(np.degrees(q_i - q_ref)))))
         q_prev = q_i.copy()
-    return CartesianPreflightResult(
+    return CartesianCheckResult(
         label=label,
         max_dq_deg=max_dq_deg,
         min_ee_z_mm=min_ee_z * 1000.0,
@@ -449,7 +449,7 @@ def check_blended_corner_clearance(
 
 
 __all__ = [
-    "CartesianPreflightResult",
+    "CartesianCheckResult",
     "IKSolverFn",
     "check_blended_corner_clearance",
     "check_cartesian_segment_clearance",

@@ -813,7 +813,7 @@ def run_pick_place_cycle(
     runtime_config=None,
     csv_path: Path | None = None,
     sim_report_path: Path | None = None,
-    preflight_report_path: Path | None = None,
+    check_report_path: Path | None = None,
 ) -> SimReport | None:
     """Replay the shared physical trajectory without kinematic object carry."""
     selected_robot = robot_key or layout.robot_key
@@ -856,11 +856,11 @@ def run_pick_place_cycle(
     else:
         program = _with_sim_release_timing(program, speed=speed, task_layout=task_layout)
 
-    # Preflight the exact built model and executable program.
+    # Check the exact built model and executable trajectory program.
     from ufactory.manipulation.commands import build_packaging_backends, nominal_calibration_sha256, write_json
     from ufactory.manipulation.packaging.core import packaging_scene_sha256
     from ufactory.trajectory.g2_replay import save_sim_report
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     urdf = Path(traj_ctx.robot_urdf_path)
     kinematics, collision = build_packaging_backends(
@@ -877,13 +877,13 @@ def run_pick_place_cycle(
         scene_sha256=packaging_scene_sha256(config),
         urdf_path=urdf,
     )
-    preflight = gate.preflight(program, executor=executor)
-    write_json(preflight_report_path, preflight.to_dict())
-    if not preflight.passed:
-        report = SimReport(completed=False, failure_reason="preflight failed", timing_passed=False)
+    check_report = gate.check_trajectory(program, executor=executor)
+    write_json(check_report_path, check_report.to_dict())
+    if not check_report.passed:
+        report = SimReport(completed=False, failure_reason="trajectory check failed", timing_passed=False)
         save_sim_report(report, csv_path, sim_report_path)
         return report
-    approved = gate.approve_simulation(program, preflight)
+    approved = gate.approve_simulation(program, check_report)
 
     def _on_phase(status, segment) -> None:
         obj = tuple(value / 1000.0 for value in status.obj_pos_mm)
@@ -1097,7 +1097,7 @@ def _run_packaging_sim_body(
                 runtime_config=runtime_config,
                 csv_path=_cycle_path(args.csv, cycle, cycle_limit),
                 sim_report_path=_cycle_path(args.sim_report, cycle, cycle_limit),
-                preflight_report_path=_cycle_path(args.report, cycle, cycle_limit),
+                check_report_path=_cycle_path(args.report, cycle, cycle_limit),
             )
             assert report is not None
             failure_reason = _cycle_failure_reason(report, layout, task_layout)

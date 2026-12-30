@@ -31,8 +31,8 @@ def test_invalid_geometry_exclusions_are_rejected(tmp_path: Path, value: str) ->
         load_runtime_config("lite6", config_path=path)
 
 
-def test_collision_pair_settings_left_preflight(tmp_path: Path) -> None:
-    """Preflight skips every pair below the flange; the old per-robot pair lists are no longer configuration."""
+def test_collision_pair_settings_left_trajectory_check(tmp_path: Path) -> None:
+    """Trajectory collision checks skip every pair below the flange; old per-robot pair lists are no longer config."""
     lite6 = load_runtime_config("lite6")
     assert lite6.gripper is not None
     assert lite6.gripper.excluded_geometry_pairs == (("uflite_finger1_0", "uflite_finger2_0"),)

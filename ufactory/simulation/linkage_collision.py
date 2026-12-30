@@ -1,4 +1,4 @@
-"""Torch-free contact preflight collision backends for G2 and Robotiq linkage grippers."""
+"""Torch-free contact collision-check backends for G2 and Robotiq linkage grippers."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from ufactory.simulation.robotiq_model import RobotiqModel
 
 
 class LinkageContactCollisionBackend:
-    """Clamp preflight grasp envelope to ``object_width_m`` so object contact is allowed."""
+    """Clamp trajectory-check grasp envelope to ``object_width_m`` so object contact is allowed."""
 
     def __init__(
         self,
@@ -59,12 +59,12 @@ class G2ContactCollisionBackend(LinkageContactCollisionBackend):
             open_gap_m=g2_gripper_defaults().open_gap_m,
             drive_to_gap_m=gripper_g2_sim_drive_to_gap_m,
             object_width_m=object_width_m,
-            error_label="G2 contact preflight",
+            error_label="G2 contact collision check",
         )
 
 
 class RobotiqContactCollisionBackend(LinkageContactCollisionBackend):
-    """Clamp preflight grasp envelope to ``object_width_m`` so object contact is allowed."""
+    """Clamp trajectory-check grasp envelope to ``object_width_m`` so object contact is allowed."""
 
     def __init__(self, backend: Any, *, variant: str, object_width_m: float) -> None:
         model = RobotiqModel.load(variant)
@@ -74,5 +74,5 @@ class RobotiqContactCollisionBackend(LinkageContactCollisionBackend):
             open_gap_m=model.spec.open_gap_m,
             drive_to_gap_m=model.spec.sim_drive_to_gap_m,
             object_width_m=object_width_m,
-            error_label=f"{model.spec.display_name} contact preflight",
+            error_label=f"{model.spec.display_name} contact collision check",
         )

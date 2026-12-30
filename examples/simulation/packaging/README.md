@@ -2,7 +2,7 @@
 
 [中文](README_zh.md) · [Simulation index](../README.md) · [Examples guide](../../README.md)
 
-Multi-robot box packing with trajectory control, in Genesis physics simulation or offline preflight. Install the package and run commands from the repository root as described in [Prerequisites](../../README.md#prerequisites).
+Multi-robot box packing with trajectory control, in Genesis physics simulation or offline trajectory check. Install the package and run commands from the repository root as described in [Prerequisites](../../README.md#prerequisites).
 
 `examples/simulation/packaging/run.py` delegates to `ufactory-packaging-showcase`.
 
@@ -17,7 +17,7 @@ Grasp, transport, release and return-home checks remain in place.
 |------|----------------|
 | `--robot` | Default `xarm6`; all five families supported in sim / dry-run |
 | `--gripper` | Optional: `default` / `gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140` (`robotiq_2f_*`: `sim` / `dry-run` only; Robotiq on a real controller is validated only for pick-place with `robotiq_2f_85` on `xarm6`) |
-| `--mode` | `sim` (default, Genesis physics), `dry-run` (offline preflight), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
+| `--mode` | `sim` (default, Genesis physics), `dry-run` (offline trajectory check), `sdk-sim` / `real` (see [Real robot](#real-robot)) |
 | `--executor` | Default `servo_j`; also `servo_cartesian` |
 | `--backend` | Optional: `cpu` / `gpu`; same meaning as [pick-place](../pick_place/README.md#flags) |
 | `--cycles N` | Exact simulation cycle count (default 1) |
@@ -52,7 +52,7 @@ python examples/simulation/packaging/run.py \
 python examples/simulation/packaging/run.py \
   --robot lite6 --mode sim --executor servo_j --cycles 3
 
-# xArm7 + Gripper G2: packaging offline trajectory and collision preflight
+# xArm7 + Gripper G2: packaging offline trajectory and collision check
 python examples/simulation/packaging/run.py \
   --robot xarm7 --mode dry-run --executor servo_j
 

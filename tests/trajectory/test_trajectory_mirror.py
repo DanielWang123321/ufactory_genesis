@@ -124,7 +124,7 @@ def shared_ctx():
 def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ctx):
     from ufactory.cli.pick_place import _backends, _build_program, _home_xyz_m
     from ufactory.safety.statistics import compute_motion_statistics
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     ctx = shared_ctx
     config = load_runtime_config("xarm6")
@@ -151,7 +151,7 @@ def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ct
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
     assert stats.max_cartesian_acceleration_m_s2 <= limit * 1.001 + 1e-12
-    report = gate.preflight(program, executor="servo_cartesian")
+    report = gate.check_trajectory(program, executor="servo_cartesian")
     assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.violations]
 
 
@@ -540,5 +540,5 @@ def test_visual_sim_subprocess():
     assert returncode == 0, (
         f"visual simulation failed (exit {returncode})\nstdout:\n{stdout[-4000:]}\nstderr:\n{stderr[-4000:]}"
     )
-    assert "preflight=PASS" in stdout
+    assert "trajectory_check=PASS" in stdout
     assert "place_error_mm=" in stdout

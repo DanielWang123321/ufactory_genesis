@@ -47,7 +47,7 @@
   "sha256": {
     "assets/configs/runtime/grippers/bio_gripper_g2.yaml": "b66fcc2b882b820dbe60452cf3a86f34161083d9289ff7c9b8fa6bc7ccac4ab1",
     "assets/configs/runtime/grippers/gripper_g2.yaml": "fb66c72c47ca8cfb646fcd17496a61354ae12f59e3da7f21f9782a84c1299594",
-    "assets/configs/runtime/grippers/lite6_gripper.yaml": "7f41b2312f3ccddb71a18d10d91666c609a79f9e275644c86b3d3b2068a9a1d0",
+    "assets/configs/runtime/grippers/lite6_gripper.yaml": "358c6271e8ed1e5c27948444546d1d3466353f463d37c7b2710d27b96f10e8b2",
     "assets/configs/runtime/grippers/lite6_vacuum_gripper.yaml": "7dc2548d6655d980bb1b6efa8eadf257552632a0ad34f7f633259f5a18919a36",
     "assets/configs/runtime/grippers/robotiq_2f_140.yaml": "de7ef1c46043f68384036b1a74dc088b322cc11cfb38c94c23d2abce90a66e39",
     "assets/configs/runtime/grippers/robotiq_2f_85.yaml": "8a74be77a8ded6ac4b7b5641fabf1540d8de9101f564d802ba6df413855098a0",
@@ -63,7 +63,7 @@
     "assets/configs/runtime/tasks/packaging_showcase.yaml": "c29379c0e79f4afcc33d80e8506076e2d862dcc516c9f4766e96d7989138e8f4",
     "assets/configs/runtime/tasks/pick_place.yaml": "27d97517f64512d63bad3c84ff120639330bb140d98c0e3fb49b02c54bf1a0f2",
     "assets/configs/runtime/tasks/reach.yaml": "cc29f3b5fbebeee973986429a18a4bfde15007f69cce52218a9d083013b96093",
-    "assets/configs/runtime/tasks/robots/lite6_packaging_showcase.yaml": "3208efeb21e1db074774975b7fdb9400f9729edefaecc6be443f52e4b968c0ae",
+    "assets/configs/runtime/tasks/robots/lite6_packaging_showcase.yaml": "1e7b95831d507291d11d027093476950bf9adb76d4d21f034528be44282d232b",
     "assets/configs/runtime/tasks/robots/lite6_pick_place.yaml": "3ae42dc508f82c4ae77ca1397c4d09d77d82eb39ac4bb103fcc526443fd717b7",
     "assets/configs/runtime/tasks/robots/lite6_reach.yaml": "b737d897ced2216a53c752abd2badfcb4b5f88937b7810dbf30fae7654a0de5a",
     "assets/configs/runtime/tasks/robots/uf850_reach.yaml": "8352ecacc4fdd1ea7a10893ae802d13f8f0fa5d3fed965e2608e73f7ecbd0620",

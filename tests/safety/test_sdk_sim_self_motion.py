@@ -378,12 +378,12 @@ def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_l
     assert any("must both be provided" in f for f in ev_one_sided.failures)
 
 
-def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_preflight_geometry():
+def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_check_geometry():
     from ufactory.cli.pick_place import _build_program
     from ufactory.manipulation.commands import build_manipulation_backends
     from ufactory.robots.assembly import resolve_robot_urdf
     from ufactory.safety.adapters import EnvironmentObstacle
-    from ufactory.trajectory.preflight import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     recorded_drives: list[float | None] = []
 
@@ -468,7 +468,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_preflight_g
     assert ev_zero_dof.passed, ev_zero_dof.failures
 
     # Real MuJoCo check on xArm6 + G2: last grip sample receives the exact planned gripper_drive
-    # and matches preflight finger-object signed distance.
+    # and matches trajectory-check finger-object signed distance.
     urdf = resolve_robot_urdf(config6.robot.key, config6.robot.urdf, assets_dir=config6.robot.assets_dir)
     params = config6.task.parameters
     obj_size = tuple(float(v) for v in params["object_size_m"])
@@ -503,8 +503,8 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_preflight_g
     drive_grip = tl.gripper_drive[grip_idx : grip_idx + 1]
     assert float(drive_grip[0]) > 0.5  # closed around the cube, not open_drive (~0.057)
 
-    preflight_results = collision.check_all(q_grip[0], stage="grip", gripper_drive=float(drive_grip[0]))
-    preflight_min_dist = min(float(r.min_distance_m) for r in preflight_results)
+    check_results = collision.check_all(q_grip[0], stage="grip", gripper_drive=float(drive_grip[0]))
+    check_min_dist = min(float(r.min_distance_m) for r in check_results)
 
     ev_mujoco = validate_sdk_simulation(
         robot_key=config6.robot.key,
@@ -523,4 +523,4 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_preflight_g
         gripper_drives=drive_grip,
     )
     assert ev_mujoco.passed, ev_mujoco.failures
-    assert ev_mujoco.min_distance_m == pytest.approx(preflight_min_dist, abs=1e-9)
+    assert ev_mujoco.min_distance_m == pytest.approx(check_min_dist, abs=1e-9)

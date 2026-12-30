@@ -155,10 +155,10 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/grippers/` | Gripper command conversions, linkage geometry, and controllers |
 | `ufactory/hardware/` | xArm SDK/session helpers, hold-current observation, and lazy real-camera adapters (`RealSense`, `Orbbec`, `ZED`) |
 | `ufactory/kinematics/` | Calibration, pure-NumPy SO(3)/RPY orientation helpers, and Genesis FK/IK validation |
-| `ufactory/manipulation/`, `ufactory/trajectory/` | Trajectory planning/preflight/execution and reusable task helpers |
+| `ufactory/manipulation/`, `ufactory/trajectory/` | Trajectory planning/checking/execution and reusable task helpers |
 | `ufactory/quality/` | Local `project-check` reports, packaging checks, and sanitized release-evidence summaries |
 | `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
-| `ufactory/safety/` | `SafetyGate`, `ApprovedProgram`, Cartesian preflight, MuJoCo collision backend, and `sdk-sim` validation |
+| `ufactory/safety/` | `SafetyGate`, `ApprovedProgram`, Cartesian clearance checks, MuJoCo collision backend, and `sdk-sim` validation |
 | `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |
 | `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric contract helpers, and safe checkpoint artifacts (task examples and contracts live in `ufactory_genesis_examples`) |
 | `ufactory/visualization/` | GLB/PBR visualization helpers and deferred viewer management |

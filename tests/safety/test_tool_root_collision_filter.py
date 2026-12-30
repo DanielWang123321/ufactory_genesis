@@ -1,4 +1,4 @@
-"""Safety preflight skips pairs inside the flange subtree and keeps every pair involving the arm or the environment."""
+"""Trajectory collision checks skip pairs inside the flange subtree and keep every pair involving the arm or the environment."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def test_unknown_tool_root_fails_closed() -> None:
 
 
 @pytest.mark.parametrize("gripper", ["robotiq_2f_85", "robotiq_2f_140"])
-def test_preflight_backend_ignores_robotiq_internal_clearance(gripper: str) -> None:
+def test_trajectory_check_backend_ignores_robotiq_internal_clearance(gripper: str) -> None:
     """Regression: 2F-85 outer/inner knuckles sit 4.06 / 4.34 mm apart when open, below the 5 mm margin."""
     config = load_runtime_config("xarm6", gripper=gripper)
     urdf = resolve_robot_urdf(

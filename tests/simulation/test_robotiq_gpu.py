@@ -27,7 +27,7 @@ PACKAGING_CASES = [
 def _paths(base_dir: Path, suite: str, name: str):
     directory = base_dir / suite
     directory.mkdir(parents=True, exist_ok=True)
-    return directory / f"{name}.csv", directory / f"{name}.json", directory / f"{name}.preflight.json"
+    return directory / f"{name}.csv", directory / f"{name}.json", directory / f"{name}.trajectory_check.json"
 
 
 def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=None, monkeypatch=None):
@@ -40,8 +40,8 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_robotiq_program
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
-    from ufactory.trajectory.preflight import create_safety_gate
     from ufactory.trajectory.sim_executor import replay_sim
+    from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config(
         robot,
@@ -49,7 +49,7 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
         overrides={"simulation.robotiq.speed_percent": speed, "simulation.robotiq.force_percent": force},
     )
     name = f"{robot}_{variant}_{executor}_s{speed}_f{force}" + (f"_{fault}" if fault else "")
-    csv, report_path, preflight_path = _paths(tmp_path, "faults" if fault else "pick-matrix", name)
+    csv, report_path, check_path = _paths(tmp_path, "faults" if fault else "pick-matrix", name)
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         ctx = _build_ik_scene(config, calibration=None, calibrated_g2=True)
@@ -77,10 +77,10 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
         assert cart_timeline is not None and not cart_violations, cart_violations
         cart_stats = compute_motion_statistics(cart_timeline.q_rad, cart_timeline.xyz_m, rate_hz=cartesian_program.rate)
         assert cart_stats.max_cartesian_acceleration_m_s2 <= config.motion.cartesian_acceleration_m_s2 * 1.001 + 1e-12
-        preflight = gate.preflight(program, executor=executor)
-        preflight_path.write_text(json.dumps(preflight.to_dict(), indent=2) + "\n")
-        assert preflight.passed, preflight_path
-        gate.approve_simulation(program, preflight)
+        check_report = gate.check_trajectory(program, executor=executor)
+        check_path.write_text(json.dumps(check_report.to_dict(), indent=2) + "\n")
+        assert check_report.passed, check_path
+        gate.approve_simulation(program, check_report)
         open_mm = get_robotiq_spec(variant).open_gap_mm
         if fault == "no-contact":
             ctx.obj.set_pos(ctx.obj.get_pos().new_tensor([[2, 2, 0.5]]), zero_velocity=True)
@@ -139,7 +139,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
         ctx = init_showcase_robot(robot_ent, layout, scene, runtime_config=config)
         for c in range(1, cycles + 1):
             prepare_packaging_cycle(scene, robot_ent, block, layout, ctx)
-            csv, report_path, preflight_path = _paths(tmp_path, "packaging", f"{robot}_{variant}_{executor}_c{c}")
+            csv, report_path, check_path = _paths(tmp_path, "packaging", f"{robot}_{variant}_{executor}_c{c}")
             report = run_pick_place_cycle(
                 scene,
                 robot_ent,
@@ -150,7 +150,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
                 runtime_config=config,
                 csv_path=csv,
                 sim_report_path=report_path,
-                preflight_report_path=preflight_path,
+                check_report_path=check_path,
             )
             assert report is not None and report.completed and report.timing_passed and report.transport_passed
 

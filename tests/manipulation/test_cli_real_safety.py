@@ -85,7 +85,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
 
     from ufactory.safety.approved import issue_approved_program
     from ufactory.safety.gate import program_sha256
-    from ufactory.safety.models import PreflightReport
+    from ufactory.safety.models import TrajectoryCheckReport
     from ufactory.simulation import bio_g2_collision
     from ufactory.trajectory.segments import Program
 
@@ -129,8 +129,8 @@ def _fake_replay(monkeypatch) -> list[dict]:
         def __init__(self, config, **_kw) -> None:
             self.config = config
 
-        def preflight(self, program, *, executor: str) -> PreflightReport:
-            return PreflightReport(
+        def check_trajectory(self, program, *, executor: str) -> TrajectoryCheckReport:
+            return TrajectoryCheckReport(
                 format_version=1,
                 passed=True,
                 program_sha256=program_sha256(program),

@@ -19,8 +19,8 @@ from ufactory.safety import (
     JacobianKinematicsBackend,
     ViolationType,
 )
-from ufactory.trajectory.preflight import create_safety_gate
 from ufactory.trajectory.segments import JointLimits, Program, make_movej, make_movel
+from ufactory.trajectory.trajectory_check import create_safety_gate
 
 
 class _PassCollision:
@@ -116,7 +116,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
         scene_sha256="0" * 64,
         urdf_path=urdf,
     )
-    rep_off = gate_off.preflight(prog, executor="servo_cartesian")
+    rep_off = gate_off.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_off.passed
     violation_types = {v.type for v in rep_off.violations}
     assert ViolationType.VELOCITY in violation_types
@@ -137,7 +137,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
         scene_sha256="0" * 64,
         urdf_path=urdf,
     )
-    rep_on = gate_on.preflight(prog, executor="servo_cartesian")
+    rep_on = gate_on.check_trajectory(prog, executor="servo_cartesian")
     assert rep_on.passed, rep_on.violations
     tl_on = next(c for c in rep_on.checks if c.name == "timeline")
     assert tl_on.details["allow_approx_motion"] is True
@@ -164,7 +164,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
         calibration_sha256="0" * 64,
         scene_sha256="0" * 64,
     )
-    rep_plain = gate_plain.preflight(prog, executor="servo_cartesian")
+    rep_plain = gate_plain.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_plain.passed
     assert ViolationType.BACKEND_UNAVAILABLE in {v.type for v in rep_plain.violations}
 
@@ -177,7 +177,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
         calibration_sha256="0" * 64,
         scene_sha256="0" * 64,
     )
-    rep_m1 = gate_mismatch_1.preflight(prog, executor="servo_cartesian")
+    rep_m1 = gate_mismatch_1.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_m1.passed
     assert ViolationType.INVALID_INPUT in {v.type for v in rep_m1.violations}
 
@@ -190,7 +190,7 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
         calibration_sha256="0" * 64,
         scene_sha256="0" * 64,
     )
-    rep_m2 = gate_mismatch_2.preflight(prog, executor="servo_cartesian")
+    rep_m2 = gate_mismatch_2.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_m2.passed
     assert ViolationType.INVALID_INPUT in {v.type for v in rep_m2.violations}
 
@@ -219,7 +219,7 @@ def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_i
         scene_sha256="0" * 64,
         urdf_path=urdf,
     )
-    rep = gate.preflight(prog, executor="servo_cartesian")
+    rep = gate.check_trajectory(prog, executor="servo_cartesian")
     assert rep.passed, rep.violations
     # Verify default config uses allow_approx_motion=False
     cfg_no_req = replace(cfg, safety=replace(cfg.safety, require_collision=False))

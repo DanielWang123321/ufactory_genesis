@@ -14,7 +14,7 @@ Install directly from [PyPI](https://pypi.org/project/ufactory-genesis/):
 # 1. Pre-install PyTorch >= 2.8 matching your platform (Python 3.14 >= 2.9; Apple Metal >= 2.12)
 pip install "torch>=2.8"
 
-# 2. Pure simulation (default: includes Genesis simulation, MuJoCo collision preflight/dynamics reference, and assets; Linux / macOS / Windows)
+# 2. Pure simulation (default: includes Genesis simulation, MuJoCo trajectory collision checks/dynamics reference, and assets; Linux / macOS / Windows)
 pip install ufactory-genesis
 
 # Optional: simulation + real-robot control / sdk-sim
@@ -55,7 +55,7 @@ Task-level RL and Sim2Real training/inference examples live in [`ufactory_genesi
 - [Contributing and project checks](https://github.com/xArm-Developer/ufactory_genesis/blob/main/CONTRIBUTING.md)
 - [Current entry points](https://github.com/xArm-Developer/ufactory_genesis/blob/main/ROADMAP.md#current-entry-points) · [Roadmap](https://github.com/xArm-Developer/ufactory_genesis/blob/main/ROADMAP.md) · [Changelog](https://github.com/xArm-Developer/ufactory_genesis/blob/main/CHANGELOG.md)
 
-Real-robot motion requires per-unit calibration, safety preflight checks, and explicit `--confirm-real` (task-specific safety gates and limits are detailed in [SECURITY.md](https://github.com/xArm-Developer/ufactory_genesis/blob/main/SECURITY.md) and the [hardware guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#hardware--real-robot)).
+Real-robot motion requires per-unit calibration, trajectory safety checks, and explicit `--confirm-real` (task-specific safety gates and limits are detailed in [SECURITY.md](https://github.com/xArm-Developer/ufactory_genesis/blob/main/SECURITY.md) and the [hardware guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#hardware--real-robot)).
 
 ## License and citation
 

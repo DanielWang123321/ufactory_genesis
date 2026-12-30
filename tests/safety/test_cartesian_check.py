@@ -1,4 +1,4 @@
-"""Unit tests for task-agnostic Cartesian segment and corner-blend preflight helpers."""
+"""Unit tests for task-agnostic Cartesian segment and corner-blend trajectory check helpers."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from ufactory.safety import (
-    CartesianPreflightResult,
+    CartesianCheckResult,
     check_blended_corner_clearance,
     check_cartesian_segment_clearance,
     clamp_blend_radius_m,
@@ -53,7 +53,7 @@ def test_flange_down_target_matrix_orientation() -> None:
     assert mat[2, 2] == pytest.approx(-1.0)
 
 
-def test_cartesian_segment_preflight_pass_and_failures() -> None:
+def test_cartesian_segment_check_pass_and_failures() -> None:
     res = check_cartesian_segment_clearance(
         _StubBackend(min_distance_m=0.025),
         (0.30, 0.0, 0.30),
@@ -65,12 +65,12 @@ def test_cartesian_segment_preflight_pass_and_failures() -> None:
         ik_solver=_linear_ik,
         joint_abs_limits_deg={5: 45.0},
     )
-    assert isinstance(res, CartesianPreflightResult)
+    assert isinstance(res, CartesianCheckResult)
     assert res.min_dist_mm == pytest.approx(25.0)
     assert res.to_dict()["label"] == "carry"
 
     # Reject collision / clearance violation
-    with pytest.raises(RuntimeError, match="collision preflight"):
+    with pytest.raises(RuntimeError, match="collision check"):
         check_cartesian_segment_clearance(
             _StubBackend(min_distance_m=0.005),
             (0.30, 0.0, 0.30),
@@ -110,7 +110,7 @@ def test_cartesian_segment_preflight_pass_and_failures() -> None:
         )
 
 
-def test_blended_corner_preflight_pass_and_degenerate_reject() -> None:
+def test_blended_corner_check_pass_and_degenerate_reject() -> None:
     res = check_blended_corner_clearance(
         _StubBackend(min_distance_m=0.020),
         (0.30, -0.10, 0.18),
@@ -142,7 +142,7 @@ def test_blended_corner_preflight_pass_and_degenerate_reject() -> None:
         )
 
 
-def test_cartesian_preflight_rejects_nonfinite_and_blended_jumps() -> None:
+def test_cartesian_check_rejects_nonfinite_and_blended_jumps() -> None:
     # NaN IK residuals must fail closed on both straight segments and blended corners.
     with pytest.raises(RuntimeError, match="IK failed"):
         check_cartesian_segment_clearance(
@@ -388,7 +388,7 @@ def test_inplace_ik_mutation_and_zero_radius_corner_first_step_jump() -> None:
     assert res.max_dq_deg == pytest.approx(180.0)
 
 
-def test_cartesian_preflight_gripper_drives_uses_worst_clearance() -> None:
+def test_cartesian_check_gripper_drives_uses_worst_clearance() -> None:
     class _DriveAwareBackend(_StubBackend):
         def __init__(self) -> None:
             super().__init__()

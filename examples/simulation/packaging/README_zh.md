@@ -2,7 +2,7 @@
 
 [English](README.md) · [仿真索引](../README_zh.md) · [示例指南](../../README_zh.md)
 
-多机型轨迹控制装箱的 Genesis 物理仿真与离线预检。安装方式及运行目录见[前置条件](../../README_zh.md#前置条件)。
+多机型轨迹控制装箱的 Genesis 物理仿真与离线轨迹检查。安装方式及运行目录见[前置条件](../../README_zh.md#前置条件)。
 
 `examples/simulation/packaging/run.py` 委托给 `ufactory-packaging-showcase`。
 
@@ -14,7 +14,7 @@
 | ------------------------------------------ | ---------------------------------- |
 | `--robot`                                  | 默认 `xarm6`；五机型均支持 sim / dry-run    |
 | `--gripper`                                | 可选：`default` / `gripper_g2` / `lite6_gripper` / `robotiq_2f_85` / `robotiq_2f_140`（`robotiq_2f_*` 仅支持 `sim` / `dry-run`；Robotiq 连接真实控制器目前只验证了 `xarm6` + `robotiq_2f_85` 的抓放） |
-| `--mode`                                   | `sim`（默认，Genesis 物理仿真）、`dry-run`（离线预检）、`sdk-sim` / `real`（见[真机](#真机)） |
+| `--mode`                                   | `sim`（默认，Genesis 物理仿真）、`dry-run`（离线轨迹检查）、`sdk-sim` / `real`（见[真机](#真机)） |
 | `--executor`                               | 默认 `servo_j`；也可选 `servo_cartesian` |
 | `--backend`                                | 可选：`cpu` / `gpu`；含义与[抓放](../pick_place/README_zh.md#参数)相同 |
 | `--cycles N`                               | 精确仿真轮数（默认 1）                       |
@@ -49,7 +49,7 @@ python examples/simulation/packaging/run.py \
 python examples/simulation/packaging/run.py \
   --robot lite6 --mode sim --executor servo_j --cycles 3
 
-# xArm7 + Gripper G2：装箱离线轨迹与碰撞预检
+# xArm7 + Gripper G2：装箱离线轨迹与碰撞检查
 python examples/simulation/packaging/run.py \
   --robot xarm7 --mode dry-run --executor servo_j
 

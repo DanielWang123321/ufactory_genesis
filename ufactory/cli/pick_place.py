@@ -61,16 +61,16 @@ from ufactory.manipulation.commands import (
     print_ik_compile_complete as _print_ik_compile_complete,
 )
 from ufactory.manipulation.commands import (
-    print_preflight_complete as _print_preflight_complete,
-)
-from ufactory.manipulation.commands import (
-    print_preflight_start as _print_preflight_start,
-)
-from ufactory.manipulation.commands import (
-    print_preflight_violation_summary as _print_preflight_violation_summary,
-)
-from ufactory.manipulation.commands import (
     print_summary as _print_summary,
+)
+from ufactory.manipulation.commands import (
+    print_trajectory_check_complete as _print_trajectory_check_complete,
+)
+from ufactory.manipulation.commands import (
+    print_trajectory_check_start as _print_trajectory_check_start,
+)
+from ufactory.manipulation.commands import (
+    print_violation_summary as _print_violation_summary,
 )
 from ufactory.manipulation.commands import (
     read_q as _read_q,
@@ -118,7 +118,7 @@ from ufactory.trajectory.planner import (
     TrajectoryPlannerConfig,
     plan_mixed_waypoints,
 )
-from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_gate
 from ufactory.types import FloatArray
 
 G2_GRIP_SETTLE_S = 0.5
@@ -174,7 +174,7 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: FloatA
     :func:`~ufactory.manipulation.tcp.resolve_tool_tcp_spec`.
     When ``q_home`` is provided, a zero-length MoveJ seed is prepended for
     ``servo_j`` compilation/preposition. Otherwise, if ``kinematics`` is
-    provided, exact IK seeds a MoveJ at home for ``servo_cartesian`` preflight.
+    provided, exact IK seeds a MoveJ at home for ``servo_cartesian`` trajectory checks.
     """
 
     params = config.task.parameters
@@ -513,7 +513,7 @@ def _bio_sim_options(parser: argparse.ArgumentParser, args: argparse.Namespace) 
 
 
 def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any]) -> int:
-    """Run Bio G2 simulation through the SafetyGate preflight and approved sim pipeline."""
+    """Run Bio G2 simulation through the SafetyGate trajectory check and approved sim pipeline."""
 
     from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
     from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
@@ -562,23 +562,23 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
         urdf_path=frames.urdf_path,
     )
     _print_summary(safety_config)
-    _print_preflight_start(program, safety_config)
-    preflight = gate.preflight(program, executor=executor)
-    _write_json(args.report, preflight.to_dict())
-    print(f"program_sha256={preflight.program_sha256}")
-    print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
-    _print_preflight_complete(preflight)
-    if not preflight.passed:
-        _print_preflight_violation_summary(preflight, args.report)
+    _print_trajectory_check_start(program, safety_config)
+    check_report = gate.check_trajectory(program, executor=executor)
+    _write_json(args.report, check_report.to_dict())
+    print(f"program_sha256={check_report.program_sha256}")
+    print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
+    _print_trajectory_check_complete(check_report)
+    if not check_report.passed:
+        _print_violation_summary(check_report, args.report)
         return 1
 
-    approved = gate.approve_simulation(program, preflight)
+    approved = gate.approve_simulation(program, check_report)
     from ufactory.trajectory.sim_executor import replay_sim
 
     sim_ctx = replay.BioG2SimContext(
         backend=config.simulation.backend,
         headless=not (bool(args.visual) or bool(config.simulation.show_viewer)),
-        preflight_sha256=preflight.program_sha256,
+        checked_program_sha256=check_report.program_sha256,
         has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
         ft_sensor=config.robot.ft_sensor,
     )
@@ -699,7 +699,7 @@ def _start_real_mirror(
 
 
 def _run_sim(args: argparse.Namespace, config: Any) -> int:
-    """Run Genesis physics pick-place simulation with safety preflight."""
+    """Run Genesis physics pick-place simulation with trajectory safety checks."""
 
     from ufactory.trajectory.g2_confirmation import prepare_linkage_program
     from ufactory.trajectory.sim_executor import replay_sim
@@ -763,17 +763,17 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
             scene_sha256=scene_hash,
             urdf_path=urdf,
         )
-        _print_preflight_start(program, config)
-        preflight = gate.preflight(program, executor=args.executor)
-        _write_json(args.report, preflight.to_dict())
-        print(f"program_sha256={preflight.program_sha256}")
-        print(f"preflight={'PASS' if preflight.passed else 'FAIL'}")
-        _print_preflight_complete(preflight)
-        if not preflight.passed:
-            _print_preflight_violation_summary(preflight, args.report)
+        _print_trajectory_check_start(program, config)
+        check_report = gate.check_trajectory(program, executor=args.executor)
+        _write_json(args.report, check_report.to_dict())
+        print(f"program_sha256={check_report.program_sha256}")
+        print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
+        _print_trajectory_check_complete(check_report)
+        if not check_report.passed:
+            _print_violation_summary(check_report, args.report)
             return 1
 
-        approved = gate.approve_simulation(program, preflight)
+        approved = gate.approve_simulation(program, check_report)
         show_viewer = bool(args.visual) or bool(config.simulation.show_viewer)
         if show_viewer:
             _open_sim_viewer(ik_ctx)
@@ -1075,9 +1075,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         validate_robot_identity=_validate_robot_identity,
         model_and_hashes=_model_and_hashes,
         create_safety_gate=create_safety_gate,
-        print_preflight_start=_print_preflight_start,
-        print_preflight_complete=_print_preflight_complete,
-        print_preflight_violation_summary=_print_preflight_violation_summary,
+        print_trajectory_check_start=_print_trajectory_check_start,
+        print_trajectory_check_complete=_print_trajectory_check_complete,
+        print_violation_summary=_print_violation_summary,
         write_json=_write_json,
         read_tcp_offset=read_tcp_offset,
         check_controller_tcp_offset=check_controller_tcp_offset,

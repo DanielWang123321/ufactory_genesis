@@ -14,7 +14,7 @@
 # 1. 先按平台预装 PyTorch >= 2.8（Python 3.14 需 >= 2.9；Apple Metal 需 >= 2.12）
 pip install "torch>=2.8"
 
-# 2. 纯仿真（推荐默认，含 Genesis 仿真、MuJoCo 碰撞预检/动力学参考与内置资产，支持 Linux / macOS / Windows）
+# 2. 纯仿真（推荐默认，含 Genesis 仿真、MuJoCo 碰撞检查/动力学参考与内置资产，支持 Linux / macOS / Windows）
 pip install ufactory-genesis
 
 # 可选：仿真 + 真机控制 / sdk-sim
@@ -55,7 +55,7 @@ pip install "ufactory-genesis[rl]"
 - [贡献与项目检查](CONTRIBUTING.md)
 - [当前入口](ROADMAP.md#current-entry-points) · [路线图](ROADMAP.md) · [变更记录](CHANGELOG.md)
 
-真机运动需逐台标定、安全预检与显式 `--confirm-real`（不同任务的安全边界见 [SECURITY.md](SECURITY.md) 与[真机操作指南](examples/README_zh.md#真机操作与硬件校验)）。
+真机运动需逐台标定、轨迹与碰撞检查以及显式 `--confirm-real`（不同任务的安全边界见 [SECURITY.md](SECURITY.md) 与[真机操作指南](examples/README_zh.md#真机操作与硬件校验)）。
 
 ## 许可与引用
 

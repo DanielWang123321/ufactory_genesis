@@ -1,7 +1,7 @@
 """Genesis integration shared by G2 simulations.
 
 Rigid substep guard, mimic equalities, joint control, pad measurements, pad
-contact forces and contact preflight.
+contact forces and contact clearance checks.
 """
 
 from __future__ import annotations

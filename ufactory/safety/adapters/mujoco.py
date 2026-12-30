@@ -171,7 +171,7 @@ def load_mujoco() -> Any:
         import mujoco
     except ImportError as exc:
         raise RuntimeError(
-            "MuJoCo is required for collision safety preflight; install with `pip install ufactory-genesis`"
+            "MuJoCo is required for trajectory collision checks; install with `pip install ufactory-genesis`"
         ) from exc
     return mujoco
 
@@ -471,7 +471,7 @@ class MujocoCollisionBackend:
     def check_all(
         self, q_rad: FloatArray, *, stage: str, gripper_drive: float | None = None
     ) -> tuple[CollisionResult, ...]:
-        del stage  # stage is interpreted by safety preflight, not this adapter.
+        del stage  # stage is interpreted by trajectory safety check, not this adapter.
         self._run_kinematics(q_rad, gripper_drive=gripper_drive)
         distmax = 1e6
         results: list[CollisionResult] = []
@@ -500,7 +500,7 @@ class MujocoCollisionBackend:
         gripper_drive: float | None = None,
     ) -> tuple[CollisionResult, ...]:
         """Return only geometry pairs at or inside ``margin_m`` using broad-phase pruning."""
-        del stage  # stage is interpreted by safety preflight, not this adapter.
+        del stage  # stage is interpreted by trajectory safety check, not this adapter.
         margin = float(margin_m)
         if not math.isfinite(margin) or margin < 0.0:
             raise ValueError("collision margin must be finite and non-negative")
@@ -548,7 +548,7 @@ class MujocoCollisionBackend:
 class StageAwareObjectCollisionBackend:
     """Relocate the pick-place cube obstacle after the object has been moved.
 
-    Preflight keeps a single static ``object`` box. After place, the real cube is
+    Trajectory checks keep a single static ``object`` box. After place, the real cube is
     at the target, but a spawn-only model falsely flags the return-to-home path
     (especially the legacy y+ place layout). Stages listed in
     ``relocated_stages`` use ``place_center_m``; all others use ``spawn_center_m``.

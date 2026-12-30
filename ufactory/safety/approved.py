@@ -1,4 +1,4 @@
-"""Opaque approval token created only after a successful preflight."""
+"""Opaque approval token created only after a successful trajectory check."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ufactory.config.safety_policy import SafetyPolicy
-from ufactory.safety.models import PreflightReport
+from ufactory.safety.models import TrajectoryCheckReport
 
 if TYPE_CHECKING:
     from ufactory.trajectory.segments import Program
@@ -17,14 +17,14 @@ _ISSUER = object()
 
 @dataclass(frozen=True, init=False)
 class ApprovedProgram:
-    """A program bound to the exact identity, policy, and assets checked by preflight.
+    """A program bound to the exact identity, policy, and assets verified by trajectory checks.
 
     The constructor is intentionally private. Callers receive instances from
-    :meth:`ufactory.safety.SafetyGate.approve` or :func:`ufactory.trajectory.preflight_program` only.
+    :meth:`ufactory.safety.SafetyGate.approve` or :func:`ufactory.trajectory.check_trajectory` only.
     """
 
     program: Program
-    report: PreflightReport
+    report: TrajectoryCheckReport
     expected_serial_number: str
     safety_policy: SafetyPolicy
     expected_dof: int | None
@@ -32,7 +32,7 @@ class ApprovedProgram:
     def __init__(
         self,
         program: Program,
-        report: PreflightReport,
+        report: TrajectoryCheckReport,
         expected_serial_number: str,
         *,
         safety_policy: SafetyPolicy | None = None,
@@ -42,7 +42,7 @@ class ApprovedProgram:
         if _issuer is not _ISSUER:
             raise TypeError("ApprovedProgram can only be created by SafetyGate")
         if not report.passed:
-            raise ValueError("cannot approve a failed preflight report")
+            raise ValueError("cannot approve a failed trajectory check report")
         policy = SafetyPolicy() if safety_policy is None else safety_policy
         if not isinstance(policy, SafetyPolicy):
             raise TypeError("safety_policy must be a SafetyPolicy instance")
@@ -57,7 +57,7 @@ class ApprovedProgram:
 
 def issue_approved_program(
     program: Program,
-    report: PreflightReport,
+    report: TrajectoryCheckReport,
     expected_serial_number: str,
     *,
     safety_policy: SafetyPolicy | None = None,

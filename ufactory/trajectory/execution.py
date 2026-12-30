@@ -558,5 +558,5 @@ def execute_sim(approved: ApprovedProgram, runner: Callable[[Program], T]) -> T:
     if not isinstance(approved, ApprovedProgram):
         raise TypeError("execute_sim accepts ApprovedProgram only")
     if program_sha256(approved.program) != approved.report.program_sha256:
-        raise ExecutionRejected("program changed after preflight")
+        raise ExecutionRejected("program changed after trajectory check")
     return runner(approved.program)

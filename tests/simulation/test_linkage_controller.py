@@ -42,7 +42,7 @@ def test_tensor_geometry_matches_scalar_conversions(model, dtype, tolerance_mm):
     assert bool((q[:-1] > q[1:]).all())
 
 
-def test_contact_preflight_preserves_actual_angles_and_object_envelope():
+def test_contact_collision_check_preserves_actual_angles_and_object_envelope():
     from unittest.mock import MagicMock
 
     from ufactory.simulation.g2_adapter import G2ContactCollisionBackend

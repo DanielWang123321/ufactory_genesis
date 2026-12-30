@@ -52,16 +52,16 @@ from ufactory.manipulation.commands import (
     print_ik_compile_complete as _print_ik_compile_complete,
 )
 from ufactory.manipulation.commands import (
-    print_preflight_complete as _print_preflight_complete,
-)
-from ufactory.manipulation.commands import (
-    print_preflight_start as _print_preflight_start,
-)
-from ufactory.manipulation.commands import (
-    print_preflight_violation_summary as _print_preflight_violation_summary,
-)
-from ufactory.manipulation.commands import (
     print_summary as _print_summary,
+)
+from ufactory.manipulation.commands import (
+    print_trajectory_check_complete as _print_trajectory_check_complete,
+)
+from ufactory.manipulation.commands import (
+    print_trajectory_check_start as _print_trajectory_check_start,
+)
+from ufactory.manipulation.commands import (
+    print_violation_summary as _print_violation_summary,
 )
 from ufactory.manipulation.commands import (
     read_q as _read_q,
@@ -98,7 +98,7 @@ from ufactory.safety.gate import program_sha256
 from ufactory.simulation import override_simulation_backend
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.execution import execute_real
-from ufactory.trajectory.preflight import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_gate
 from ufactory.types import FloatArray
 
 
@@ -403,9 +403,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         validate_robot_identity=_validate_robot_identity,
         model_and_hashes=_model_and_hashes,
         create_safety_gate=create_safety_gate,
-        print_preflight_start=_print_preflight_start,
-        print_preflight_complete=_print_preflight_complete,
-        print_preflight_violation_summary=_print_preflight_violation_summary,
+        print_trajectory_check_start=_print_trajectory_check_start,
+        print_trajectory_check_complete=_print_trajectory_check_complete,
+        print_violation_summary=_print_violation_summary,
         write_json=_write_json,
         read_tcp_offset=read_tcp_offset,
         check_controller_tcp_offset=check_controller_tcp_offset,

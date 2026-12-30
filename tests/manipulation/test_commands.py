@@ -337,7 +337,7 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_preposition():
     drifted_q = measured_q + 0.05
     arm_j = _FakeArm(drifted_q)
     transport_j = XArmTransport(arm_j, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
-    with pytest.raises(RuntimeError, match="arm drifted .* after preposition preflight"):
+    with pytest.raises(RuntimeError, match="arm drifted .* after preposition trajectory check"):
         _ensure_program_start(
             transport_j,
             measured_q,
@@ -349,7 +349,7 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_preposition():
 
     arm_c = _FakeArm(drifted_q, xyz_mm=np.asarray([100.0, 0.0, 100.0]))
     transport_c = XArmTransport(arm_c, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
-    with pytest.raises(RuntimeError, match="arm drifted .* after preposition preflight"):
+    with pytest.raises(RuntimeError, match="arm drifted .* after preposition trajectory check"):
         _ensure_cartesian_program_start(
             transport_c,
             np.asarray([0.30, 0.00, 0.30]),

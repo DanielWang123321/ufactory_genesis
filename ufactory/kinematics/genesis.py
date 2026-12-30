@@ -49,13 +49,13 @@ DEFAULT_IK_MAX_POS_ERR_M = 2e-3
 
 # Genesis IK stops as soon as it is inside its default tolerances (0.5 mm, 5 mrad). A held start pose that far from the
 # program's first Cartesian point is a step in the planned stream: 0.445 mm at the xArm6 + Robotiq 2F-140 home read as
-# 1.40 m/s^2 against the 0.8 m/s^2 MoveL limit in preflight. Start poses are therefore solved to micrometres.
+# 1.40 m/s^2 against the 0.8 m/s^2 MoveL limit in trajectory checks. Start poses are therefore solved to micrometres.
 HOME_IK_POS_TOL_M = 1e-6
 HOME_IK_ROT_TOL_RAD = 1e-5
 HOME_IK_REFINE_ITERS = 100
 HOME_IK_MAX_POS_ERR_M = 1e-5
 # Orientation stays at Genesis's default tolerance: a 5-axis xArm5 cannot always reach exactly gripper-down with a
-# per-unit calibration (1.47 mrad left on XF130505D43A02), and orientation did not cause the preflight step.
+# per-unit calibration (1.47 mrad left on XF130505D43A02), and orientation did not cause the trajectory-check step.
 HOME_IK_MAX_ROT_ERR_RAD = 5e-3
 
 
@@ -76,7 +76,7 @@ def solve_home_ik(
     When ``arm_controller`` and ``target_pos_base`` are provided, uses the unified
     pure-NumPy :class:`~ufactory.control.ArmController` (Pieper analytical +
     polish for Lite6/UF850, 5-DOF position-priority IK for xArm5, iterative SE(3)
-    for xArm6/xArm7) so preflight, simulation, and hardware start on the identical
+    for xArm6/xArm7) so trajectory checks, simulation, and hardware start on the identical
     exact joint configuration. Otherwise falls back to two-pass Genesis IK.
     """
     if arm_controller is not None and target_pos_base is not None:

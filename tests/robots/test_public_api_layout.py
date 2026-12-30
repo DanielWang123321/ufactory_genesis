@@ -77,7 +77,7 @@ def test_trajectory_api_does_not_export_unsafe_legacy_replay() -> None:
 
     assert set(trajectory.__all__) == {
         "plan_mixed_waypoints",
-        "preflight_program",
+        "check_trajectory",
         "execute_sim",
         "execute_real",
     }

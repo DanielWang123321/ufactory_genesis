@@ -9,8 +9,8 @@ from ufactory.config import load_runtime_config
 from ufactory.robots.paths import robot_urdf
 from ufactory.safety import ArmState, CollisionResult, FaultClass
 from ufactory.trajectory.execution import ExecutionBindings, execute_real
-from ufactory.trajectory.preflight import create_safety_gate
 from ufactory.trajectory.segments import Program, Segment
+from ufactory.trajectory.trajectory_check import create_safety_gate
 
 
 class FakeKinematics:
@@ -118,7 +118,7 @@ def _approved(samples: int = 4):
         scene_sha256="b" * 64,
         urdf_path=urdf,
     )
-    report = gate.preflight(program, executor="servo_j")
+    report = gate.check_trajectory(program, executor="servo_j")
     assert report.passed
     approved = gate.approve(program, report, expected_serial_number="XI130506XXXXXX")
     bindings = ExecutionBindings(
@@ -459,7 +459,7 @@ def test_execute_real_honors_custom_safety_policy_timing_thresholds():
         scene_sha256="b" * 64,
         urdf_path=urdf,
     )
-    report = gate.preflight(program, executor="servo_j")
+    report = gate.check_trajectory(program, executor="servo_j")
     assert report.passed
     approved = gate.approve(program, report, expected_serial_number="XI130506XXXXXX")
     bindings = ExecutionBindings(
@@ -567,7 +567,7 @@ def test_execute_real_rejects_invalid_initial_and_mismatched_shape_feedback(bad_
 def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
     from ufactory.safety.approved import issue_approved_program
     from ufactory.safety.gate import program_sha256
-    from ufactory.safety.models import PreflightReport
+    from ufactory.safety.models import TrajectoryCheckReport
     from ufactory.trajectory.execution import ExecutionRejected
 
     approved, bindings = _approved(1)
@@ -581,7 +581,7 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    mixed_report = PreflightReport(
+    mixed_report = TrajectoryCheckReport(
         format_version=1,
         passed=True,
         program_sha256=program_sha256(mixed),
@@ -615,7 +615,7 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    grip_report = PreflightReport(
+    grip_report = TrajectoryCheckReport(
         format_version=1,
         passed=True,
         program_sha256=program_sha256(with_gripper),

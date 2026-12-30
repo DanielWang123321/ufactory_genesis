@@ -936,11 +936,11 @@ def test_dynamics_hardware_check_blocks_return_home_secondary_drift_and_fails(mo
     session, arm = _make_stub_dynamics_session(
         monkeypatch,
         [
-            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # preflight q1 for pose 0
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # path-check q1 for pose 0
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # move_to q2 for pose 0
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # wait_until_settled
             (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # collect_hold_samples
-            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # return_home preflight q1
+            (0, ([0.0] * 7, [0.0] * 7, [1.0] * 7)),  # return_home path-check q1
             (0, ([math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0] * 7, [1.0] * 7)),  # return_home q2 drift
         ],
     )

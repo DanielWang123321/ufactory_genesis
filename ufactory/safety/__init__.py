@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from ufactory.safety.approved import ApprovedProgram
 from ufactory.safety.cartesian import (
-    CartesianPreflightResult,
+    CartesianCheckResult,
     check_blended_corner_clearance,
     check_cartesian_segment_clearance,
     clamp_blend_radius_m,
@@ -27,10 +27,10 @@ from ufactory.safety.interfaces import (
 from ufactory.safety.models import (
     CollisionExemption,
     FaultClass,
-    PreflightCheck,
-    PreflightReport,
+    SafetyCheckItem,
     SafetyPolicy,
     SafetyViolation,
+    TrajectoryCheckReport,
     ViolationType,
 )
 from ufactory.safety.sdk_sim import (
@@ -59,7 +59,7 @@ __all__ = [
     "ApprovedProgram",
     "ArmState",
     "ArmTransport",
-    "CartesianPreflightResult",
+    "CartesianCheckResult",
     "CartesianStepController",
     "CartesianStepOutcome",
     "Clock",
@@ -70,14 +70,14 @@ __all__ = [
     "JacobianKinematicsBackend",
     "KinematicsBackend",
     "MarginCollisionBackend",
-    "PreflightCheck",
-    "PreflightReport",
+    "SafetyCheckItem",
     "SafetyGate",
     "SafetyPolicy",
     "SafetyViolation",
     "SdkSimulationEvidence",
     "ShadowTimeline",
     "SystemClock",
+    "TrajectoryCheckReport",
     "ViolationType",
     "check_blended_corner_clearance",
     "check_cartesian_segment_clearance",

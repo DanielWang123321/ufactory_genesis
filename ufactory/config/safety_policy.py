@@ -24,7 +24,7 @@ class CollisionExemption:
 
 @dataclass(frozen=True)
 class SafetyPolicy:
-    """Immutable limits used by both static preflight and live monitoring."""
+    """Immutable limits used by both offline trajectory checks and live monitoring."""
 
     format_version: int = 1
     joint_limit_margin_rad: float = 0.02

@@ -337,7 +337,7 @@ def test_packaging_cli_passes_repetition_and_records_directly(monkeypatch, cycle
         "--sim-report",
         "sim.json",
         "--report",
-        "preflight.json",
+        "trajectory_check.json",
     ]
     if cycles is not None:
         argv += ["--cycles", str(cycles)]
@@ -348,7 +348,7 @@ def test_packaging_cli_passes_repetition_and_records_directly(monkeypatch, cycle
     assert options.table_height == 0.8
     assert options.csv == Path("out.csv")
     assert options.sim_report == Path("sim.json")
-    assert options.report == Path("preflight.json")
+    assert options.report == Path("trajectory_check.json")
     assert config.simulation.g2.speed_percent == 90
     assert config.simulation.g2.force_percent == 80
     assert config.simulation.g2.position_mm == 20
@@ -857,7 +857,7 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
     from ufactory.manipulation import commands as manip_commands
     from ufactory.manipulation.packaging import simulation as pkg_sim
     from ufactory.manipulation.packaging.scene import make_layout, resolve_packaging_base_urdf
-    from ufactory.trajectory import preflight as preflight_mod
+    from ufactory.trajectory import trajectory_check as check_mod
 
     config = load_runtime_config("xarm6", task="packaging_showcase")
     base_urdf = Path(resolve_packaging_base_urdf(config))
@@ -899,7 +899,7 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
         def __init__(self, **_kwargs) -> None:
             pass
 
-        def preflight(self, _program, *, executor: str):
+        def check_trajectory(self, _program, *, executor: str):
             del executor
             return SimpleNamespace(passed=False, to_dict=lambda: {"passed": False})
 
@@ -944,7 +944,7 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
     monkeypatch.setattr(pkg_sim, "trajectory_context", _spy_traj_ctx)
     monkeypatch.setattr(pkg_sim, "compile_cartesian_program_to_joint_stream", lambda prog, _ctx: prog)
     monkeypatch.setattr(manip_commands, "build_packaging_backends", lambda *_a, **_kw: (object(), object()))
-    monkeypatch.setattr(preflight_mod, "create_safety_gate", _fake_create_gate)
+    monkeypatch.setattr(check_mod, "create_safety_gate", _fake_create_gate)
 
     options = pkg_sim.PackagingSimulationOptions(calibration=cal_path, executor="servo_cartesian")
     rc = pkg_sim._run_packaging_sim_body(
@@ -955,7 +955,7 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
         kinematics_yaml_path=cal_yaml_path,
     )
     out = capsys.readouterr().out
-    assert rc == 1  # stubbed preflight returns passed=False
+    assert rc == 1  # stubbed check_trajectory returns passed=False
     assert f"calibration={cal_yaml_path} sha256={expected_sha[:12]}" in out
     assert captured["scene_urdf_path"] == str(cal_urdf)
     assert captured["init_yaml_path"] == cal_yaml_path

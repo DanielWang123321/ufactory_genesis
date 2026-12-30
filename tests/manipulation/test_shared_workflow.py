@@ -75,7 +75,7 @@ def _base_request(
 def _stub_hooks(
     events: list[str],
     *,
-    preflight_passed: bool = True,
+    trajectory_check_passed: bool = True,
     sdk_sim_passed: bool = True,
     execution_completed: bool = True,
     with_sync_switches: bool = False,
@@ -122,12 +122,12 @@ def _stub_hooks(
         joint_lower_rad = (-1.0,) * 6
         joint_upper_rad = (1.0,) * 6
 
-        def preflight(self, program: Any, *, executor: str) -> Any:
-            events.append(f"gate.preflight({executor})")
+        def check_trajectory(self, program: Any, *, executor: str) -> Any:
+            events.append(f"gate.check_trajectory({executor})")
             return SimpleNamespace(
-                passed=preflight_passed,
+                passed=trajectory_check_passed,
                 program_sha256="prog-sha",
-                to_dict=lambda: {"passed": preflight_passed},
+                to_dict=lambda: {"passed": trajectory_check_passed},
             )
 
         def shadow_joint_stream(self, program: Any) -> tuple[np.ndarray, tuple[str, ...]]:
@@ -138,12 +138,12 @@ def _stub_hooks(
         def approve(
             self,
             program: Any,
-            preflight: Any,
+            check_report: Any,
             *,
             expected_serial_number: str,
             sdk_evidence: Any = None,
         ) -> Any:
-            del preflight, expected_serial_number
+            del check_report, expected_serial_number
             events.append(f"gate.approve(evidence={sdk_evidence is not None})")
             return SimpleNamespace(program=program)
 
@@ -185,9 +185,9 @@ def _stub_hooks(
             events.append("model_and_hashes") or (Path("robot.urdf"), "urdf-sha", "cal-sha")
         ),
         create_safety_gate=lambda *_a, **_kw: events.append("create_safety_gate") or _Gate(),
-        print_preflight_start=lambda *_a: events.append("print_preflight_start"),
-        print_preflight_complete=lambda *_a: events.append("print_preflight_complete"),
-        print_preflight_violation_summary=lambda *_a: events.append("print_preflight_violation_summary"),
+        print_trajectory_check_start=lambda *_a: events.append("print_trajectory_check_start"),
+        print_trajectory_check_complete=lambda *_a: events.append("print_trajectory_check_complete"),
+        print_violation_summary=lambda *_a: events.append("print_violation_summary"),
         write_json=lambda path, val: (
             (events.append(f"write_json:{path}") or written.setdefault(path, val)) if path is not None else None
         ),
@@ -339,11 +339,11 @@ def test_workflow_prepare_gripper_error_still_closes_mirror_and_disconnects() ->
     assert events[-2:] == ["mirror.close", "arm.disconnect"]
 
 
-def test_workflow_preflight_fail_and_sdk_sim_fail_return_1_without_motion() -> None:
+def test_workflow_trajectory_check_fail_and_sdk_sim_fail_return_1_without_motion() -> None:
     events_pre: list[str] = []
-    hooks_pre, _ = _stub_hooks(events_pre, preflight_passed=False)
+    hooks_pre, _ = _stub_hooks(events_pre, trajectory_check_passed=False)
     assert run_manipulation_workflow(_base_request(mode="dry-run"), hooks_pre) == 1
-    assert "print_preflight_violation_summary" in events_pre
+    assert "print_violation_summary" in events_pre
     assert "connect" not in events_pre
 
     events_sdk: list[str] = []
@@ -454,7 +454,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
         joint_lower_rad = (-1.0,) * 6
         joint_upper_rad = (1.0,) * 6
 
-        def preflight(self, program: Any, *, executor: str) -> Any:
+        def check_trajectory(self, program: Any, *, executor: str) -> Any:
             del program
             return SimpleNamespace(passed=True, program_sha256="prog-sha", to_dict=lambda: {"passed": True})
 
@@ -509,7 +509,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
         )
         return q1.copy()
 
-    report_path = tmp_path / "preflight.json"
+    report_path = tmp_path / "trajectory_check.json"
     hooks_j = replace(
         hooks,
         create_safety_gate=lambda *_a, **_kw: _TimelineGate(),

@@ -304,7 +304,7 @@ def write_json(path: Path | None, value: Any) -> None:
 
 
 def sdk_evidence_path(report: Path | None, *, default: Path) -> Path:
-    """Return where SDK-simulation evidence goes without overwriting the ``--report`` preflight file.
+    """Return where SDK-simulation evidence goes without overwriting the ``--report`` trajectory check file.
 
     With ``--report out/run.json`` the evidence is ``out/run_sdk_sim.json``; without it, ``default``.
     """
@@ -342,7 +342,7 @@ def _check_expected_joint_drift(
     expected_dof: int | None = None,
     max_drift_rad: float,
 ) -> FloatArray:
-    """Verify the physical arm has not drifted since preposition preflight."""
+    """Verify the physical arm has not drifted since preposition trajectory check."""
 
     current = np.asarray(current_q, dtype=np.float64).reshape(-1)
     expected = np.asarray(expected_q, dtype=np.float64).reshape(-1)
@@ -357,8 +357,8 @@ def _check_expected_joint_drift(
     drift = float(np.max(np.abs(current[: expected.size] - expected)))
     if drift > float(max_drift_rad):
         raise RuntimeError(
-            f"arm drifted {drift:.4f} rad after preposition preflight (limit {float(max_drift_rad):.4f} rad); "
-            "refusing unpreflighted preposition"
+            f"arm drifted {drift:.4f} rad after preposition trajectory check (limit {float(max_drift_rad):.4f} rad); "
+            "refusing unchecked preposition"
         )
     return current[: expected.size].copy()
 
@@ -543,7 +543,7 @@ class PrepositionPlan:
     """Checked preposition motion plan constructed from the arm's measured start pose.
 
     Binds the exact effective speed, acceleration, tolerance, and target values
-    used by preposition preflight so hardware prepositioning never falls back to
+    used by preposition trajectory checks so hardware prepositioning never falls back to
     wider defaults. Note that controller ``MODE_POSITION`` moves re-interpolate
     between endpoints; callers requiring guaranteed per-sample clearance along
     large joint/Cartesian sweeps should verify the physical envelope separately.
@@ -582,7 +582,7 @@ def plan_preposition_program(
     cartesian_tolerance_mm: float = 2.0,
     orient_tolerance_rad: float = 0.05,
 ) -> PrepositionPlan:
-    """Build a preflightable preposition Program from the arm's measured pose without moving hardware."""
+    """Build a checkable preposition Program from the arm's measured pose without moving hardware."""
 
     dof = int(config.robot.dof)
     raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
@@ -955,39 +955,39 @@ def print_ik_compile_complete(program: Any, *, elapsed_s: float) -> None:
     )
 
 
-def print_preflight_start(program: Any, config: Any) -> None:
+def print_trajectory_check_start(program: Any, config: Any) -> None:
     print(
-        f"[preflight] checking samples={program_sample_count(program)} "
+        f"[trajectory-check] checking samples={program_sample_count(program)} "
         f"collision_margin_mm={float(config.safety.min_collision_distance_m) * 1000.0:.1f}...",
         flush=True,
     )
 
 
-def print_preflight_complete(preflight: Any) -> None:
-    checks = {check.name: check for check in preflight.checks}
+def print_trajectory_check_complete(check_report: Any) -> None:
+    checks = {check.name: check for check in check_report.checks}
     collision_check = checks.get("collision")
     total_check = checks.get("total")
     collision_s = float(collision_check.duration_ms) / 1000.0 if collision_check is not None else 0.0
     total_s = float(total_check.duration_ms) / 1000.0 if total_check is not None else 0.0
     print(
-        f"[preflight] complete status={'PASS' if preflight.passed else 'FAIL'} "
+        f"[trajectory-check] complete status={'PASS' if check_report.passed else 'FAIL'} "
         f"collision_s={collision_s:.3f} total_s={total_s:.3f}",
         flush=True,
     )
-    for warning in getattr(preflight, "warnings", ()):
-        print(f"[preflight] warning: {warning}", flush=True)
+    for warning in getattr(check_report, "warnings", ()):
+        print(f"[trajectory-check] warning: {warning}", flush=True)
 
 
-def print_preflight_violation_summary(preflight: Any, report_path: Path | None) -> None:
+def print_violation_summary(check_report: Any, report_path: Path | None) -> None:
     """Print every violation group without flooding the terminal per sample."""
 
     groups: dict[tuple[str, str, str], list[Any]] = {}
-    for violation in preflight.violations:
+    for violation in check_report.violations:
         subject = violation.link or violation.joint or "-"
         key = (violation.type.value, violation.stage, subject)
         groups.setdefault(key, []).append(violation)
     print(
-        f"violation_summary=grouped total={len(preflight.violations)} groups={len(groups)}",
+        f"violation_summary=grouped total={len(check_report.violations)} groups={len(groups)}",
         file=sys.stderr,
     )
     for (kind, stage, subject), items in sorted(groups.items()):

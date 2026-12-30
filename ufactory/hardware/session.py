@@ -166,7 +166,7 @@ def sdk_path_z_reasons(
 
 
 def read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
-    """Read joint angles for path preflight, failing closed with a reason on malformed or non-finite values."""
+    """Read joint angles for path checks, failing closed with a reason on malformed or non-finite values."""
     try:
         raw = session.get_joint_states()
     except Exception as exc:

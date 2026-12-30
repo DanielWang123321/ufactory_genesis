@@ -32,7 +32,7 @@ pip install -e .
 
 默认安装即包含 `genesis-world>=1.5.1`、`mujoco>=4.0.0` 与 `trimesh>=5.0.0`，并与 `genesis-world` 官方一致不声明 `torch`；请先在目标环境预装匹配的 `torch>=2.8`，再执行 `pip install -e .`。`torch==2.10.0`（cu128）是本项目验证过的 CUDA 12 构建，但有已知安全公告（PYSEC-2025-194、PYSEC-2026-139，2.13.0 修复），2.15.0 没有 CUDA 12 构建；`cu129` 索引的 `torch==2.13.0` 无已知公告，但本项目未验证。
 
-抓放与装箱在所有模式（包含 `sim` 与 Bio G2 `sim`）均使用默认内置的 MuJoCo `SafetyGate` 碰撞预检，`mujoco` 提供全平台（Linux / macOS / Windows）PyPI 轮子。
+抓放与装箱在所有模式（包含 `sim` 与 Bio G2 `sim`）均使用默认内置的 MuJoCo `SafetyGate` 轨迹与碰撞检查，`mujoco` 提供全平台（Linux / macOS / Windows）PyPI 轮子。
 
 3. 缓存目录规则区分普通仿真与 RL 示例：
    - **普通仿真与查看器（`ufactory.simulation`）**：默认将未设置的 6 个缓存变量（`NUMBA_CACHE_DIR`、`GS_CACHE_FILE_PATH`、`QD_OFFLINE_CACHE_FILE_PATH`、`CUDA_CACHE_PATH`、`__GL_SHADER_DISK_CACHE_PATH`、`MPLCONFIGDIR`）引导至 `~/.cache/ufactory_genesis`（依次支持 `UFACTORY_CACHE_DIR`、`XDG_CACHE_HOME` 与 Windows `LOCALAPPDATA`），采用不覆盖已有非空环境变量的语义。
@@ -72,7 +72,7 @@ RL 与 Sim2Real 示例已迁至独立仓库 [`ufactory_genesis_examples`](https:
 
 ## 支持机型与末端
 
-| 机械臂 | 可用末端 | 相机支架适配 | 仿真与预检 | 真机装箱 |
+| 机械臂 | 可用末端 | 相机支架适配 | 仿真与轨迹检查 | 真机装箱 |
 |---|---|---|---|---|
 | `xarm5` | Gripper G2、Bio Gripper G2、Robotiq 2F-85、Robotiq 2F-140、Vacuum Gripper | 裸臂、Gripper G2、Robotiq 2F-85、Robotiq 2F-140、Vacuum Gripper（不适配 Bio Gripper G2） | 支持 | — |
 | `xarm6` | Gripper G2、Bio Gripper G2、Robotiq 2F-85、Robotiq 2F-140、Vacuum Gripper | 裸臂、Gripper G2、Robotiq 2F-85、Robotiq 2F-140、Vacuum Gripper（不适配 Bio Gripper G2） | 支持 | Gripper G2 |
@@ -204,10 +204,10 @@ dynamics-sim-check --robot xarm6 --random-count 5
 
 ## 抓放仿真
 
-多机型抓放的 Genesis 物理仿真与离线预检。参数、更多指令及覆盖配置见[抓放指南](simulation/pick_place/README_zh.md)。
+多机型抓放的 Genesis 物理仿真与离线轨迹检查。参数、更多指令及覆盖配置见[抓放指南](simulation/pick_place/README_zh.md)。
 
 ```bash
-# xArm6 + Gripper G2：抓放离线轨迹与碰撞预检（servo_j）
+# xArm6 + Gripper G2：抓放离线轨迹与碰撞检查（servo_j）
 python examples/simulation/pick_place/run.py \
   --robot xarm6 --mode dry-run --executor servo_j
 
@@ -239,7 +239,7 @@ python examples/simulation/packaging/run.py \
 >
 > 1. 执行前需安装真机扩展依赖：`pip install -e ".[real]"`（包含 `xarm-python-sdk>=1.18.20` 与 `matplotlib`）。
 > 2. 真实机械臂物理运动具有碰撞与损坏风险。所有真机物理运动命令以及 `dynamics-hardware-check`（含只读 `--hold-current-only`）都必须显式传入 `--confirm-real`。
-> 3. **抓放与装箱**：`sdk-sim` 与 `real` 模式均须提供实机逐台标定文件（`--calibration`）并经过 MuJoCo `SafetyGate` 碰撞预检；缺少 `--calibration` 或 `real` 下缺少 `--confirm-real` 均会在连接前直接拒绝执行。真机抓放与装箱单次运行强制限制为 **1 轮（cycle）**。
+> 3. **抓放与装箱**：`sdk-sim` 与 `real` 模式均须提供实机逐台标定文件（`--calibration`）并经过 MuJoCo `SafetyGate` 轨迹与碰撞检查；缺少 `--calibration` 或 `real` 下缺少 `--confirm-real` 均会在连接前直接拒绝执行。真机抓放与装箱单次运行强制限制为 **1 轮（cycle）**。
 > 4. **动力学校验（`dynamics-hardware-check`）**：不接受 `--calibration`（可按控制器序列号自动解析用户运动学 YAML，或显式传 `--nominal-urdf`），使用 URDF/路径/工具 Z 轴检查替代抓放 `SafetyGate`；支持通过 `--poses` 运行多姿态，并通过 `--repeats` 多次重复采样。
 
 
