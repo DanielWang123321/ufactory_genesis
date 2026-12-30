@@ -445,7 +445,7 @@ def run_glb_viewer(
             speed_mm_s=speed_mm_s,
         )
     with GenesisRuntimeManager.for_backend(backend, show_viewer=not headless):
-        return _run_glb_viewer_in_session(
+        return _run_glb_viewer_scene(
             profile=profile,
             urdf_path=urdf_path,
             headless=headless,
@@ -467,7 +467,7 @@ def run_glb_viewer(
         )
 
 
-def _run_glb_viewer_in_session(
+def _run_glb_viewer_scene(
     *,
     profile: RobotModelSpec,
     urdf_path: str,

@@ -1,10 +1,10 @@
-"""Unit tests for the shared manipulation hardware workflow across pick_place and packaging."""
+"""Unit tests for the shared manipulation hardware task runner across pick_place and packaging."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -13,11 +13,12 @@ import numpy as np
 import pytest
 
 from ufactory.cli import pick_place
-from ufactory.manipulation.workflow import (
+from ufactory.manipulation import task_runner
+from ufactory.manipulation.task_runner import (
     CompiledManipulationProgram,
-    ManipulationWorkflowHooks,
-    ManipulationWorkflowRequest,
-    run_manipulation_workflow,
+    TaskCallbacks,
+    TaskOptions,
+    run_manipulation_task,
 )
 
 
@@ -25,10 +26,10 @@ from ufactory.manipulation.workflow import (
 def _fast_hardware_sleeps(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
     monkeypatch.setattr("ufactory.manipulation.commands.time.sleep", lambda _s: None)
-    monkeypatch.setattr("ufactory.manipulation.workflow.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.manipulation.task_runner.time.sleep", lambda _s: None)
 
 
-def _base_request(
+def _base_options(
     *,
     mode: str = "dry-run",
     executor: str = "servo_j",
@@ -39,7 +40,7 @@ def _base_request(
     visual: bool = False,
     real_command: bool = True,
     with_gripper: bool = True,
-) -> ManipulationWorkflowRequest:
+) -> TaskOptions:
     gripper = (
         SimpleNamespace(
             adapter="g2",
@@ -56,7 +57,7 @@ def _base_request(
         motion=SimpleNamespace(allow_approx_motion=False),
         safety=SimpleNamespace(),
     )
-    return ManipulationWorkflowRequest(
+    return TaskOptions(
         config=config,
         task_label="pick-place",
         mode=mode,
@@ -71,7 +72,8 @@ def _base_request(
     )
 
 
-def _stub_hooks(
+def _stub_callbacks(
+    monkeypatch: pytest.MonkeyPatch,
     events: list[str],
     *,
     trajectory_check_passed: bool = True,
@@ -80,7 +82,7 @@ def _stub_hooks(
     with_sync_switches: bool = False,
     with_start_mirror: bool = True,
     arm: Any | None = None,
-) -> tuple[ManipulationWorkflowHooks, dict[Path, Any]]:
+) -> tuple[TaskCallbacks, dict[Path, Any]]:
     written: dict[Path, Any] = {}
     q0 = np.zeros(6, dtype=np.float64)
     fake_arm = arm or SimpleNamespace(connected=True, disconnect=lambda: events.append("arm.disconnect"))
@@ -151,7 +153,7 @@ def _stub_hooks(
     def _start_mirror(_checked: Any, _kinematics: Any, _urdf: Path) -> Any:
         events.append("mirror.start")
 
-        class _Session:
+        class _Viewer:
             @property
             def on_tick(self) -> Callable[..., None]:
                 return lambda *_a: None
@@ -165,42 +167,74 @@ def _stub_hooks(
             def close(self) -> None:
                 events.append("mirror.close")
 
-        return _Session()
+        return _Viewer()
 
-    hooks = ManipulationWorkflowHooks(
-        build_backends=lambda _cfg, _urdf: (_Kinematics(), object()),
-        compile_program=lambda _cfg, _kin, _urdf, _sn: (
-            events.append("compile_program") or CompiledManipulationProgram(program=object(), q_home=q0.copy())
-        ),
-        home_xyz_m=lambda _cfg: np.asarray([0.3, 0.0, 0.3], dtype=np.float64),
-        start_mirror=_start_mirror if with_start_mirror else None,
-        print_summary=lambda _cfg: events.append("print_summary"),
-        connect=lambda _ip: events.append("connect") or fake_arm,
-        get_robot_sn=lambda _arm: events.append("get_robot_sn") or "XI130606XXXXXX",
-        validate_robot_identity=lambda _arm, _cfg, _sn: events.append("validate_robot_identity"),
-        resolve_model_urdf=lambda _cfg, _cal, _sn: events.append("resolve_model_urdf") or Path("robot.urdf"),
-        create_safety_checker=lambda *_a, **_kw: events.append("create_safety_checker") or _Gate(),
-        print_trajectory_check_start=lambda *_a: events.append("print_trajectory_check_start"),
-        print_trajectory_check_complete=lambda *_a: events.append("print_trajectory_check_complete"),
-        print_failure_summary=lambda *_a: events.append("print_failure_summary"),
-        write_json=lambda path, val: (
+    monkeypatch.setattr(task_runner, "print_summary", lambda _cfg: events.append("print_summary"))
+    monkeypatch.setattr(task_runner, "connect", lambda _ip: events.append("connect") or fake_arm)
+    monkeypatch.setattr(task_runner, "get_robot_sn", lambda _arm: events.append("get_robot_sn") or "XI130606XXXXXX")
+    monkeypatch.setattr(
+        task_runner, "validate_robot_identity", lambda _arm, _cfg, _sn: events.append("validate_robot_identity")
+    )
+    monkeypatch.setattr(
+        task_runner, "resolve_model_urdf", lambda _cfg, _cal, _sn: events.append("resolve_model_urdf") or Path("r.urdf")
+    )
+    monkeypatch.setattr(
+        task_runner, "create_safety_checker", lambda *_a, **_kw: events.append("create_safety_checker") or _Gate()
+    )
+    monkeypatch.setattr(
+        task_runner, "print_trajectory_check_start", lambda *_a: events.append("print_trajectory_check_start")
+    )
+    monkeypatch.setattr(
+        task_runner, "print_trajectory_check_complete", lambda *_a: events.append("print_trajectory_check_complete")
+    )
+    monkeypatch.setattr(task_runner, "print_failure_summary", lambda *_a: events.append("print_failure_summary"))
+    monkeypatch.setattr(
+        task_runner,
+        "write_json",
+        lambda path, val: (
             (events.append(f"write_json:{path}") or written.setdefault(path, val)) if path is not None else None
         ),
-        read_tcp_offset=lambda _arm: events.append("read_tcp_offset") or np.zeros(6, dtype=np.float64),
-        check_controller_tcp_offset=lambda *_a, **_kw: events.append("check_controller_tcp_offset"),
-        resolve_tool_tcp_spec=lambda _cfg: SimpleNamespace(tcp_offset_mm_deg=(0.0,) * 6),
-        driver_factory=_Driver,
-        ensure_program_start=lambda *_a, **_kw: events.append("ensure_program_start") or q0.copy(),
-        ensure_cartesian_program_start=lambda *_a, **_kw: events.append("ensure_cartesian_program_start"),
-        sdk_sim_feedback=lambda *_a, **_kw: events.append("sdk_sim_feedback") or np.zeros((2, 6), dtype=np.float64),
-        validate_sdk_simulation=lambda **_kw: events.append("validate_sdk_simulation") or _Evidence(),
-        print_sdk_sim_failures=lambda *_a: events.append("print_sdk_sim_failures"),
-        read_q=lambda _arm, _dof: events.append("read_q") or q0.copy(),
-        prime_first_movej_sample=lambda *_a, **_kw: events.append("prime_first_movej_sample"),
-        prepare_real_gripper_sender=lambda *_a, **_kw: (
-            events.append("prepare_real_gripper_sender") or ([0.0], lambda _g: 0)
-        ),
-        execute_real=lambda *_a, **_kw: (
+    )
+    monkeypatch.setattr(
+        task_runner, "read_tcp_offset", lambda _arm: events.append("read_tcp_offset") or np.zeros(6, dtype=np.float64)
+    )
+    monkeypatch.setattr(
+        task_runner, "check_controller_tcp_offset", lambda *_a, **_kw: events.append("check_controller_tcp_offset")
+    )
+    monkeypatch.setattr(
+        task_runner, "resolve_tool_tcp_spec", lambda _cfg: SimpleNamespace(tcp_offset_mm_deg=(0.0,) * 6)
+    )
+    monkeypatch.setattr(task_runner, "XArmDriver", _Driver)
+    monkeypatch.setattr(
+        task_runner, "ensure_program_start", lambda *_a, **_kw: events.append("ensure_program_start") or q0.copy()
+    )
+    monkeypatch.setattr(
+        task_runner,
+        "ensure_cartesian_program_start",
+        lambda *_a, **_kw: events.append("ensure_cartesian_program_start"),
+    )
+    monkeypatch.setattr(
+        task_runner,
+        "sdk_sim_feedback",
+        lambda *_a, **_kw: events.append("sdk_sim_feedback") or np.zeros((2, 6), dtype=np.float64),
+    )
+    monkeypatch.setattr(
+        task_runner, "validate_sdk_simulation", lambda **_kw: events.append("validate_sdk_simulation") or _Evidence()
+    )
+    monkeypatch.setattr(task_runner, "print_sdk_sim_failures", lambda *_a: events.append("print_sdk_sim_failures"))
+    monkeypatch.setattr(task_runner, "read_q", lambda _arm, _dof: events.append("read_q") or q0.copy())
+    monkeypatch.setattr(
+        task_runner, "prime_first_movej_sample", lambda *_a, **_kw: events.append("prime_first_movej_sample")
+    )
+    monkeypatch.setattr(
+        task_runner,
+        "prepare_real_gripper_sender",
+        lambda *_a, **_kw: events.append("prepare_real_gripper_sender") or ([0.0], lambda _g: 0),
+    )
+    monkeypatch.setattr(
+        task_runner,
+        "execute_real",
+        lambda *_a, **_kw: (
             events.append("execute_real")
             or SimpleNamespace(
                 completed=execution_completed,
@@ -210,79 +244,94 @@ def _stub_hooks(
                 max_lateness_ns=0,
             )
         ),
-        shutdown_real_gripper=lambda *_a, **_kw: events.append("shutdown_real_gripper") or 0,
-        print_real_execution_summary=lambda *_a: events.append("print_real_execution_summary"),
-        sleep=lambda _s: None,
     )
-    return hooks, written
+    monkeypatch.setattr(
+        task_runner, "shutdown_real_gripper", lambda *_a, **_kw: events.append("shutdown_real_gripper") or 0
+    )
+    monkeypatch.setattr(
+        task_runner, "print_real_execution_summary", lambda *_a: events.append("print_real_execution_summary")
+    )
+    monkeypatch.setattr(task_runner.time, "sleep", lambda _s: None)
+
+    callbacks = TaskCallbacks(
+        build_backends=lambda _cfg, _urdf: (_Kinematics(), object()),
+        compile_program=lambda _cfg, _kin, _urdf, _sn: (
+            events.append("compile_program") or CompiledManipulationProgram(program=object(), q_home=q0.copy())
+        ),
+        home_xyz_m=lambda _cfg: np.asarray([0.3, 0.0, 0.3], dtype=np.float64),
+        start_mirror=_start_mirror if with_start_mirror else None,
+    )
+    return callbacks, written
 
 
-def test_workflow_pre_connect_validation_rejects_before_connecting() -> None:
+def test_task_runner_pre_connect_validation_rejects_before_connecting(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events)
+    callbacks, _ = _stub_callbacks(monkeypatch, events)
 
-    with pytest.raises(ValueError, match="unsupported workflow mode"):
-        run_manipulation_workflow(_base_request(mode="sim"), hooks)
+    with pytest.raises(ValueError, match="unsupported task mode"):
+        run_manipulation_task(_base_options(mode="sim"), callbacks)
     with pytest.raises(RuntimeError, match="requires --confirm-real"):
-        run_manipulation_workflow(_base_request(mode="real", confirm_real=False), hooks)
+        run_manipulation_task(_base_options(mode="real", confirm_real=False), callbacks)
     with pytest.raises(RuntimeError, match="no enabled real gripper"):
-        run_manipulation_workflow(_base_request(mode="real", confirm_real=True, real_command=False), hooks)
+        run_manipulation_task(_base_options(mode="real", confirm_real=True, real_command=False), callbacks)
     with pytest.raises(RuntimeError, match="no enabled real gripper"):
-        run_manipulation_workflow(_base_request(mode="real", confirm_real=True, with_gripper=False), hooks)
+        run_manipulation_task(_base_options(mode="real", confirm_real=True, with_gripper=False), callbacks)
     with pytest.raises(ValueError, match="--ip or XARM_IP"):
-        run_manipulation_workflow(_base_request(mode="sdk-sim", ip=None), hooks)
+        run_manipulation_task(_base_options(mode="sdk-sim", ip=None), callbacks)
     with pytest.raises(ValueError, match="--calibration"):
-        run_manipulation_workflow(_base_request(mode="sdk-sim", calibration=None), hooks)
+        run_manipulation_task(_base_options(mode="sdk-sim", calibration=None), callbacks)
 
     assert events == []
 
 
-def test_workflow_second_confirm_real_guard_before_prepare_real(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_task_runner_second_confirm_real_guard_before_prepare_real(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events)
-    monkeypatch.setattr("ufactory.manipulation.workflow._validate_request", lambda _req: None)
+    callbacks, _ = _stub_callbacks(monkeypatch, events)
+    monkeypatch.setattr(task_runner, "_validate_options", lambda _opts: None)
 
     with pytest.raises(RuntimeError, match="real motion requires --confirm-real"):
-        run_manipulation_workflow(_base_request(mode="real", confirm_real=False), hooks)
+        run_manipulation_task(_base_options(mode="real", confirm_real=False), callbacks)
 
     assert not any(ev.startswith("gate.prepare_real") for ev in events)
     assert "execute_real" not in events
     assert events[-1] == "arm.disconnect"
 
 
-def test_workflow_servo_j_real_missing_q_home_fails_and_disconnects() -> None:
+def test_task_runner_servo_j_real_missing_q_home_fails_and_disconnects(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events)
-    hooks = replace(
-        hooks,
+    callbacks, _ = _stub_callbacks(monkeypatch, events)
+    callbacks = TaskCallbacks(
+        build_backends=callbacks.build_backends,
         compile_program=lambda *_a: CompiledManipulationProgram(program=object(), q_home=None),
+        home_xyz_m=callbacks.home_xyz_m,
+        start_mirror=callbacks.start_mirror,
     )
 
     with pytest.raises(RuntimeError, match="requires q_home"):
-        run_manipulation_workflow(_base_request(mode="real", executor="servo_j", confirm_real=True), hooks)
+        run_manipulation_task(_base_options(mode="real", executor="servo_j", confirm_real=True), callbacks)
 
     assert "gate.prepare_real(sdk_report=False)" not in events
     assert events[-1] == "arm.disconnect"
 
 
-def test_workflow_visual_without_start_mirror_fails_and_disconnects() -> None:
+def test_task_runner_visual_without_start_mirror_fails_and_disconnects(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events, with_start_mirror=False)
+    callbacks, _ = _stub_callbacks(monkeypatch, events, with_start_mirror=False)
 
     with pytest.raises(RuntimeError, match="without start_mirror factory"):
-        run_manipulation_workflow(
-            _base_request(mode="real", executor="servo_j", confirm_real=True, visual=True),
-            hooks,
+        run_manipulation_task(
+            _base_options(mode="real", executor="servo_j", confirm_real=True, visual=True),
+            callbacks,
         )
 
     assert events[-1] == "arm.disconnect"
 
 
-def test_workflow_sync_switches_unsuccessful_execution_and_disconnected_arm() -> None:
+def test_task_runner_sync_switches_unsuccessful_execution_and_disconnected_arm(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
     arm = SimpleNamespace(connected=True, set_allow_approx_motion=lambda _v: 0, disconnect=lambda: None)
     # Mark disconnected before finally runs to cover the connected=False branch cleanly.
-    hooks, _ = _stub_hooks(events, execution_completed=False, with_sync_switches=True, arm=arm)
+    callbacks, _ = _stub_callbacks(monkeypatch, events, execution_completed=False, with_sync_switches=True, arm=arm)
 
     def _exec_and_drop(*_a: Any, **_kw: Any) -> Any:
         events.append("execute_real")
@@ -295,11 +344,11 @@ def test_workflow_sync_switches_unsuccessful_execution_and_disconnected_arm() ->
             max_lateness_ns=0,
         )
 
-    hooks = replace(hooks, execute_real=_exec_and_drop)
+    monkeypatch.setattr(task_runner, "execute_real", _exec_and_drop)
 
-    rc = run_manipulation_workflow(
-        _base_request(mode="real", executor="servo_cartesian", confirm_real=True, visual=True),
-        hooks,
+    rc = run_manipulation_task(
+        _base_options(mode="real", executor="servo_cartesian", confirm_real=True, visual=True),
+        callbacks,
     )
 
     assert rc == 1
@@ -312,20 +361,20 @@ def test_workflow_sync_switches_unsuccessful_execution_and_disconnected_arm() ->
     assert "arm.disconnect" not in events
 
 
-def test_workflow_prepare_gripper_error_still_closes_mirror_and_disconnects() -> None:
+def test_task_runner_prepare_gripper_error_still_closes_mirror_and_disconnects(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events)
+    callbacks, _ = _stub_callbacks(monkeypatch, events)
 
     def _boom(*_a: Any, **_kw: Any) -> Any:
         events.append("prepare_real_gripper_sender")
         raise RuntimeError("gripper offline")
 
-    hooks = replace(hooks, prepare_real_gripper_sender=_boom)
+    monkeypatch.setattr(task_runner, "prepare_real_gripper_sender", _boom)
 
     with pytest.raises(RuntimeError, match="gripper offline"):
-        run_manipulation_workflow(
-            _base_request(mode="real", executor="servo_j", confirm_real=True, visual=True),
-            hooks,
+        run_manipulation_task(
+            _base_options(mode="real", executor="servo_j", confirm_real=True, visual=True),
+            callbacks,
         )
 
     assert "execute_real" not in events
@@ -333,19 +382,21 @@ def test_workflow_prepare_gripper_error_still_closes_mirror_and_disconnects() ->
     assert events[-2:] == ["mirror.close", "arm.disconnect"]
 
 
-def test_workflow_trajectory_check_fail_and_sdk_sim_fail_return_1_without_motion() -> None:
+def test_task_runner_trajectory_check_fail_and_sdk_sim_fail_return_1_without_motion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     events_pre: list[str] = []
-    hooks_pre, _ = _stub_hooks(events_pre, trajectory_check_passed=False)
-    assert run_manipulation_workflow(_base_request(mode="dry-run"), hooks_pre) == 1
+    callbacks_pre, _ = _stub_callbacks(monkeypatch, events_pre, trajectory_check_passed=False)
+    assert run_manipulation_task(_base_options(mode="dry-run"), callbacks_pre) == 1
     assert "print_failure_summary" in events_pre
     assert "connect" not in events_pre
 
     events_sdk: list[str] = []
-    hooks_sdk, written_sdk = _stub_hooks(events_sdk, sdk_sim_passed=False)
+    callbacks_sdk, written_sdk = _stub_callbacks(monkeypatch, events_sdk, sdk_sim_passed=False)
     assert (
-        run_manipulation_workflow(
-            _base_request(mode="real", executor="servo_cartesian", confirm_real=True, report=None),
-            hooks_sdk,
+        run_manipulation_task(
+            _base_options(mode="real", executor="servo_cartesian", confirm_real=True, report=None),
+            callbacks_sdk,
         )
         == 1
     )
@@ -369,7 +420,7 @@ def test_pick_place_real_rejects_unconfigured_real_gripper_before_connect(
         connected = True
         raise AssertionError("must not connect without an enabled real gripper")
 
-    monkeypatch.setattr(pick_place, "_connect", _forbid_connect)
+    monkeypatch.setattr(task_runner, "connect", _forbid_connect)
 
     with pytest.raises(SystemExit) as exc:
         pick_place.main(["--robot", robot, "--mode", "real", "--confirm-real"])
@@ -379,22 +430,23 @@ def test_pick_place_real_rejects_unconfigured_real_gripper_before_connect(
 
 
 @pytest.mark.parametrize("exc_cls", [KeyboardInterrupt, RuntimeError])
-def test_workflow_abort_stops_before_gripper_shutdown_and_disconnect(
+def test_task_runner_abort_stops_before_gripper_shutdown_and_disconnect(
+    monkeypatch: pytest.MonkeyPatch,
     exc_cls: type[BaseException],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events)
+    callbacks, _ = _stub_callbacks(monkeypatch, events)
 
     def _abort(*_a: Any, **_kw: Any) -> Any:
         events.append("execute_real.active")
         raise exc_cls("injected abort")
 
-    hooks = replace(hooks, execute_real=_abort)
+    monkeypatch.setattr(task_runner, "execute_real", _abort)
     with pytest.raises(exc_cls):
-        run_manipulation_workflow(
-            _base_request(mode="real", executor="servo_j", confirm_real=True, visual=True),
-            hooks,
+        run_manipulation_task(
+            _base_options(mode="real", executor="servo_j", confirm_real=True, visual=True),
+            callbacks,
         )
 
     assert "driver.stop" in events
@@ -407,39 +459,49 @@ def test_workflow_abort_stops_before_gripper_shutdown_and_disconnect(
     _ = capsys.readouterr()
 
 
-def test_workflow_nonzero_or_failing_gripper_shutdown_returns_1(capsys: pytest.CaptureFixture[str]) -> None:
+def test_task_runner_nonzero_or_failing_gripper_shutdown_returns_1(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     events: list[str] = []
-    hooks, _ = _stub_hooks(events)
-    hooks = replace(hooks, shutdown_real_gripper=lambda *_a, **_kw: events.append("shutdown_real_gripper") or 7)
-    rc = run_manipulation_workflow(_base_request(mode="real", executor="servo_j", confirm_real=True), hooks)
+    callbacks, _ = _stub_callbacks(monkeypatch, events)
+    monkeypatch.setattr(
+        task_runner,
+        "shutdown_real_gripper",
+        lambda *_a, **_kw: events.append("shutdown_real_gripper") or 7,
+    )
+    rc = run_manipulation_task(_base_options(mode="real", executor="servo_j", confirm_real=True), callbacks)
     out = capsys.readouterr().out
     assert rc == 1
     assert "shutdown failed with code 7" in out
     assert "unconfirmed" in out.lower()
 
     events_exc: list[str] = []
-    hooks_exc, _ = _stub_hooks(events_exc)
+    callbacks_exc, _ = _stub_callbacks(monkeypatch, events_exc)
 
     def _boom_shutdown(*_a: Any, **_kw: Any) -> int:
         events_exc.append("shutdown_real_gripper")
         raise OSError("tgpio timeout")
 
-    hooks_exc = replace(hooks_exc, shutdown_real_gripper=_boom_shutdown)
-    rc_exc = run_manipulation_workflow(_base_request(mode="real", executor="servo_j", confirm_real=True), hooks_exc)
+    monkeypatch.setattr(task_runner, "shutdown_real_gripper", _boom_shutdown)
+    rc_exc = run_manipulation_task(_base_options(mode="real", executor="servo_j", confirm_real=True), callbacks_exc)
     out_exc = capsys.readouterr().out
     assert rc_exc == 1
     assert "tgpio timeout" in out_exc
     assert "unconfirmed" in out_exc.lower()
 
 
-def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path: Path) -> None:
+def test_task_runner_forwards_preposition_limits_and_shadow_gripper_drives(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from ufactory.manipulation.commands import PrepositionPlan
     from ufactory.safety.checker import ShadowTimeline
 
     events: list[str] = []
     captured_start_kwargs: dict[str, Any] = {}
     captured_sdk_kwargs: dict[str, Any] = {}
-    hooks, written = _stub_hooks(events)
+    callbacks, written = _stub_callbacks(monkeypatch, events)
     q0 = np.zeros(6, dtype=np.float64)
     q1 = np.full(6, 0.08, dtype=np.float64)
 
@@ -504,15 +566,12 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
         return q1.copy()
 
     report_path = tmp_path / "trajectory_check.json"
-    hooks_j = replace(
-        hooks,
-        create_safety_checker=lambda *_a, **_kw: _TimelineGate(),
-        plan_preposition_program=_plan_preposition,
-        ensure_program_start=_capture_ensure_start,
-    )
-    rc_j = run_manipulation_workflow(
-        _base_request(mode="real", executor="servo_j", confirm_real=True, report=report_path),
-        hooks_j,
+    monkeypatch.setattr(task_runner, "create_safety_checker", lambda *_a, **_kw: _TimelineGate())
+    monkeypatch.setattr(task_runner, "plan_preposition_program", _plan_preposition)
+    monkeypatch.setattr(task_runner, "ensure_program_start", _capture_ensure_start)
+    rc_j = run_manipulation_task(
+        _base_options(mode="real", executor="servo_j", confirm_real=True, report=report_path),
+        callbacks,
     )
     assert rc_j == 0
     assert captured_start_kwargs["speed_rad_s"] == pytest.approx(0.10)
@@ -529,11 +588,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
         captured_sdk_kwargs.update(kw)
         return _PassEvidence()
 
-    hooks_c = replace(
-        hooks,
-        create_safety_checker=lambda *_a, **_kw: _TimelineGate(),
-        validate_sdk_simulation=_capture_validate_sdk,
-    )
-    rc_c = run_manipulation_workflow(_base_request(mode="sdk-sim", executor="servo_cartesian"), hooks_c)
+    monkeypatch.setattr(task_runner, "validate_sdk_simulation", _capture_validate_sdk)
+    rc_c = run_manipulation_task(_base_options(mode="sdk-sim", executor="servo_cartesian"), callbacks)
     assert rc_c == 0
     np.testing.assert_allclose(captured_sdk_kwargs["gripper_drives"], [0.05, 0.66])

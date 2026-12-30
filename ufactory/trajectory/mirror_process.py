@@ -40,7 +40,7 @@ def effective_config_json(config: Any) -> str:
 
 
 @dataclass(frozen=True)
-class MirrorConfigRequest:
+class MirrorConfigSpec:
     """Picklable inputs that re-resolve the executing process's runtime config in the mirror process.
 
     The resolved config itself holds read-only mappings that do not pickle, so the spawned mirror
@@ -65,7 +65,7 @@ class MirrorConfigRequest:
         config_path: str | Path | None,
         overrides: Mapping[str, Any] | None,
         backend: str | None,
-    ) -> MirrorConfigRequest:
+    ) -> MirrorConfigSpec:
         return cls(
             robot_key=str(config.robot.key),
             task=str(task),
@@ -99,7 +99,7 @@ class MirrorConfigRequest:
 
 def _packaging_mirror_worker(
     program: Program,
-    config_request: MirrorConfigRequest,
+    config_spec: MirrorConfigSpec,
     urdf_path: str,
     start_hold_s: float,
     commands: Any,
@@ -114,7 +114,7 @@ def _packaging_mirror_worker(
         from ufactory.trajectory.mirror_executor import KinematicCarryTracker, TrajKinematicMirror
         from ufactory.visualization import start_deferred_viewer
 
-        config = config_request.resolve()
+        config = config_spec.resolve()
         with GenesisRuntimeManager(config.simulation):
             ctx = build_packaging_context(config, Path(urdf_path), show_viewer=False)
             mirror = TrajKinematicMirror(ctx, program)
@@ -185,12 +185,12 @@ class PackagingMirrorProcess:
         self,
         program: Program,
         *,
-        config_request: MirrorConfigRequest,
+        config_spec: MirrorConfigSpec,
         urdf_path: Path,
         start_hold_s: float = 0.5,
     ) -> None:
         self._program = program
-        self._config_request = config_request
+        self._config_spec = config_spec
         self._segment_indices = {id(segment): idx for idx, segment in enumerate(program.segments)}
         context = mp.get_context("spawn")
         self._commands = context.Queue()
@@ -200,7 +200,7 @@ class PackagingMirrorProcess:
             target=_packaging_mirror_worker,
             args=(
                 program,
-                config_request,
+                config_spec,
                 str(urdf_path),
                 float(start_hold_s),
                 self._commands,

@@ -1,8 +1,7 @@
-"""Shared controller workflow for pick-place and packaging manipulation CLIs."""
+"""Shared controller task runner for pick-place and packaging manipulation CLIs."""
 
 from __future__ import annotations
 
-import inspect
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
@@ -42,7 +41,7 @@ from ufactory.trajectory.execution import ExecutionBindings, execute_real, stop_
 from ufactory.trajectory.trajectory_check import create_safety_checker
 from ufactory.types import FloatArray
 
-_WORKFLOW_MODES = frozenset({"dry-run", "sdk-sim", "real"})
+_TASK_MODES = frozenset({"dry-run", "sdk-sim", "real"})
 
 
 def real_gripper_error(config: Any, *, task_label: str) -> str | None:
@@ -53,11 +52,7 @@ def real_gripper_error(config: Any, *, task_label: str) -> str | None:
     return None
 
 
-def _default_sdk_report_path(report: Path | None, default: Path) -> Path:
-    return Path(sdk_report_path(report, default=default))
-
-
-class RealMirrorSession(Protocol):
+class RealMirrorViewer(Protocol):
     """Lifecycle handle for optional ``--visual`` kinematic mirror during real runs."""
 
     @property
@@ -79,8 +74,8 @@ class CompiledManipulationProgram:
 
 
 @dataclass(frozen=True)
-class ManipulationWorkflowRequest:
-    """Parameters governing a ``dry-run``, ``sdk-sim``, or ``real`` workflow run."""
+class TaskOptions:
+    """Parameters governing a ``dry-run``, ``sdk-sim``, or ``real`` manipulation run."""
 
     config: Any
     task_label: str
@@ -93,75 +88,35 @@ class ManipulationWorkflowRequest:
     confirm_real: bool = False
     visual: bool = False
     vacuum_hardware_version: int = 1
-    missing_movej_message: str = "approved servo_j program has no MoveJ sample to prime MODE_SERVO"
+    missing_movej_message: str = "checked servo_j program has no MoveJ sample to prime MODE_SERVO"
     sdk_sim_post_sleep_s: float = 0.2
     max_start_drift_rad: float = 0.01
 
 
 @dataclass(frozen=True)
-class ManipulationWorkflowHooks:
-    """Task builders and injectable controller operations for shared safety execution."""
+class TaskCallbacks:
+    """Task-specific builders and optional live mirror factory for manipulation runs."""
 
     build_backends: Callable[[Any, Path], tuple[Any, Any]]
     compile_program: Callable[[Any, Any, Path, str | None], CompiledManipulationProgram]
     home_xyz_m: Callable[[Any], FloatArray]
-    start_mirror: Callable[[Any, Any, Path], RealMirrorSession] | None = None
-    print_summary: Callable[[Any], None] = print_summary
-    connect: Callable[[str], Any] = connect
-    get_robot_sn: Callable[[Any], str] = get_robot_sn
-    validate_robot_identity: Callable[[Any, Any, str], None] = validate_robot_identity
-    resolve_model_urdf: Callable[[Any, Path | None, str | None], Path] = resolve_model_urdf
-    create_safety_checker: Callable[..., Any] = create_safety_checker
-    print_trajectory_check_start: Callable[[Any, Any], None] = print_trajectory_check_start
-    print_trajectory_check_complete: Callable[[Any], None] = print_trajectory_check_complete
-    print_failure_summary: Callable[[Any, Path | None], None] = print_failure_summary
-    write_json: Callable[[Path | None, Any], None] = write_json
-    read_tcp_offset: Callable[[Any], FloatArray] = read_tcp_offset
-    check_controller_tcp_offset: Callable[..., Any] = check_controller_tcp_offset
-    resolve_tool_tcp_spec: Callable[[Any], Any] = resolve_tool_tcp_spec
-    driver_factory: Callable[..., Any] = XArmDriver
-    plan_preposition_program: Callable[..., PrepositionPlan] = plan_preposition_program
-    ensure_program_start: Callable[..., FloatArray] = ensure_program_start
-    ensure_cartesian_program_start: Callable[..., None] = ensure_cartesian_program_start
-    sdk_sim_feedback: Callable[..., FloatArray] = sdk_sim_feedback
-    validate_sdk_simulation: Callable[..., Any] = validate_sdk_simulation
-    resolve_sdk_report_path: Callable[[Path | None, Path], Path] = _default_sdk_report_path
-    print_sdk_sim_failures: Callable[[Any, Path | None], None] = print_sdk_sim_failures
-    read_q: Callable[[Any, int], FloatArray] = read_q
-    prime_first_movej_sample: Callable[..., None] = prime_first_movej_sample
-    prepare_real_gripper_sender: Callable[..., tuple[list[float], Callable[[float], int] | None]] = (
-        prepare_real_gripper_sender
-    )
-    execute_real: Callable[..., Any] = execute_real
-    shutdown_real_gripper: Callable[..., int] = shutdown_real_gripper
-    print_real_execution_summary: Callable[[Any], None] = print_real_execution_summary
-    sleep: Callable[[float], None] = time.sleep
+    start_mirror: Callable[[Any, Any, Path], RealMirrorViewer] | None = None
 
 
-def _validate_request(request: ManipulationWorkflowRequest) -> None:
-    if request.mode not in _WORKFLOW_MODES:
-        raise ValueError(f"unsupported workflow mode: {request.mode}")
-    if request.mode == "real":
-        if not request.confirm_real:
-            raise RuntimeError(f"real {request.task_label} motion requires --confirm-real")
-        gripper_err = real_gripper_error(request.config, task_label=request.task_label)
+def _validate_options(options: TaskOptions) -> None:
+    if options.mode not in _TASK_MODES:
+        raise ValueError(f"unsupported task mode: {options.mode}")
+    if options.mode == "real":
+        if not options.confirm_real:
+            raise RuntimeError(f"real {options.task_label} motion requires --confirm-real")
+        gripper_err = real_gripper_error(options.config, task_label=options.task_label)
         if gripper_err is not None:
             raise RuntimeError(gripper_err)
-    if request.mode in {"sdk-sim", "real"}:
-        if not request.ip:
+    if options.mode in {"sdk-sim", "real"}:
+        if not options.ip:
             raise ValueError("--ip or XARM_IP is required for sdk-sim/real")
-        if request.calibration is None:
+        if options.calibration is None:
             raise ValueError("--calibration is required for sdk-sim/real")
-
-
-def _accepts_kwarg(fn: Callable[..., Any], name: str) -> bool:
-    try:
-        sig = inspect.signature(fn)
-    except (TypeError, ValueError):
-        return False
-    return name in sig.parameters or any(
-        param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values()
-    )
 
 
 def _stop_on_abort(driver: Any, cause: BaseException) -> Any | None:
@@ -191,7 +146,6 @@ def _stop_on_abort(driver: Any, cause: BaseException) -> Any | None:
 
 
 def _run_gripper_shutdown(
-    hooks: ManipulationWorkflowHooks,
     arm: Any,
     gripper_config: Any,
     *,
@@ -200,7 +154,7 @@ def _run_gripper_shutdown(
     """Run real end-effector shutdown and return ``(status_code, exception)`` without masking callers."""
 
     try:
-        raw_code = hooks.shutdown_real_gripper(
+        raw_code = shutdown_real_gripper(
             arm,
             gripper_config,
             hardware_version=hardware_version,
@@ -221,40 +175,32 @@ def _report_gripper_shutdown_issue(shutdown_code: int, shutdown_error: Exception
 
 
 def _resolve_real_start_pose(
-    request: ManipulationWorkflowRequest,
-    hooks: ManipulationWorkflowHooks,
+    options: TaskOptions,
+    callbacks: TaskCallbacks,
     *,
     driver: Any,
     q_home: FloatArray | None,
     preposition_plan: PrepositionPlan | None = None,
 ) -> FloatArray:
-    config = request.config
-    allow_preposition = bool(request.confirm_real) and (
+    config = options.config
+    allow_preposition = bool(options.confirm_real) and (
         True if preposition_plan is None else bool(preposition_plan.required)
     )
-    if request.executor == "servo_j":
+    if options.executor == "servo_j":
         if q_home is None:
-            raise RuntimeError("servo_j real workflow requires q_home from compiled program")
+            raise RuntimeError("servo_j real task requires q_home from compiled program")
         extra_kwargs: dict[str, Any] = {}
         if preposition_plan is not None:
-            if _accepts_kwarg(hooks.ensure_program_start, "expected_current_q"):
-                extra_kwargs["expected_current_q"] = preposition_plan.measured_q
-                extra_kwargs["max_drift_rad"] = request.max_start_drift_rad
-            if preposition_plan.joint_speed_rad_s is not None and _accepts_kwarg(
-                hooks.ensure_program_start, "speed_rad_s"
-            ):
+            extra_kwargs["expected_current_q"] = preposition_plan.measured_q
+            extra_kwargs["max_drift_rad"] = options.max_start_drift_rad
+            if preposition_plan.joint_speed_rad_s is not None:
                 extra_kwargs["speed_rad_s"] = preposition_plan.joint_speed_rad_s
-            if preposition_plan.joint_mvacc_rad_s2 is not None and _accepts_kwarg(
-                hooks.ensure_program_start, "mvacc_rad_s2"
-            ):
+            if preposition_plan.joint_mvacc_rad_s2 is not None:
                 extra_kwargs["mvacc_rad_s2"] = preposition_plan.joint_mvacc_rad_s2
-            if preposition_plan.joint_tolerance_rad is not None and _accepts_kwarg(
-                hooks.ensure_program_start, "tolerance_rad"
-            ):
+            if preposition_plan.joint_tolerance_rad is not None:
                 extra_kwargs["tolerance_rad"] = preposition_plan.joint_tolerance_rad
-            if _accepts_kwarg(hooks.ensure_program_start, "preposition_plan"):
-                extra_kwargs["preposition_plan"] = preposition_plan
-        return hooks.ensure_program_start(
+            extra_kwargs["preposition_plan"] = preposition_plan
+        return ensure_program_start(
             driver,
             q_home,
             allow_preposition=allow_preposition,
@@ -262,30 +208,20 @@ def _resolve_real_start_pose(
         )
     extra_kwargs = {}
     if preposition_plan is not None:
-        if _accepts_kwarg(hooks.ensure_cartesian_program_start, "expected_current_q"):
-            extra_kwargs["expected_current_q"] = preposition_plan.measured_q
-            extra_kwargs["max_drift_rad"] = request.max_start_drift_rad
-        if preposition_plan.cartesian_speed_mm_s is not None and _accepts_kwarg(
-            hooks.ensure_cartesian_program_start, "speed_mm_s"
-        ):
+        extra_kwargs["expected_current_q"] = preposition_plan.measured_q
+        extra_kwargs["max_drift_rad"] = options.max_start_drift_rad
+        if preposition_plan.cartesian_speed_mm_s is not None:
             extra_kwargs["speed_mm_s"] = preposition_plan.cartesian_speed_mm_s
-        if preposition_plan.cartesian_mvacc_mm_s2 is not None and _accepts_kwarg(
-            hooks.ensure_cartesian_program_start, "mvacc_mm_s2"
-        ):
+        if preposition_plan.cartesian_mvacc_mm_s2 is not None:
             extra_kwargs["mvacc_mm_s2"] = preposition_plan.cartesian_mvacc_mm_s2
-        if preposition_plan.cartesian_tolerance_mm is not None and _accepts_kwarg(
-            hooks.ensure_cartesian_program_start, "tolerance_mm"
-        ):
+        if preposition_plan.cartesian_tolerance_mm is not None:
             extra_kwargs["tolerance_mm"] = preposition_plan.cartesian_tolerance_mm
-        if preposition_plan.orient_tolerance_rad is not None and _accepts_kwarg(
-            hooks.ensure_cartesian_program_start, "orient_tolerance_rad"
-        ):
+        if preposition_plan.orient_tolerance_rad is not None:
             extra_kwargs["orient_tolerance_rad"] = preposition_plan.orient_tolerance_rad
-        if _accepts_kwarg(hooks.ensure_cartesian_program_start, "preposition_plan"):
-            extra_kwargs["preposition_plan"] = preposition_plan
-    hooks.ensure_cartesian_program_start(
+        extra_kwargs["preposition_plan"] = preposition_plan
+    ensure_cartesian_program_start(
         driver,
-        np.asarray(hooks.home_xyz_m(config), dtype=np.float64),
+        np.asarray(callbacks.home_xyz_m(config), dtype=np.float64),
         allow_preposition=allow_preposition,
         **extra_kwargs,
     )
@@ -294,8 +230,8 @@ def _resolve_real_start_pose(
 
 
 def _prepare_and_execute_real(
-    request: ManipulationWorkflowRequest,
-    hooks: ManipulationWorkflowHooks,
+    options: TaskOptions,
+    callbacks: TaskCallbacks,
     *,
     arm: Any,
     serial: str,
@@ -312,9 +248,9 @@ def _prepare_and_execute_real(
     on_preposition_error: Callable[[str], None] | None = None,
 ) -> int:
     # Defense in depth: verify explicit real confirmation immediately before preparing real execution.
-    if not request.confirm_real:
+    if not options.confirm_real:
         raise RuntimeError("real motion requires --confirm-real")
-    config = request.config
+    config = options.config
     checked = checker.prepare_real(
         program,
         check_report,
@@ -327,46 +263,42 @@ def _prepare_and_execute_real(
     )
     try:
         _resolve_real_start_pose(
-            request,
-            hooks,
+            options,
+            callbacks,
             driver=driver,
             q_home=q_home,
             preposition_plan=preposition_plan,
         )
-        if request.executor == "servo_cartesian" and preposition_plan is not None and preposition_plan.required:
-            arrived_q = hooks.read_q(arm, config.robot.dof)
-            if float(np.max(np.abs(arrived_q - expected_start_q))) > max(float(request.max_start_drift_rad), 0.02):
+        if options.executor == "servo_cartesian" and preposition_plan is not None and preposition_plan.required:
+            arrived_q = read_q(arm, config.robot.dof)
+            if float(np.max(np.abs(arrived_q - expected_start_q))) > max(float(options.max_start_drift_rad), 0.02):
                 raise RuntimeError("cannot prove SDK simulation and real run share the same physical start")
     except Exception as exc:
         if on_preposition_error is not None:
             on_preposition_error(str(exc))
         raise
 
-    mirror_session: RealMirrorSession | None = None
+    mirror_viewer: RealMirrorViewer | None = None
     servo_active = False
     gripper_prepared = False
     try:
-        if request.visual:
-            if hooks.start_mirror is None:
+        if options.visual:
+            if callbacks.start_mirror is None:
                 raise RuntimeError("visual mirror requested without start_mirror factory")
-            mirror_session = hooks.start_mirror(checked, kinematics, urdf)
+            mirror_viewer = callbacks.start_mirror(checked, kinematics, urdf)
 
         driver.authorize_motion(mode=1)
         servo_active = True
-        prime_kwargs: dict[str, Any] = {
-            "executor": request.executor,
-            "missing_message": request.missing_movej_message,
-        }
-        if _accepts_kwarg(hooks.prime_first_movej_sample, "stop_on_error"):
-            prime_kwargs["stop_on_error"] = False
         try:
-            hooks.prime_first_movej_sample(
+            prime_first_movej_sample(
                 driver,
                 checked.program,
-                **prime_kwargs,
+                executor=options.executor,
+                missing_message=options.missing_movej_message,
+                stop_on_error=False,
             )
         except Exception as exc:
-            if isinstance(exc, RuntimeError) and str(exc) == request.missing_movej_message:
+            if isinstance(exc, RuntimeError) and str(exc) == options.missing_movej_message:
                 raise
             servo_active = False
             execution = stop_with_fault_report(
@@ -376,27 +308,27 @@ def _prepare_and_execute_real(
                 sent_samples=0,
                 cause=exc,
             )
-            hooks.print_real_execution_summary(execution)
+            print_real_execution_summary(execution)
             return 1
-        if mirror_session is not None:
-            mirror_session.after_prime(checked.program)
+        if mirror_viewer is not None:
+            mirror_viewer.after_prime(checked.program)
 
-        current_drive, gripper_sender = hooks.prepare_real_gripper_sender(
+        current_drive, gripper_sender = prepare_real_gripper_sender(
             arm,
             driver,
             config.gripper,
-            hardware_version=int(request.vacuum_hardware_version),
+            hardware_version=int(options.vacuum_hardware_version),
         )
         gripper_prepared = True
         switch_ctx = (
             kinematics.sync_hardware_switches(arm)
-            if request.executor == "servo_cartesian"
+            if options.executor == "servo_cartesian"
             and callable(getattr(kinematics, "sync_hardware_switches", None))
             and callable(getattr(arm, "set_allow_approx_motion", None))
             else nullcontext()
         )
         with switch_ctx:
-            execution = hooks.execute_real(
+            execution = execute_real(
                 checked,
                 driver=driver,
                 bindings=ExecutionBindings(
@@ -411,52 +343,50 @@ def _prepare_and_execute_real(
                     include_collision=False,
                 ),
                 gripper_sender=gripper_sender,
-                on_tick=mirror_session.on_tick if mirror_session is not None else None,
+                on_tick=mirror_viewer.on_tick if mirror_viewer is not None else None,
                 not_ready_codes=frozenset((9,)),
             )
         servo_active = False
         shutdown_code, shutdown_error = _run_gripper_shutdown(
-            hooks,
             arm,
             config.gripper,
-            hardware_version=int(request.vacuum_hardware_version),
+            hardware_version=int(options.vacuum_hardware_version),
         )
         gripper_prepared = False
-        hooks.print_real_execution_summary(execution)
+        print_real_execution_summary(execution)
         _report_gripper_shutdown_issue(shutdown_code, shutdown_error)
-        if mirror_session is not None:
-            mirror_session.hold_after_execution()
+        if mirror_viewer is not None:
+            mirror_viewer.hold_after_execution()
         return 0 if (execution.completed and shutdown_error is None and shutdown_code == 0) else 1
     except BaseException as exc:
         if servo_active:
             servo_active = False
             stop_report = _stop_on_abort(driver, exc)
             if stop_report is not None:
-                hooks.print_real_execution_summary(stop_report)
+                print_real_execution_summary(stop_report)
         if gripper_prepared:
             gripper_prepared = False
             shutdown_code, shutdown_error = _run_gripper_shutdown(
-                hooks,
                 arm,
                 config.gripper,
-                hardware_version=int(request.vacuum_hardware_version),
+                hardware_version=int(options.vacuum_hardware_version),
             )
             _report_gripper_shutdown_issue(shutdown_code, shutdown_error)
         raise
     finally:
-        if mirror_session is not None:
-            mirror_session.close()
+        if mirror_viewer is not None:
+            mirror_viewer.close()
 
 
-def run_manipulation_workflow(
-    request: ManipulationWorkflowRequest,
-    hooks: ManipulationWorkflowHooks,
+def run_manipulation_task(
+    options: TaskOptions,
+    callbacks: TaskCallbacks,
 ) -> int:
     """Execute the shared connect → trajectory check → TCP → SDK sim → real pipeline."""
 
-    _validate_request(request)
-    config = request.config
-    hooks.print_summary(config)
+    _validate_options(options)
+    config = options.config
+    print_summary(config)
 
     arm: Any = None
     serial: str | None = None
@@ -473,57 +403,57 @@ def run_manipulation_workflow(
                 preposition_info["error"] = reason
             else:
                 report_payload["preposition"] = {"passed": False, "error": reason}
-            hooks.write_json(request.report, report_payload)
+            write_json(options.report, report_payload)
 
     try:
-        if request.mode in {"sdk-sim", "real"}:
-            assert request.ip is not None
-            arm = hooks.connect(request.ip)
-            serial = hooks.get_robot_sn(arm)
-            hooks.validate_robot_identity(arm, config, serial)
+        if options.mode in {"sdk-sim", "real"}:
+            assert options.ip is not None
+            arm = connect(options.ip)
+            serial = get_robot_sn(arm)
+            validate_robot_identity(arm, config, serial)
             print(
                 "[hardware] identity verified; motion remains disabled until trajectory_check PASS",
                 flush=True,
             )
 
-        urdf = hooks.resolve_model_urdf(config, request.calibration, serial)
-        kinematics, collision = hooks.build_backends(config, urdf)
-        compiled = hooks.compile_program(config, kinematics, urdf, serial)
+        urdf = resolve_model_urdf(config, options.calibration, serial)
+        kinematics, collision = callbacks.build_backends(config, urdf)
+        compiled = callbacks.compile_program(config, kinematics, urdf, serial)
         program = compiled.program
         q_home = compiled.q_home
-        checker = hooks.create_safety_checker(
+        checker = create_safety_checker(
             config,
             kinematics=kinematics,
             collision=collision,
             urdf_path=urdf,
         )
-        hooks.print_trajectory_check_start(program, config)
-        check_report = checker.check_trajectory(program, executor=request.executor)
+        print_trajectory_check_start(program, config)
+        check_report = checker.check_trajectory(program, executor=options.executor)
         print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
-        hooks.print_trajectory_check_complete(check_report)
+        print_trajectory_check_complete(check_report)
         if not check_report.passed:
-            hooks.write_json(request.report, check_report.to_dict())
+            write_json(options.report, check_report.to_dict())
             report_written = True
-            hooks.print_failure_summary(check_report, request.report)
+            print_failure_summary(check_report, options.report)
             return 1
-        if request.mode == "dry-run":
-            hooks.write_json(request.report, check_report.to_dict())
+        if options.mode == "dry-run":
+            write_json(options.report, check_report.to_dict())
             report_written = True
             return 0
-        if request.mode == "sdk-sim":
-            hooks.write_json(request.report, check_report.to_dict())
+        if options.mode == "sdk-sim":
+            write_json(options.report, check_report.to_dict())
             report_written = True
 
         assert arm is not None and serial is not None
         # Read once so SDK simulation and real execution share the exact same TCP conversion.
-        tcp_offset = hooks.read_tcp_offset(arm)
+        tcp_offset = read_tcp_offset(arm)
         print(f"[hardware] controller tcp_offset={tcp_offset.tolist()} (xyz mm, rpy rad)", flush=True)
-        hooks.check_controller_tcp_offset(
+        check_controller_tcp_offset(
             tcp_offset,
-            hooks.resolve_tool_tcp_spec(config).tcp_offset_mm_deg,
-            mode=request.mode,
+            resolve_tool_tcp_spec(config).tcp_offset_mm_deg,
+            mode=options.mode,
         )
-        driver = hooks.driver_factory(
+        driver = XArmDriver(
             arm,
             robot_key=config.robot.key,
             serial_number=serial,
@@ -545,23 +475,23 @@ def run_manipulation_workflow(
 
         preposition_plan: PrepositionPlan | None = None
         preposition_check: Any = None
-        if request.mode == "sdk-sim":
+        if options.mode == "sdk-sim":
             shadow, stages, shadow_drives = _extract_shadow(program)
             start_q: FloatArray = shadow[0].copy()
         else:
-            home_xyz = np.asarray(hooks.home_xyz_m(config), dtype=np.float64)
-            preposition_plan = hooks.plan_preposition_program(
+            home_xyz = np.asarray(callbacks.home_xyz_m(config), dtype=np.float64)
+            preposition_plan = plan_preposition_program(
                 driver,
                 config=config,
                 kinematics=kinematics,
                 main_program=program,
-                executor=request.executor,
+                executor=options.executor,
                 q_home=q_home,
                 home_xyz_m=home_xyz,
             )
             if preposition_plan.program is not None:
-                preposition_check = checker.check_trajectory(preposition_plan.program, executor=request.executor)
-                if preposition_check.passed and request.executor == "servo_cartesian":
+                preposition_check = checker.check_trajectory(preposition_plan.program, executor=options.executor)
+                if preposition_check.passed and options.executor == "servo_cartesian":
                     prep_shadow, _ = checker.shadow_joint_stream(preposition_plan.program)
                     start_q = prep_shadow[-1].copy()
                 else:
@@ -574,7 +504,7 @@ def run_manipulation_workflow(
             report_payload["passed"] = bool(check_report.passed and preposition_passed)
             report_payload["preposition"] = {
                 "required": bool(preposition_plan.required),
-                "executor": request.executor,
+                "executor": options.executor,
                 "measured_q_rad": np.asarray(preposition_plan.measured_q, dtype=np.float64).tolist(),
                 "target_q_rad": (
                     None
@@ -593,19 +523,19 @@ def run_manipulation_workflow(
                 "passed": preposition_passed,
                 "trajectory_check": None if preposition_check is None else preposition_check.to_dict(),
             }
-            hooks.write_json(request.report, report_payload)
+            write_json(options.report, report_payload)
             report_written = True
             if preposition_check is not None:
                 print(f"preposition_check={'PASS' if preposition_check.passed else 'FAIL'}")
                 if not preposition_check.passed:
-                    hooks.print_failure_summary(preposition_check, request.report)
+                    print_failure_summary(preposition_check, options.report)
                     return 1
 
         sdk_report: Any = None
-        if request.executor == "servo_cartesian" or request.mode == "sdk-sim":
+        if options.executor == "servo_cartesian" or options.mode == "sdk-sim":
             if shadow is None or stages is None:
                 shadow, stages, shadow_drives = _extract_shadow(program)
-            firmware = hooks.sdk_sim_feedback(
+            firmware = sdk_sim_feedback(
                 arm,
                 program,
                 config,
@@ -613,10 +543,7 @@ def run_manipulation_workflow(
                 tcp_offset=tcp_offset,
                 allow_approx_motion=config.motion.allow_approx_motion,
             )
-            sdk_val_kwargs: dict[str, Any] = {}
-            if _accepts_kwarg(hooks.validate_sdk_simulation, "gripper_drives"):
-                sdk_val_kwargs["gripper_drives"] = shadow_drives
-            sdk_report = hooks.validate_sdk_simulation(
+            sdk_report = validate_sdk_simulation(
                 robot_key=config.robot.key,
                 serial_number=serial,
                 shadow_joint_stream_rad=shadow,
@@ -628,28 +555,30 @@ def run_manipulation_workflow(
                 allowed_collision=checker.collision_allowed,
                 joint_lower_rad=checker.joint_lower_rad,
                 joint_upper_rad=checker.joint_upper_rad,
-                **sdk_val_kwargs,
+                gripper_drives=shadow_drives,
             )
-            sdk_path = hooks.resolve_sdk_report_path(
-                request.report,
-                request.default_sdk_report_path,
+            sdk_path = Path(
+                sdk_report_path(
+                    options.report,
+                    default=options.default_sdk_report_path,
+                )
             )
-            hooks.write_json(sdk_path, asdict(sdk_report))
+            write_json(sdk_path, asdict(sdk_report))
             print(f"sdk_sim={'PASS' if sdk_report.passed else 'FAIL'}")
             if not sdk_report.passed:
-                hooks.print_sdk_sim_failures(sdk_report, sdk_path)
+                print_sdk_sim_failures(sdk_report, sdk_path)
                 return 1
-            if request.mode == "sdk-sim":
+            if options.mode == "sdk-sim":
                 return 0
-            hooks.sleep(request.sdk_sim_post_sleep_s)
-            physical_q = hooks.read_q(arm, config.robot.dof)
+            time.sleep(options.sdk_sim_post_sleep_s)
+            physical_q = read_q(arm, config.robot.dof)
             assert preposition_plan is not None
-            if float(np.max(np.abs(physical_q - preposition_plan.measured_q))) > request.max_start_drift_rad:
+            if float(np.max(np.abs(physical_q - preposition_plan.measured_q))) > options.max_start_drift_rad:
                 msg = "cannot prove SDK simulation and real run share the same physical start"
                 _record_preposition_failure(msg)
                 raise RuntimeError(msg)
 
-        if request.mode == "real" and request.executor == "servo_j":
+        if options.mode == "real" and options.executor == "servo_j":
             assert preposition_plan is not None
             raw_q = np.asarray(driver.read_state().q_rad, dtype=np.float64).reshape(-1)
             if raw_q.size < config.robot.dof or not np.all(np.isfinite(raw_q[: config.robot.dof])):
@@ -657,14 +586,14 @@ def run_manipulation_workflow(
                 _record_preposition_failure(msg)
                 raise RuntimeError(msg)
             drift = float(np.max(np.abs(raw_q[: config.robot.dof] - preposition_plan.measured_q)))
-            if drift > float(request.max_start_drift_rad):
+            if drift > float(options.max_start_drift_rad):
                 msg = "robot moved after preposition trajectory check; cannot prove checked start matches real run"
                 _record_preposition_failure(msg)
                 raise RuntimeError(msg)
 
         return _prepare_and_execute_real(
-            request,
-            hooks,
+            options,
+            callbacks,
             arm=arm,
             serial=serial,
             driver=driver,
@@ -681,7 +610,7 @@ def run_manipulation_workflow(
         )
     except BaseException:
         if check_report is not None and not report_written:
-            hooks.write_json(request.report, check_report.to_dict())
+            write_json(options.report, check_report.to_dict())
         raise
     finally:
         if arm is not None and getattr(arm, "connected", False):
@@ -690,10 +619,10 @@ def run_manipulation_workflow(
 
 __all__ = [
     "CompiledManipulationProgram",
-    "ManipulationWorkflowHooks",
-    "ManipulationWorkflowRequest",
     "PrepositionPlan",
-    "RealMirrorSession",
+    "RealMirrorViewer",
+    "TaskCallbacks",
+    "TaskOptions",
     "real_gripper_error",
-    "run_manipulation_workflow",
+    "run_manipulation_task",
 ]

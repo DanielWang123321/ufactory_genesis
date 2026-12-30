@@ -248,7 +248,7 @@ class ProjectCheck:
                 "ufactory/kinematics/calibration.py",
                 "ufactory/manipulation/__init__.py",
                 "ufactory/manipulation/tcp.py",
-                "ufactory/manipulation/workflow.py",
+                "ufactory/manipulation/task_runner.py",
                 "ufactory/manipulation/commands.py",
                 "ufactory/manipulation/packaging/core.py",
                 "ufactory/dynamics/__init__.py",

@@ -288,7 +288,7 @@ python examples/simulation/pick_place/run.py \
 > **动力学校验（`dynamics-hardware-check`）前置条件与控制器配置变更**：
 >
 > - 执行前必须拆除末端工具保持**裸法兰**，并清零控制器 `tcp_offset`（`observe-hold-current` 同理）。
-> - `RealRobotSession.configure_for_dynamics()` 会切换到位置模式，并将控制器**重力方向**设为 `[0, 0, -1]`、**TCP 负载**设为 `0` kg、**力矩报告模式**设为 `0`（Nm）。
+> - `RobotConnection.configure_for_dynamics()` 会切换到位置模式，并将控制器**重力方向**设为 `[0, 0, -1]`、**TCP 负载**设为 `0` kg、**力矩报告模式**设为 `0`（Nm）。
 > - 退出或断开连接时**不会自动恢复**上述控制器设置；重装末端工具前，请人工恢复对应的负载、重心与偏移设置。
 
 ```bash

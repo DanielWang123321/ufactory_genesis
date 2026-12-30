@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -802,7 +802,7 @@ def run_pick_place_cycle(
     speed: float = 1.0,
     ctx: ShowcaseRobotCtx | None = None,
     stop_after_phase0: bool = False,
-    capture_hook: callable | None = None,
+    on_capture: Callable[[str], None] | None = None,
     config_path: Path | None = None,
     robot_key: str | None = None,
     executor: str = "servo_cartesian",
@@ -822,8 +822,8 @@ def run_pick_place_cycle(
     if stop_after_phase0:
         _ensure_packaging_controller_ready(ctx, robot=robot)
         hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, speed))
-        if capture_hook is not None:
-            capture_hook("Home")
+        if on_capture is not None:
+            on_capture("Home")
         return None
 
     config = _speed_config(selected_robot, speed, config_path, base_config=runtime_config)
@@ -885,8 +885,8 @@ def run_pick_place_cycle(
             f"block=[{obj[0]:.3f}, {obj[1]:.3f}, {obj[2]:.3f}]  "
             f"end_err={status.eside_arm_mm:.1f} mm"
         )
-        if capture_hook is not None:
-            capture_hook(segment.label or segment.kind)
+        if on_capture is not None:
+            on_capture(segment.label or segment.kind)
 
     print("\n[Physical packaging trajectory]")
     print(

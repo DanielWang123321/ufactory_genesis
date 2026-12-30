@@ -14,9 +14,10 @@ import yaml
 import ufactory.trajectory as trajectory_pkg
 from ufactory.cli import packaging, pick_place
 from ufactory.config import load_runtime_config
+from ufactory.manipulation import task_runner
 from ufactory.manipulation.commands import sdk_report_path
 from ufactory.simulation import override_simulation_backend
-from ufactory.trajectory.mirror_process import MirrorConfigRequest, effective_config_json
+from ufactory.trajectory.mirror_process import MirrorConfigSpec, effective_config_json
 
 
 def _forbid(name: str):
@@ -38,7 +39,7 @@ def test_real_mode_requires_confirm_before_config_or_connection(
     monkeypatch, capsys, cli, cli_name, gripper, expected_err
 ):
     monkeypatch.setattr(cli, "load_runtime_config", _forbid(f"{cli_name}.load_runtime_config"))
-    monkeypatch.setattr(cli, "_connect", _forbid(f"{cli_name}._connect"))
+    monkeypatch.setattr(task_runner, "connect", _forbid("task_runner.connect"))
     with pytest.raises(SystemExit) as exc:
         cli.main(
             [
@@ -225,7 +226,7 @@ def test_removed_sim_rate_and_substeps_cli_flags_are_rejected(capsys, fn, argv):
     assert "unrecognized arguments" in capsys.readouterr().err
 
 
-def _packaging_request(config, **overrides):
+def _packaging_spec(config, **overrides):
     kwargs = dict(
         task="packaging_showcase",
         gripper="g2",
@@ -234,10 +235,10 @@ def _packaging_request(config, **overrides):
         backend="cpu",
     )
     kwargs.update(overrides)
-    return MirrorConfigRequest.for_config(config, **kwargs)
+    return MirrorConfigSpec.for_config(config, **kwargs)
 
 
-def test_mirror_config_request_reproduces_parent_config_across_pickle():
+def test_mirror_config_spec_reproduces_parent_config_across_pickle():
     parent = load_runtime_config(
         "xarm6",
         task="packaging_showcase",
@@ -246,8 +247,8 @@ def test_mirror_config_request_reproduces_parent_config_across_pickle():
     )
     parent = override_simulation_backend(parent, "cpu")
 
-    request = pickle.loads(pickle.dumps(_packaging_request(parent)))
-    child = request.resolve()
+    spec = pickle.loads(pickle.dumps(_packaging_spec(parent)))
+    child = spec.resolve()
 
     assert effective_config_json(child) == effective_config_json(parent)
     assert child.simulation.backend == "cpu"
@@ -260,7 +261,7 @@ def test_mirror_refuses_a_config_that_differs_from_the_executing_process():
         "cpu",
     )
     # The pre-fix mirror dropped --backend and CLI overrides; that must now be detected.
-    dropped = _packaging_request(parent, overrides={}, backend=None)
+    dropped = _packaging_spec(parent, overrides={}, backend=None)
     with pytest.raises(RuntimeError, match="refusing to mirror a different configuration"):
         dropped.resolve()
 
@@ -302,11 +303,11 @@ def test_mirror_refuses_a_config_that_differs_from_the_executing_process():
 )
 def test_cli_disconnects_when_identity_validation_fails_after_connect(monkeypatch, module, argv):
     fake_arm = MagicMock(connected=True)
-    monkeypatch.setattr(module, "_connect", lambda _ip: fake_arm)
-    monkeypatch.setattr(module, "get_robot_sn", lambda _arm: "WRONG_SN")
+    monkeypatch.setattr(task_runner, "connect", lambda _ip: fake_arm)
+    monkeypatch.setattr(task_runner, "get_robot_sn", lambda _arm: "WRONG_SN")
     monkeypatch.setattr(
-        module,
-        "_validate_robot_identity",
+        task_runner,
+        "validate_robot_identity",
         lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("wrong robot")),
     )
 

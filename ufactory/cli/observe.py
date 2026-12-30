@@ -26,6 +26,16 @@ from ufactory.dynamics.poses import (
 )
 from ufactory.dynamics.reference import load_reference_backend
 from ufactory.dynamics.report import now_stamp
+from ufactory.hardware.connection import (
+    MOVE_STRATEGY_DIRECT,
+    HoldTimeSeriesSample,
+    PreMotionCheckError,
+    RobotConnection,
+    build_motion_waypoints,
+    controller_tool_z_issues,
+    read_joint_positions_for_path,
+    sdk_path_z_reasons,
+)
 from ufactory.hardware.observe import (
     HoldObserveSummary,
     analyze_hold_timeseries,
@@ -35,21 +45,11 @@ from ufactory.hardware.observe import (
     select_pose_q,
     write_timeseries_rows_csv,
 )
-from ufactory.hardware.session import (
-    MOVE_STRATEGY_DIRECT,
-    HoldTimeSeriesSample,
-    PreMotionCheckError,
-    RealRobotSession,
-    build_motion_waypoints,
-    controller_tool_z_issues,
-    read_session_q_for_path,
-    sdk_path_z_reasons,
-)
 from ufactory.kinematics.calibration import (
     get_robot_sn,
     log_kinematics_sn_status,
     prepare_robot_model_for_verification,
-    validate_kinematics_calibration_request,
+    validate_kinematics_calibration,
 )
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.runtime import get_robot_runtime_profile
@@ -96,23 +96,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
-    return read_session_q_for_path(session, dof)
+def _read_joint_positions_for_path(conn: Any, dof: int) -> tuple[FloatArray | None, str | None]:
+    return read_joint_positions_for_path(conn, dof)
 
 
 def _sdk_path_z_reasons_observe(
-    session: Any,
+    conn: Any,
     start_q: FloatArray,
     target_q: FloatArray,
     *,
     z_min_mm: float,
     steps: int = 10,
 ) -> list[str]:
-    return sdk_path_z_reasons(session, start_q, target_q, z_min_mm=z_min_mm, steps=steps)
+    return sdk_path_z_reasons(conn, start_q, target_q, z_min_mm=z_min_mm, steps=steps)
 
 
 def _check_observe_segment_path(
-    session: Any,
+    conn: Any,
     start_q: FloatArray,
     target_q: FloatArray,
     *,
@@ -128,7 +128,7 @@ def _check_observe_segment_path(
     segment_start = np.asarray(start_q, dtype=np.float64)
     for i, waypoint in enumerate(waypoints, start=1):
         seg_reasons = check_joint_limit_path(segment_start, waypoint, joint_lower, joint_upper)
-        seg_reasons.extend(_sdk_path_z_reasons_observe(session, segment_start, waypoint, z_min_mm=z_min_mm))
+        seg_reasons.extend(_sdk_path_z_reasons_observe(conn, segment_start, waypoint, z_min_mm=z_min_mm))
         if seg_reasons:
             reasons.extend(
                 f"waypoint {i}/{len(waypoints)} [{MOVE_STRATEGY_DIRECT}]: {reason}" for reason in seg_reasons
@@ -202,7 +202,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     joint_lower, joint_upper = parse_joint_limits(urdf_for_limits, runtime.arm.joint_names)
     z_min_mm = float(runtime.dynamics.default_z_min_mm)
 
-    session = RealRobotSession(
+    conn = RobotConnection(
         ip,
         robot_key=runtime.model.key,
         home_qpos=runtime.arm.home_qpos,
@@ -214,18 +214,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     all_rows: list[tuple[str, str, list[HoldTimeSeriesSample]]] = []
     last_pose_name = "measured_initial"
     try:
-        tool_issues = controller_tool_z_issues(session.arm, targets)
+        tool_issues = controller_tool_z_issues(conn.arm, targets)
         if tool_issues:
-            session.print_config()
+            conn.print_config()
             print("\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; real robot will not move:")
             for issue in tool_issues[:5]:
                 print(f"  - {issue}")
             print("[HINT] Remove the end-effector and clear controller tcp_offset before running observe-hold-current.")
             return 1
-        session.configure_for_dynamics()
-        session.print_config()
-        sn = get_robot_sn(session.arm)
-        validate_kinematics_calibration_request(
+        conn.configure_for_dynamics()
+        conn.print_config()
+        sn = get_robot_sn(conn.arm)
+        validate_kinematics_calibration(
             sn,
             runtime.model.robot_name,
             kinematics_yaml=args.kinematics_yaml,
@@ -253,7 +253,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
             for context in contexts:
                 planned_steps = [(pose_name, target_q)] if context == "direct" else list(chain)
-                q_cursor, q_err = _read_session_q_for_path(session, runtime.model.dof)
+                q_cursor, q_err = _read_joint_positions_for_path(conn, runtime.model.dof)
                 if q_cursor is None:
                     phase = "preposition" if not motion_started else "transition"
                     reason_text = q_err or "invalid joint feedback"
@@ -279,7 +279,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 from_name = last_pose_name
                 for step_idx, (step_name, step_q) in enumerate(planned_steps):
                     check_entry = _check_observe_segment_path(
-                        session,
+                        conn,
                         q_cursor,
                         step_q,
                         phase="preposition" if (not motion_started and step_idx == 0) else "transition",
@@ -303,7 +303,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     break
                 try:
                     samples = run_hold_context(
-                        session,
+                        conn,
                         context=context,
                         pose_name=pose_name,
                         target_q=target_q,
@@ -340,7 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         if motion_started and not path_failed:
             home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
-            q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
+            q_now, q_err = _read_joint_positions_for_path(conn, runtime.model.dof)
             if q_now is None:
                 home_check: dict[str, Any] = {
                     "phase": "return_home",
@@ -354,7 +354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 }
             else:
                 home_check = _check_observe_segment_path(
-                    session,
+                    conn,
                     q_now,
                     home_q,
                     phase="return_home",
@@ -373,14 +373,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             else:
                 try:
-                    session.return_home(speed_rad_s=speed_rad_s, expected_start_q=q_now)
+                    conn.return_home(speed_rad_s=speed_rad_s, expected_start_q=q_now)
                 except Exception as exc:
                     path_failed = True
                     home_check["passed"] = False
                     home_check["reasons"].append(f"return_home failed: {exc}")
                     print(f"\n[FAIL] return_home failed: {exc}")
     finally:
-        session.disconnect()
+        conn.disconnect()
 
     write_timeseries_rows_csv(csv_path, all_rows)
 

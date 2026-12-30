@@ -12,12 +12,12 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.hardware.session import (
+from ufactory.hardware.connection import (
     DEFAULT_MAX_START_DRIFT_RAD,
     MOVE_STRATEGY_DIRECT,
     HoldTimeSeriesSample,
     PreMotionCheckError,
-    RealRobotSession,
+    RobotConnection,
     RobotMotionError,
 )
 from ufactory.types import FloatArray
@@ -287,7 +287,7 @@ def print_summary(summary: HoldObserveSummary) -> None:
 
 
 def run_hold_context(
-    session: RealRobotSession,
+    conn: RobotConnection,
     *,
     context: str,
     pose_name: str,
@@ -312,7 +312,7 @@ def run_hold_context(
         if expected_start_q is not None:
             observe_kwargs["expected_start_q"] = expected_start_q
             observe_kwargs["max_start_drift_rad"] = max_start_drift_rad
-        return session.observe_at_hold(target_q, **observe_kwargs)
+        return conn.observe_at_hold(target_q, **observe_kwargs)
 
     if context != "chain":
         raise ValueError(f"Unknown context: {context}")
@@ -332,7 +332,7 @@ def run_hold_context(
             if step_expected is not None:
                 move_kwargs["expected_start_q"] = step_expected
                 move_kwargs["max_start_drift_rad"] = max_start_drift_rad
-            session.move_to(q, **move_kwargs)
+            conn.move_to(q, **move_kwargs)
         except PreMotionCheckError as exc:
             exc.step_index = i - 1
             raise
@@ -341,5 +341,5 @@ def run_hold_context(
         if step_expected is not None:
             step_expected = q
     time.sleep(post_move_wait_s)
-    session.wait_until_settled(poll_s=poll_s)
-    return session.collect_hold_timeseries(duration_s=duration_s, poll_s=poll_s)
+    conn.wait_until_settled(poll_s=poll_s)
+    return conn.collect_hold_timeseries(duration_s=duration_s, poll_s=poll_s)

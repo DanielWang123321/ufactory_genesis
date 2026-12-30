@@ -504,7 +504,7 @@ def make_run_config(
     sim_dt: float = SIM_DT,
     sim_substeps: int = SIM_SUBSTEPS,
     mode: str,
-    session: Any | None = None,
+    conn: Any | None = None,
     collision_backend: str | None = None,
     collision_backend_version: str | None = None,
 ) -> DynamicsRunConfig:
@@ -526,8 +526,8 @@ def make_run_config(
 
     firmware = robot_sn = None
     tcp_load = gravity_direction = None
-    if session is not None:
-        arm = session.arm
+    if conn is not None:
+        arm = conn.arm
         firmware = str(getattr(arm, "version", "")) or None
         robot_sn = str(getattr(arm, "sn", "")) or None
         try:

@@ -421,7 +421,7 @@ class TrajKinematicMirror:
         )
 
     def on_tick(self, seg: Segment, tick_idx: int) -> None:
-        """Callback compatible with :func:`execute_real` ``on_tick`` hook."""
+        """Callback compatible with :func:`execute_real` ``on_tick`` callback."""
         self.tick(seg, tick_idx)
 
     def hold_step(self, *, update_visualizer: bool = True) -> None:
@@ -670,7 +670,7 @@ class KinematicCarryTracker:
             self._attached = False
 
     def on_tick(self, seg: Segment, tick_idx: int, *, update_visualizer: bool = True) -> None:
-        """Callback compatible with :func:`execute_real` ``on_tick`` hook."""
+        """Callback compatible with :func:`execute_real` ``on_tick`` callback."""
         _, n = seg.samples(self.mirror.rate)
         is_grasp_close = self._is_grasp_close_segment(seg)
         is_release = self._is_release_segment(seg)

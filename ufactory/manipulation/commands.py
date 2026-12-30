@@ -152,7 +152,7 @@ def prime_first_movej_sample(
     program: Any,
     *,
     executor: str,
-    missing_message: str = "approved servo_j program has no MoveJ sample to prime MODE_SERVO",
+    missing_message: str = "checked servo_j program has no MoveJ sample to prime MODE_SERVO",
     stop_on_error: bool = True,
 ) -> None:
     first_joint = None
@@ -586,7 +586,7 @@ def plan_preposition_program(
 
     if executor == "servo_j":
         if q_home is None:
-            raise RuntimeError("servo_j real workflow requires q_home from compiled program")
+            raise RuntimeError("servo_j real task requires q_home from compiled program")
         target_q = np.asarray(q_home, dtype=np.float64).reshape(-1)
         if target_q.shape != (dof,) or not np.all(np.isfinite(target_q)):
             raise RuntimeError("servo_j q_home shape or finiteness is invalid")

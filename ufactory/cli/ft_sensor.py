@@ -305,7 +305,7 @@ def main(
 
         elif args.command == "admittance-test":
             assert adm_params is not None
-            with sensor.admittance_session(
+            with sensor.admittance_mode(
                 adm_params,
                 confirm_real=True,
                 zero_on_enter=bool(args.zero),
@@ -322,7 +322,7 @@ def main(
 
         elif args.command == "force-test":
             assert force_params is not None
-            with sensor.force_control_session(
+            with sensor.force_control_mode(
                 force_params,
                 confirm_real=True,
                 zero_on_enter=bool(args.zero),

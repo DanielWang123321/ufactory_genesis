@@ -12,7 +12,7 @@ from ufactory.kinematics.calibration import (
     parse_sn_model_code,
     resolve_kinematics_suffix,
     robot_name_from_firmware,
-    validate_kinematics_calibration_request,
+    validate_kinematics_calibration,
 )
 
 
@@ -63,7 +63,7 @@ def test_uf850_always_has_calibration():
 
 def test_validate_kinematics_rejects_old_lite6_sn_without_override(tmp_path: Path):
     with pytest.raises(ValueError, match="1003 < 1006"):
-        validate_kinematics_calibration_request(
+        validate_kinematics_calibration(
             "LI100307XXXXXX",
             "lite6",
             kinematics_suffix="lite6_192_168_1_10",
@@ -72,7 +72,7 @@ def test_validate_kinematics_rejects_old_lite6_sn_without_override(tmp_path: Pat
 
 
 def test_validate_kinematics_allows_old_lite6_sn_with_override():
-    validate_kinematics_calibration_request(
+    validate_kinematics_calibration(
         "LI100307XXXXXX",
         "lite6",
         kinematics_suffix="lite6_192_168_1_10",
@@ -84,7 +84,7 @@ def test_validate_kinematics_allows_old_lite6_sn_when_matching_user_yaml_exists(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
     _lite6_user_yaml(tmp_path / "lite6_kinematics_XXXXXX.yaml")
-    validate_kinematics_calibration_request(
+    validate_kinematics_calibration(
         "LI100307XXXXXX",
         "lite6",
         kinematics_suffix="XXXXXX",

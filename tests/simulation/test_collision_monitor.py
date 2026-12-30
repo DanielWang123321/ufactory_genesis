@@ -1299,7 +1299,7 @@ def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.Monkey
             SimpleNamespace(robot_key="xarm6_1305"),
             ctx=showcase_ctx,
             stop_after_phase0=True,
-            capture_hook=captures.append,
+            on_capture=captures.append,
         )
     assert scene.steps == 0
     assert captures == []

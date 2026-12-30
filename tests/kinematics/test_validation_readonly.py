@@ -35,7 +35,7 @@ def arm(monkeypatch):
     monkeypatch.setattr(validation, "_connect_sdk", lambda ip, key: fake)
     monkeypatch.setattr(validation, "get_robot_sn", lambda _arm: "XI130505L56A01")
     monkeypatch.setattr(validation, "resolve_kinematics_suffix", lambda **_kw: None)
-    monkeypatch.setattr(validation, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(validation, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(validation, "log_kinematics_sn_status", lambda *_a, **_kw: None)
     monkeypatch.setattr(validation, "read_tcp_offset", lambda _arm: np.zeros(6))
     monkeypatch.setattr(validation, "prepare_robot_model_for_verification", lambda *_a, **_kw: ("robot.urdf", None))
@@ -44,7 +44,7 @@ def arm(monkeypatch):
         joints=(),
         get_dofs_limit=lambda dofs_idx_local: (_FakeTensor(np.full((6,), -3.0)), _FakeTensor(np.full((6,), 3.0))),
     )
-    monkeypatch.setattr(validation, "genesis_robot_session", lambda *_a, **_kw: nullcontext((None, robot)))
+    monkeypatch.setattr(validation, "genesis_robot_context", lambda *_a, **_kw: nullcontext((None, robot)))
     monkeypatch.setattr(
         validation,
         "genesis_fk",
@@ -81,7 +81,7 @@ def test_preparation_failure_disconnects(arm, monkeypatch):
     def reject(*_args, **_kwargs):
         raise ValueError("calibration belongs to another serial number")
 
-    monkeypatch.setattr(validation, "validate_kinematics_calibration_request", reject)
+    monkeypatch.setattr(validation, "validate_kinematics_calibration", reject)
     with pytest.raises(ValueError, match="another serial number"):
         kinematics_cli.main_fk(ARGV)
     _assert_read_only_and_disconnected(arm)

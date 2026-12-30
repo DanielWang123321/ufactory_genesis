@@ -27,27 +27,10 @@ from ufactory.config import (
     load_runtime_config,
     resolve_pick_place_object_spec,
 )
-from ufactory.hardware import XArmDriver
-from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation.commands import (
     build_arm_controller,
     build_manipulation_backends,
-    prepare_real_gripper_sender,
-    prime_first_movej_sample,
-    print_real_execution_summary,
-    print_sdk_sim_failures,
-    sdk_report_path,
-    shutdown_real_gripper,
-)
-from ufactory.manipulation.commands import (
-    connect as _connect,
-)
-from ufactory.manipulation.commands import (
-    ensure_cartesian_program_start as _ensure_cartesian_program_start,
-)
-from ufactory.manipulation.commands import (
-    ensure_program_start as _ensure_program_start,
 )
 from ufactory.manipulation.commands import (
     paced_start_hold as _paced_start_hold,
@@ -68,28 +51,19 @@ from ufactory.manipulation.commands import (
     print_trajectory_check_start as _print_trajectory_check_start,
 )
 from ufactory.manipulation.commands import (
-    read_q as _read_q,
-)
-from ufactory.manipulation.commands import (
     resolve_model_urdf as _resolve_model_urdf,
-)
-from ufactory.manipulation.commands import (
-    sdk_sim_feedback as _sdk_sim_feedback,
-)
-from ufactory.manipulation.commands import (
-    validate_robot_identity as _validate_robot_identity,
 )
 from ufactory.manipulation.commands import (
     write_json as _write_json,
 )
-from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
-from ufactory.manipulation.workflow import (
+from ufactory.manipulation.task_runner import (
     CompiledManipulationProgram,
-    ManipulationWorkflowHooks,
-    ManipulationWorkflowRequest,
+    TaskCallbacks,
+    TaskOptions,
     real_gripper_error,
-    run_manipulation_workflow,
+    run_manipulation_task,
 )
+from ufactory.manipulation.tcp import resolve_tool_tcp_spec
 from ufactory.robots.assembly import supports_end_effector
 from ufactory.robots.capabilities import (
     GripperActuationKind,
@@ -99,11 +73,10 @@ from ufactory.robots.capabilities import (
     simulation_section_for_gripper,
     supported_robot_names_for_end_effector,
 )
-from ufactory.safety import validate_sdk_simulation
 from ufactory.safety.adapters import EnvironmentObstacle
 from ufactory.simulation import GenesisRuntimeManager, override_simulation_backend
 from ufactory.simulation.compat import require_genesis_capabilities
-from ufactory.trajectory.execution import execute_real, execute_sim
+from ufactory.trajectory.execution import execute_sim
 from ufactory.trajectory.ik import (
     ArmIKContext,
     compile_cartesian_program_to_joint_stream,
@@ -580,7 +553,7 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
     return 0 if sim_report.completed else 1
 
 
-class _PickPlaceMirrorSession:
+class _PickPlaceMirrorViewer:
     """In-process async kinematic mirror lifecycle for real pick-place runs."""
 
     def __init__(
@@ -619,9 +592,9 @@ class _PickPlaceMirrorSession:
 def _start_real_mirror(
     args: argparse.Namespace,
     config: Any,
-    approved: Any,
+    checked: Any,
     kinematics: Any,
-) -> _PickPlaceMirrorSession:
+) -> _PickPlaceMirrorViewer:
     from ufactory.trajectory.mirror_executor import (
         AsyncMirrorBridge,
         KinematicCarryTracker,
@@ -650,7 +623,7 @@ def _start_real_mirror(
             f"kinematic open-loop; {carry_note} "
             f"(no contact physics; async mirror off servo critical path)"
         )
-        mirror = TrajKinematicMirror(mirror_ctx, approved.program)
+        mirror = TrajKinematicMirror(mirror_ctx, checked.program)
         mirror.prime_to_home()
         start_deferred_viewer(mirror_ctx.scene, kinematic_mirror=True)
         _hold_mirror_at_program_start(mirror, hold_s=args.visual_start_hold_s)
@@ -668,7 +641,7 @@ def _start_real_mirror(
     except Exception:
         genesis_for_ik.__exit__(None, None, None)
         raise
-    return _PickPlaceMirrorSession(
+    return _PickPlaceMirrorViewer(
         genesis_ctx=genesis_for_ik,
         mirror_ctx=mirror_ctx,
         tracker=tracker,
@@ -1006,7 +979,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.calibration is None:
             parser.error("--calibration is required for sdk-sim/real")
 
-    request = ManipulationWorkflowRequest(
+    options = TaskOptions(
         config=config,
         task_label="pick-place",
         mode=args.mode,
@@ -1019,7 +992,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         visual=bool(args.visual),
         vacuum_hardware_version=int(args.vacuum_hardware_version),
     )
-    hooks = ManipulationWorkflowHooks(
+    callbacks = TaskCallbacks(
         build_backends=lambda cfg, urdf: _backends(cfg, urdf),
         compile_program=lambda cfg, kinematics, urdf, serial: _compile_pick_place_program(
             args.executor,
@@ -1036,34 +1009,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             checked,
             kinematics,
         ),
-        print_summary=_print_summary,
-        connect=_connect,
-        get_robot_sn=get_robot_sn,
-        validate_robot_identity=_validate_robot_identity,
-        resolve_model_urdf=_resolve_model_urdf,
-        create_safety_checker=create_safety_checker,
-        print_trajectory_check_start=_print_trajectory_check_start,
-        print_trajectory_check_complete=_print_trajectory_check_complete,
-        print_failure_summary=_print_failure_summary,
-        write_json=_write_json,
-        read_tcp_offset=read_tcp_offset,
-        check_controller_tcp_offset=check_controller_tcp_offset,
-        resolve_tool_tcp_spec=resolve_tool_tcp_spec,
-        driver_factory=XArmDriver,
-        ensure_program_start=_ensure_program_start,
-        ensure_cartesian_program_start=_ensure_cartesian_program_start,
-        sdk_sim_feedback=_sdk_sim_feedback,
-        validate_sdk_simulation=validate_sdk_simulation,
-        resolve_sdk_report_path=lambda report, default: sdk_report_path(report, default=default),
-        print_sdk_sim_failures=print_sdk_sim_failures,
-        read_q=_read_q,
-        prime_first_movej_sample=prime_first_movej_sample,
-        prepare_real_gripper_sender=prepare_real_gripper_sender,
-        execute_real=execute_real,
-        shutdown_real_gripper=shutdown_real_gripper,
-        print_real_execution_summary=print_real_execution_summary,
     )
-    return run_manipulation_workflow(request, hooks)
+    return run_manipulation_task(options, callbacks)
 
 
 if __name__ == "__main__":

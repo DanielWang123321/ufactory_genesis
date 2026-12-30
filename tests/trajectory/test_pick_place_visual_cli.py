@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from ufactory.cli import pick_place
+from ufactory.manipulation import task_runner
 from ufactory.safety import SafetyCheckItem, SafetyFailure, SafetyFailureKind
 from ufactory.visualization.viewer import start_deferred_viewer
 
@@ -26,7 +27,7 @@ def test_visual_compatibility_fails_before_hardware_connection(monkeypatch):
         pytest.fail("hardware connection must not be attempted")
 
     monkeypatch.setattr(pick_place, "require_genesis_capabilities", _reject_capabilities)
-    monkeypatch.setattr(pick_place, "_connect", _unexpected_connect)
+    monkeypatch.setattr(task_runner, "connect", _unexpected_connect)
 
     with pytest.raises(RuntimeError, match="Genesis hooks changed"):
         pick_place.main(

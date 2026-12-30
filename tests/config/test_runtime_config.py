@@ -530,7 +530,7 @@ def test_boolean_config_switches_reject_non_bool_in_yaml_and_overrides(
     yaml_section: str,
     yaml_key: str,
 ) -> None:
-    from ufactory.manipulation.workflow import real_gripper_error
+    from ufactory.manipulation.task_runner import real_gripper_error
 
     for bad_value in ("false", "true", "0", 0, 1, None):
         with pytest.raises(ConfigError, match=dotted.replace(".", r"\.")):

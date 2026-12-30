@@ -279,7 +279,7 @@ Sends actual trajectory and servo setpoints to physical hardware:
 > **Dynamics verification (`dynamics-hardware-check`) prerequisites and controller changes**:
 >
 > - Remove any end effector / payload (**bare flange required**) and clear controller `tcp_offset` before running `dynamics-hardware-check` (and `observe-hold-current`).
-> - `RealRobotSession.configure_for_dynamics()` switches to position mode and writes controller gravity direction `[0, 0, -1]`, `tcp_load` `0` kg, and torque reporting mode `0` (Nm).
+> - `RobotConnection.configure_for_dynamics()` switches to position mode and writes controller gravity direction `[0, 0, -1]`, `tcp_load` `0` kg, and torque reporting mode `0` (Nm).
 > - Disconnecting does **not** automatically restore these controller settings; restore payload and TCP offset settings manually before remounting an end effector.
 
 ```bash

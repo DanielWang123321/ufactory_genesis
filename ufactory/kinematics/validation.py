@@ -15,7 +15,7 @@ from ufactory.kinematics.calibration import (
     log_kinematics_sn_status,
     prepare_robot_model_for_verification,
     resolve_kinematics_suffix,
-    validate_kinematics_calibration_request,
+    validate_kinematics_calibration,
 )
 from ufactory.kinematics.orientation import quat_wxyz_to_rpy as quat_to_rpy
 from ufactory.kinematics.orientation import rpy_to_quat_wxyz as rpy_to_quat
@@ -85,7 +85,7 @@ def build_genesis_robot(urdf_path: str, *, backend: str = "cpu", show_viewer: bo
 
 
 @contextmanager
-def genesis_robot_session(
+def genesis_robot_context(
     urdf_path: str,
     *,
     backend: str = "cpu",
@@ -172,7 +172,7 @@ def _prepare_connected_sdk_and_urdf(
         else:
             print(f"kinematics_suffix: {resolved_suffix} (auto from existing user YAML for SN {sn})")
     args.kinematics_suffix = resolved_suffix
-    validate_kinematics_calibration_request(
+    validate_kinematics_calibration(
         sn,
         runtime.model.robot_name,
         kinematics_yaml=args.kinematics_yaml,
@@ -220,7 +220,7 @@ def _run_fk_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
         print(f"Calib: {kinematics_yaml_path}")
 
     failed = 0
-    with genesis_robot_session(urdf_path, backend=args.backend, show_viewer=args.visual) as (_, robot):
+    with genesis_robot_context(urdf_path, backend=args.backend, show_viewer=args.visual) as (_, robot):
         ee_link = next(l for l in robot.links if l.name.split("/")[-1] == runtime.arm.ee_link)
         arm_dof_idx = _resolve_arm_dof_idx(robot, runtime)
 
@@ -263,7 +263,7 @@ def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
 
     failed = 0
     skipped = 0
-    with genesis_robot_session(urdf_path, backend=args.backend, show_viewer=args.visual) as (_, robot):
+    with genesis_robot_context(urdf_path, backend=args.backend, show_viewer=args.visual) as (_, robot):
         import genesis as gs
         import torch
 

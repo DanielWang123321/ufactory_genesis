@@ -1,6 +1,20 @@
 """Real UFACTORY hardware runtime helpers (xArm5/6/7, Lite6, UF850 via the xArm Python SDK)."""
 
 from ufactory.hardware.arm_driver import XArmDriver
+from ufactory.hardware.connection import (
+    DEFAULT_MAX_START_DRIFT_RAD,
+    MOVE_STRATEGIES,
+    MOVE_STRATEGY_AXIS_SEQUENTIAL,
+    MOVE_STRATEGY_DIRECT,
+    HoldTimeSeriesSample,
+    PreMotionCheckError,
+    RealRobotSample,
+    RobotConnection,
+    RobotMotionError,
+    build_axis_sequential_waypoints,
+    build_motion_waypoints,
+    read_joint_positions_for_path,
+)
 from ufactory.hardware.ft_sensor import (
     AI1500_COM_FLANGE_MM,
     AI1500_MASS_KG,
@@ -28,19 +42,6 @@ from ufactory.hardware.ft_sensor import (
     XArmFTSensor,
     describe_ft_sensor_error,
 )
-from ufactory.hardware.session import (
-    DEFAULT_MAX_START_DRIFT_RAD,
-    MOVE_STRATEGIES,
-    MOVE_STRATEGY_AXIS_SEQUENTIAL,
-    MOVE_STRATEGY_DIRECT,
-    HoldTimeSeriesSample,
-    PreMotionCheckError,
-    RealRobotSample,
-    RealRobotSession,
-    RobotMotionError,
-    build_axis_sequential_waypoints,
-    build_motion_waypoints,
-)
 from ufactory.hardware.xarm import (
     MODE_POSITION,
     MODE_SERVO,
@@ -61,10 +62,11 @@ __all__ = [
     "HoldTimeSeriesSample",
     "PreMotionCheckError",
     "RealRobotSample",
-    "RealRobotSession",
+    "RobotConnection",
     "RobotMotionError",
     "build_axis_sequential_waypoints",
     "build_motion_waypoints",
+    "read_joint_positions_for_path",
     "MODE_POSITION",
     "MODE_SERVO",
     "assert_motion_ready",

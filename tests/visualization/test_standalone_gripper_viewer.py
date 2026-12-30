@@ -228,7 +228,7 @@ def test_standalone_viewer_summary_reports_max_step_delta_mm(monkeypatch, tmp_pa
 
     urdf = tmp_path / "g2.urdf"
     urdf.write_text("<robot/>", encoding="utf-8")
-    result = standalone_gripper._run_standalone_viewer_in_session(
+    result = standalone_gripper._run_standalone_viewer_scene(
         str(urdf),
         controller=lambda _robot: lambda _step: None,
         headless=True,

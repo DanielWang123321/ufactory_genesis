@@ -455,14 +455,14 @@ class ArmCollisionMonitor:
 
         result = self.observe_step(dt_s=dt_s)
         if result.triggered:
-            trigger_hook_error: Exception | None = None
+            trigger_callback_error: Exception | None = None
             if on_trigger is not None:
                 try:
                     on_trigger(result)
                 except Exception as exc:
-                    trigger_hook_error = exc
+                    trigger_callback_error = exc
                     logger.warning(
-                        "ArmCollisionMonitor on_trigger hook failed; continuing safety stop/rebound for C31: %s",
+                        "ArmCollisionMonitor on_trigger callback failed; continuing safety stop/rebound for C31: %s",
                         exc,
                         exc_info=True,
                     )
@@ -483,7 +483,7 @@ class ArmCollisionMonitor:
                 substep=substep,
                 substeps_per_tick=substeps_per_tick,
                 substep_dt_s=substep_dt_s,
-                on_trigger_error=trigger_hook_error,
+                on_trigger_error=trigger_callback_error,
             )
         return result
 

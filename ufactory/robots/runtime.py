@@ -22,7 +22,7 @@ from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_na
 FloatTuple = tuple[float, ...]
 NamedPoseTuple = tuple[tuple[str, FloatTuple], ...]
 
-# ≈ 40°/s; all real-robot motion APIs use rad / rad/s (see real_robot_session).
+# ≈ 40°/s; all real-robot motion APIs use rad / rad/s (see hardware/connection.py).
 DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S = math.radians(40.0)
 
 

@@ -785,7 +785,7 @@ class XArmFTSensor:
             _check_sdk_code("set_ft_sensor_enable(False)", disable_code)
 
     @contextmanager
-    def admittance_session(
+    def admittance_mode(
         self,
         params: FTAdmittanceParams,
         *,
@@ -796,7 +796,7 @@ class XArmFTSensor:
     ) -> Iterator[XArmFTSensor]:
         """Enter admittance control safely and always exit back to ``FT_MODE_OFF``."""
         if not confirm_real:
-            raise RuntimeError("admittance_session enables physical motion; pass confirm_real=True")
+            raise RuntimeError("admittance_mode enables physical motion; pass confirm_real=True")
         zero_flag = _check_bool(zero_on_enter, "zero_on_enter")
         disable_flag = _check_bool(disable_on_exit, "disable_on_exit")
         self._assert_healthy_for_active_ft()
@@ -812,7 +812,7 @@ class XArmFTSensor:
             self.stop_force_mode(disable_sensor=disable_flag)
 
     @contextmanager
-    def force_control_session(
+    def force_control_mode(
         self,
         params: FTForceControlParams,
         *,
@@ -822,7 +822,7 @@ class XArmFTSensor:
     ) -> Iterator[XArmFTSensor]:
         """Enter force control safely and always exit back to ``FT_MODE_OFF``."""
         if not confirm_real:
-            raise RuntimeError("force_control_session enables physical motion; pass confirm_real=True")
+            raise RuntimeError("force_control_mode enables physical motion; pass confirm_real=True")
         zero_flag = _check_bool(zero_on_enter, "zero_on_enter")
         disable_flag = _check_bool(disable_on_exit, "disable_on_exit")
         self._assert_healthy_for_active_ft()

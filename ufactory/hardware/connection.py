@@ -129,7 +129,7 @@ def _sdk_fk_z_mm(arm: Any, angles: list[float]) -> tuple[float | None, str | Non
 
 
 def sdk_path_z_reasons(
-    session: Any,
+    conn: Any,
     start_q: Sequence[float] | npt.NDArray[Any],
     target_q: Sequence[float] | npt.NDArray[Any],
     *,
@@ -150,7 +150,7 @@ def sdk_path_z_reasons(
     for i in range(steps + 1):
         alpha = i / steps
         q = (1.0 - alpha) * start + alpha * target
-        z_mm, err_kind, code = _sdk_fk_z_mm(session.arm, q.tolist())
+        z_mm, err_kind, code = _sdk_fk_z_mm(conn.arm, q.tolist())
         if err_kind == "invalid_response":
             return [f"SDK FK returned invalid response at path step {i}"]
         if err_kind == "sdk_code":
@@ -165,10 +165,10 @@ def sdk_path_z_reasons(
     return reasons
 
 
-def read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
+def read_joint_positions_for_path(conn: Any, dof: int) -> tuple[FloatArray | None, str | None]:
     """Read joint angles for path checks, failing closed with a reason on malformed or non-finite values."""
     try:
-        raw = session.get_joint_states()
+        raw = conn.get_joint_states()
     except Exception as exc:
         return None, f"get_joint_states failed: {type(exc).__name__}: {exc}"
     if not isinstance(raw, tuple) or len(raw) != 3:
@@ -363,8 +363,8 @@ def build_motion_waypoints(
     raise ValueError(f"Unknown move strategy: {strategy}")
 
 
-class RealRobotSession:
-    """Non-simulation session for slow position holds and torque readback on any UFACTORY arm.
+class RobotConnection:
+    """Non-simulation connection for slow position holds and torque readback on any UFACTORY arm.
 
     The controller must report the model of ``robot_key``; a different model is refused
     right after connecting, before any command is sent.

@@ -286,7 +286,7 @@ def _run_standalone_viewer(
     from ufactory.simulation import GenesisRuntimeManager
 
     with GenesisRuntimeManager.for_backend(backend, logging_level="error", show_viewer=not headless):
-        return _run_standalone_viewer_in_session(
+        return _run_standalone_viewer_scene(
             urdf_path,
             controller,
             headless=headless,
@@ -305,7 +305,7 @@ def _run_standalone_viewer(
         )
 
 
-def _run_standalone_viewer_in_session(
+def _run_standalone_viewer_scene(
     urdf_path: str,
     controller: Callable[[object], Callable[[int], None]] | None,
     *,

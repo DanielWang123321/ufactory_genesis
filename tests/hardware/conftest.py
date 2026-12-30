@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from ufactory.hardware.session import RealRobotSession
+from ufactory.hardware.connection import RobotConnection
 from ufactory.hardware.xarm import MODE_POSITION, REPORT_STATE_SLEEPING
 
 # The xArm SDK reports 7 joint slots on every arm; sessions slice them to the robot DOF.
@@ -66,16 +66,16 @@ def _joint_arm(initial_q: Sequence[float]) -> MagicMock:
     return arm
 
 
-def _session(arm: MagicMock, *, dof: int = 6) -> RealRobotSession:
-    """Session wired to ``arm`` without connecting (``__init__`` needs the SDK and a controller)."""
-    session = object.__new__(RealRobotSession)
-    session.ip = "mock"
-    session.robot_key = "mock"
-    session.dof = dof
-    session.home_qpos = np.zeros(dof)
-    session._motion_mode = MODE_POSITION
-    session.arm = arm
-    return session
+def _connection(arm: MagicMock, *, dof: int = 6) -> RobotConnection:
+    """Connection wired to ``arm`` without connecting (``__init__`` needs the SDK and a controller)."""
+    conn = object.__new__(RobotConnection)
+    conn.ip = "mock"
+    conn.robot_key = "mock"
+    conn.dof = dof
+    conn.home_qpos = np.zeros(dof)
+    conn._motion_mode = MODE_POSITION
+    conn.arm = arm
+    return conn
 
 
 @pytest.fixture
@@ -89,5 +89,5 @@ def make_joint_arm() -> Callable[..., MagicMock]:
 
 
 @pytest.fixture
-def make_session() -> Callable[..., RealRobotSession]:
-    return _session
+def make_connection() -> Callable[..., RobotConnection]:
+    return _connection

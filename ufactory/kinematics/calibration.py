@@ -473,7 +473,7 @@ def resolve_kinematics_suffix_from_ip(
     return suffix, sn
 
 
-def validate_kinematics_calibration_request(
+def validate_kinematics_calibration(
     sn: str,
     robot_name: str,
     *,
@@ -548,7 +548,7 @@ def log_kinematics_sn_status(
     elif not has_calib:
         print(f"kinematics     : no per-unit calibration expected for this SN (model code {model_code})")
         if wants_calib:
-            validate_kinematics_calibration_request(
+            validate_kinematics_calibration(
                 sn,
                 robot_name,
                 kinematics_yaml=kinematics_yaml,

@@ -300,38 +300,38 @@ def _run_genesis_samples(
     return out
 
 
-def _read_session_q_for_path(session: Any, dof: int) -> tuple[FloatArray | None, str | None]:
-    from ufactory.hardware.session import read_session_q_for_path
+def _read_joint_positions_for_path(conn: Any, dof: int) -> tuple[FloatArray | None, str | None]:
+    from ufactory.hardware.connection import read_joint_positions_for_path
 
-    return read_session_q_for_path(session, dof)
+    return read_joint_positions_for_path(conn, dof)
 
 
 def _sdk_path_z_reasons(
-    session: Any,
+    conn: Any,
     start_q: Sequence[float] | npt.NDArray[Any],
     target_q: Sequence[float] | npt.NDArray[Any],
     z_min_mm: float,
     steps: int = 10,
 ) -> list[str]:
-    from ufactory.hardware.session import sdk_path_z_reasons
+    from ufactory.hardware.connection import sdk_path_z_reasons
 
-    return sdk_path_z_reasons(session, start_q, target_q, z_min_mm=z_min_mm, steps=steps)
+    return sdk_path_z_reasons(conn, start_q, target_q, z_min_mm=z_min_mm, steps=steps)
 
 
 def _check_controller_tcp_offset_z(
-    session: Any,
+    conn: Any,
     safe_poses: Sequence[SafePose],
     home_qpos: Sequence[float],
 ) -> list[str]:
-    from ufactory.hardware.session import controller_tool_z_issues
+    from ufactory.hardware.connection import controller_tool_z_issues
 
     targets = [("home", np.asarray(home_qpos, dtype=np.float64)), *((p.name, p.q) for p in safe_poses)]
-    return controller_tool_z_issues(session.arm, targets)
+    return controller_tool_z_issues(conn.arm, targets)
 
 
 def _hardware_path_reasons_by_waypoint(
     *,
-    session: Any,
+    conn: Any,
     robot: Any,
     scene: Any,
     ee_link: Any,
@@ -343,7 +343,7 @@ def _hardware_path_reasons_by_waypoint(
     z_min_mm: float,
     move_strategy: str,
 ) -> list[str]:
-    from ufactory.hardware.session import build_motion_waypoints
+    from ufactory.hardware.connection import build_motion_waypoints
 
     start_arr = np.asarray(start_q, dtype=np.float64).reshape(-1)
     target_arr = np.asarray(target_q, dtype=np.float64).reshape(-1)
@@ -372,7 +372,7 @@ def _hardware_path_reasons_by_waypoint(
                     z_min_mm=z_min_mm,
                 )
             )
-            segment_reasons.extend(_sdk_path_z_reasons(session, segment_start, waypoint, z_min_mm))
+            segment_reasons.extend(_sdk_path_z_reasons(conn, segment_start, waypoint, z_min_mm))
         if segment_reasons:
             reasons.extend(f"waypoint {i}/{len(waypoints)} [{move_strategy}]: {reason}" for reason in segment_reasons)
             break
@@ -405,7 +405,7 @@ def _make_unsafe_sample(
 
 
 def build_hardware_check_parser() -> argparse.ArgumentParser:
-    from ufactory.hardware.session import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT
+    from ufactory.hardware.connection import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT
 
     parser = argparse.ArgumentParser(
         prog="dynamics-hardware-check",
@@ -487,19 +487,19 @@ def _resolve_hardware_check_mode(args: argparse.Namespace) -> Literal["dry-run",
 
 
 def _run_hold_current_only(*, ip: str, runtime: Any) -> int:
-    from ufactory.hardware.session import (
-        RealRobotSession,
+    from ufactory.hardware.connection import (
+        RobotConnection,
         controller_settings_changes,
         read_controller_settings,
     )
 
-    session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+    conn = RobotConnection(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
     try:
-        before = read_controller_settings(session.arm)
-        session.print_config()
-        q, qvel, tau = session.get_joint_states()
-        tau_direct = session.get_joints_torque()
-        current = session.get_joint_currents_optional()
+        before = read_controller_settings(conn.arm)
+        conn.print_config()
+        q, qvel, tau = conn.get_joint_states()
+        tau_direct = conn.get_joints_torque()
+        current = conn.get_joint_currents_optional()
         if before.report_tau_or_i == 0:
             effort_note = "controller model G at steady hold, report_tau_or_i=0"
         elif before.report_tau_or_i == 1:
@@ -516,23 +516,23 @@ def _run_hold_current_only(*, ip: str, runtime: Any) -> int:
             tau_cur = motor_current_to_torque(current, runtime)
             if tau_cur is not None:
                 print(f"Kt * current  [Nm] : {format_torque_row(tau_cur)}  (physical motor torque in G +/- friction)")
-        changes = controller_settings_changes(before, read_controller_settings(session.arm))
+        changes = controller_settings_changes(before, read_controller_settings(conn.arm))
         if changes:
             raise RuntimeError(
                 "read-only hold-current query unexpectedly altered controller settings: " + "; ".join(changes)
             )
         return 0
     finally:
-        session.disconnect()
+        conn.disconnect()
 
 
 def main_hardware_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.hardware.session import PreMotionCheckError, RealRobotSession, RobotMotionError
+    from ufactory.hardware.connection import PreMotionCheckError, RobotConnection, RobotMotionError
     from ufactory.kinematics.calibration import (
         get_robot_sn,
         log_kinematics_sn_status,
         prepare_robot_model_for_verification,
-        validate_kinematics_calibration_request,
+        validate_kinematics_calibration,
     )
 
     parser = build_hardware_check_parser()
@@ -660,7 +660,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         print("\n--- Genesis PD hold torques (torques to maintain target joint angles) ---")
         genesis_data = _run_genesis_samples(scene, robot, dof_idx, safe_poses, reference, runtime)
 
-        session: RealRobotSession | None = None
+        conn: RobotConnection | None = None
         motion_started = False
         hardware_abort = False
         home_return_unsafe = False
@@ -690,10 +690,10 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                     )
             else:
                 assert ip is not None
-                session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
-                offset_z_issues = _check_controller_tcp_offset_z(session, safe_poses, runtime.arm.home_qpos)
+                conn = RobotConnection(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+                offset_z_issues = _check_controller_tcp_offset_z(conn, safe_poses, runtime.arm.home_qpos)
                 if offset_z_issues:
-                    session.print_config()
+                    conn.print_config()
                     print(
                         "\n[FAIL] Controller has non-zero tcp_offset and failed EE z > 0 precheck; "
                         "real robot will not move:"
@@ -705,21 +705,21 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         "before running dynamics-hardware-check."
                     )
                     return 1
-                session.configure_for_dynamics()
-                session.print_config()
+                conn.configure_for_dynamics()
+                conn.print_config()
                 run_config = make_run_config(
                     robot_key=runtime.model.key,
                     urdf_path=urdf_path_str,
                     kinematics_yaml_path=kinematics_yaml_path,
                     mode="hardware",
-                    session=session,
+                    conn=conn,
                 )
 
-                sn = get_robot_sn(session.arm)
+                sn = get_robot_sn(conn.arm)
                 run_config.robot_sn = sn or run_config.robot_sn
                 if dyn_calib is not None:
                     dyn_calib.validate_serial(sn)
-                validate_kinematics_calibration_request(
+                validate_kinematics_calibration(
                     sn,
                     runtime.model.robot_name,
                     kinematics_yaml=args.kinematics_yaml,
@@ -743,7 +743,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                     for repeat_i in range(args.repeats):
                         phase = "preposition" if not motion_started else "transition"
                         genesis_sample = genesis_data[pose.name]
-                        q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
+                        q_now, q_err = _read_joint_positions_for_path(conn, runtime.model.dof)
                         if q_now is None:
                             reason_text = q_err or "invalid joint feedback"
                             path_checks.append(
@@ -773,7 +773,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                             hardware_abort = True
                             break
                         unsafe = _hardware_path_reasons_by_waypoint(
-                            session=session,
+                            conn=conn,
                             robot=robot,
                             scene=scene,
                             ee_link=ee_link,
@@ -854,7 +854,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
                         print(f"  Moving to [{pose.name}] repeat {repeat_i + 1}/{args.repeats} ...")
                         try:
-                            real = session.sample_at_hold(
+                            real = conn.sample_at_hold(
                                 pose.q,
                                 speed_rad_s=speed_rad_s,
                                 move_strategy=args.move_strategy,
@@ -924,7 +924,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
 
                 if motion_started and not hardware_abort:
                     home_q = np.asarray(runtime.arm.home_qpos, dtype=np.float64)
-                    q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
+                    q_now, q_err = _read_joint_positions_for_path(conn, runtime.model.dof)
                     if q_now is None:
                         home_check: dict[str, Any] = {
                             "phase": "return_home",
@@ -945,7 +945,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         )
                     else:
                         home_unsafe = _hardware_path_reasons_by_waypoint(
-                            session=session,
+                            conn=conn,
                             robot=robot,
                             scene=scene,
                             ee_link=ee_link,
@@ -978,7 +978,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         else:
                             try:
                                 print("\n--- Returning to home ---")
-                                session.return_home(
+                                conn.return_home(
                                     speed_rad_s=speed_rad_s,
                                     move_strategy=args.move_strategy,
                                     expected_start_q=q_now,
@@ -990,8 +990,8 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                                 print(f"\n[FAIL] return_home failed: {exc}")
 
         finally:
-            if session is not None:
-                session.disconnect()
+            if conn is not None:
+                conn.disconnect()
 
         run_config.joint_armature = read_joint_armature(robot, dof_idx).tolist()
         run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
@@ -1240,26 +1240,26 @@ class SimCollisionResult:
 
 
 def run_sim_collision_chain(
-    session: Any,
+    conn: Any,
     poses: Sequence[tuple[str, FloatArray]],
     *,
     speed_rad_s: float,
     move_strategy: str,
 ) -> list[SimCollisionResult]:
     """Move through poses in order without returning home between them."""
-    from ufactory.hardware.session import RobotMotionError
+    from ufactory.hardware.connection import RobotMotionError
 
     results: list[SimCollisionResult] = []
     for name, q in poses:
         print(f"\n--- [{name}] ---")
         try:
-            session.move_to(
+            conn.move_to(
                 q,
                 speed_rad_s=speed_rad_s,
                 wait=True,
                 move_strategy=move_strategy,
             )
-            error_code = int(session.arm.error_code)
+            error_code = int(conn.arm.error_code)
             if error_code == 22:
                 results.append(
                     SimCollisionResult(
@@ -1309,7 +1309,7 @@ def write_sim_collision_report(results: Sequence[SimCollisionResult], path: Path
 
 
 def build_sim_collision_check_parser() -> argparse.ArgumentParser:
-    from ufactory.hardware.session import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT
+    from ufactory.hardware.connection import MOVE_STRATEGIES, MOVE_STRATEGY_DIRECT
 
     parser = argparse.ArgumentParser(
         prog="dynamics-sim-collision-check",
@@ -1331,7 +1331,7 @@ def build_sim_collision_check_parser() -> argparse.ArgumentParser:
 
 
 def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
-    from ufactory.hardware.session import RealRobotSession, read_controller_settings
+    from ufactory.hardware.connection import RobotConnection, read_controller_settings
 
     parser = build_sim_collision_check_parser()
     args = parser.parse_args(argv)
@@ -1366,18 +1366,18 @@ def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     print(f"speed          : {speed_rad_s:.4f} rad/s")
     print(f"move_strategy  : {args.move_strategy}")
 
-    session = RealRobotSession(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
+    conn = RobotConnection(ip, robot_key=runtime.model.key, home_qpos=runtime.arm.home_qpos)
     settings_before = None
     sim_requested = False
     sc_requested = False
     cleanup_problems: list[str] = []
     try:
-        settings_before = read_controller_settings(session.arm)
-        session.configure_for_simulation_collision_check()
-        session.print_config()
+        settings_before = read_controller_settings(conn.arm)
+        conn.configure_for_simulation_collision_check()
+        conn.print_config()
 
         print("\n--- Moving to home ---")
-        session.move_to(
+        conn.move_to(
             runtime.arm.home_qpos,
             speed_rad_s=speed_rad_s,
             wait=True,
@@ -1385,7 +1385,7 @@ def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         )
 
         results = run_sim_collision_chain(
-            session,
+            conn,
             configs,
             speed_rad_s=speed_rad_s,
             move_strategy=args.move_strategy,
@@ -1393,9 +1393,9 @@ def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     finally:
         try:
             if settings_before is not None:
-                sim_requested = bool(getattr(session, "_sim_collision_sim_requested", True))
-                sc_requested = bool(getattr(session, "_sim_collision_sc_requested", True))
-                cleanup_problems = session.finish_simulation_collision_check(
+                sim_requested = bool(getattr(conn, "_sim_collision_sim_requested", True))
+                sc_requested = bool(getattr(conn, "_sim_collision_sc_requested", True))
+                cleanup_problems = conn.finish_simulation_collision_check(
                     settings_before,
                     leave_simulation=sim_requested,
                     restore_self_collision=sc_requested,
@@ -1404,7 +1404,7 @@ def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
         except Exception as exc:
             cleanup_problems.append(f"cleanup failed: {exc}")
         finally:
-            session.disconnect()
+            conn.disconnect()
         for problem in cleanup_problems:
             print(f"[WARN] controller not restored: {problem}")
         if settings_before is not None and not cleanup_problems:

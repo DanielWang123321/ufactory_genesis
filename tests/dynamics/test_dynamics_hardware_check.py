@@ -11,13 +11,13 @@ import pytest
 
 from ufactory.cli.dynamics import run_sim_collision_chain
 from ufactory.dynamics.report import GenesisDynamicsSample, SafePose, read_report_records
-from ufactory.hardware.session import RealRobotSession
+from ufactory.hardware.connection import RobotConnection
 from ufactory.robots.paths import xarm6_1305_urdf
 from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 
 
 def test_real_robot_collect_hold_samples_uses_statistics():
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     arm = MagicMock()
     arm.get_joint_states.side_effect = [
         (0, [np.zeros(7).tolist(), np.zeros(7).tolist(), np.ones(7).tolist()]),
@@ -41,7 +41,7 @@ def test_run_sim_collision_chain_moves_through_poses_in_order(monkeypatch):
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
     arm = MagicMock()
     arm.error_code = 0
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     session.arm = arm
     session.dof = 6
     session.home_qpos = np.zeros(6)
@@ -77,12 +77,12 @@ def test_run_sim_collision_chain_moves_through_poses_in_order(monkeypatch):
 
 
 def test_run_sim_collision_chain_records_failure_and_recovers(monkeypatch):
-    from ufactory.hardware.session import RobotMotionError
+    from ufactory.hardware.connection import RobotMotionError
 
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _: None)
     arm = MagicMock()
     arm.error_code = 0
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     session.arm = arm
     session.dof = 6
     session.home_qpos = np.zeros(6)
@@ -130,7 +130,7 @@ def test_check_controller_tcp_offset_z_blocks_nonzero_offset_below_table(monkeyp
         lambda dt: clock.__setitem__("t", clock["t"] + dt),
     )
 
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     arm = MagicMock()
     arm.error_code = 0
     arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
@@ -187,7 +187,7 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
     fake_session.arm.error_code = 0
     fake_session.arm.tcp_offset = [0.0, 0.0, 173.5, 0.0, 0.0, 0.0]
     fake_session.arm.get_forward_kinematics.return_value = (0, [207.0, 0.0, -58.5, 3.14, 0.0, 0.0])
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *args, **kwargs: fake_session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *args, **kwargs: fake_session)
 
     rc = dyn_cli.main_hardware_check(["--robot", "xarm6", "--ip", "192.168.1.60", "--confirm-real", "--poses", "0,9"])
     out = capsys.readouterr().out
@@ -204,13 +204,13 @@ def test_cli_hardware_check_aborts_before_motion_when_tcp_offset_fails_z_prechec
 @pytest.mark.parametrize("problems", [[], ["tcp_load: [0.82, 0.0, 0.0, 48.0] -> [0.0, 0.0, 0.0, 0.0]"]])
 def test_sim_collision_check_keeps_tool_settings_and_verifies_restore(monkeypatch, capsys, tmp_path, problems):
     from ufactory.cli import dynamics as dyn_cli
-    from ufactory.hardware.session import ControllerSettings
+    from ufactory.hardware.connection import ControllerSettings
 
     fake_session = MagicMock()
     fake_session.finish_simulation_collision_check.return_value = list(problems)
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *args, **kwargs: fake_session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *args, **kwargs: fake_session)
     monkeypatch.setattr(
-        "ufactory.hardware.session.read_controller_settings",
+        "ufactory.hardware.connection.read_controller_settings",
         lambda _arm: ControllerSettings((0.82, 0.0, 0.0, 48.0), (0.0, 0.0, -1.0), 0, True),
     )
     monkeypatch.setattr(
@@ -244,7 +244,7 @@ def _make_collision_session_for_cli(
     state: int = 2,
     self_collision: int = 0,
     is_simulation_robot: bool = False,
-) -> tuple[RealRobotSession, MagicMock]:
+) -> tuple[RobotConnection, MagicMock]:
     arm = MagicMock()
     arm.error_code = error_code
     arm.warn_code = 0
@@ -263,7 +263,7 @@ def _make_collision_session_for_cli(
     arm.is_simulation_robot = is_simulation_robot
     arm.set_simulation_robot.return_value = 0
     arm.set_self_collision_detection.return_value = 0
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     session.ip = "192.0.2.1"
     session.robot_key = "xarm6_1305"
     session.dof = 6
@@ -277,7 +277,7 @@ def test_sim_collision_check_does_not_write_when_ensure_ready_rejects_faulted_co
     from ufactory.cli import dynamics as dyn_cli
 
     session, arm = _make_collision_session_for_cli(error_code=2, state=4, self_collision=0)
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *a, **kw: session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *a, **kw: session)
 
     with pytest.raises(RuntimeError, match="error_code=2"):
         dyn_cli.main_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
@@ -292,14 +292,14 @@ def test_sim_collision_check_leaves_sim_without_touching_self_collision_on_switc
     from ufactory.cli import dynamics as dyn_cli
 
     clock = {"t": 0.0}
-    monkeypatch.setattr("ufactory.hardware.session.time.monotonic", lambda: clock["t"])
+    monkeypatch.setattr("ufactory.hardware.connection.time.monotonic", lambda: clock["t"])
     monkeypatch.setattr(
-        "ufactory.hardware.session.time.sleep",
+        "ufactory.hardware.connection.time.sleep",
         lambda dt: clock.__setitem__("t", clock["t"] + dt),
     )
 
     session, arm = _make_collision_session_for_cli(error_code=0, state=2, self_collision=0, is_simulation_robot=False)
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *a, **kw: session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *a, **kw: session)
 
     with pytest.raises(RuntimeError, match="simulation robot did not switch"):
         dyn_cli.main_sim_collision_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--poses", "0"])
@@ -410,7 +410,7 @@ def test_dynamics_sim_and_hardware_forward_backend_visual_speed_and_xarm_ip(monk
     fake_session.arm.get_forward_kinematics.return_value = (0, [207.0, 0.0, -58.5, 3.14, 0.0, 0.0])
     session_ips: list[str] = []
     monkeypatch.setattr(
-        "ufactory.hardware.session.RealRobotSession",
+        "ufactory.hardware.connection.RobotConnection",
         lambda ip, *_a, **_kw: session_ips.append(ip) or fake_session,
     )
     rc_hw = dyn_cli.main_hardware_check(
@@ -482,7 +482,7 @@ def test_dynamics_hardware_check_mode_conflict_and_dry_run_zero_sessions(monkeyp
     sessions: list[object] = []
     ip_lookups: list[str] = []
     monkeypatch.setattr(
-        "ufactory.hardware.session.RealRobotSession",
+        "ufactory.hardware.connection.RobotConnection",
         lambda *a, **kw: sessions.append((a, kw)) or MagicMock(),
     )
     monkeypatch.setattr(
@@ -538,9 +538,9 @@ def test_dynamics_hold_current_only_is_strictly_read_only(monkeypatch, capsys):
     from types import ModuleType
 
     from ufactory.cli import dynamics as dyn_cli
-    from ufactory.hardware.session import read_controller_settings
+    from ufactory.hardware.connection import read_controller_settings
 
-    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.connection.time.sleep", lambda _s: None)
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
 
     write_calls: list[str] = []
@@ -644,7 +644,7 @@ def test_dynamics_hold_current_only_is_strictly_read_only(monkeypatch, capsys):
 def test_dynamics_hardware_check_preposition_fail_and_abort_zero_return_home(monkeypatch, tmp_path: Path):
     import json
 
-    from ufactory.hardware.session import RealRobotSample, RobotMotionError
+    from ufactory.hardware.connection import RealRobotSample, RobotMotionError
 
     dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
 
@@ -662,7 +662,7 @@ def test_dynamics_hardware_check_preposition_fail_and_abort_zero_return_home(mon
 
     # 1. Preposition path failure -> 0 displacement calls, 0 return_home calls.
     preposition_session = _make_fake_session()
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: preposition_session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, **_kw: preposition_session)
     monkeypatch.setattr(dyn_cli, "_check_controller_tcp_offset_z", lambda *_a: [])
     monkeypatch.setattr(
         dyn_cli,
@@ -704,7 +704,7 @@ def test_dynamics_hardware_check_preposition_fail_and_abort_zero_return_home(mon
     ):
         abort_session = _make_fake_session()
         abort_session.sample_at_hold.side_effect = exc
-        monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, _s=abort_session, **_kw: _s)
+        monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, _s=abort_session, **_kw: _s)
         if isinstance(exc, KeyboardInterrupt):
             with pytest.raises(KeyboardInterrupt):
                 dyn_cli.main_hardware_check(["--robot", "xarm6", "--ip", "192.0.2.1", "--confirm-real", "--poses", "0"])
@@ -737,7 +737,7 @@ def test_dynamics_hardware_check_preposition_fail_and_abort_zero_return_home(mon
         settled=True,
         n_samples=5,
     )
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: ok_session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, **_kw: ok_session)
     ok_jsonl = tmp_path / "ok.jsonl"
     rc_ok = dyn_cli.main_hardware_check(
         [
@@ -761,10 +761,10 @@ def test_dynamics_hardware_check_preposition_fail_and_abort_zero_return_home(mon
     assert phases == ["preposition", "return_home"]
 
 
-def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[RealRobotSession, MagicMock]:
+def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[RobotConnection, MagicMock]:
     clock = [0.0]
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
-    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.connection.time.sleep", lambda _s: None)
     monkeypatch.setattr("ufactory.kinematics.tcp_offset.time.monotonic", lambda: clock[0])
     monkeypatch.setattr(
         "ufactory.kinematics.tcp_offset.time.sleep",
@@ -801,7 +801,7 @@ def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[
     arm.get_forward_kinematics.return_value = (0, [300.0, 0.0, 200.0, 3.14, 0.0, 0.0])
     arm.get_joint_states.side_effect = joint_states_side_effect
 
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     session.ip = "192.0.2.1"
     session.robot_key = "xarm6_1305"
     session.dof = 6
@@ -841,7 +841,7 @@ def test_dynamics_hardware_check_aborts_immediately_on_preposition_failure(monke
     session.arm.tcp_load = [0.0, [0.0, 0.0, 0.0]]
     session.arm.gravity_direction = [0.0, 0.0, -1.0]
     session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, **_kw: session)
     monkeypatch.setattr(dyn_cli, "_check_controller_tcp_offset_z", lambda *_a: [])
     checked_poses: list[np.ndarray] = []
 
@@ -897,7 +897,7 @@ def test_dynamics_hardware_check_blocks_secondary_read_faults_before_motion(
             (0, (secondary_q, [0.0] * 7, [1.0] * 7)),
         ],
     )
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, **_kw: session)
     jsonl_path = tmp_path / f"sec_{strategy}_{bad_kind}.jsonl"
 
     rc = dyn_cli.main_hardware_check(
@@ -944,7 +944,7 @@ def test_dynamics_hardware_check_blocks_return_home_secondary_drift_and_fails(mo
             (0, ([math.radians(1.5), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0] * 7, [1.0] * 7)),  # return_home q2 drift
         ],
     )
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, **_kw: session)
     csv_path = tmp_path / "rh_drift.csv"
     jsonl_path = tmp_path / "rh_drift.jsonl"
 
@@ -984,7 +984,7 @@ def test_dynamics_hardware_check_blocks_nonfinite_first_read_at_preposition(monk
         monkeypatch,
         [(0, ([float("nan")] * 7, [0.0] * 7, [1.0] * 7))],
     )
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr("ufactory.hardware.connection.RobotConnection", lambda *_a, **_kw: session)
     jsonl_path = tmp_path / "first_nan.jsonl"
 
     rc = dyn_cli.main_hardware_check(

@@ -19,7 +19,7 @@ from ufactory.kinematics.calibration import (
     robot_name_from_firmware,
     sn_matching_user_kinematics_yaml_exists,
     user_kinematics_yaml_exists,
-    validate_kinematics_calibration_request,
+    validate_kinematics_calibration,
 )
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW, GRIPPER_DOWN_RPY_RAD, wrap_rpy_diff_rad
 from ufactory.kinematics.tcp_offset import (
@@ -52,6 +52,6 @@ __all__ = [
     "robot_name_from_firmware",
     "sn_matching_user_kinematics_yaml_exists",
     "user_kinematics_yaml_exists",
-    "validate_kinematics_calibration_request",
+    "validate_kinematics_calibration",
     "wrap_rpy_diff_rad",
 ]

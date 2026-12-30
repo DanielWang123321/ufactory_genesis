@@ -9,8 +9,8 @@ import numpy as np
 import pytest
 
 from ufactory.cli import observe as observe_cli
+from ufactory.hardware.connection import HoldTimeSeriesSample, RobotConnection
 from ufactory.hardware.observe import analyze_hold_timeseries
-from ufactory.hardware.session import HoldTimeSeriesSample, RealRobotSession
 
 # Synthetic J2 reference values, deliberately not taken from any robot profile.
 REF_G_J2_NM = -10.0
@@ -62,7 +62,7 @@ def test_observe_hold_current_requires_confirm_real_before_connecting(monkeypatc
     def _forbid(*_args, **_kwargs):
         pytest.fail("the controller must not be contacted")
 
-    monkeypatch.setattr(observe_cli, "RealRobotSession", _forbid)
+    monkeypatch.setattr(observe_cli, "RobotConnection", _forbid)
     with pytest.raises(SystemExit) as exc:
         observe_cli.main(["--robot", "xarm6", "--ip", "192.0.2.1"])
     assert exc.value.code == 2
@@ -77,7 +77,7 @@ def test_observe_hold_current_tool_precheck_blocks_before_configuring(monkeypatc
     fake_session.arm.error_code = 0
     fake_session.arm.tcp_offset = [0.0, 0.0, 172.0, 0.0, 0.0, 0.0]
     fake_session.arm.get_forward_kinematics.return_value = (0, [206.4, 3.9, -60.9, 3.14, 0.0, 0.0])
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: fake_session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: fake_session)
 
     rc = observe_cli.main(["--robot", "xarm6", "--ip", "192.0.2.1", "--pose", "0", "--confirm-real"])
     out = capsys.readouterr().out
@@ -97,7 +97,7 @@ def test_observe_hold_current_disconnects_without_return_home_when_precheck_rais
     fake_session = MagicMock()
     fake_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     fake_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: fake_session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: fake_session)
     monkeypatch.setattr(
         observe_cli,
         "controller_tool_z_issues",
@@ -117,7 +117,7 @@ def test_observe_hold_current_defaults_to_xarm6_uses_xarm_ip_and_joint_speed(mon
     monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
-    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
 
     recorded_sessions = []
@@ -129,7 +129,7 @@ def test_observe_hold_current_defaults_to_xarm6_uses_xarm_ip_and_joint_speed(mon
     fake_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
     monkeypatch.setattr(
         observe_cli,
-        "RealRobotSession",
+        "RobotConnection",
         lambda ip, **kw: recorded_sessions.append((ip, kw["robot_key"])) or fake_session,
     )
     monkeypatch.setattr(
@@ -165,14 +165,14 @@ def test_observe_hold_current_blocks_unsafe_preposition_and_skips_return_home_on
     monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
-    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
 
     # 1. Unsafe preposition path -> 0 moves, 0 return_home calls, path_checks written to summary JSON.
     unsafe_session = MagicMock()
     unsafe_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     unsafe_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 10.0, 3.14, 0.0, 0.0])
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: unsafe_session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: unsafe_session)
     move_calls: list[object] = []
     monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: move_calls.append(_kw) or [])
     summary_json = tmp_path / "unsafe.summary.json"
@@ -206,7 +206,7 @@ def test_observe_hold_current_blocks_unsafe_preposition_and_skips_return_home_on
     interrupt_session = MagicMock()
     interrupt_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     interrupt_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: interrupt_session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: interrupt_session)
     monkeypatch.setattr(
         observe_cli,
         "run_hold_context",
@@ -234,7 +234,7 @@ def test_observe_hold_current_blocks_unsafe_preposition_and_skips_return_home_on
     ok_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     ok_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
     sample = HoldTimeSeriesSample(t_s=0.1, q=np.zeros(6), qvel=np.zeros(6), tau=np.ones(6), current=np.ones(6))
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: ok_session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: ok_session)
     monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: [sample])
     ok_summary = tmp_path / "ok.summary.json"
     rc_ok = observe_cli.main(
@@ -268,13 +268,13 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_at_preposition(mon
     monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
-    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
 
     nan_session = MagicMock()
     nan_session.get_joint_states.return_value = (np.full(6, np.nan), np.zeros(6), np.zeros(6))
     nan_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: nan_session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: nan_session)
     move_calls: list[object] = []
     monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: move_calls.append(_kw) or [])
     summary_json = tmp_path / "nan_preposition.summary.json"
@@ -314,7 +314,7 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_before_return_home
     monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
-    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
 
     session = MagicMock()
@@ -324,7 +324,7 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_before_return_home
     ]
     session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
     sample = HoldTimeSeriesSample(t_s=0.1, q=np.zeros(6), qvel=np.zeros(6), tau=np.ones(6), current=np.ones(6))
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: session)
     move_calls: list[object] = []
     monkeypatch.setattr(
         observe_cli,
@@ -375,13 +375,13 @@ def test_observe_hold_current_blocks_malformed_or_nonfinite_fk(monkeypatch, tmp_
     monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
-    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
 
     session = MagicMock()
     session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     session.arm.get_forward_kinematics.return_value = fk_response
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: session)
     move_calls: list[object] = []
     monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: move_calls.append(_kw) or [])
     summary_json = tmp_path / "bad_fk.summary.json"
@@ -412,15 +412,15 @@ def test_observe_hold_current_blocks_malformed_or_nonfinite_fk(monkeypatch, tmp_
     assert payload["path_checks"][0]["passed"] is False
 
 
-def _setup_real_observe_stub(monkeypatch, joint_states_side_effect) -> tuple[RealRobotSession, MagicMock]:
+def _setup_real_observe_stub(monkeypatch, joint_states_side_effect) -> tuple[RobotConnection, MagicMock]:
     monkeypatch.setattr(observe_cli, "prepare_robot_model_for_verification", lambda *_a, **_kw: ("robot.urdf", None))
     monkeypatch.setattr(observe_cli, "load_reference_backend", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "controller_tool_z_issues", lambda *_a, **_kw: [])
     monkeypatch.setattr(observe_cli, "get_robot_sn", lambda _arm: "XI130505L56A01")
-    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
+    monkeypatch.setattr(observe_cli, "validate_kinematics_calibration", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
     monkeypatch.setattr("ufactory.hardware.xarm.time.sleep", lambda _s: None)
-    monkeypatch.setattr("ufactory.hardware.session.time.sleep", lambda _s: None)
+    monkeypatch.setattr("ufactory.hardware.connection.time.sleep", lambda _s: None)
     monkeypatch.setattr("ufactory.hardware.observe.time.sleep", lambda _s: None)
 
     arm = MagicMock()
@@ -452,14 +452,14 @@ def _setup_real_observe_stub(monkeypatch, joint_states_side_effect) -> tuple[Rea
     arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
     arm.get_joint_states.side_effect = joint_states_side_effect
 
-    session = object.__new__(RealRobotSession)
+    session = object.__new__(RobotConnection)
     session.ip = "192.0.2.1"
     session.robot_key = "xarm6_1305"
     session.dof = 6
     session.home_qpos = np.zeros(6)
     session._motion_mode = 0
     session.arm = arm
-    monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: session)
+    monkeypatch.setattr(observe_cli, "RobotConnection", lambda *_a, **_kw: session)
     return session, arm
 
 

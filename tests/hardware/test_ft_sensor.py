@@ -265,7 +265,7 @@ def test_safety_gates_never_clean_errors_and_always_stop_in_finally(monkeypatch:
     arm.warn_code = 0
     arm.get_ft_sensor_error.return_value = (0, 64)
     with pytest.raises(RuntimeError, match="64"):
-        with ft.admittance_session(adm, confirm_real=True):
+        with ft.admittance_mode(adm, confirm_real=True):
             pass
     arm.clean_error.assert_not_called()
     arm.clean_warn.assert_not_called()
@@ -277,7 +277,7 @@ def test_safety_gates_never_clean_errors_and_always_stop_in_finally(monkeypatch:
     arm.set_state.reset_mock()
     arm.motion_enable.reset_mock()
     with pytest.raises(ValueError, match="boom"):
-        with ft.admittance_session(
+        with ft.admittance_mode(
             adm,
             confirm_real=True,
             reaction_threshold=(1.0, 1.0, 1.0, 0.1, 0.1, 0.1),
@@ -304,7 +304,7 @@ def test_safety_gates_never_clean_errors_and_always_stop_in_finally(monkeypatch:
     )
     arm.set_ft_sensor_mode.reset_mock()
     arm.set_state.reset_mock()
-    with ft.force_control_session(fc, confirm_real=True):
+    with ft.force_control_mode(fc, confirm_real=True):
         pass
     assert [c.args[0] for c in arm.set_ft_sensor_mode.call_args_list] == [FT_MODE_FORCE, FT_MODE_OFF]
     assert arm.set_state.call_count == 2

@@ -1,4 +1,4 @@
-"""Shared pure-CPU fake collaborators for manipulation workflow tests."""
+"""Shared pure-CPU fake collaborators for manipulation task runner tests."""
 
 from __future__ import annotations
 
@@ -233,13 +233,13 @@ class _MirrorProbe:
     closed: int = 0
     events: list[str] | None = None
 
-    def make_session(self) -> Any:
+    def make_viewer(self) -> Any:
         probe = self
         events = self.events if self.events is not None else []
         probe.started += 1
         events.append("mirror.start")
 
-        class _Session:
+        class _Viewer:
             @property
             def on_tick(self) -> Callable[..., Any]:
                 def _tick(_segment: Any, _idx: int) -> None:
@@ -260,4 +260,4 @@ class _MirrorProbe:
                 probe.closed += 1
                 events.append("mirror.close")
 
-        return _Session()
+        return _Viewer()
