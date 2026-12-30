@@ -1,8 +1,7 @@
-"""Strict YAML configuration and integrity metadata for RL checkpoints."""
+"""Strict YAML configuration and contract metadata for RL checkpoints."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import platform
@@ -51,18 +50,6 @@ def _finite(value: Any, path: str = "config") -> None:
         raise ArtifactError(f"{path} must be finite")
 
 
-def _canonical_sha256(data: Mapping[str, Any]) -> str:
-    return hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def runtime_env_contract(
     env: Mapping[str, Any],
     *,
@@ -75,7 +62,7 @@ def runtime_env_contract(
     return {str(key): _plain(env[key]) for key in sorted(env)}
 
 
-def _git_provenance(cwd: Path) -> dict[str, Any]:
+def _git_info(cwd: Path) -> dict[str, Any]:
     def run(*args: str) -> str | None:
         try:
             return subprocess.run(
@@ -90,31 +77,27 @@ def _git_provenance(cwd: Path) -> dict[str, Any]:
 
     commit = run("rev-parse", "HEAD")
     status = run("status", "--porcelain=v1", "--untracked-files=all")
-    diff = run("diff", "--binary", "HEAD")
     return {
         "commit": None if commit is None else commit.strip(),
         "dirty": None if status is None else bool(status.strip()),
-        "status_sha256": None if status is None else hashlib.sha256(status.encode()).hexdigest(),
-        "diff_sha256": None if diff is None else hashlib.sha256(diff.encode()).hexdigest(),
     }
 
 
-def write_run_provenance(
+def write_run_metadata(
     path: str | Path,
     *,
-    training_config: Mapping[str, Any],
-    source_paths: list[str | Path],
-    runtime_env_keys: Sequence[str] | None = None,
+    source_paths: Sequence[str | Path],
+    training_config: Mapping[str, Any] | None = None,
 ) -> Path:
-    """Write machine, dependency, Git, config and source hashes."""
+    """Write machine, dependency, Git, optional task/robot, and config source path metadata."""
 
     target = Path(path)
-    resolved_sources: list[dict[str, str]] = []
+    resolved_sources: list[str] = []
     for source_path in source_paths:
         source = Path(source_path).resolve()
         if not source.is_file():
-            raise ArtifactError(f"provenance source does not exist: {source}")
-        resolved_sources.append({"path": str(source), "sha256": _file_sha256(source)})
+            raise ArtifactError(f"run metadata source does not exist: {source}")
+        resolved_sources.append(str(source))
 
     package_versions: dict[str, str | None] = {}
     for name in (
@@ -148,7 +131,7 @@ def write_run_provenance(
     except (OSError, subprocess.CalledProcessError):
         pass
 
-    body = {
+    body: dict[str, Any] = {
         "format_version": 1,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "python": {
@@ -158,13 +141,14 @@ def write_run_provenance(
         },
         "packages": package_versions,
         "gpu": gpu_query,
-        "git": _git_provenance(Path.cwd()),
-        "training_config_sha256": str(training_config["config_sha256"]),
-        "runtime_env_contract_sha256": _canonical_sha256(
-            runtime_env_contract(training_config["env"], keys=runtime_env_keys)
-        ),
+        "git": _git_info(Path.cwd()),
         "sources": resolved_sources,
     }
+    if training_config is not None:
+        if "task" in training_config:
+            body["task"] = str(training_config["task"])
+        if "robot_key" in training_config:
+            body["robot_key"] = str(training_config["robot_key"])
     target.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return target
 
@@ -178,7 +162,7 @@ def write_training_config(
     reward: Mapping[str, Any],
     robot: Mapping[str, Any],
     train: Mapping[str, Any],
-) -> str:
+) -> Path:
     target = Path(path)
     body = {
         "format_version": 1,
@@ -190,9 +174,8 @@ def write_training_config(
         "train": _plain(train),
     }
     _finite(body)
-    body["config_sha256"] = _canonical_sha256(body)
     target.write_text(yaml.safe_dump(body, sort_keys=False), encoding="utf-8")
-    return str(body["config_sha256"])
+    return target
 
 
 def load_training_config(path: str | Path) -> dict[str, Any]:
@@ -201,17 +184,16 @@ def load_training_config(path: str | Path) -> dict[str, Any]:
         data = yaml.safe_load(source.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
         raise ArtifactError(f"cannot read training config {source}: {exc}") from exc
-    required = {"format_version", "task", "robot_key", "env", "reward", "robot", "train", "config_sha256"}
+    required = {"format_version", "task", "robot_key", "env", "reward", "robot", "train"}
+    if isinstance(data, dict):
+        data.pop("config_sha256", None)
+        if "schema_version" in data and "format_version" not in data:
+            data["format_version"] = data.pop("schema_version")
     if not isinstance(data, dict) or set(data) != required:
         raise ArtifactError(f"training config fields must be exactly {sorted(required)}")
     if data["format_version"] != 1:
         raise ArtifactError("unsupported training config format version")
     _finite(data)
-    claimed = str(data.pop("config_sha256"))
-    actual = _canonical_sha256(data)
-    data["config_sha256"] = claimed
-    if claimed != actual:
-        raise ArtifactError("training config hash mismatch")
     for section in ("env", "reward", "robot", "train"):
         if not isinstance(data[section], dict):
             raise ArtifactError(f"training config {section} must be a mapping")
@@ -227,14 +209,11 @@ class CheckpointMeta:
     observation_dim: int
     action_dim: int
     executor_action_contract: str
-    config_sha256: str
-    checkpoint_sha256: str
     code_version: str
     checkpoint_file: str
     framework: str = "rsl_rl"
     algorithm: str | None = None
     vec_normalize_file: str | None = None
-    vec_normalize_sha256: str | None = None
 
 
 _REQUIRED_META_FIELDS = frozenset(
@@ -246,8 +225,6 @@ _REQUIRED_META_FIELDS = frozenset(
         "observation_dim",
         "action_dim",
         "executor_action_contract",
-        "config_sha256",
-        "checkpoint_sha256",
         "code_version",
         "checkpoint_file",
     }
@@ -257,6 +234,12 @@ _OPTIONAL_META_FIELDS = frozenset(
         "framework",
         "algorithm",
         "vec_normalize_file",
+    }
+)
+_LEGACY_META_HASH_FIELDS = frozenset(
+    {
+        "config_sha256",
+        "checkpoint_sha256",
         "vec_normalize_sha256",
     }
 )
@@ -327,7 +310,6 @@ def write_checkpoint_meta(
         raise ArtifactError(f"checkpoint does not exist: {checkpoint}")
     selected_framework = normalize_framework_name(framework)
     vec_norm_file: str | None = None
-    vec_norm_sha: str | None = None
     if vec_normalize_path is not None:
         vec_norm = Path(vec_normalize_path)
         if not vec_norm.is_file():
@@ -335,7 +317,6 @@ def write_checkpoint_meta(
         if vec_norm.parent.resolve() != checkpoint.parent.resolve():
             raise ArtifactError("VecNormalize statistics file must reside beside the checkpoint")
         vec_norm_file = vec_norm.name
-        vec_norm_sha = _file_sha256(vec_norm)
 
     env = training_config["env"]
     meta = CheckpointMeta(
@@ -346,21 +327,18 @@ def write_checkpoint_meta(
         observation_dim=int(env["num_obs"]),
         action_dim=int(env["num_actions"]),
         executor_action_contract=str(executor_action_contract),
-        config_sha256=str(training_config["config_sha256"]),
-        checkpoint_sha256=_file_sha256(checkpoint),
         code_version=_code_version(),
         checkpoint_file=checkpoint.name,
         framework=selected_framework,
         algorithm=None if algorithm is None else str(algorithm),
         vec_normalize_file=vec_norm_file,
-        vec_normalize_sha256=vec_norm_sha,
     )
     payload = asdict(meta)
     if selected_framework == "rsl_rl" and algorithm is None and vec_norm_file is None:
         for key in _OPTIONAL_META_FIELDS:
             payload.pop(key, None)
     else:
-        for key in ("algorithm", "vec_normalize_file", "vec_normalize_sha256"):
+        for key in ("algorithm", "vec_normalize_file"):
             if payload[key] is None:
                 payload.pop(key, None)
     target = Path(output_path) if output_path is not None else checkpoint.with_suffix(".checkpoint_meta.json")
@@ -383,7 +361,6 @@ def write_checkpoint_index(
         "checkpoints": [
             {
                 "file": checkpoint.name,
-                "sha256": _file_sha256(checkpoint),
                 "meta_file": checkpoint.with_suffix(".checkpoint_meta.json").name,
             }
             for checkpoint in checkpoints
@@ -403,21 +380,21 @@ def load_checkpoint_meta(path: str | Path) -> CheckpointMeta:
     except (OSError, json.JSONDecodeError) as exc:
         raise ArtifactError(f"cannot read checkpoint metadata {source}: {exc}") from exc
     allowed = _REQUIRED_META_FIELDS | _OPTIONAL_META_FIELDS
+    if isinstance(data, dict):
+        data = {key: value for key, value in data.items() if key not in _LEGACY_META_HASH_FIELDS}
+        if "schema_version" in data and "format_version" not in data:
+            data["format_version"] = data.pop("schema_version")
     if not isinstance(data, dict) or not _REQUIRED_META_FIELDS.issubset(data) or not set(data).issubset(allowed):
         raise ArtifactError(
             f"checkpoint metadata missing required or containing unknown fields: {sorted(data) if isinstance(data, dict) else type(data).__name__}"
         )
     meta = CheckpointMeta(**data)
-    if meta.format_version != 1 or len(meta.checkpoint_sha256) != 64:
-        raise ArtifactError("invalid checkpoint metadata format or hash")
+    if meta.format_version != 1:
+        raise ArtifactError("invalid checkpoint metadata format version")
     if meta.framework not in SUPPORTED_FRAMEWORKS:
         raise ArtifactError(f"unsupported framework in checkpoint metadata: {meta.framework!r}")
-    if (meta.vec_normalize_file is None) != (meta.vec_normalize_sha256 is None):
-        raise ArtifactError("checkpoint metadata vec_normalize_file and vec_normalize_sha256 must appear together")
-    if meta.vec_normalize_file is not None:
-        assert meta.vec_normalize_sha256 is not None
-        if Path(meta.vec_normalize_file).name != meta.vec_normalize_file or len(meta.vec_normalize_sha256) != 64:
-            raise ArtifactError("invalid VecNormalize metadata reference or hash")
+    if meta.vec_normalize_file is not None and Path(meta.vec_normalize_file).name != meta.vec_normalize_file:
+        raise ArtifactError("invalid VecNormalize metadata reference")
     return meta
 
 
@@ -457,7 +434,6 @@ def validate_checkpoint_artifacts(
     *,
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
-    expected_runtime_config_sha256: str | None = None,
     expected_runtime_env: Mapping[str, Any] | None = None,
     expected_framework: str | None = None,
     expected_action_contract: str | None = None,
@@ -465,14 +441,12 @@ def validate_checkpoint_artifacts(
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[dict[str, Any], CheckpointMeta]:
     checkpoint = Path(checkpoint_path)
+    if not checkpoint.is_file():
+        raise ArtifactError(f"checkpoint does not exist: {checkpoint}")
     config = load_training_config(config_path)
     path = Path(meta_path) if meta_path else checkpoint.with_suffix(".checkpoint_meta.json")
     meta = load_checkpoint_meta(path)
     failures: list[str] = []
-    if _file_sha256(checkpoint) != meta.checkpoint_sha256:
-        failures.append("checkpoint hash")
-    if config["config_sha256"] != meta.config_sha256:
-        failures.append("config hash")
     if meta.checkpoint_file != checkpoint.name:
         failures.append("checkpoint filename")
     if expected_framework is not None and meta.framework != normalize_framework_name(expected_framework):
@@ -483,8 +457,6 @@ def validate_checkpoint_artifacts(
         vec_path = checkpoint.parent / meta.vec_normalize_file
         if not vec_path.is_file():
             failures.append("vec_normalize file")
-        elif _file_sha256(vec_path) != meta.vec_normalize_sha256:
-            failures.append("vec_normalize hash")
     if expected_task is not None and meta.task != expected_task:
         failures.append("task")
     if expected_robot_key is not None and meta.robot_key != expected_robot_key:
@@ -494,10 +466,6 @@ def validate_checkpoint_artifacts(
         raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
     if task_validator is not None:
         task_validator(config, meta)
-    if expected_runtime_config_sha256 is not None and env.get("runtime_config_sha256") != str(
-        expected_runtime_config_sha256
-    ):
-        failures.append("runtime config hash")
     if expected_runtime_env is not None:
         keys = tuple(runtime_env_keys) if runtime_env_keys is not None else tuple(sorted(expected_runtime_env))
         saved_contract = runtime_env_contract(env, keys=keys)
@@ -523,17 +491,16 @@ def validate_and_load_rsl_checkpoint(
     map_location: Any = "cpu",
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
-    expected_runtime_config_sha256: str | None = None,
     expected_runtime_env: Mapping[str, Any] | None = None,
     expected_action_contract: str | None = None,
     runtime_env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], CheckpointMeta]:
-    """Validate a complete artifact bundle before safely loading RSL-RL weights.
+    """Validate checkpoint metadata and contracts before safely loading RSL-RL weights.
 
-    PyTorch's ``weights_only`` loader rejects arbitrary pickle globals.  Integrity
+    PyTorch's ``weights_only`` loader rejects arbitrary pickle globals.  Contract
     validation deliberately happens first so a public entry point never asks
-    PyTorch to deserialize an unverified checkpoint.
+    PyTorch to deserialize a mismatched checkpoint.
     """
 
     config, meta = validate_checkpoint_artifacts(
@@ -542,7 +509,6 @@ def validate_and_load_rsl_checkpoint(
         meta_path,
         expected_task=expected_task,
         expected_robot_key=expected_robot_key,
-        expected_runtime_config_sha256=expected_runtime_config_sha256,
         expected_runtime_env=expected_runtime_env,
         expected_framework="rsl_rl",
         expected_action_contract=expected_action_contract,

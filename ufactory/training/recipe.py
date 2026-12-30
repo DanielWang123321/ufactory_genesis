@@ -11,7 +11,6 @@ import yaml
 from ufactory.training.artifacts import ArtifactError
 
 _RUNTIME_OWNED_KEYS = {
-    "runtime_config_sha256",
     "ctrl_dt",
     "episode_length_s",
     "object_size_m",

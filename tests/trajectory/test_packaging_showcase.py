@@ -714,8 +714,7 @@ def _write_synthetic_calibration(
     joint_names: tuple[str, ...],
     serial: str = "NOMINAL",
     joint2_dx_m: float = 0.0005,
-) -> tuple[Path, str, float]:
-    import hashlib
+) -> tuple[Path, float]:
     import xml.etree.ElementTree as ET
 
     import yaml
@@ -748,8 +747,7 @@ def _write_synthetic_calibration(
         "joints": joints_payload,
     }
     cal_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
-    digest = hashlib.sha256(cal_path.read_bytes()).hexdigest()
-    return cal_path, digest, expected_joint2_x
+    return cal_path, expected_joint2_x
 
 
 def test_packaging_cli_forwards_calibration_in_sim_mode(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -785,7 +783,7 @@ def test_packaging_sim_rejects_invalid_calibration_before_genesis(
         )
 
     lite6_cfg = load_runtime_config("lite6", task="packaging_showcase")
-    wrong_cal, _digest, _x = _write_synthetic_calibration(
+    wrong_cal, _x = _write_synthetic_calibration(
         tmp_path,
         Path(resolve_packaging_base_urdf(lite6_cfg)),
         robot_key=lite6_cfg.robot.key,
@@ -813,7 +811,7 @@ def test_packaging_sim_resolves_calibrated_glb_urdf(tmp_path: Path, robot: str) 
     assert nom_urdf == base_urdf
     assert nom_yaml is None
 
-    cal_path, _expected_sha, expected_j2_x = _write_synthetic_calibration(
+    cal_path, expected_j2_x = _write_synthetic_calibration(
         tmp_path,
         base_urdf,
         robot_key=config.robot.key,
@@ -856,7 +854,7 @@ def test_packaging_sim_body_wires_calibration_to_checker_and_context(
 
     config = load_runtime_config("xarm6", task="packaging_showcase")
     base_urdf = Path(resolve_packaging_base_urdf(config))
-    cal_path, _expected_sha, _ = _write_synthetic_calibration(
+    cal_path, _ = _write_synthetic_calibration(
         tmp_path,
         base_urdf,
         robot_key=config.robot.key,

@@ -36,7 +36,7 @@ def effective_config_json(config: Any) -> str:
 
     from ufactory.config import runtime_config_dict
 
-    return json.dumps(runtime_config_dict(config, include_provenance=False), sort_keys=True, separators=(",", ":"))
+    return json.dumps(runtime_config_dict(config, include_sources=False), sort_keys=True, separators=(",", ":"))
 
 
 @dataclass(frozen=True)

@@ -23,8 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ufactory.config import load_runtime_config, runtime_config_dict
-from ufactory.config.loader import config_sha256
+from ufactory.config import load_runtime_config
 from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
 from ufactory.grippers import create_gripper_adapter
 from ufactory.kinematics.genesis import solve_home_ik
@@ -676,7 +675,7 @@ def _speed_config(robot_key: str, speed: float, config_path: Path | None = None,
             },
         ),
     )
-    return replace(scaled, sha256=config_sha256(runtime_config_dict(scaled, include_provenance=False)))
+    return scaled
 
 
 def trajectory_context(

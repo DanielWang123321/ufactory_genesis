@@ -358,7 +358,7 @@ class ProjectCheck:
 
         Collects slow / integration / display markers (excluding hardware) —
         strictly orthogonal to ``fast`` and ``sim`` so no tests run twice.
-        Five-robot cabinet CLI evidence belongs in ``sdk-sim`` (already
+        Five-robot cabinet CLI verification belongs in ``sdk-sim`` (already
         parallel by robot IP); in-process GPU stays serial.
         """
         self.command(

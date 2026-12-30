@@ -409,22 +409,26 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     dict_action = dict_policy(env.get_observations())
     torch.testing.assert_close(dict_action, action, atol=1e-6, rtol=1e-5)
 
-    # Tamper checks: PPO.load must never be called on unverified zip/vec_normalize
+    # Contract checks: PPO.load must never be called on mismatched framework, action contract, or missing vec_normalize.
     def _forbidden_load(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("PPO.load called before artifact integrity verification")
+        raise AssertionError("PPO.load called before artifact contract verification")
 
     monkeypatch.setattr(PPO, "load", _forbidden_load)
     with pytest.raises(ArtifactError, match="framework"):
         validate_and_load_rsl_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
 
-    vec_json.write_text(vec_json.read_text(encoding="utf-8") + " ", encoding="utf-8")
-    with pytest.raises(ArtifactError, match="vec_normalize hash"):
-        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
+    with pytest.raises(ArtifactError, match="executor action contract"):
+        validate_and_load_sb3_checkpoint(
+            ckpt_zip, tmp_path / "config_ppo.yaml", expected_action_contract="other_contract"
+        )
 
-    with ckpt_zip.open("ab") as stream:
-        stream.write(b"tamper")
-    with pytest.raises(ArtifactError, match="checkpoint hash"):
-        validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
+    vec_backup = vec_json.read_text(encoding="utf-8")
+    vec_json.unlink()
+    try:
+        with pytest.raises(ArtifactError, match="vec_normalize file"):
+            validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
+    finally:
+        vec_json.write_text(vec_backup, encoding="utf-8")
 
     # Off-policy SAC training over finite-horizon environment (truncated=False)
     sac_base = Sb3VecEnvWrapper(

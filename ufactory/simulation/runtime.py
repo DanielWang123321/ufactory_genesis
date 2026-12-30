@@ -62,7 +62,7 @@ class GenesisRuntimeError(RuntimeError):
 
 
 def override_simulation_backend(config: ResolvedRuntimeConfig, backend: str) -> ResolvedRuntimeConfig:
-    """Return config with simulation.backend replaced and canonical sha256 recomputed."""
+    """Return config with simulation.backend replaced."""
     if backend not in {"cpu", "gpu"}:
         raise ValueError("simulation backend must be cpu or gpu")
     if config.simulation.backend == backend:

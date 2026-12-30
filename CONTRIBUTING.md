@@ -33,7 +33,7 @@ The official repository is [xArm-Developer/ufactory_genesis](https://github.com/
 
 The `tests/` suite is for **contributors and maintainers**, not end-user onboarding. Library users should start from `examples/` and the dynamics CLI entry points.
 
-Local CPU quality reports (same class as public CI; not a substitute for sim/hardware evidence):
+Local CPU quality reports (same class as public CI; not a substitute for sim/hardware verification):
 
 ```bash
 project-check fast
@@ -49,7 +49,7 @@ Use **`project-check`** as the single quality entry. Pytest markers remain ortho
 |------|---------|------|
 | **fast** (default for PRs / daily) | `project-check fast` | Seconds to ~1 min; parallelized via `pytest-xdist` on CPU |
 | **sim** (pre-release GPU) | `project-check sim` | Reuses clean same-commit `fast` (or runs `fast`) + `-m "gpu and not slow and not integration and not display and not hardware"`; minutes |
-| **sdk-sim** | `project-check sdk-sim --devices <yaml>` | Five-robot cabinet evidence |
+| **sdk-sim** | `project-check sdk-sim --devices <yaml>` | Five-robot cabinet verification |
 | **hardware** | `project-check hardware --devices <yaml> --confirm-real` | Real robot acceptance |
 | **packaging** | `project-check packaging` | Build sdist/wheel, run `twine check --strict`, inspect archives, and clean-venv install smoke outside the source tree |
 | **deep** (heavy suite) | `project-check deep` | Heavy markers orthogonal to `fast`/`sim`: `(slow or integration or display) and not hardware`, including example-script smokes. Target ≤15–20 min |

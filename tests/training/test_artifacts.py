@@ -14,7 +14,7 @@ from ufactory.training import (
     validate_checkpoint_artifacts,
     write_checkpoint_index,
     write_checkpoint_meta,
-    write_run_provenance,
+    write_run_metadata,
     write_training_config,
 )
 
@@ -42,63 +42,17 @@ def test_safe_checkpoint_meta_and_weights_only_compatible(tmp_path: Path):
     validated, meta = validate_checkpoint_artifacts(
         checkpoint, config_path, expected_task="pick_place", expected_robot_key="xarm6_1305"
     )
-    assert validated["config_sha256"] == meta.config_sha256
+    assert validated["task"] == meta.task == "pick_place"
     loaded = torch.load(checkpoint, weights_only=True, map_location="cpu")
     assert loaded["iter"] == 0
 
 
-def test_checkpoint_tamper_is_rejected(tmp_path: Path):
-    config_path = tmp_path / "config.yaml"
-    write_training_config(
-        config_path,
-        task="pick_place",
-        robot_key="xarm6_1305",
-        env={"physics_profile": G2_PHYSICS_PROFILE, "num_obs": 18, "num_actions": 6},
-        reward={},
-        robot={"joint_names": ["joint1"] * 6},
-        train={},
-    )
-    checkpoint = tmp_path / "model_0.pt"
-    checkpoint.write_bytes(b"checkpoint integrity fixture")
-    artifact = load_training_config(config_path)
-    write_checkpoint_meta(checkpoint, training_config=artifact, executor_action_contract="servo_j")
-    with checkpoint.open("ab") as stream:
-        stream.write(b"tampered")
-    with pytest.raises(ArtifactError, match="checkpoint hash"):
-        validate_checkpoint_artifacts(checkpoint, config_path)
-
-
-def test_checkpoint_with_stale_runtime_config_hash_is_rejected(tmp_path: Path):
-    config_path = tmp_path / "config.yaml"
-    write_training_config(
-        config_path,
-        task="pick_place",
-        robot_key="xarm6_1305",
-        env={"physics_profile": G2_PHYSICS_PROFILE, "num_obs": 30, "num_actions": 7, "runtime_config_sha256": "old"},
-        reward={},
-        robot={"joint_names": [f"joint{i}" for i in range(1, 7)]},
-        train={},
-    )
-    checkpoint = tmp_path / "model_0.pt"
-    checkpoint.write_bytes(b"checkpoint integrity fixture")
-    artifact = load_training_config(config_path)
-    write_checkpoint_meta(checkpoint, training_config=artifact, executor_action_contract="servo_j")
-
-    with pytest.raises(ArtifactError, match="runtime config hash"):
-        validate_checkpoint_artifacts(
-            checkpoint,
-            config_path,
-            expected_runtime_config_sha256="new",
-        )
-
-
-def test_checkpoint_with_matching_hash_but_conflicting_runtime_body_is_rejected(tmp_path: Path):
+def test_checkpoint_with_conflicting_runtime_body_is_rejected(tmp_path: Path):
     config_path = tmp_path / "config.yaml"
     saved_env = {
         "physics_profile": G2_PHYSICS_PROFILE,
         "num_obs": 35,
         "num_actions": 4,
-        "runtime_config_sha256": "same",
         "workspace_upper": [0.65, 0.35, 0.45],
     }
     write_training_config(
@@ -121,7 +75,6 @@ def test_checkpoint_with_matching_hash_but_conflicting_runtime_body_is_rejected(
         validate_checkpoint_artifacts(
             checkpoint,
             config_path,
-            expected_runtime_config_sha256="same",
             expected_runtime_env=expected_env,
         )
 
@@ -137,7 +90,6 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
     saved_env: dict[str, object] = {
         "num_obs": 48,
         "num_actions": 4,
-        "runtime_config_sha256": "same",
         "substeps": 32,
         "extra_ignored": "a",
     }
@@ -166,7 +118,6 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
         validate_checkpoint_artifacts(
             checkpoint,
             config_path,
-            expected_runtime_config_sha256="same",
             expected_runtime_env=expected_env,
             runtime_env_keys=("num_obs", "physics_profile"),
         )
@@ -200,7 +151,7 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
     assert called is False
 
 
-def test_checkpoint_index_contains_resolved_config_and_checkpoint_hash(tmp_path: Path):
+def test_checkpoint_index_contains_resolved_config_and_entries(tmp_path: Path):
     config_path = tmp_path / "config.yaml"
     write_training_config(
         config_path,
@@ -210,7 +161,6 @@ def test_checkpoint_index_contains_resolved_config_and_checkpoint_hash(tmp_path:
             "physics_profile": G2_PHYSICS_PROFILE,
             "num_obs": 18,
             "num_actions": 6,
-            "runtime_config_sha256": "runtime",
         },
         reward={"keypoints": 1.0},
         robot={"joint_names": [f"joint{i}" for i in range(1, 7)]},
@@ -230,22 +180,75 @@ def test_checkpoint_index_contains_resolved_config_and_checkpoint_hash(tmp_path:
     assert ckpt_index["format_version"] == 1
     assert ckpt_index["training_config"] == artifact
     assert ckpt_index["selected_checkpoint"] == "model_0.pt"
-    assert ckpt_index["checkpoints"][0]["file"] == "model_0.pt"
-    assert ckpt_index["checkpoints"][0]["meta_file"] == "model_0.checkpoint_meta.json"
-    assert len(ckpt_index["checkpoints"][0]["sha256"]) == 64
+    assert ckpt_index["checkpoints"][0] == {
+        "file": "model_0.pt",
+        "meta_file": "model_0.checkpoint_meta.json",
+    }
 
 
-def test_run_provenance_records_quadrants_runtime_version(tmp_path: Path) -> None:
+def test_run_metadata_records_packages_and_sources(tmp_path: Path) -> None:
     source = tmp_path / "source.py"
-    source.write_text("# provenance input\n", encoding="utf-8")
-    output = write_run_provenance(
-        tmp_path / "run_provenance.json",
-        training_config={"config_sha256": "config", "env": {"substeps": 32}},
+    source.write_text("# metadata input\n", encoding="utf-8")
+    output = write_run_metadata(
+        tmp_path / "run_metadata.json",
+        training_config={"task": "reach", "robot_key": "xarm6_1305", "env": {"substeps": 32}},
         source_paths=[source],
     )
 
-    provenance = json.loads(output.read_text(encoding="utf-8"))
-    assert "quadrants" in provenance["packages"]
+    meta = json.loads(output.read_text(encoding="utf-8"))
+    assert "quadrants" in meta["packages"]
+    assert meta["sources"] == [str(source.resolve())]
+    assert meta["task"] == "reach"
+    assert meta["robot_key"] == "xarm6_1305"
+
+
+def test_legacy_config_and_checkpoint_meta_ignore_extra_sha256_fields(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "task": "pick_place",
+                "robot_key": "xarm6_1305",
+                "env": {"num_obs": 18, "num_actions": 4},
+                "reward": {},
+                "robot": {"dof": 6},
+                "train": {},
+                "config_sha256": "0" * 64,
+            },
+            sort_keys=False,
+        ),
+        encoding="utf-8",
+    )
+    ckpt = tmp_path / "model_0.pt"
+    ckpt.write_bytes(b"legacy checkpoint")
+    meta_path = tmp_path / "model_0.checkpoint_meta.json"
+    meta_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "task": "pick_place",
+                "robot_key": "xarm6_1305",
+                "dof": 6,
+                "observation_dim": 18,
+                "action_dim": 4,
+                "executor_action_contract": "cartesian_delta",
+                "code_version": "abc123",
+                "checkpoint_file": "model_0.pt",
+                "config_sha256": "0" * 64,
+                "checkpoint_sha256": "1" * 64,
+                "vec_normalize_sha256": "2" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
+    validated_cfg, meta = validate_checkpoint_artifacts(
+        ckpt, cfg_path, expected_task="pick_place", expected_robot_key="xarm6_1305"
+    )
+    assert validated_cfg["format_version"] == 1
+    assert "config_sha256" not in validated_cfg
+    assert meta.format_version == 1
+    assert meta.task == "pick_place"
 
 
 def test_validated_rsl_loader_uses_weights_only_mode(tmp_path: Path, monkeypatch) -> None:
@@ -289,7 +292,7 @@ def test_validated_rsl_loader_uses_weights_only_mode(tmp_path: Path, monkeypatch
     )
 
     assert loaded["iter"] == 0
-    assert validated["config_sha256"] == meta.config_sha256
+    assert validated["task"] == meta.task == "pick_place"
     assert calls == [{"map_location": "cpu", "weights_only": True}]
 
 
@@ -331,7 +334,7 @@ def test_validated_rsl_loader_rejects_config_before_deserialization(
         raise AssertionError("torch.load must not run before artifact validation")
 
     monkeypatch.setattr(torch, "load", forbidden_load)
-    with pytest.raises(ArtifactError, match="training config hash mismatch"):
+    with pytest.raises(ArtifactError, match="observation/action dimensions"):
         validate_and_load_rsl_checkpoint(checkpoint, config_path)
     assert called is False
 

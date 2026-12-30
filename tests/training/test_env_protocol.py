@@ -204,14 +204,10 @@ def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_pa
     assert detect_checkpoint_framework(sb3_ckpt, cfg_path) == "sb3"
 
     validated_cfg, _ = validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")
-    assert validated_cfg["config_sha256"] == training_cfg["config_sha256"]
+    assert validated_cfg["task"] == training_cfg["task"]
 
     with pytest.raises(ArtifactError, match="framework"):
         validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="rsl_rl")
-
-    vec_norm.write_text('{"format_version": 2}', encoding="utf-8")
-    with pytest.raises(ArtifactError, match="vec_normalize hash"):
-        validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")
 
     vec_norm.unlink()
     with pytest.raises(ArtifactError, match="vec_normalize file"):

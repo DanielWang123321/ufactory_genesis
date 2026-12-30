@@ -11,7 +11,7 @@ from ufactory.training.artifacts import (
     validate_checkpoint_artifacts,
     write_checkpoint_index,
     write_checkpoint_meta,
-    write_run_provenance,
+    write_run_metadata,
     write_training_config,
 )
 from ufactory.training.asymmetric import (
@@ -61,6 +61,6 @@ __all__ = [
     "wrap_vec_env",
     "write_checkpoint_index",
     "write_checkpoint_meta",
-    "write_run_provenance",
+    "write_run_metadata",
     "write_training_config",
 ]

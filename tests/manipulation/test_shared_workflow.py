@@ -55,7 +55,6 @@ def _base_request(
         gripper=gripper,
         motion=SimpleNamespace(allow_approx_motion=False),
         safety=SimpleNamespace(),
-        sha256="cfg-sha",
     )
     return ManipulationWorkflowRequest(
         config=config,

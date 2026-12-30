@@ -125,7 +125,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
     assert rep_off.warnings == ()
 
     cfg_on = load_runtime_config("uf850", overrides={"motion.allow_approx_motion": True})
-    assert cfg_on.sha256 != cfg_off.sha256
+    assert cfg_on.motion.allow_approx_motion is True and cfg_off.motion.allow_approx_motion is False
     ctrl_on = build_arm_controller(cfg_on, urdf)
     gate_on = create_safety_checker(
         cfg_on,

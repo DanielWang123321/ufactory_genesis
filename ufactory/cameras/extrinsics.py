@@ -6,7 +6,6 @@ stays a clean rank-3 CPU module.
 
 from __future__ import annotations
 
-import hashlib
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
@@ -200,7 +199,6 @@ class CameraCalibration:
     t_flange_optical_cv: FloatArray | None = None
     depth_scale_m: float = 0.001
     source_path: Path | None = None
-    sha256: str | None = None
     metrics: dict[str, Any] = field(default_factory=dict)
 
     def stream_intrinsics(self, stream: str | None = None) -> CameraIntrinsics | None:
@@ -213,7 +211,7 @@ class CameraCalibration:
         return None
 
 
-def _parse_camera_tool_calibration(data: dict[str, Any], path: Path, digest: str) -> CameraCalibration:
+def _parse_camera_tool_calibration(data: dict[str, Any], path: Path) -> CameraCalibration:
     cam_cfg = data.get("camera") or {}
     ext_cfg = data.get("extrinsics") or {}
     cam_model = _infer_camera_model(str(cam_cfg.get("name", "")))
@@ -247,12 +245,11 @@ def _parse_camera_tool_calibration(data: dict[str, Any], path: Path, digest: str
         t_flange_optical_cv=t_fc,
         depth_scale_m=depth_scale,
         source_path=path,
-        sha256=digest,
         metrics=dict(data.get("metrics") or {}),
     )
 
 
-def _parse_format_v1_calibration(data: dict[str, Any], path: Path, digest: str) -> CameraCalibration:
+def _parse_format_v1_calibration(data: dict[str, Any], path: Path) -> CameraCalibration:
     if data.get("format_version") != 1:
         raise ValueError(f"{path}: unsupported format_version {data.get('format_version')!r}")
     cam_model = resolve_camera_name(str(data["camera_model"]))
@@ -284,7 +281,6 @@ def _parse_format_v1_calibration(data: dict[str, Any], path: Path, digest: str) 
         t_flange_optical_cv=t_fc,
         depth_scale_m=float(data.get("depth_scale_m", 0.001)),
         source_path=path,
-        sha256=digest,
         metrics=dict(data.get("metrics") or {}),
     )
 
@@ -301,16 +297,14 @@ def load_camera_calibration(
     resolved = Path(path).expanduser().resolve()
     if not resolved.is_file():
         raise FileNotFoundError(f"Camera calibration YAML not found: {resolved}")
-    raw_bytes = resolved.read_bytes()
-    digest = hashlib.sha256(raw_bytes).hexdigest()
-    data = yaml.safe_load(raw_bytes.decode("utf-8"))
+    data = yaml.safe_load(resolved.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError(f"{resolved}: expected YAML mapping")
 
     if "format_version" in data:
-        calib = _parse_format_v1_calibration(data, resolved, digest)
+        calib = _parse_format_v1_calibration(data, resolved)
     elif data.get("calibration_mode") == "eye_in_hand" and "extrinsics" in data:
-        calib = _parse_camera_tool_calibration(data, resolved, digest)
+        calib = _parse_camera_tool_calibration(data, resolved)
     else:
         raise ValueError(f"{resolved}: unrecognized camera calibration YAML format")
 

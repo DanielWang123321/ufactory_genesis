@@ -2,7 +2,7 @@
 
 Each run executes inside a fresh interpreter that refuses to import the packages the CI ``.[dev]`` install
 lacks, so a wrapper or console script that eagerly imports them fails here as well as in CI. Every supported
-robot × gripper combination must print the same configuration (sha256) as in-process resolution, and every
+robot × gripper combination must print the same configuration as in-process resolution, and every
 unsupported one must end with a usage error, not a traceback.
 """
 
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from ufactory.config import load_runtime_config
+from ufactory.config import dump_runtime_config, load_runtime_config
 
 ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
@@ -172,10 +172,9 @@ def test_wrappers_print_the_resolved_config_for_every_robot_and_gripper():
                 continue
             printed = yaml.safe_load(res["stdout"])
             expected = load_runtime_config(robot, task=task, gripper=None if gripper == "default" else gripper)
-            if printed["robot"]["robot_name"] != robot or printed["sha256"] != expected.sha256:
-                failures.append(
-                    f"{label}: printed {printed['robot']['robot_name']} {printed['sha256']}, expected {expected.sha256}"
-                )
+            expected_dict = yaml.safe_load(dump_runtime_config(expected))
+            if printed["robot"]["robot_name"] != robot or printed != expected_dict:
+                failures.append(f"{label}: printed config mismatch for {printed['robot']['robot_name']}")
     assert not failures, "\n\n".join(failures)
 
 

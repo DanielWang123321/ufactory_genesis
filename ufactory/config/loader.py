@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import math
 from dataclasses import fields, is_dataclass, replace
 from enum import Enum
@@ -144,7 +142,6 @@ def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[s
         return config
     payload = cast(dict[str, Any], _plain(config))
     payload.pop("sources", None)
-    payload.pop("sha256", None)
     if config.carrier is None:
         payload.pop("carrier", None)
     if config.robot.ft_sensor is None:
@@ -157,20 +154,9 @@ def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[s
     return payload
 
 
-def config_sha256(payload: dict[str, Any]) -> str:
-    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
-    return hashlib.sha256(encoded).hexdigest()
-
-
 def replace_runtime_config(config: ResolvedRuntimeConfig, **changes: Any) -> ResolvedRuntimeConfig:
-    """Return a copy of ``config`` with updated fields and a recomputed canonical ``sha256``."""
-    if "sha256" in changes:
-        raise ValueError("sha256 is computed automatically and cannot be overridden directly")
-    updated = replace(config, **changes)
-    digest = config_sha256(_canonical_payload(updated))
-    if digest == updated.sha256:
-        return updated
-    return replace(updated, sha256=digest)
+    """Return a copy of ``config`` with updated fields."""
+    return replace(config, **changes)
 
 
 def _parse_joint_dynamics_values(raw: Any, *, field: str, dof: int) -> JointDynamicsValues:
@@ -665,7 +651,7 @@ def _build_resolved(
         require_kinematics=_strict_bool(safety_data["require_kinematics"], field="safety.require_kinematics"),
         require_collision=_strict_bool(safety_data["require_collision"], field="safety.require_collision"),
     )
-    provisional = ResolvedRuntimeConfig(
+    return ResolvedRuntimeConfig(
         format_version=1,
         robot=robot,
         arm=arm,
@@ -675,10 +661,7 @@ def _build_resolved(
         simulation=simulation,
         safety=safety,
         sources=sources,
-        sha256="0" * 64,
     )
-    digest = config_sha256(_canonical_payload(provisional))
-    return ResolvedRuntimeConfig(**{**provisional.__dict__, "sha256": digest})
 
 
 def load_runtime_config(
@@ -694,7 +677,7 @@ def load_runtime_config(
     """Load defaults, an optional user YAML, and explicit dotted overrides.
 
     ``XARM_IP`` is intentionally absent: connection details are runtime input
-    and never influence the reproducibility hash.
+    and not static configuration.
     """
 
     locator = asset_locator or discover_asset_locator()
@@ -866,11 +849,10 @@ def resolve_runtime_config_sources(
     return tuple(resolved)
 
 
-def runtime_config_dict(config: ResolvedRuntimeConfig, *, include_provenance: bool = True) -> dict[str, Any]:
+def runtime_config_dict(config: ResolvedRuntimeConfig, *, include_sources: bool = True) -> dict[str, Any]:
     payload = _canonical_payload(config)
-    if include_provenance:
+    if include_sources:
         payload["sources"] = list(config.sources)
-        payload["sha256"] = config.sha256
     return payload
 
 

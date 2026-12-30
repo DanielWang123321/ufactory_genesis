@@ -82,7 +82,7 @@ class ScrewAxis:
 
 @dataclass(frozen=True)
 class ControllerFkIdentification:
-    """Joint origins plus the evidence that they reproduce the controller."""
+    """Joint origins plus the verification fit residuals against the controller."""
 
     origins: FloatArray
     identification_samples: int

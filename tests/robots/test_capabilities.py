@@ -15,7 +15,7 @@ from ufactory.config import (
     load_runtime_config,
     runtime_config_dict,
 )
-from ufactory.config.loader import _canonical_payload, config_sha256
+from ufactory.config.loader import _canonical_payload
 from ufactory.grippers.bio_g2 import bio_g2_controller_mode_error
 from ufactory.grippers.robotiq import robotiq_controller_mode_error
 from ufactory.grippers.vacuum import vacuum_controller_mode_error
@@ -156,7 +156,7 @@ def test_reserved_carrier_slot_defaults_empty_and_preserves_hashes() -> None:
 
     base = load_runtime_config("xarm6")
     assert base.carrier is None
-    assert "carrier" not in runtime_config_dict(base, include_provenance=False)
+    assert "carrier" not in runtime_config_dict(base, include_sources=False)
     assert "carrier" not in _canonical_payload(base)
 
     # CarrierProfile stays excluded from canonical payload while None, and participates once populated.
@@ -172,7 +172,7 @@ def test_reserved_carrier_slot_defaults_empty_and_preserves_hashes() -> None:
     )
     with_carrier_payload = _canonical_payload(type(base)(**{**base.__dict__, "carrier": carrier_spec}))
     assert with_carrier_payload["carrier"]["name"] == "linear_motor_al0700"
-    assert config_sha256(with_carrier_payload) != base.sha256
+    assert with_carrier_payload != _canonical_payload(base)
 
 
 def test_carrier_slot_assembly_ref_validation_and_fake_catalog(tmp_path: Path) -> None:

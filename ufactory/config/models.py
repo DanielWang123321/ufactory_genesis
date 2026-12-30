@@ -467,7 +467,7 @@ class CarrierProfile:
 
 @dataclass(frozen=True)
 class ResolvedRuntimeConfig:
-    """Fully merged configuration plus reproducibility provenance."""
+    """Fully merged runtime configuration and resolved source paths."""
 
     format_version: int
     robot: RobotSpec
@@ -478,7 +478,6 @@ class ResolvedRuntimeConfig:
     simulation: SimulationConfig
     safety: SafetyLimits
     sources: tuple[str, ...]
-    sha256: str
     carrier: CarrierProfile | None = None
 
     def __post_init__(self) -> None:
@@ -492,5 +491,3 @@ class ResolvedRuntimeConfig:
                 f"({ft_label} F/T sensor), got {self.simulation.rate_hz}"
             )
         self.arm.validate_dof(self.robot.dof)
-        if len(self.sha256) != 64:
-            raise ValueError("resolved configuration sha256 must contain 64 hexadecimal characters")

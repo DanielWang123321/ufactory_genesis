@@ -49,10 +49,10 @@ def test_collision_pair_settings_left_trajectory_check(tmp_path: Path) -> None:
 
 def test_all_default_robot_configs_are_stable_and_assets_exist():
     locator = RepositoryAssetLocator.discover()
-    first = {name: load_runtime_config(name).sha256 for name in ROBOTS}
-    second = {name: load_runtime_config(name).sha256 for name in ROBOTS}
+    first = {name: runtime_config_dict(load_runtime_config(name)) for name in ROBOTS}
+    second = {name: runtime_config_dict(load_runtime_config(name)) for name in ROBOTS}
     assert first == second
-    assert len(set(first.values())) == len(ROBOTS)
+    assert len({str(v) for v in first.values()}) == len(ROBOTS)
     locator.validate_index()
 
 
@@ -74,20 +74,20 @@ def test_non_finite_config_is_rejected(tmp_path: Path, value: str):
         load_runtime_config("xarm6", config_path=path)
 
 
-def test_cli_scalar_override_changes_hash_and_xarm_ip_does_not(monkeypatch: pytest.MonkeyPatch):
+def test_cli_scalar_override_changes_values_and_xarm_ip_does_not(monkeypatch: pytest.MonkeyPatch):
     base = load_runtime_config("xarm6")
     changed = load_runtime_config("xarm6", overrides={"motion.rate_hz": 100.0})
     monkeypatch.setenv("XARM_IP", "192.0.2.10")
     with_ip = load_runtime_config("xarm6")
-    assert changed.sha256 != base.sha256
-    assert with_ip.sha256 == base.sha256
+    assert _config_values(changed) != _config_values(base)
+    assert _config_values(with_ip) == _config_values(base)
 
 
-def test_dump_config_contains_sources_and_hash_without_importing_genesis():
+def test_dump_config_contains_sources_without_importing_genesis():
     text = dump_runtime_config(load_runtime_config("xarm6"))
     assert "format_version: 1" in text
     assert "sources:" in text
-    assert "sha256:" in text
+    assert "sha256:" not in text
 
 
 def test_default_calibrated_g2_contact_profile_is_explicit() -> None:
@@ -202,11 +202,11 @@ def test_invalid_grasp_object_configuration_is_rejected(tmp_path: Path, body: st
         load_runtime_config("xarm6", config_path=path)
 
 
-def test_object_mass_override_changes_config_hash():
+def test_object_mass_override_updates_config_values():
     base = load_runtime_config("xarm6")
     changed = load_runtime_config("xarm6", overrides={"task.parameters.object_mass_kg": 0.018})
     assert resolve_pick_place_object_spec(changed).mass_kg == pytest.approx(0.018)
-    assert changed.sha256 != base.sha256
+    assert _config_values(changed) != _config_values(base)
 
 
 @pytest.mark.parametrize(
@@ -280,7 +280,7 @@ def test_default_g2_and_robotiq_profiles():
     assert lite6_vac.gripper.tcp_offset == pytest.approx((0.0, 0.0, 61.0, 0.0, 0.0, 0.0))
 
     overridden = load_runtime_config("xarm6", overrides={"gripper.tcp_offset": [0.0, 0.0, 180.0, 0.0, 0.0, 0.0]})
-    assert overridden.sha256 != g2_cfg.sha256
+    assert _config_values(overridden) != _config_values(g2_cfg)
     with pytest.raises(ConfigError, match="gripper.tcp_offset"):
         load_runtime_config("xarm6", overrides={"gripper.tcp_offset": [0.0, 0.0, 180.0]})
     for removed_field in (
@@ -309,8 +309,8 @@ def test_allow_approx_motion_and_sim_rate_overrides_change_hash_and_validate(tmp
     rate_cfg = load_runtime_config("uf850", overrides={"simulation.rate_hz": 250.0})
     assert approx_cfg.motion.allow_approx_motion is True
     assert rate_cfg.simulation.rate_hz == pytest.approx(250.0)
-    assert rate_cfg.sha256 == base.sha256
-    assert approx_cfg.sha256 != base.sha256
+    assert _config_values(rate_cfg) == _config_values(base)
+    assert _config_values(approx_cfg) != _config_values(base)
 
     for mismatched in (50.0, 200.0):
         with pytest.raises(ConfigError, match=r"simulation\.rate_hz must match official firmware rate"):
@@ -390,7 +390,7 @@ def test_all_robots_define_compensated_and_raw_joint_dynamics(robot: str) -> Non
     raw_cfg = load_runtime_config(robot, overrides={"arm.dynamics_profile": "raw"})
     assert raw_cfg.arm.dynamics_profile == "raw"
     assert raw_cfg.arm.resolve_joint_dynamics() == raw
-    assert raw_cfg.sha256 != cfg.sha256
+    assert _config_values(raw_cfg) != _config_values(cfg)
 
 
 def test_invalid_dynamics_profile_and_values_are_rejected(tmp_path: Path) -> None:
@@ -437,8 +437,8 @@ def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path:
 
     assert from_yaml.simulation.substeps == 32
     assert from_override.simulation.substeps == 32
-    assert from_yaml.sha256 == from_override.sha256
-    assert from_yaml.sha256 != base.sha256
+    assert _config_values(from_yaml) == _config_values(from_override)
+    assert _config_values(from_yaml) != _config_values(base)
 
 
 def test_reach_excludes_gripper_yaml_sources_and_rejects_gripper_config(tmp_path: Path) -> None:
@@ -457,7 +457,7 @@ def test_reach_excludes_gripper_yaml_sources_and_rejects_gripper_config(tmp_path
 
 
 def _config_values(config: ResolvedRuntimeConfig) -> dict[str, Any]:
-    return runtime_config_dict(config, include_provenance=False)
+    return runtime_config_dict(config, include_sources=False)
 
 
 @pytest.mark.parametrize("robot", ("xarm5", "xarm6", "xarm7", "uf850", "lite6"))

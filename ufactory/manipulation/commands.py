@@ -925,7 +925,6 @@ def print_summary(config: Any) -> None:
         f"allow_approx_motion={config.motion.allow_approx_motion} "
         f"z_min_m={config.safety.z_min_m}"
     )
-    print(f"config_sha256={config.sha256}")
 
 
 def program_sample_count(program: Any) -> int:

@@ -69,13 +69,13 @@ ELBOW = [0.17, -0.17, 0.0, 0.0, 0.0, 0.0, 0.0]  # 10 deg apart, same end effecto
 
 
 def test_redundant_arm_accepts_a_different_elbow_when_the_end_effector_matches():
-    evidence = _validate(ELBOW)
+    report = _validate(ELBOW)
 
-    assert evidence.passed, evidence.failures
-    assert evidence.self_motion_allowed
-    assert evidence.max_joint_error_rad == pytest.approx(0.17)
-    assert evidence.max_ee_error_m == pytest.approx(0.0, abs=1e-12)
-    assert evidence.max_ee_rotation_error_rad == pytest.approx(0.0, abs=1e-12)
+    assert report.passed, report.failures
+    assert report.self_motion_allowed
+    assert report.max_joint_error_rad == pytest.approx(0.17)
+    assert report.max_ee_error_m == pytest.approx(0.0, abs=1e-12)
+    assert report.max_ee_rotation_error_rad == pytest.approx(0.0, abs=1e-12)
 
 
 def test_redundant_arm_rejects_end_effector_position_or_rotation_mismatch():
@@ -101,18 +101,18 @@ def test_redundant_arm_self_motion_needs_joint_limits_and_stays_inside_them():
 
 
 def test_redundant_arm_self_motion_needs_fk_orientation():
-    evidence = _validate(ELBOW, kinematics=SelfMotionKin(with_orientation=False))
+    report = _validate(ELBOW, kinematics=SelfMotionKin(with_orientation=False))
 
-    assert not evidence.passed
-    assert any("xyz+quaternion" in failure for failure in evidence.failures)
+    assert not report.passed
+    assert any("xyz+quaternion" in failure for failure in report.failures)
 
 
 def test_non_redundant_arm_still_compares_joint_by_joint():
-    evidence = _validate(ELBOW[:6], dof=6)
+    report = _validate(ELBOW[:6], dof=6)
 
-    assert not evidence.self_motion_allowed
-    assert not evidence.passed
-    assert any("joint error" in failure for failure in evidence.failures)
+    assert not report.self_motion_allowed
+    assert not report.passed
+    assert any("joint error" in failure for failure in report.failures)
 
 
 def test_quaternion_angle_is_the_rotation_angle():
@@ -218,15 +218,15 @@ class _FaultyFK:
     ],
 )
 def test_validate_sdk_simulation_fails_closed_on_invalid_fk_outputs(side, bad_index, mode, expected):
-    evidence = _validate(ELBOW, kinematics=_FaultyFK(side=side, bad_index=bad_index, mode=mode))
+    report = _validate(ELBOW, kinematics=_FaultyFK(side=side, bad_index=bad_index, mode=mode))
 
-    assert not evidence.passed
-    assert any(expected in failure and f"sample {bad_index}" in failure for failure in evidence.failures)
+    assert not report.passed
+    assert any(expected in failure and f"sample {bad_index}" in failure for failure in report.failures)
 
 
 def test_validate_sdk_simulation_rejects_empty_streams():
     config = load_runtime_config("xarm7")
-    evidence = validate_sdk_simulation(
+    report = validate_sdk_simulation(
         robot_key=config.robot.key,
         serial_number="XS130502XXXXXX",
         shadow_joint_stream_rad=np.empty((0, 7)),
@@ -239,8 +239,8 @@ def test_validate_sdk_simulation_rejects_empty_streams():
         joint_upper_rad=np.full(7, 3.0),
     )
 
-    assert not evidence.passed
-    assert any("identical dimensions" in failure for failure in evidence.failures)
+    assert not report.passed
+    assert any("identical dimensions" in failure for failure in report.failures)
 
 
 def test_validate_sdk_simulation_6dof_catches_rotation_error_despite_missing_or_bad_frame():
@@ -278,11 +278,11 @@ def test_validate_sdk_simulation_6dof_catches_rotation_error_despite_missing_or_
         ("switch_3_to_7", "switched pose format at sample 1"),
     )
     for mode, expected in cases:
-        evidence = _validate([0.0] * 6, dof=6, kinematics=_SwitchingFK(mode))
-        assert not evidence.passed, mode
-        assert evidence.max_ee_rotation_error_rad == pytest.approx(math.pi), mode
-        assert any("rotation error" in failure for failure in evidence.failures), (mode, evidence.failures)
-        assert any(expected in failure for failure in evidence.failures), (mode, evidence.failures)
+        report = _validate([0.0] * 6, dof=6, kinematics=_SwitchingFK(mode))
+        assert not report.passed, mode
+        assert report.max_ee_rotation_error_rad == pytest.approx(math.pi), mode
+        assert any("rotation error" in failure for failure in report.failures), (mode, report.failures)
+        assert any(expected in failure for failure in report.failures), (mode, report.failures)
 
 
 @pytest.mark.parametrize("bad_len", [4, 5, 6, 8])
@@ -292,9 +292,9 @@ def test_validate_sdk_simulation_rejects_invalid_pose_lengths(bad_len: int):
             del q
             return np.zeros(bad_len, dtype=np.float64)
 
-    evidence = _validate([0.0] * 6, dof=6, kinematics=_BadLenFK())
-    assert not evidence.passed
-    assert any("invalid pose at sample 0" in failure for failure in evidence.failures)
+    report = _validate([0.0] * 6, dof=6, kinematics=_BadLenFK())
+    assert not report.passed
+    assert any("invalid pose at sample 0" in failure for failure in report.failures)
 
 
 @pytest.mark.parametrize("dof", [6, 7])
@@ -311,11 +311,11 @@ def test_validate_sdk_simulation_rejects_mismatched_host_and_firmware_pose_lengt
                 return np.asarray((0.3, 0.0, 0.3, 0.0, 0.0, 0.0, 1.0))
             return np.asarray((0.3, 0.0, 0.3))
 
-    evidence = _validate([0.0] * dof, dof=dof, kinematics=_MismatchedFK())
-    assert not evidence.passed
-    assert any("mismatched pose lengths at sample 0" in failure for failure in evidence.failures)
+    report = _validate([0.0] * dof, dof=dof, kinematics=_MismatchedFK())
+    assert not report.passed
+    assert any("mismatched pose lengths at sample 0" in failure for failure in report.failures)
     if dof == 7:
-        assert any("xyz+quaternion" in failure for failure in evidence.failures)
+        assert any("xyz+quaternion" in failure for failure in report.failures)
 
 
 def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_limits():

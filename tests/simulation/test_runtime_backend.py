@@ -34,14 +34,13 @@ def test_override_simulation_backend_cpu(tmp_path: Path) -> None:
     overridden = override_simulation_backend(config, "cpu")
     assert overridden.simulation.backend == "cpu"
     assert config.simulation.backend == "gpu"
-    assert overridden.sha256 != config.sha256
     assert effective_config_json(overridden) != effective_config_json(config)
 
     via_override = load_runtime_config("xarm6", overrides={"simulation.backend": "cpu"})
     yaml_cfg = tmp_path / "cpu.yaml"
     yaml_cfg.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
     via_yaml = load_runtime_config("xarm6", config_path=yaml_cfg)
-    assert overridden.sha256 == via_override.sha256 == via_yaml.sha256
+    assert effective_config_json(overridden) == effective_config_json(via_override) == effective_config_json(via_yaml)
 
 
 def test_override_simulation_backend_noop() -> None:

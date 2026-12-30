@@ -69,10 +69,10 @@ def test_sim_reuses_clean_fast_report_and_uses_orthogonal_markers(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    evidence = tmp_path / "reports" / "project-check"
-    evidence.mkdir(parents=True)
+    reports_dir = tmp_path / "reports" / "project-check"
+    reports_dir.mkdir(parents=True)
     checks = [{"name": name, "status": "PASS"} for name in FAST_CHECK_NAMES]
-    clean_fast = evidence / "20261211_000000_fast.json"
+    clean_fast = reports_dir / "20261211_000000_fast.json"
     clean_fast.write_text(
         json.dumps({"mode": "fast", "passed": True, "git": {"commit": "head1", "dirty": False}, "checks": checks}),
         encoding="utf-8",

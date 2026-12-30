@@ -15,7 +15,6 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config.loader import config_sha256, runtime_config_dict
 from ufactory.config.models import ResolvedRuntimeConfig, resolve_firmware_control_rate_hz
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf
@@ -215,7 +214,7 @@ class PhaseSpec:
 
 
 def build_combo_model(robot: str = "xarm6", *, ft_sensor: str | None = None) -> dict:
-    """Return provenance metadata for the selected movable GLB URDF."""
+    """Return model metadata for the selected movable GLB URDF."""
     frames = BioG2TaskFrames.load(robot, ft_sensor=ft_sensor)
     root = ET.parse(frames.urdf_path).getroot()
     arm_masses = {}
@@ -1951,8 +1950,7 @@ def bio_g2_safety_config(
         cartesian_acceleration_m_s2=max(base_config.motion.cartesian_acceleration_m_s2, 14.0 * scale * scale),
     )
     safety = replace(base_config.safety, min_collision_distance_m=0.0005)
-    updated = replace(base_config, motion=motion, safety=safety)
-    return replace(updated, sha256=config_sha256(runtime_config_dict(updated, include_provenance=False)))
+    return replace(base_config, motion=motion, safety=safety)
 
 
 def _wxyz_to_xyzw(quat_wxyz: Any) -> np.ndarray:
