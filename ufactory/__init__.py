@@ -2,9 +2,9 @@
 
 from ufactory.config.assets import (
     AssetLayoutError,
-    PackageAssetStore,
-    RepositoryAssetStore,
-    discover_asset_store,
+    PackageAssetLocator,
+    RepositoryAssetLocator,
+    discover_asset_locator,
 )
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf, supported_end_effectors
@@ -23,10 +23,10 @@ __all__ = [
     "RobotModelSpec",
     "ArmController",
     "AssetLayoutError",
-    "PackageAssetStore",
+    "PackageAssetLocator",
     "compose_robot_urdf",
-    "RepositoryAssetStore",
-    "discover_asset_store",
+    "RepositoryAssetLocator",
+    "discover_asset_locator",
     "get_robot_profile",
     "robot_assets",
     "robot_cli_choices",

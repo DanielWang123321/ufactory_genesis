@@ -767,10 +767,10 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
     assert ft_frames.flange_to_gripper[2, 3] == pytest.approx(base_frames.flange_to_gripper[2, 3] + 0.0586)
     assert ft_frames.flange_to_tcp[2, 3] == pytest.approx(base_frames.flange_to_tcp[2, 3] + 0.0586)
 
-    manifest = replay.build_combo_model("xarm6", ft_sensor="ft_sensor_ai1500")
-    assert manifest["ft_sensor"] == "ft_sensor_ai1500"
-    assert manifest["ft_sensor_mass_kg"] == pytest.approx(0.6)
-    assert manifest["total_mass_kg"] == pytest.approx(manifest["arm_mass_kg"] + manifest["gripper_mass_kg"] + 0.6)
+    model_info = replay.build_combo_model("xarm6", ft_sensor="ft_sensor_ai1500")
+    assert model_info["ft_sensor"] == "ft_sensor_ai1500"
+    assert model_info["ft_sensor_mass_kg"] == pytest.approx(0.6)
+    assert model_info["total_mass_kg"] == pytest.approx(model_info["arm_mass_kg"] + model_info["gripper_mass_kg"] + 0.6)
 
     bad_override = tmp_path / "bad_ft.yaml"
     bad_override.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")

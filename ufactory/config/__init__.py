@@ -1,11 +1,11 @@
-"""Structured runtime configuration and asset manifest package."""
+"""Structured runtime configuration and asset index package."""
 
 from ufactory.config.assets import (
     AssetLayoutError,
-    AssetStore,
-    PackageAssetStore,
-    RepositoryAssetStore,
-    discover_asset_store,
+    AssetLocator,
+    PackageAssetLocator,
+    RepositoryAssetLocator,
+    discover_asset_locator,
 )
 from ufactory.config.loader import (
     ConfigError,
@@ -50,7 +50,7 @@ __all__ = [
     "ArmControlProfile",
     "ArmDynamicsSpec",
     "AssetLayoutError",
-    "AssetStore",
+    "AssetLocator",
     "CarrierProfile",
     "CollisionExemption",
     "ConfigError",
@@ -64,10 +64,10 @@ __all__ = [
     "GraspObjectSpec",
     "JointDynamicsValues",
     "MotionConfig",
-    "PackageAssetStore",
+    "PackageAssetLocator",
     "ROBOTIQ_2F_140_PHYSICS_PROFILE",
     "ROBOTIQ_2F_85_PHYSICS_PROFILE",
-    "RepositoryAssetStore",
+    "RepositoryAssetLocator",
     "ResolvedRuntimeConfig",
     "RobotSpec",
     "RobotiqSimulationConfig",
@@ -75,7 +75,7 @@ __all__ = [
     "SimulationConfig",
     "TaskProfile",
     "VALID_DYNAMICS_PROFILES",
-    "discover_asset_store",
+    "discover_asset_locator",
     "dump_runtime_config",
     "load_arm_control_defaults",
     "load_arm_dynamics_spec",

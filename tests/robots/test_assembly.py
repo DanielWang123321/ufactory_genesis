@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_runtime_config
 from ufactory.kinematics.tcp_offset import rpy_matrix
 from ufactory.robots import assembly
 from ufactory.robots.assembly import (
@@ -322,7 +322,7 @@ def test_bio_gripper_g2_fingertips_match_cad_reach() -> None:
 
 
 def test_runtime_configs_resolve_assembled_models() -> None:
-    store = RepositoryAssetStore.discover()
+    locator = RepositoryAssetLocator.discover()
     expected = {
         "xarm5_1305": "assembly:gripper_g2",
         "xarm6_1305": "assembly:gripper_g2",
@@ -333,27 +333,27 @@ def test_runtime_configs_resolve_assembled_models() -> None:
     for key, ref in expected.items():
         config = load_runtime_config(key)
         assert config.robot.urdf == ref
-        path = resolve_robot_urdf(key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+        path = resolve_robot_urdf(key, config.robot.urdf, assets_dir=config.robot.assets_dir, locator=locator)
         assert path == Path(robot_urdf(key, config.robot.urdf))
         assert path.is_file()
     reach = load_runtime_config("xarm6", task="reach")
     assert reach.robot.urdf == "xarm6_1305.urdf"
-    assert resolve_robot_urdf("xarm6", reach.robot.urdf, assets_dir=reach.robot.assets_dir, store=store) == Path(
+    assert resolve_robot_urdf("xarm6", reach.robot.urdf, assets_dir=reach.robot.assets_dir, locator=locator) == Path(
         robot_urdf("xarm6")
     )
 
 
 def test_validate_robot_urdf_never_composes(monkeypatch: pytest.MonkeyPatch) -> None:
-    store = RepositoryAssetStore.discover()
+    locator = RepositoryAssetLocator.discover()
 
     def _fail(*args: object, **kwargs: object) -> str:
         raise AssertionError("validation must not compose")
 
     monkeypatch.setattr(assembly, "compose_robot_urdf", _fail)
-    validate_robot_urdf("xarm6", "assembly:gripper_g2", assets_dir="assets/urdf/robots/xarm6", store=store)
-    validate_robot_urdf("xarm6", "xarm6_1305.urdf", assets_dir="assets/urdf/robots/xarm6", store=store)
+    validate_robot_urdf("xarm6", "assembly:gripper_g2", assets_dir="assets/urdf/robots/xarm6", locator=locator)
+    validate_robot_urdf("xarm6", "xarm6_1305.urdf", assets_dir="assets/urdf/robots/xarm6", locator=locator)
     with pytest.raises(AssemblyError):
-        validate_robot_urdf("lite6", "assembly:gripper_g2", assets_dir="assets/urdf/robots/lite6", store=store)
+        validate_robot_urdf("lite6", "assembly:gripper_g2", assets_dir="assets/urdf/robots/lite6", locator=locator)
 
 
 def test_visual_glb_wrapper_maps_flags_to_assemblies() -> None:

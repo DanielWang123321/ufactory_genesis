@@ -1,4 +1,4 @@
-"""RSL-RL runner with task-independent metrics and checkpoint manifests."""
+"""RSL-RL runner with task-independent metrics and checkpoint metadata."""
 
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from typing import Any
 import torch
 from rsl_rl.runners import OnPolicyRunner
 
-from ufactory.training.artifacts import write_checkpoint_manifest
+from ufactory.training.artifacts import write_checkpoint_meta
 
 
 class ArtifactOnPolicyRunner(OnPolicyRunner):
-    """Write the integrity manifest immediately after every RSL-RL checkpoint."""
+    """Write the integrity metadata immediately after every RSL-RL checkpoint."""
 
     checkpoint_training_config: dict[str, Any] | None = None
     checkpoint_env: Any | None = None
@@ -145,7 +145,7 @@ class ArtifactOnPolicyRunner(OnPolicyRunner):
                 elif hasattr(self, "current_learning_iteration"):
                     delattr(self, "current_learning_iteration")
         if self.checkpoint_training_config is not None:
-            write_checkpoint_manifest(
+            write_checkpoint_meta(
                 Path(path),
                 training_config=self.checkpoint_training_config,
                 executor_action_contract=self.executor_action_contract,

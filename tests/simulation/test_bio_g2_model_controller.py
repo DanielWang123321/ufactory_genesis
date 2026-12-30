@@ -271,7 +271,7 @@ def test_invalid_dt_is_atomic(dt):
 
 
 def test_xarm6_combo_model_preserves_gripper_mass_and_mimic():
-    manifest = build_xarm6_combo_model()
+    model_info = build_xarm6_combo_model()
     phases = {p.name: p for p in default_phases()}
     phase_names = [p.name for p in default_phases()]
     assert phase_names[phase_names.index("release") : phase_names.index("return_home") + 1] == [
@@ -282,9 +282,9 @@ def test_xarm6_combo_model_preserves_gripper_mass_and_mimic():
     assert phases["retreat_up"].start_grasp_xyz[:2] == PLACE_XY
     assert phases["retreat_up"].end_grasp_xyz[:2] == PLACE_XY
     assert phases["retreat_up"].end_grasp_xyz[2] > phases["retreat_up"].start_grasp_xyz[2]
-    assert manifest["visual_format"] == "glb"
-    assert manifest["gripper_mass_kg"] == pytest.approx(0.79, abs=1e-12)
-    assert manifest["total_mass_kg"] == pytest.approx(manifest["arm_mass_kg"] + 0.79, abs=1e-12)
+    assert model_info["visual_format"] == "glb"
+    assert model_info["gripper_mass_kg"] == pytest.approx(0.79, abs=1e-12)
+    assert model_info["total_mass_kg"] == pytest.approx(model_info["arm_mass_kg"] + 0.79, abs=1e-12)
     root = ET.parse(COMBO_MODEL_PATH).getroot()
     visual_meshes = root.findall("link/visual/geometry/mesh")
     assert len(visual_meshes) == 10

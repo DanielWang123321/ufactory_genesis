@@ -1,4 +1,4 @@
-"""CPU-only unit tests for framework-agnostic RL protocol, manifest compatibility, and SB3 config resolution."""
+"""CPU-only unit tests for framework-agnostic RL protocol, checkpoint metadata compatibility, and SB3 config resolution."""
 
 from __future__ import annotations
 
@@ -17,14 +17,14 @@ from ufactory.training import (
     build_train_config,
     detect_checkpoint_framework,
     env_action_bounds,
-    load_checkpoint_manifest,
+    load_checkpoint_meta,
     load_training_config,
     load_training_recipe,
     normalize_framework_name,
     validate_batched_env,
     validate_checkpoint_artifacts,
     wrap_vec_env,
-    write_checkpoint_manifest,
+    write_checkpoint_meta,
     write_training_config,
 )
 from ufactory.training.env_protocol import resolve_action_bounds
@@ -160,7 +160,7 @@ def test_wrap_vec_env_rejects_unknown_framework_and_missing_optional_package(mon
         wrap_vec_env(env, "sb3")
 
 
-def test_checkpoint_manifest_legacy_compat_and_sb3_vec_normalize_verification(tmp_path: Path) -> None:
+def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.yaml"
     write_training_config(
         cfg_path,
@@ -175,21 +175,21 @@ def test_checkpoint_manifest_legacy_compat_and_sb3_vec_normalize_verification(tm
 
     rsl_ckpt = tmp_path / "model_0.pt"
     rsl_ckpt.write_bytes(b"rsl weights")
-    rsl_manifest_path = write_checkpoint_manifest(
+    rsl_meta_path = write_checkpoint_meta(
         rsl_ckpt,
         training_config=training_cfg,
         executor_action_contract="normalized_joint_position_delta",
     )
-    rsl_raw = json.loads(rsl_manifest_path.read_text(encoding="utf-8"))
+    rsl_raw = json.loads(rsl_meta_path.read_text(encoding="utf-8"))
     assert "framework" not in rsl_raw
-    assert load_checkpoint_manifest(rsl_manifest_path).framework == "rsl_rl"
+    assert load_checkpoint_meta(rsl_meta_path).framework == "rsl_rl"
     assert detect_checkpoint_framework(rsl_ckpt, cfg_path) == "rsl_rl"
 
     sb3_ckpt = tmp_path / "model_0.zip"
     sb3_ckpt.write_bytes(b"sb3 zip archive")
     vec_norm = tmp_path / "model_0.vec_normalize.json"
     vec_norm.write_text('{"format_version": 1}', encoding="utf-8")
-    sb3_manifest_path = write_checkpoint_manifest(
+    sb3_meta_path = write_checkpoint_meta(
         sb3_ckpt,
         training_config=training_cfg,
         executor_action_contract="normalized_joint_position_delta",
@@ -197,10 +197,10 @@ def test_checkpoint_manifest_legacy_compat_and_sb3_vec_normalize_verification(tm
         algorithm="PPO",
         vec_normalize_path=vec_norm,
     )
-    sb3_manifest = load_checkpoint_manifest(sb3_manifest_path)
-    assert sb3_manifest.framework == "sb3"
-    assert sb3_manifest.algorithm == "PPO"
-    assert sb3_manifest.vec_normalize_file == vec_norm.name
+    sb3_meta = load_checkpoint_meta(sb3_meta_path)
+    assert sb3_meta.framework == "sb3"
+    assert sb3_meta.algorithm == "PPO"
+    assert sb3_meta.vec_normalize_file == vec_norm.name
     assert detect_checkpoint_framework(sb3_ckpt, cfg_path) == "sb3"
 
     validated_cfg, _ = validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")

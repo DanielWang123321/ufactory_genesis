@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_runtime_config
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
 
@@ -13,7 +13,10 @@ def collision_backend() -> tuple[object, MujocoCollisionBackend]:
     pytest.importorskip("mujoco")
     config = load_runtime_config("xarm6", task="packaging_showcase")
     urdf = resolve_robot_urdf(
-        config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=RepositoryAssetStore.discover()
+        config.robot.key,
+        config.robot.urdf,
+        assets_dir=config.robot.assets_dir,
+        locator=RepositoryAssetLocator.discover(),
     )
     backend = MujocoCollisionBackend(
         urdf,
@@ -34,7 +37,10 @@ def test_margin_query_matches_exact_unsafe_pairs_and_restores_pair_margins(colli
     q = np.asarray(config.arm.default_qpos_rad, dtype=np.float64)
     margin = float(config.safety.min_collision_distance_m)
     urdf = resolve_robot_urdf(
-        config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=RepositoryAssetStore.discover()
+        config.robot.key,
+        config.robot.urdf,
+        assets_dir=config.robot.assets_dir,
+        locator=RepositoryAssetLocator.discover(),
     )
     link6_pos, _ = backend.body_pose_in_base("link6", q, gripper_drive=config.gripper.open_drive)
     # Place three probes around link6: penetrating, within margin (0 < d < margin), and beyond margin + 1 mm.

@@ -1,4 +1,4 @@
-# Enforce LF line endings for tracked text and manifest-hashed assets so
+# Enforce LF line endings for tracked text and index-hashed assets so
 # Windows checkouts with core.autocrlf=true match Linux/wheel SHA-256 digests.
 * text=auto
 

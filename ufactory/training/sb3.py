@@ -21,9 +21,9 @@ from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices, VecEnvO
 
 from ufactory.training.artifacts import (
     ArtifactError,
-    CheckpointManifest,
+    CheckpointMeta,
     validate_checkpoint_artifacts,
-    write_checkpoint_manifest,
+    write_checkpoint_meta,
 )
 from ufactory.training.env_protocol import (
     SB3_ALGORITHMS,
@@ -533,7 +533,7 @@ def save_sb3_checkpoint(
     vec_normalize: VecNormalize | None = None,
     algorithm: str | None = None,
 ) -> Path:
-    """Save an SB3 ``.zip`` model, optional JSON ``VecNormalize`` stats, and integrity manifest."""
+    """Save an SB3 ``.zip`` model, optional JSON ``VecNormalize`` stats, and integrity metadata."""
 
     checkpoint = Path(checkpoint_path)
     if checkpoint.suffix.lower() != ".zip":
@@ -562,7 +562,7 @@ def save_sb3_checkpoint(
     vec_norm_path: Path | None = None
     if vec_normalize is not None:
         vec_norm_path = save_vec_normalize_stats(vec_normalize, checkpoint.with_suffix(".vec_normalize.json"))
-    write_checkpoint_manifest(
+    write_checkpoint_meta(
         checkpoint,
         training_config=training_config,
         executor_action_contract=executor_action_contract,
@@ -576,7 +576,7 @@ def save_sb3_checkpoint(
 def validate_and_load_sb3_checkpoint(
     checkpoint_path: str | Path,
     config_path: str | Path,
-    manifest_path: str | Path | None = None,
+    meta_path: str | Path | None = None,
     *,
     env: Any = None,
     device: Any = "cpu",
@@ -586,15 +586,15 @@ def validate_and_load_sb3_checkpoint(
     expected_runtime_env: Mapping[str, Any] | None = None,
     expected_action_contract: str | None = None,
     runtime_env_keys: Sequence[str] | None = None,
-    task_validator: Callable[[Mapping[str, Any], CheckpointManifest], None] | None = None,
-) -> tuple[BaseAlgorithm, dict[str, Any] | None, dict[str, Any], CheckpointManifest]:
-    """Validate manifest, config, zip, and VecNormalize hashes strictly BEFORE loading SB3 weights."""
+    task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
+) -> tuple[BaseAlgorithm, dict[str, Any] | None, dict[str, Any], CheckpointMeta]:
+    """Validate metadata, config, zip, and VecNormalize hashes strictly BEFORE loading SB3 weights."""
 
     checkpoint = Path(checkpoint_path)
-    config, manifest = validate_checkpoint_artifacts(
+    config, meta = validate_checkpoint_artifacts(
         checkpoint,
         config_path,
-        manifest_path,
+        meta_path,
         expected_task=expected_task,
         expected_robot_key=expected_robot_key,
         expected_runtime_config_sha256=expected_runtime_config_sha256,
@@ -604,26 +604,22 @@ def validate_and_load_sb3_checkpoint(
         runtime_env_keys=runtime_env_keys,
         task_validator=task_validator,
     )
-    manifest_algo = (
-        manifest.algorithm.strip().upper()
-        if isinstance(manifest.algorithm, str) and manifest.algorithm.strip()
-        else None
-    )
+    meta_algo = meta.algorithm.strip().upper() if isinstance(meta.algorithm, str) and meta.algorithm.strip() else None
     raw_cfg_algo = config["train"].get("algorithm")
     cfg_algo = raw_cfg_algo.strip().upper() if isinstance(raw_cfg_algo, str) and raw_cfg_algo.strip() else None
-    if manifest_algo is not None and cfg_algo is not None and manifest_algo != cfg_algo:
+    if meta_algo is not None and cfg_algo is not None and meta_algo != cfg_algo:
         raise ArtifactError(
-            f"SB3 checkpoint algorithm mismatch between manifest ({manifest_algo!r}) and config ({cfg_algo!r})"
+            f"SB3 checkpoint algorithm mismatch between metadata ({meta_algo!r}) and config ({cfg_algo!r})"
         )
-    algo_name = manifest_algo or cfg_algo or "PPO"
+    algo_name = meta_algo or cfg_algo or "PPO"
     algo_cls = resolve_sb3_algorithm(algo_name)
     vec_stats: dict[str, Any] | None = None
-    if manifest.vec_normalize_file is not None:
-        vec_stats = load_vec_normalize_stats(checkpoint.parent / manifest.vec_normalize_file)
+    if meta.vec_normalize_file is not None:
+        vec_stats = load_vec_normalize_stats(checkpoint.parent / meta.vec_normalize_file)
     model = algo_cls.load(checkpoint, env=env, device=device)
     if vec_stats is not None and isinstance(env, VecNormalize):
         apply_vec_normalize_stats(env, vec_stats)
-    return model, vec_stats, config, manifest
+    return model, vec_stats, config, meta
 
 
 def _resolve_sb3_activation(policy_spec: Mapping[str, Any]) -> type[torch.nn.Module]:
@@ -832,7 +828,7 @@ def _scalar_metric(value: Any) -> float | None:
 
 
 class ArtifactCheckpointCallback(BaseCallback):
-    """Write ``training_metrics.jsonl`` and manifest-verified ``model_<it>.zip`` per training iteration."""
+    """Write ``training_metrics.jsonl`` and metadata-verified ``model_<it>.zip`` per training iteration."""
 
     def __init__(
         self,

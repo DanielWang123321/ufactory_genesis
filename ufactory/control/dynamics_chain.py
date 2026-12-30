@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config.assets import AssetStore
+from ufactory.config.assets import AssetLocator
 from ufactory.config.loader import load_arm_dynamics_spec
 from ufactory.config.models import DYNAMICS_PROFILE_RAW, VALID_DYNAMICS_PROFILES
 from ufactory.control.kinematics_chain import CalibratedKinematicsChain
@@ -199,13 +199,13 @@ def _resolve_electromechanical_params(
     *,
     dynamics_profile: str,
     dynamics_calibration: Any | None,
-    asset_store: AssetStore | None,
+    asset_locator: AssetLocator | None,
 ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray | None]:
     if dynamics_profile not in VALID_DYNAMICS_PROFILES:
         raise ValueError(f"unknown dynamics_profile: {dynamics_profile!r}; expected one of {VALID_DYNAMICS_PROFILES}")
     zeros: FloatArray = np.zeros(dof, dtype=np.float64)
     try:
-        loaded = load_arm_dynamics_spec(robot_key, asset_store=asset_store)
+        loaded = load_arm_dynamics_spec(robot_key, asset_locator=asset_locator)
     except (KeyError, ValueError):
         loaded = None
     if loaded is None:
@@ -602,7 +602,7 @@ class ArmDynamicsChain:
         effort_limits: Sequence[float] | FloatArray | None = None,
         tcp_load: TcpLoad | None = None,
         gravity_direction: Sequence[float] | FloatArray = DEFAULT_GRAVITY_DIRECTION,
-        asset_store: AssetStore | None = None,
+        asset_locator: AssetLocator | None = None,
     ) -> ArmDynamicsChain:
         """Build an :class:`ArmDynamicsChain` directly from any URDF and joint name sequence."""
 
@@ -617,7 +617,7 @@ class ArmDynamicsChain:
             effort_limits=effort_limits,
             tcp_load=tcp_load,
             gravity_direction=gravity_direction,
-            asset_store=asset_store,
+            asset_locator=asset_locator,
         )
 
 
@@ -630,7 +630,7 @@ def load_dynamics_chain(
     effort_limits: Sequence[float] | FloatArray | None = None,
     tcp_load: TcpLoad | None = None,
     gravity_direction: Sequence[float] | FloatArray = DEFAULT_GRAVITY_DIRECTION,
-    asset_store: AssetStore | None = None,
+    asset_locator: AssetLocator | None = None,
 ) -> ArmDynamicsChain:
     """Parse URDF inertias and electromechanical parameters onto ``chain``."""
 
@@ -706,7 +706,7 @@ def load_dynamics_chain(
         chain.dof,
         dynamics_profile=dynamics_profile,
         dynamics_calibration=dynamics_calibration,
-        asset_store=asset_store,
+        asset_locator=asset_locator,
     )
     g_dir = _normalize_gravity_direction(gravity_direction)
     g_vec: FloatArray = np.asarray(g_dir * STANDARD_GRAVITY_M_S2, dtype=np.float64)

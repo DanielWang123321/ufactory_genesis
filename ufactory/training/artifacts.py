@@ -1,4 +1,4 @@
-"""Strict YAML configuration and integrity manifests for RL checkpoints."""
+"""Strict YAML configuration and integrity metadata for RL checkpoints."""
 
 from __future__ import annotations
 
@@ -219,7 +219,7 @@ def load_training_config(path: str | Path) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
-class CheckpointManifest:
+class CheckpointMeta:
     format_version: int
     task: str
     robot_key: str
@@ -237,7 +237,7 @@ class CheckpointManifest:
     vec_normalize_sha256: str | None = None
 
 
-_REQUIRED_MANIFEST_FIELDS = frozenset(
+_REQUIRED_META_FIELDS = frozenset(
     {
         "format_version",
         "task",
@@ -252,7 +252,7 @@ _REQUIRED_MANIFEST_FIELDS = frozenset(
         "checkpoint_file",
     }
 )
-_OPTIONAL_MANIFEST_FIELDS = frozenset(
+_OPTIONAL_META_FIELDS = frozenset(
     {
         "framework",
         "algorithm",
@@ -312,7 +312,7 @@ def _resolve_robot_dof(training_config: Mapping[str, Any]) -> int:
     )
 
 
-def write_checkpoint_manifest(
+def write_checkpoint_meta(
     checkpoint_path: str | Path,
     *,
     training_config: Mapping[str, Any],
@@ -338,7 +338,7 @@ def write_checkpoint_manifest(
         vec_norm_sha = _file_sha256(vec_norm)
 
     env = training_config["env"]
-    manifest = CheckpointManifest(
+    meta = CheckpointMeta(
         format_version=1,
         task=str(training_config["task"]),
         robot_key=str(training_config["robot_key"]),
@@ -355,15 +355,15 @@ def write_checkpoint_manifest(
         vec_normalize_file=vec_norm_file,
         vec_normalize_sha256=vec_norm_sha,
     )
-    payload = asdict(manifest)
+    payload = asdict(meta)
     if selected_framework == "rsl_rl" and algorithm is None and vec_norm_file is None:
-        for key in _OPTIONAL_MANIFEST_FIELDS:
+        for key in _OPTIONAL_META_FIELDS:
             payload.pop(key, None)
     else:
         for key in ("algorithm", "vec_normalize_file", "vec_normalize_sha256"):
             if payload[key] is None:
                 payload.pop(key, None)
-    target = Path(output_path) if output_path is not None else checkpoint.with_suffix(".checkpoint_manifest.json")
+    target = Path(output_path) if output_path is not None else checkpoint.with_suffix(".checkpoint_meta.json")
     target.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return target
 
@@ -384,7 +384,7 @@ def write_checkpoint_index(
             {
                 "file": checkpoint.name,
                 "sha256": _file_sha256(checkpoint),
-                "manifest": checkpoint.with_suffix(".checkpoint_manifest.json").name,
+                "meta_file": checkpoint.with_suffix(".checkpoint_meta.json").name,
             }
             for checkpoint in checkpoints
         ],
@@ -396,45 +396,42 @@ def write_checkpoint_index(
     return target
 
 
-def load_checkpoint_manifest(path: str | Path) -> CheckpointManifest:
+def load_checkpoint_meta(path: str | Path) -> CheckpointMeta:
     source = Path(path)
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ArtifactError(f"cannot read checkpoint manifest {source}: {exc}") from exc
-    allowed = _REQUIRED_MANIFEST_FIELDS | _OPTIONAL_MANIFEST_FIELDS
-    if not isinstance(data, dict) or not _REQUIRED_MANIFEST_FIELDS.issubset(data) or not set(data).issubset(allowed):
+        raise ArtifactError(f"cannot read checkpoint metadata {source}: {exc}") from exc
+    allowed = _REQUIRED_META_FIELDS | _OPTIONAL_META_FIELDS
+    if not isinstance(data, dict) or not _REQUIRED_META_FIELDS.issubset(data) or not set(data).issubset(allowed):
         raise ArtifactError(
-            f"checkpoint manifest missing required or containing unknown fields: {sorted(data) if isinstance(data, dict) else type(data).__name__}"
+            f"checkpoint metadata missing required or containing unknown fields: {sorted(data) if isinstance(data, dict) else type(data).__name__}"
         )
-    manifest = CheckpointManifest(**data)
-    if manifest.format_version != 1 or len(manifest.checkpoint_sha256) != 64:
-        raise ArtifactError("invalid checkpoint manifest format or hash")
-    if manifest.framework not in SUPPORTED_FRAMEWORKS:
-        raise ArtifactError(f"unsupported framework in checkpoint manifest: {manifest.framework!r}")
-    if (manifest.vec_normalize_file is None) != (manifest.vec_normalize_sha256 is None):
-        raise ArtifactError("checkpoint manifest vec_normalize_file and vec_normalize_sha256 must appear together")
-    if manifest.vec_normalize_file is not None:
-        assert manifest.vec_normalize_sha256 is not None
-        if (
-            Path(manifest.vec_normalize_file).name != manifest.vec_normalize_file
-            or len(manifest.vec_normalize_sha256) != 64
-        ):
-            raise ArtifactError("invalid VecNormalize manifest reference or hash")
-    return manifest
+    meta = CheckpointMeta(**data)
+    if meta.format_version != 1 or len(meta.checkpoint_sha256) != 64:
+        raise ArtifactError("invalid checkpoint metadata format or hash")
+    if meta.framework not in SUPPORTED_FRAMEWORKS:
+        raise ArtifactError(f"unsupported framework in checkpoint metadata: {meta.framework!r}")
+    if (meta.vec_normalize_file is None) != (meta.vec_normalize_sha256 is None):
+        raise ArtifactError("checkpoint metadata vec_normalize_file and vec_normalize_sha256 must appear together")
+    if meta.vec_normalize_file is not None:
+        assert meta.vec_normalize_sha256 is not None
+        if Path(meta.vec_normalize_file).name != meta.vec_normalize_file or len(meta.vec_normalize_sha256) != 64:
+            raise ArtifactError("invalid VecNormalize metadata reference or hash")
+    return meta
 
 
 def detect_checkpoint_framework(
     checkpoint_path: str | Path,
     config_path: str | Path | None = None,
-    manifest_path: str | Path | None = None,
+    meta_path: str | Path | None = None,
 ) -> str:
     """Detect whether a checkpoint belongs to ``rsl_rl`` or ``sb3``."""
 
     checkpoint = Path(checkpoint_path)
-    manifest = Path(manifest_path) if manifest_path is not None else checkpoint.with_suffix(".checkpoint_manifest.json")
-    if manifest.is_file():
-        return load_checkpoint_manifest(manifest).framework
+    meta_file = Path(meta_path) if meta_path is not None else checkpoint.with_suffix(".checkpoint_meta.json")
+    if meta_file.is_file():
+        return load_checkpoint_meta(meta_file).framework
     resolved_config = Path(config_path) if config_path is not None else checkpoint.parent / "config.yaml"
     if resolved_config.is_file():
         try:
@@ -456,7 +453,7 @@ def detect_checkpoint_framework(
 def validate_checkpoint_artifacts(
     checkpoint_path: str | Path,
     config_path: str | Path,
-    manifest_path: str | Path | None = None,
+    meta_path: str | Path | None = None,
     *,
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
@@ -465,38 +462,38 @@ def validate_checkpoint_artifacts(
     expected_framework: str | None = None,
     expected_action_contract: str | None = None,
     runtime_env_keys: Sequence[str] | None = None,
-    task_validator: Callable[[Mapping[str, Any], CheckpointManifest], None] | None = None,
-) -> tuple[dict[str, Any], CheckpointManifest]:
+    task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
+) -> tuple[dict[str, Any], CheckpointMeta]:
     checkpoint = Path(checkpoint_path)
     config = load_training_config(config_path)
-    path = Path(manifest_path) if manifest_path else checkpoint.with_suffix(".checkpoint_manifest.json")
-    manifest = load_checkpoint_manifest(path)
+    path = Path(meta_path) if meta_path else checkpoint.with_suffix(".checkpoint_meta.json")
+    meta = load_checkpoint_meta(path)
     failures: list[str] = []
-    if _file_sha256(checkpoint) != manifest.checkpoint_sha256:
+    if _file_sha256(checkpoint) != meta.checkpoint_sha256:
         failures.append("checkpoint hash")
-    if config["config_sha256"] != manifest.config_sha256:
+    if config["config_sha256"] != meta.config_sha256:
         failures.append("config hash")
-    if manifest.checkpoint_file != checkpoint.name:
+    if meta.checkpoint_file != checkpoint.name:
         failures.append("checkpoint filename")
-    if expected_framework is not None and manifest.framework != normalize_framework_name(expected_framework):
+    if expected_framework is not None and meta.framework != normalize_framework_name(expected_framework):
         failures.append("framework")
-    if expected_action_contract is not None and manifest.executor_action_contract != str(expected_action_contract):
+    if expected_action_contract is not None and meta.executor_action_contract != str(expected_action_contract):
         failures.append("executor action contract")
-    if manifest.vec_normalize_file is not None:
-        vec_path = checkpoint.parent / manifest.vec_normalize_file
+    if meta.vec_normalize_file is not None:
+        vec_path = checkpoint.parent / meta.vec_normalize_file
         if not vec_path.is_file():
             failures.append("vec_normalize file")
-        elif _file_sha256(vec_path) != manifest.vec_normalize_sha256:
+        elif _file_sha256(vec_path) != meta.vec_normalize_sha256:
             failures.append("vec_normalize hash")
-    if expected_task is not None and manifest.task != expected_task:
+    if expected_task is not None and meta.task != expected_task:
         failures.append("task")
-    if expected_robot_key is not None and manifest.robot_key != expected_robot_key:
+    if expected_robot_key is not None and meta.robot_key != expected_robot_key:
         failures.append("robot")
     env = config["env"]
     if failures:
         raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
     if task_validator is not None:
-        task_validator(config, manifest)
+        task_validator(config, meta)
     if expected_runtime_config_sha256 is not None and env.get("runtime_config_sha256") != str(
         expected_runtime_config_sha256
     ):
@@ -508,20 +505,20 @@ def validate_checkpoint_artifacts(
         mismatched_keys = [key for key in keys if saved_contract.get(key) != expected_contract.get(key)]
         if mismatched_keys:
             failures.append(f"runtime config body ({', '.join(mismatched_keys)})")
-    if int(env["num_obs"]) != manifest.observation_dim or int(env["num_actions"]) != manifest.action_dim:
+    if int(env["num_obs"]) != meta.observation_dim or int(env["num_actions"]) != meta.action_dim:
         failures.append("observation/action dimensions")
     expected_dof = _resolve_robot_dof(config)
-    if manifest.dof != expected_dof:
+    if meta.dof != expected_dof:
         failures.append("robot dof")
     if failures:
         raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
-    return config, manifest
+    return config, meta
 
 
 def validate_and_load_rsl_checkpoint(
     checkpoint_path: str | Path,
     config_path: str | Path,
-    manifest_path: str | Path | None = None,
+    meta_path: str | Path | None = None,
     *,
     map_location: Any = "cpu",
     expected_task: str | None = None,
@@ -530,8 +527,8 @@ def validate_and_load_rsl_checkpoint(
     expected_runtime_env: Mapping[str, Any] | None = None,
     expected_action_contract: str | None = None,
     runtime_env_keys: Sequence[str] | None = None,
-    task_validator: Callable[[Mapping[str, Any], CheckpointManifest], None] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any], CheckpointManifest]:
+    task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], CheckpointMeta]:
     """Validate a complete artifact bundle before safely loading RSL-RL weights.
 
     PyTorch's ``weights_only`` loader rejects arbitrary pickle globals.  Integrity
@@ -539,10 +536,10 @@ def validate_and_load_rsl_checkpoint(
     PyTorch to deserialize an unverified checkpoint.
     """
 
-    config, manifest = validate_checkpoint_artifacts(
+    config, meta = validate_checkpoint_artifacts(
         checkpoint_path,
         config_path,
-        manifest_path,
+        meta_path,
         expected_task=expected_task,
         expected_robot_key=expected_robot_key,
         expected_runtime_config_sha256=expected_runtime_config_sha256,
@@ -568,4 +565,4 @@ def validate_and_load_rsl_checkpoint(
     missing = sorted(required - set(checkpoint))
     if missing:
         raise ArtifactError(f"RSL-RL checkpoint is missing fields: {missing}")
-    return checkpoint, config, manifest
+    return checkpoint, config, meta

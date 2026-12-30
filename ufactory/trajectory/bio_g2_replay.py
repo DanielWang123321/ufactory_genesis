@@ -257,8 +257,8 @@ def build_combo_model(robot: str = "xarm6", *, ft_sensor: str | None = None) -> 
 
 def build_xarm6_combo_model() -> dict:
     """Compatibility entry for the original xArm6 model metadata."""
-    manifest = build_combo_model("xarm6")
-    return manifest | {"xarm6_bio_glb_urdf_sha256": manifest["combo_urdf_sha256"]}
+    model_info = build_combo_model("xarm6")
+    return model_info | {"xarm6_bio_glb_urdf_sha256": model_info["combo_urdf_sha256"]}
 
 
 def smooth_step(alpha: float) -> float:
@@ -1759,12 +1759,12 @@ def run_bio_g2_pick_place(
 
     started = time.perf_counter()
     frames = BioG2TaskFrames.load(robot, ft_sensor=resolved_ft_sensor)
-    manifest = (
+    model_info = (
         build_combo_model(robot)
         if resolved_ft_sensor is None
         else build_combo_model(robot, ft_sensor=resolved_ft_sensor)
     )
-    plate_manifest = build_microplate()
+    plate_info = build_microplate()
     sim_kwargs: dict[str, Any] = {
         "robot": robot,
         "backend": backend,
@@ -1912,8 +1912,8 @@ def run_bio_g2_pick_place(
             "realtime_factor": len(rows) * DT / max(loop_wall_s, 1e-9),
             "failure": failure,
             "failure_details": failure_details,
-            "combo_model": manifest,
-            "microplate": plate_manifest,
+            "combo_model": model_info,
+            "microplate": plate_info,
             "max_ik_position_error_mm": sim.max_ik_position_error_m * 1000.0,
             "max_ik_rotation_error_rad": sim.max_ik_rotation_error_rad,
             "servo_parameters": asdict(sim.parameters),

@@ -255,8 +255,8 @@ def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
         row = json.loads(line)
         assert {"iteration", "action_std", "loss", "episode"} <= set(row)
     assert (rsl_dir / "model_1.pt").is_file()
-    assert (rsl_dir / "model_1.checkpoint_manifest.json").is_file()
-    saved, _loaded_cfg, _manifest = validate_and_load_rsl_checkpoint(rsl_dir / "model_1.pt", rsl_cfg_path)
+    assert (rsl_dir / "model_1.checkpoint_meta.json").is_file()
+    saved, _loaded_cfg, _meta = validate_and_load_rsl_checkpoint(rsl_dir / "model_1.pt", rsl_cfg_path)
     assert "episode_length_buf" in saved["infos"]["ufactory_env_state"]
     actor = rsl_rl_inference_policy(runner.get_inference_policy(device="cpu"))
     act = actor(env.get_observations())
@@ -374,11 +374,11 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     assert action.shape == (4, 3)
     assert float(vec_norm.obs_rms.count) == count_before
 
-    # Reload via manifest + JSON VecNormalize
+    # Reload via checkpoint metadata + JSON VecNormalize
     restored_env = VecNormalize(
         Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3)), norm_obs=True, norm_reward=False
     )
-    restored_model, restored_stats, _cfg, manifest = validate_and_load_sb3_checkpoint(
+    restored_model, restored_stats, _cfg, meta = validate_and_load_sb3_checkpoint(
         ckpt_zip,
         tmp_path / "config_ppo.yaml",
         env=restored_env,
@@ -386,7 +386,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
         expected_task="reach",
         expected_robot_key="xarm6_1305",
     )
-    assert manifest.framework == "sb3"
+    assert meta.framework == "sb3"
     assert restored_stats is not None
     # validate_and_load_sb3_checkpoint must automatically restore stats onto restored_env
     assert float(restored_env.obs_rms.count) == pytest.approx(count_before)
@@ -573,18 +573,18 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     assert (run_dir / "model_0.zip").is_file()
     assert (run_dir / "model_1.zip").is_file()
     assert (run_dir / "model_1.vec_normalize.json").is_file()
-    manifest_1 = json.loads((run_dir / "model_1.checkpoint_manifest.json").read_text(encoding="utf-8"))
-    assert manifest_1["algorithm"] == "SAC"
+    meta_1 = json.loads((run_dir / "model_1.checkpoint_meta.json").read_text(encoding="utf-8"))
+    assert meta_1["algorithm"] == "SAC"
     with zipfile.ZipFile(run_dir / "model_1.zip") as zf:
         archive_data = json.loads(zf.read("data").decode("utf-8"))
     assert "buffer_size" in archive_data and "gae_lambda" not in archive_data
 
-    # Mismatched config vs manifest must fail BEFORE SAC.load() executes.
+    # Mismatched config vs metadata must fail BEFORE SAC.load() executes.
     mismatch_zip = run_dir / "mismatch.zip"
     mismatch_zip.write_bytes((run_dir / "model_1.zip").read_bytes())
-    from ufactory.training import write_checkpoint_manifest
+    from ufactory.training import write_checkpoint_meta
 
-    write_checkpoint_manifest(
+    write_checkpoint_meta(
         mismatch_zip,
         training_config=ppo_cfg,
         executor_action_contract="normalized_joint_position_delta",
@@ -593,10 +593,10 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     )
 
     def _forbidden_sac_load(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("SAC.load called despite manifest/config algorithm mismatch")
+        raise AssertionError("SAC.load called despite metadata/config algorithm mismatch")
 
     monkeypatch.setattr(SAC, "load", _forbidden_sac_load)
-    with pytest.raises(ArtifactError, match="algorithm mismatch between manifest"):
+    with pytest.raises(ArtifactError, match="algorithm mismatch between metadata"):
         validate_and_load_sb3_checkpoint(mismatch_zip, tmp_path / "config_ppo.yaml")
     monkeypatch.undo()
 
@@ -614,7 +614,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
         clip_obs=10.0,
         gamma=0.99,
     )
-    reloaded, restored_stats, _loaded_cfg, loaded_manifest = validate_and_load_sb3_checkpoint(
+    reloaded, restored_stats, _loaded_cfg, loaded_meta = validate_and_load_sb3_checkpoint(
         run_dir / "model_1.zip",
         tmp_path / "config_sac.yaml",
         env=resume_env,
@@ -623,7 +623,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
         expected_robot_key="xarm6_1305",
     )
     assert isinstance(reloaded, SAC)
-    assert loaded_manifest.algorithm == "SAC"
+    assert loaded_meta.algorithm == "SAC"
     assert restored_stats is not None
     resume_cb = ArtifactCheckpointCallback(
         log_dir=run_dir / "resumed",

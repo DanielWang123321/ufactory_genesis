@@ -9,9 +9,9 @@ import pytest
 
 from ufactory.config.assets import (
     AssetLayoutError,
-    PackageAssetStore,
-    RepositoryAssetStore,
-    discover_asset_store,
+    PackageAssetLocator,
+    RepositoryAssetLocator,
+    discover_asset_locator,
 )
 from ufactory.robots.assembly import AssemblyError, compose_robot_urdf
 from ufactory.robots.asset_root import (
@@ -21,55 +21,57 @@ from ufactory.robots.asset_root import (
 )
 
 
-def test_discover_asset_store_prefers_repository_checkout() -> None:
-    store = discover_asset_store()
-    assert isinstance(store, RepositoryAssetStore)
-    assert (store.root / "pyproject.toml").is_file()
-    assert store.assets_dir.is_dir()
-    manifest = store.validate_manifest()
-    assert manifest.get("format_version") == 1
+def test_discover_asset_locator_prefers_repository_checkout() -> None:
+    locator = discover_asset_locator()
+    assert isinstance(locator, RepositoryAssetLocator)
+    assert (locator.root / "pyproject.toml").is_file()
+    assert locator.assets_dir.is_dir()
+    asset_index = locator.validate_index()
+    assert asset_index.get("format_version") == 1
 
 
-def test_repository_discover_matches_discover_asset_store() -> None:
-    via_legacy = RepositoryAssetStore.discover()
-    via_shared = discover_asset_store()
-    assert isinstance(via_shared, RepositoryAssetStore)
+def test_repository_discover_matches_discover_asset_locator() -> None:
+    via_legacy = RepositoryAssetLocator.discover()
+    via_shared = discover_asset_locator()
+    assert isinstance(via_shared, RepositoryAssetLocator)
     assert via_legacy.root == via_shared.root
 
 
-def test_discover_asset_store_falls_back_to_package_store(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    repo = RepositoryAssetStore.discover()
+def test_discover_asset_locator_falls_back_to_package_locator(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    repo = RepositoryAssetLocator.discover()
     bundled = tmp_path / "_bundled"
     shutil.copytree(repo.root / "assets" / "configs", bundled / "assets" / "configs")
-    (bundled / "assets" / "manifest.json").write_text((repo.assets_dir / "manifest.json").read_text(encoding="utf-8"))
+    (bundled / "assets" / "asset_index.json").write_text(
+        (repo.assets_dir / "asset_index.json").read_text(encoding="utf-8")
+    )
 
-    monkeypatch.setattr(RepositoryAssetStore, "try_discover", classmethod(lambda cls, start=None: None))
-    monkeypatch.setattr(PackageAssetStore, "try_discover", classmethod(lambda cls: PackageAssetStore(root=bundled)))
+    monkeypatch.setattr(RepositoryAssetLocator, "try_discover", classmethod(lambda cls, start=None: None))
+    monkeypatch.setattr(PackageAssetLocator, "try_discover", classmethod(lambda cls: PackageAssetLocator(root=bundled)))
 
-    store = discover_asset_store()
-    assert isinstance(store, PackageAssetStore)
-    assert store.root == bundled
-    assert store.assets_dir == bundled / "assets"
-    assert store.require("assets/configs/runtime/motion/default.yaml").is_file()
+    locator = discover_asset_locator()
+    assert isinstance(locator, PackageAssetLocator)
+    assert locator.root == bundled
+    assert locator.assets_dir == bundled / "assets"
+    assert locator.require("assets/configs/runtime/motion/default.yaml").is_file()
     with pytest.raises(AssetLayoutError, match="repository-relative"):
-        store.require("../escape")
+        locator.require("../escape")
     with pytest.raises(AssetLayoutError, match="missing"):
-        store.require("assets/does_not_exist.yaml")
+        locator.require("assets/does_not_exist.yaml")
     with pytest.raises(AssetLayoutError, match="source repository"):
-        RepositoryAssetStore.discover()
+        RepositoryAssetLocator.discover()
 
 
-def test_discover_asset_store_fails_closed_without_backends(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(RepositoryAssetStore, "try_discover", classmethod(lambda cls, start=None: None))
-    monkeypatch.setattr(PackageAssetStore, "try_discover", classmethod(lambda cls: None))
+def test_discover_asset_locator_fails_closed_without_backends(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(RepositoryAssetLocator, "try_discover", classmethod(lambda cls, start=None: None))
+    monkeypatch.setattr(PackageAssetLocator, "try_discover", classmethod(lambda cls: None))
     with pytest.raises(AssetLayoutError, match="not found"):
-        discover_asset_store()
+        discover_asset_locator()
     with pytest.raises(AssetLayoutError, match="bundled package assets"):
-        PackageAssetStore.discover()
+        PackageAssetLocator.discover()
 
 
 def test_require_rejects_parent_and_absolute_paths(tmp_path: Path) -> None:
-    store = RepositoryAssetStore.discover()
+    locator = RepositoryAssetLocator.discover()
     for bad in (
         "../pyproject.toml",
         Path("/tmp/secret"),
@@ -80,7 +82,7 @@ def test_require_rejects_parent_and_absolute_paths(tmp_path: Path) -> None:
         "",
     ):
         with pytest.raises(AssetLayoutError, match="repository-relative"):
-            store.require(bad)
+            locator.require(bad)
 
     # Symlink inside root pointing outside root must also be rejected.
     outside = tmp_path / "outside.yaml"
@@ -92,9 +94,9 @@ def test_require_rejects_parent_and_absolute_paths(tmp_path: Path) -> None:
         escape_link.symlink_to(outside)
     except OSError:
         return
-    sandbox_store = RepositoryAssetStore(root=sandbox)
+    sandbox_locator = RepositoryAssetLocator(root=sandbox)
     with pytest.raises(AssetLayoutError, match="repository-relative"):
-        sandbox_store.require("assets/escape.yaml")
+        sandbox_locator.require("assets/escape.yaml")
 
 
 def test_default_user_cache_root_env_precedence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -109,7 +111,7 @@ def test_default_user_cache_root_env_precedence(monkeypatch: pytest.MonkeyPatch,
 
 
 def test_wheel_excluded_cameras_raise_clear_error(tmp_path: Path) -> None:
-    repo = RepositoryAssetStore.discover()
+    repo = RepositoryAssetLocator.discover()
     bundle = tmp_path / "bundle"
     shutil.copytree(repo.assets_dir / "urdf", bundle / "assets" / "urdf")
     for camera in WHEEL_EXCLUDED_CAMERAS:
@@ -125,13 +127,13 @@ def test_wheel_inside_host_project_prefers_bundled_assets_and_ignores_host_asset
     import ufactory.robots.asset_root as asset_root_mod
     from ufactory.config.loader import load_runtime_config
 
-    repo = RepositoryAssetStore.discover()
+    repo = RepositoryAssetLocator.discover()
 
-    # Host project has its own pyproject.toml and empty assets/ (even with a dummy manifest.json).
+    # Host project has its own pyproject.toml and empty assets/ (even with a dummy asset_index.json).
     host_proj = tmp_path / "host_project"
     (host_proj / "assets").mkdir(parents=True)
     (host_proj / "pyproject.toml").write_text('[project]\nname = "host-project"\n', encoding="utf-8")
-    (host_proj / "assets" / "manifest.json").write_text(
+    (host_proj / "assets" / "asset_index.json").write_text(
         '{"format_version": 1, "required_paths": []}\n', encoding="utf-8"
     )
 
@@ -144,8 +146,8 @@ def test_wheel_inside_host_project_prefers_bundled_assets_and_ignores_host_asset
     bundled = pkg_dir / "_bundled"
     shutil.copytree(repo.assets_dir / "configs", bundled / "assets" / "configs")
     shutil.copytree(repo.assets_dir / "urdf", bundled / "assets" / "urdf")
-    (bundled / "assets" / "manifest.json").write_text(
-        (repo.assets_dir / "manifest.json").read_text(encoding="utf-8"),
+    (bundled / "assets" / "asset_index.json").write_text(
+        (repo.assets_dir / "asset_index.json").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
 
@@ -155,20 +157,20 @@ def test_wheel_inside_host_project_prefers_bundled_assets_and_ignores_host_asset
     assert asset_root_mod.find_repository_root() is None
     assert asset_root_mod.discover_asset_root() == bundled
 
-    store = discover_asset_store()
-    assert isinstance(store, PackageAssetStore)
-    assert store.root == bundled
+    locator = discover_asset_locator()
+    assert isinstance(locator, PackageAssetLocator)
+    assert locator.root == bundled
     cfg = load_runtime_config("xarm6")
     assert cfg.robot.key == "xarm6_1305"
 
-    # Explicit start pointing at the real source checkout still discovers RepositoryAssetStore.
-    explicit_store = discover_asset_store(start=repo.root / "ufactory")
-    assert isinstance(explicit_store, RepositoryAssetStore)
-    assert explicit_store.root == repo.root
+    # Explicit start pointing at the real source checkout still discovers RepositoryAssetLocator.
+    explicit_locator = discover_asset_locator(start=repo.root / "ufactory")
+    assert isinstance(explicit_locator, RepositoryAssetLocator)
+    assert explicit_locator.root == repo.root
 
     # Even if _bundled is removed from site-packages, discovery must NOT hijack host_project/assets.
     shutil.rmtree(bundled)
     assert asset_root_mod.find_bundled_asset_root() is None
     assert asset_root_mod.find_repository_root() is None
     with pytest.raises(AssetLayoutError, match="not found"):
-        discover_asset_store()
+        discover_asset_locator()

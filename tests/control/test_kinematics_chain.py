@@ -79,14 +79,14 @@ def test_analytical_jacobian_matches_finite_difference_all_5_robots(robot: str) 
 @pytest.mark.parametrize("robot", ALL_ROBOTS)
 def test_pure_numpy_fk_and_jacobian_match_mujoco(robot: str) -> None:
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.config import RepositoryAssetStore
+    from ufactory.config import RepositoryAssetLocator
     from ufactory.robots.assembly import resolve_robot_urdf
     from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
 
     profile = get_robot_profile(robot)
-    store = RepositoryAssetStore.discover()
+    locator = RepositoryAssetLocator.discover()
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
-    urdf = resolve_robot_urdf(profile.key, profile.default_urdf, assets_dir=assets_rel, store=store)
+    urdf = resolve_robot_urdf(profile.key, profile.default_urdf, assets_dir=assets_rel, locator=locator)
     chain = CalibratedKinematicsChain.from_robot(robot, urdf_path=urdf)
 
     spec = mujoco.MjSpec.from_file(str(urdf))

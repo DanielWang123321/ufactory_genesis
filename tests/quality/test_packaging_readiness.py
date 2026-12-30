@@ -132,8 +132,8 @@ def test_microplate_routes_missing_prebuilt_to_user_cache(monkeypatch: pytest.Mo
 
     monkeypatch.setenv("UFACTORY_CACHE_DIR", str(tmp_path / "ucache"))
     # Prebuilt ASSET_DIR is read-only when complete.
-    manifest = microplate.build_microplate()
-    assert manifest["mass_kg"] == pytest.approx(microplate.PLATE_MASS_KG)
+    plate_info = microplate.build_microplate()
+    assert plate_info["mass_kg"] == pytest.approx(microplate.PLATE_MASS_KG)
 
     # When ASSET_DIR lacks prebuilt URDF/meshes, output falls back to user cache instead of ASSET_DIR.
     orig_exists = microplate._has_complete_assets
@@ -188,13 +188,13 @@ def test_packaging_metadata_and_vendor_cad_exclusions() -> None:
     assert (ROOT / "ufactory" / "py.typed").is_file()
     assert "py.typed" in pyproject["tool"]["setuptools"]["package-data"]["ufactory"]
 
-    manifest = json.loads((ROOT / "assets" / "manifest.json").read_text(encoding="utf-8"))
-    manifest_text = json.dumps(manifest)
+    asset_index = json.loads((ROOT / "assets" / "asset_index.json").read_text(encoding="utf-8"))
+    asset_index_text = json.dumps(asset_index)
     setup_text = (ROOT / "setup.py").read_text(encoding="utf-8")
     manifest_in_text = (ROOT / "MANIFEST.in").read_text(encoding="utf-8")
     assert "ufactory/py.typed" in manifest_in_text
     for camera in WHEEL_EXCLUDED_CAMERAS:
-        assert camera not in manifest_text
+        assert camera not in asset_index_text
         assert camera in setup_text
         assert camera in manifest_in_text
 
@@ -325,7 +325,7 @@ def test_sdist_excludes_nested_forbidden_asset_directories_and_user_calibrations
     shutil.copy2(ROOT / "ufactory" / "py.typed", src / "ufactory" / "py.typed")
 
     (src / "assets" / "urdf" / "robots").mkdir(parents=True)
-    shutil.copy2(ROOT / "assets" / "manifest.json", src / "assets" / "manifest.json")
+    shutil.copy2(ROOT / "assets" / "asset_index.json", src / "assets" / "asset_index.json")
     shutil.copy2(ROOT / "assets" / "urdf" / "robots" / "LICENSE", src / "assets" / "urdf" / "robots" / "LICENSE")
 
     # Insert synthetic forbidden nested artifacts that previously bypassed MANIFEST.in.

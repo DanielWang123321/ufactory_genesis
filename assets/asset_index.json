@@ -1,6 +1,6 @@
 {
   "format_version": 1,
-  "manifest_version": "0.4.1",
+  "index_version": "0.4.1",
   "required_paths": [
     "assets/configs/runtime/motion/default.yaml",
     "assets/configs/runtime/safety/default.yaml",

@@ -59,7 +59,7 @@ class AssemblyError(ValueError):
     """Raised for unknown parts, unsupported robot/end-effector pairs, or malformed references."""
 
 
-class _AssetStore(Protocol):
+class _AssetLocator(Protocol):
     @property
     def root(self) -> Path: ...
 
@@ -1357,11 +1357,11 @@ def resolve_robot_urdf(
     urdf: str,
     *,
     assets_dir: str | Path | None = None,
-    store: _AssetStore | None = None,
+    locator: _AssetLocator | None = None,
     ft_sensor: str | None = None,
 ) -> Path:
     """Resolve a configured URDF value: an assembly reference is composed, a file name is looked up."""
-    root = store.root if store is not None else PROJECT_ROOT
+    root = locator.root if locator is not None else PROJECT_ROOT
     ref = parse_assembly_ref(urdf)
     if ref is not None:
         if ft_sensor is not None and ref.ft_sensor != ft_sensor:
@@ -1381,8 +1381,8 @@ def resolve_robot_urdf(
     directory = Path(assets_dir) if assets_dir is not None else get_robot_profile(robot_key).assets_dir
     if ft_sensor is not None:
         visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
-        if store is not None and not directory.is_absolute():
-            store.require(directory / urdf)
+        if locator is not None and not directory.is_absolute():
+            locator.require(directory / urdf)
         return Path(
             compose_robot_urdf(
                 robot_key,
@@ -1392,8 +1392,8 @@ def resolve_robot_urdf(
                 root=root,
             )
         )
-    if store is not None and not directory.is_absolute():
-        return store.require(directory / urdf)
+    if locator is not None and not directory.is_absolute():
+        return locator.require(directory / urdf)
     path = (directory if directory.is_absolute() else root / directory) / urdf
     if not path.is_file():
         raise FileNotFoundError(path)
@@ -1405,7 +1405,7 @@ def validate_robot_urdf(
     urdf: str,
     *,
     assets_dir: str | Path,
-    store: _AssetStore,
+    locator: _AssetLocator,
     ft_sensor: str | None = None,
 ) -> None:
     """Validate a configured URDF value without composing (no files are written)."""
@@ -1413,16 +1413,16 @@ def validate_robot_urdf(
     if ref is None:
         if ft_sensor is not None:
             visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
-            store.require(Path(assets_dir) / urdf)
+            locator.require(Path(assets_dir) / urdf)
             validate_assembly(
                 robot_key,
                 None,
                 visual=visual,
                 ft_sensor=ft_sensor,
-                root=store.root,
+                root=locator.root,
             )
             return
-        store.require(Path(assets_dir) / urdf)
+        locator.require(Path(assets_dir) / urdf)
         return
     if ft_sensor is not None and ref.ft_sensor != ft_sensor:
         raise AssemblyError(f"ft_sensor {ft_sensor!r} conflicts with assembly urdf {urdf!r}")
@@ -1433,6 +1433,6 @@ def validate_robot_urdf(
         accessory=ref.accessory,
         mounting_plate=ref.mounting_plate,
         ft_sensor=ref.ft_sensor,
-        root=store.root,
+        root=locator.root,
         carrier=ref.carrier,
     )

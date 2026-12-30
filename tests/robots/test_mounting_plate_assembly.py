@@ -150,7 +150,7 @@ def test_parse_mounting_plate_refs_canonicalizes_and_rejects_malformed() -> None
     assert assembly_ref(None, mounting_plate=True) == "assembly:bare+mounting_plate"
 
 
-def test_path_helpers_and_asset_store_support_mounting_plates(tmp_path: Path) -> None:
+def test_path_helpers_and_asset_locator_support_mounting_plates(tmp_path: Path) -> None:
     assert robot_urdf("xarm6", "assembly:bare+mounting_plate") == compose_robot_urdf("xarm6", None, mounting_plate=True)
     assert robot_urdf("lite6", "assembly:lite6_gripper+d435+mounting_plate:stl") == compose_robot_urdf(
         "lite6", "lite6_gripper", accessory="d435", mounting_plate=True, visual="stl"
@@ -160,13 +160,13 @@ def test_path_helpers_and_asset_store_support_mounting_plates(tmp_path: Path) ->
         "xarm6", with_gripper_g2=True, accessory="d435", mounting_plate=True
     ) == compose_robot_urdf("xarm6", "gripper_g2", accessory="d435", mounting_plate=True)
 
-    from ufactory.config import RepositoryAssetStore
+    from ufactory.config import RepositoryAssetLocator
 
-    store = RepositoryAssetStore(PROJECT_ROOT)
+    locator = RepositoryAssetLocator(PROJECT_ROOT)
     validate_robot_urdf(
-        "xarm6_1305", "assembly:gripper_g2+mounting_plate", assets_dir="assets/urdf/robots/xarm6", store=store
+        "xarm6_1305", "assembly:gripper_g2+mounting_plate", assets_dir="assets/urdf/robots/xarm6", locator=locator
     )
-    resolved = resolve_robot_urdf("lite6", "assembly:bare+mounting_plate", store=store)
+    resolved = resolve_robot_urdf("lite6", "assembly:bare+mounting_plate", locator=locator)
     assert resolved == Path(compose_robot_urdf("lite6", None, mounting_plate=True))
 
 

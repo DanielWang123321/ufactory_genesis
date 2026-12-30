@@ -293,7 +293,7 @@ def build_calibrated_urdf(
         pass
     tree.write(str(output_path), encoding="utf-8", xml_declaration=False)
     output_sha256 = _sha256(output_path)
-    manifest = {
+    meta = {
         "format_version": 1,
         "base_urdf": str(base),
         "base_urdf_sha256": _sha256(base),
@@ -301,8 +301,8 @@ def build_calibrated_urdf(
         "output_urdf": str(output_path),
         "output_urdf_sha256": output_sha256,
     }
-    output_path.with_suffix(output_path.suffix + ".manifest.json").write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    output_path.with_suffix(output_path.suffix + ".meta.json").write_text(
+        json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     return str(output_path)
 

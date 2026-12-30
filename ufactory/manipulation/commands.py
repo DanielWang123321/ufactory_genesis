@@ -14,7 +14,7 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
-from ufactory.config import discover_asset_store
+from ufactory.config import discover_asset_locator
 from ufactory.config.models import DYNAMICS_PROFILE_RAW
 from ufactory.control import ArmController
 from ufactory.control.kinematics_chain import (
@@ -267,12 +267,12 @@ def model_and_hashes(
     base_urdf: Path | None = None,
 ) -> tuple[Path, str, str]:
     if base_urdf is None:
-        store = discover_asset_store()
+        locator = discover_asset_locator()
         base = resolve_robot_urdf(
             config.robot.key,
             config.robot.urdf,
             assets_dir=config.robot.assets_dir,
-            store=store,
+            locator=locator,
             ft_sensor=getattr(config.robot, "ft_sensor", None),
         )
     else:

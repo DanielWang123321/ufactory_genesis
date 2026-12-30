@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ufactory.config import RepositoryAssetStore
+from ufactory.config import RepositoryAssetLocator
 from ufactory.robots import assembly
 from ufactory.robots.assembly import (
     AssemblyError,
@@ -177,13 +177,13 @@ def test_assembly_ref_round_trip_and_validation() -> None:
     with pytest.raises(AssemblyError, match="camera_stand does not fit with bio_gripper_g2"):
         compose_robot_urdf("xarm6_1305", "bio_gripper_g2", accessory="camera_stand", ft_sensor="ft_sensor_ai1500")
 
-    # Resolving via paths & assembly store works without error.
-    store = RepositoryAssetStore.discover(PROJECT_ROOT)
+    # Resolving via paths & assembly locator works without error.
+    locator = RepositoryAssetLocator.discover(PROJECT_ROOT)
     validate_robot_urdf(
         "xarm6_1305",
         "assembly:gripper_g2+ft_sensor_ai1500+d435",
         assets_dir=URDF_ROOT / "robots" / "xarm6",
-        store=store,
+        locator=locator,
     )
     resolved = resolve_robot_urdf("xarm6_1305", "assembly:bare+ft_sensor_ai1500")
     assert resolved.is_file()
@@ -448,11 +448,11 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
 
 
 def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
-    from ufactory.config import ConfigError, discover_asset_store, load_runtime_config
+    from ufactory.config import ConfigError, discover_asset_locator, load_runtime_config
     from ufactory.manipulation.commands import model_and_hashes
     from ufactory.trajectory.trajectory_check import create_safety_gate
 
-    store = discover_asset_store()
+    locator = discover_asset_locator()
     profile = get_robot_profile("xarm6_1305")
 
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT)
@@ -461,7 +461,7 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
         profile.key,
         profile.default_urdf,
         assets_dir=assets_rel,
-        store=store,
+        locator=locator,
         ft_sensor="ft_sensor_ai1500",
     )
     assert str(stl_resolved) == compose_robot_urdf(profile.key, None, visual="stl", ft_sensor="ft_sensor_ai1500")
@@ -477,11 +477,11 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
         profile.key,
         profile.default_urdf,
         assets_dir=assets_rel,
-        store=store,
+        locator=locator,
         ft_sensor="ft_sensor_ai1500",
     )
     with pytest.raises(AssemblyError, match="conflicts with assembly urdf"):
-        resolve_robot_urdf(profile.key, "assembly:gripper_g2", store=store, ft_sensor="ft_sensor_ai1500")
+        resolve_robot_urdf(profile.key, "assembly:gripper_g2", locator=locator, ft_sensor="ft_sensor_ai1500")
     with pytest.raises(AssemblyError, match="conflicts with assembly urdf"):
         robot_urdf(profile.key, "assembly:gripper_g2", ft_sensor="ft_sensor_ai1500")
     with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
@@ -492,7 +492,7 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
     custom_file = tmp_path / "custom_static.urdf"
     custom_file.write_text("<robot name='custom'/>\n", encoding="utf-8")
 
-    class _TmpStore:
+    class _TmpLocator:
         root = tmp_path
 
         def require(self, rel: str | Path) -> Path:
@@ -503,7 +503,7 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
             profile.key,
             "custom_static.urdf",
             assets_dir=Path("."),
-            store=_TmpStore(),
+            locator=_TmpLocator(),
             ft_sensor="ft_sensor_ai1500",
         )
     with pytest.raises(AssemblyError, match="cannot be applied to custom static urdf"):
@@ -511,7 +511,7 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
             profile.key,
             "custom_static.urdf",
             assets_dir=Path("."),
-            store=_TmpStore(),
+            locator=_TmpLocator(),
             ft_sensor="ft_sensor_ai1500",
         )
     with pytest.raises(ConfigError, match="ft_sensor_ai1500"):

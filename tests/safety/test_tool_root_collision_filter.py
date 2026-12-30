@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_runtime_config
 from ufactory.manipulation.commands import build_manipulation_backends
 from ufactory.robots.assembly import compose_robot_urdf, resolve_robot_urdf
 from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend
@@ -63,7 +63,10 @@ def test_trajectory_check_backend_ignores_robotiq_internal_clearance(gripper: st
     """Regression: 2F-85 outer/inner knuckles sit 4.06 / 4.34 mm apart when open, below the 5 mm margin."""
     config = load_runtime_config("xarm6", gripper=gripper)
     urdf = resolve_robot_urdf(
-        config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=RepositoryAssetStore.discover()
+        config.robot.key,
+        config.robot.urdf,
+        assets_dir=config.robot.assets_dir,
+        locator=RepositoryAssetLocator.discover(),
     )
     q = np.asarray(config.arm.default_qpos_rad, dtype=np.float64)
     margin = float(config.safety.min_collision_distance_m)

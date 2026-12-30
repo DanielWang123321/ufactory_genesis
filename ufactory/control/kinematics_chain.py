@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ufactory.config.assets import AssetStore, discover_asset_store
+from ufactory.config.assets import AssetLocator, discover_asset_locator
 from ufactory.kinematics.calibration import KinematicsCalibration, load_kinematics_calibration
 from ufactory.kinematics.controller_fk import (
     CALIBRATION_FIELDS,
@@ -181,20 +181,20 @@ class CalibratedKinematicsChain:
         calibration_path: str | Path | None = None,
         serial_number: str | None = None,
         tcp_offset_mm_rpy: Sequence[float] | FloatArray | None = None,
-        asset_store: AssetStore | None = None,
+        asset_locator: AssetLocator | None = None,
     ) -> CalibratedKinematicsChain:
         """Build a pure-NumPy kinematic chain for one of the 5 UFACTORY arms."""
 
         profile = get_robot_profile(robot_key)
         joint_names = tuple(f"joint{i}" for i in range(1, profile.dof + 1))
         if urdf_path is None:
-            store = asset_store or discover_asset_store()
+            locator = asset_locator or discover_asset_locator()
             assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
             resolved_urdf = resolve_robot_urdf(
                 profile.key,
                 profile.default_urdf,
                 assets_dir=assets_rel,
-                store=store,
+                locator=locator,
             )
         else:
             resolved_urdf = Path(urdf_path).expanduser().resolve()

@@ -15,7 +15,7 @@ class AssetLayoutError(RuntimeError):
 
 
 @runtime_checkable
-class AssetStore(Protocol):
+class AssetLocator(Protocol):
     """Locate runtime assets relative to a discovery root."""
 
     @property
@@ -29,8 +29,8 @@ class AssetStore(Protocol):
     def require(self, relative_path: str | Path) -> Path:
         """Return an existing file path for a repository-relative asset."""
 
-    def validate_manifest(self, *, verify_paths: Iterable[str] = ()) -> dict[str, object]:
-        """Load and validate ``assets/manifest.json``."""
+    def validate_index(self, *, verify_paths: Iterable[str] = ()) -> dict[str, object]:
+        """Load and validate ``assets/asset_index.json``."""
 
 
 def _validate_relative_asset_path(relative_path: str | Path) -> Path:
@@ -59,33 +59,33 @@ def _resolve_within_root(root: Path, relative: Path) -> Path:
     return path
 
 
-def _load_and_validate_manifest(
-    store: AssetStore,
+def _load_and_validate_index(
+    locator: AssetLocator,
     *,
     verify_paths: Iterable[str] = (),
 ) -> dict[str, object]:
-    manifest_path = store.require("assets/manifest.json")
-    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    index_path = locator.require("assets/asset_index.json")
+    data = json.loads(index_path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise AssetLayoutError("asset manifest root must be a mapping")
+        raise AssetLayoutError("asset index root must be a mapping")
     if data.get("format_version") != 1:
-        raise AssetLayoutError("unsupported assets/manifest.json format_version")
+        raise AssetLayoutError("unsupported assets/asset_index.json format_version")
     declared = data.get("required_paths")
     if not isinstance(declared, list) or not all(isinstance(item, str) for item in declared):
-        raise AssetLayoutError("asset manifest required_paths must be a string list")
+        raise AssetLayoutError("asset index required_paths must be a string list")
     for item in (*declared, *verify_paths):
-        store.require(item)
+        locator.require(item)
     return cast(dict[str, object], data)
 
 
 @dataclass(frozen=True)
-class RepositoryAssetStore:
+class RepositoryAssetLocator:
     """Locate tracked assets relative to a cloned source checkout."""
 
     root: Path
 
     @classmethod
-    def discover(cls, start: Path | None = None) -> RepositoryAssetStore:
+    def discover(cls, start: Path | None = None) -> RepositoryAssetLocator:
         repo = cls.try_discover(start=start)
         if repo is not None:
             return repo
@@ -95,7 +95,7 @@ class RepositoryAssetStore:
         )
 
     @classmethod
-    def try_discover(cls, start: Path | None = None) -> RepositoryAssetStore | None:
+    def try_discover(cls, start: Path | None = None) -> RepositoryAssetLocator | None:
         root = find_repository_root(start=start)
         return cls(root=root) if root is not None else None
 
@@ -113,18 +113,18 @@ class RepositoryAssetStore:
             )
         return path
 
-    def validate_manifest(self, *, verify_paths: Iterable[str] = ()) -> dict[str, object]:
-        return _load_and_validate_manifest(self, verify_paths=verify_paths)
+    def validate_index(self, *, verify_paths: Iterable[str] = ()) -> dict[str, object]:
+        return _load_and_validate_index(self, verify_paths=verify_paths)
 
 
 @dataclass(frozen=True)
-class PackageAssetStore:
+class PackageAssetLocator:
     """Locate packaged assets bundled under ``ufactory/_bundled`` in an installed wheel."""
 
     root: Path
 
     @classmethod
-    def discover(cls) -> PackageAssetStore:
+    def discover(cls) -> PackageAssetLocator:
         bundled = cls.try_discover()
         if bundled is not None:
             return bundled
@@ -134,7 +134,7 @@ class PackageAssetStore:
         )
 
     @classmethod
-    def try_discover(cls) -> PackageAssetStore | None:
+    def try_discover(cls) -> PackageAssetLocator | None:
         bundled = find_bundled_asset_root()
         return cls(root=bundled) if bundled is not None else None
 
@@ -152,17 +152,17 @@ class PackageAssetStore:
             )
         return path
 
-    def validate_manifest(self, *, verify_paths: Iterable[str] = ()) -> dict[str, object]:
-        return _load_and_validate_manifest(self, verify_paths=verify_paths)
+    def validate_index(self, *, verify_paths: Iterable[str] = ()) -> dict[str, object]:
+        return _load_and_validate_index(self, verify_paths=verify_paths)
 
 
-def discover_asset_store(start: Path | None = None) -> AssetStore:
-    """Find a bundled wheel or source checkout asset store, or fail closed."""
+def discover_asset_locator(start: Path | None = None) -> AssetLocator:
+    """Find a bundled wheel or source checkout asset locator, or fail closed."""
     if start is None:
-        bundled = PackageAssetStore.try_discover()
+        bundled = PackageAssetLocator.try_discover()
         if bundled is not None:
             return bundled
-    repo = RepositoryAssetStore.try_discover(start=start)
+    repo = RepositoryAssetLocator.try_discover(start=start)
     if repo is not None:
         return repo
     raise AssetLayoutError(

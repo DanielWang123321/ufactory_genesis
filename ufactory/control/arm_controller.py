@@ -21,7 +21,7 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config.assets import AssetStore, discover_asset_store
+from ufactory.config.assets import AssetLocator, discover_asset_locator
 from ufactory.config.models import (
     DYNAMICS_PROFILE_RAW,
 )
@@ -146,19 +146,19 @@ def _resolve_robot_urdf_path(
     robot_key: str,
     *,
     urdf_path: str | Path | None = None,
-    asset_store: AssetStore | None = None,
+    asset_locator: AssetLocator | None = None,
 ) -> Path:
     if urdf_path is not None:
         return Path(urdf_path).expanduser().resolve()
     profile = get_robot_profile(robot_key)
-    store = asset_store or discover_asset_store()
+    locator = asset_locator or discover_asset_locator()
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
     return Path(
         resolve_robot_urdf(
             profile.key,
             profile.default_urdf,
             assets_dir=assets_rel,
-            store=store,
+            locator=locator,
         )
     )
 
@@ -383,11 +383,11 @@ class ArmController:
         collision_rebound: bool = False,
         initial_q_rad: Sequence[float] | FloatArray | None = None,
         hardware_arm: Any | None = None,
-        asset_store: AssetStore | None = None,
+        asset_locator: AssetLocator | None = None,
     ) -> ArmController:
         """Instantiate a unified controller for any of the 5 UFACTORY arms."""
 
-        resolved_urdf = _resolve_robot_urdf_path(robot_key, urdf_path=urdf_path, asset_store=asset_store)
+        resolved_urdf = _resolve_robot_urdf_path(robot_key, urdf_path=urdf_path, asset_locator=asset_locator)
         resolved_has_ft_sensor = _urdf_has_ft_sensor(resolved_urdf) if has_ft_sensor is None else has_ft_sensor
         chain = CalibratedKinematicsChain.from_robot(
             robot_key,
@@ -395,7 +395,7 @@ class ArmController:
             calibration_path=calibration_path,
             serial_number=serial_number,
             tcp_offset_mm_rpy=tcp_offset_mm_rpy,
-            asset_store=asset_store,
+            asset_locator=asset_locator,
         )
         com_mm: FloatArray = np.asarray(tcp_load_com_mm, dtype=np.float64).reshape(-1)
         if com_mm.shape != (3,) or not np.all(np.isfinite(com_mm)):
@@ -408,7 +408,7 @@ class ArmController:
             dynamics_calibration=dynamics_calibration,
             tcp_load=tcp_load,
             gravity_direction=gravity_direction,
-            asset_store=asset_store,
+            asset_locator=asset_locator,
         )
         return cls(
             chain,

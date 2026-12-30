@@ -14,7 +14,7 @@ from typing import Any, Mapping, cast
 
 import yaml
 
-from ufactory.config.assets import AssetStore, discover_asset_store
+from ufactory.config.assets import AssetLocator, discover_asset_locator
 from ufactory.config.models import (
     DYNAMICS_PROFILE_COMPENSATED,
     VALID_DYNAMICS_PROFILES,
@@ -289,22 +289,22 @@ def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlP
 
 @lru_cache(maxsize=32)
 def _load_default_arm_control_profile(canonical: str) -> ArmControlProfile:
-    store = discover_asset_store()
-    store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
-    return _load_arm_control_defaults_cached(store.root.resolve(), canonical)
+    locator = discover_asset_locator()
+    locator.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    return _load_arm_control_defaults_cached(locator.root.resolve(), canonical)
 
 
 def load_arm_control_defaults(
     robot_key: str,
     *,
-    asset_store: AssetStore | None = None,
+    asset_locator: AssetLocator | None = None,
 ) -> ArmControlProfile:
     """Load default arm control parameters directly from ``assets/configs/runtime/robots/<key>.yaml``."""
     canonical = get_profile_key_for_robot_name(robot_key)
-    if asset_store is None:
+    if asset_locator is None:
         return _load_default_arm_control_profile(canonical)
-    asset_store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
-    return _load_arm_control_defaults_cached(asset_store.root.resolve(), canonical)
+    asset_locator.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    return _load_arm_control_defaults_cached(asset_locator.root.resolve(), canonical)
 
 
 @lru_cache(maxsize=32)
@@ -320,26 +320,26 @@ def _load_gripper_profile_defaults_cached(root: Path, canonical: str, rel_yaml: 
 @lru_cache(maxsize=32)
 def _load_default_gripper_profile(canonical: str) -> GripperProfile:
     cap = get_end_effector_capability(canonical)
-    store = discover_asset_store()
-    store.require(cap.config_yaml)
-    return _load_gripper_profile_defaults_cached(store.root.resolve(), canonical, cap.config_yaml)
+    locator = discover_asset_locator()
+    locator.require(cap.config_yaml)
+    return _load_gripper_profile_defaults_cached(locator.root.resolve(), canonical, cap.config_yaml)
 
 
 def load_gripper_profile_defaults(
     gripper: str,
     *,
-    asset_store: AssetStore | None = None,
+    asset_locator: AssetLocator | None = None,
 ) -> GripperProfile:
     """Load default gripper parameters directly from ``assets/configs/runtime/grippers/<name>.yaml``."""
     try:
         canonical = resolve_end_effector_name(gripper)
     except KeyError as exc:
         raise ConfigError(f"unknown gripper: {gripper}") from exc
-    if asset_store is None:
+    if asset_locator is None:
         return _load_default_gripper_profile(canonical)
     cap = get_end_effector_capability(canonical)
-    asset_store.require(cap.config_yaml)
-    return _load_gripper_profile_defaults_cached(asset_store.root.resolve(), canonical, cap.config_yaml)
+    asset_locator.require(cap.config_yaml)
+    return _load_gripper_profile_defaults_cached(asset_locator.root.resolve(), canonical, cap.config_yaml)
 
 
 def _load_arm_dynamics_spec_from_root(root: Path, canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
@@ -355,20 +355,20 @@ def _load_arm_dynamics_spec_from_root(root: Path, canonical: str) -> tuple[str, 
 
 @lru_cache(maxsize=32)
 def _load_default_arm_dynamics_spec(canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
-    store = discover_asset_store()
-    return _load_arm_dynamics_spec_from_root(store.root, canonical)
+    locator = discover_asset_locator()
+    return _load_arm_dynamics_spec_from_root(locator.root, canonical)
 
 
 def load_arm_dynamics_spec(
     robot_key: str,
     *,
-    asset_store: AssetStore | None = None,
+    asset_locator: AssetLocator | None = None,
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
     canonical = get_profile_key_for_robot_name(robot_key)
-    if asset_store is None:
+    if asset_locator is None:
         return _load_default_arm_dynamics_spec(canonical)
-    return _load_arm_dynamics_spec_from_root(asset_store.root, canonical)
+    return _load_arm_dynamics_spec_from_root(asset_locator.root, canonical)
 
 
 def _build_resolved(
@@ -691,7 +691,7 @@ def load_runtime_config(
     carrier: str | None = None,
     config_path: str | Path | None = None,
     overrides: Mapping[str, Any] | None = None,
-    asset_store: AssetStore | None = None,
+    asset_locator: AssetLocator | None = None,
 ) -> ResolvedRuntimeConfig:
     """Load defaults, an optional user YAML, and explicit dotted overrides.
 
@@ -699,15 +699,15 @@ def load_runtime_config(
     and never influence the reproducibility hash.
     """
 
-    store = asset_store or discover_asset_store()
+    locator = asset_locator or discover_asset_locator()
     canonical = get_profile_key_for_robot_name(robot_key)
-    robot_path = store.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    robot_path = locator.require(f"assets/configs/runtime/robots/{canonical}.yaml")
     shared_base_paths = (
-        store.require("assets/configs/runtime/motion/default.yaml"),
-        store.require("assets/configs/runtime/simulation/default.yaml"),
-        store.require("assets/configs/runtime/safety/default.yaml"),
+        locator.require("assets/configs/runtime/motion/default.yaml"),
+        locator.require("assets/configs/runtime/simulation/default.yaml"),
+        locator.require("assets/configs/runtime/safety/default.yaml"),
     )
-    task_path = store.require(f"assets/configs/runtime/tasks/{task}.yaml")
+    task_path = locator.require(f"assets/configs/runtime/tasks/{task}.yaml")
     data: dict[str, Any] = {"format_version": 1}
     sources: list[str] = []
 
@@ -722,7 +722,7 @@ def load_runtime_config(
             robot_gripper_override = value
             continue
         data[key] = value
-    sources.append(str(robot_path.relative_to(store.root)))
+    sources.append(str(robot_path.relative_to(locator.root)))
 
     if task != "reach":
         default_urdf = str(data.get("robot", {}).get("urdf", ""))
@@ -733,7 +733,7 @@ def load_runtime_config(
         default_ee = default_ref.end_effector if default_ref is not None else None
         if default_ee is not None:
             default_cap = get_end_effector_capability(default_ee)
-            gripper_layer = _read_yaml(store.require(default_cap.config_yaml))
+            gripper_layer = _read_yaml(locator.require(default_cap.config_yaml))
             if "gripper" not in gripper_layer or not isinstance(gripper_layer["gripper"], Mapping):
                 raise ConfigError(f"{default_cap.config_yaml}: missing required 'gripper' section")
             merged_gripper = copy.deepcopy(dict(gripper_layer["gripper"]))
@@ -758,7 +758,7 @@ def load_runtime_config(
                 if key in data:
                     raise ConfigError(f"duplicate default configuration section: {key}")
                 data[key] = value
-        sources.append(str(path.relative_to(store.root)))
+        sources.append(str(path.relative_to(locator.root)))
     if isinstance(data.get("robot"), dict):
         data["robot"].setdefault("ft_sensor", None)
     task_layer = _read_yaml(task_path)
@@ -768,12 +768,12 @@ def load_runtime_config(
     task_overrides = {key: value for key, value in task_layer.items() if key not in {"format_version", "task"}}
     if task_overrides:
         _merge_strict(data, task_overrides)
-    sources.append(str(task_path.relative_to(store.root)))
+    sources.append(str(task_path.relative_to(locator.root)))
     for relative in (
         f"assets/configs/runtime/tasks/robots/{canonical}_{task}.yaml",
         f"assets/configs/runtime/safety/robots/{canonical}.yaml",
     ):
-        path = store.root / relative
+        path = locator.root / relative
         if path.is_file():
             _merge_strict(data, _read_yaml(path))
             sources.append(relative)
@@ -790,10 +790,10 @@ def load_runtime_config(
                 raise ConfigError(f"robot {canonical} does not support gripper {normalized_gripper}")
         else:
             try:
-                validate_assembly(canonical, cap.name, root=store.root)
+                validate_assembly(canonical, cap.name, root=locator.root)
             except AssemblyError as exc:
                 raise ConfigError(str(exc)) from exc
-            _merge_strict(data, _read_yaml(store.require(cap.config_yaml)))
+            _merge_strict(data, _read_yaml(locator.require(cap.config_yaml)))
             sources.append(cap.config_yaml)
             if cap.simulation_override is not None:
                 data["simulation"]["constraint_time_constant_s"] = cap.simulation_override.constraint_time_constant_s
@@ -830,7 +830,7 @@ def load_runtime_config(
         if leaf not in target or isinstance(target[leaf], dict):
             raise ConfigError(f"unknown scalar configuration override: {dotted}")
         target[leaf] = value
-    resolved = _build_resolved(data, tuple(sources), asset_root=store.root)
+    resolved = _build_resolved(data, tuple(sources), asset_root=locator.root)
     if resolved.robot.key != canonical:
         raise ConfigError(f"requested robot {canonical}, but configuration identifies {resolved.robot.key}")
     try:
@@ -838,7 +838,7 @@ def load_runtime_config(
             resolved.robot.key,
             resolved.robot.urdf,
             assets_dir=resolved.robot.assets_dir,
-            store=store,
+            locator=locator,
             ft_sensor=resolved.robot.ft_sensor,
         )
     except AssemblyError as exc:
@@ -848,10 +848,10 @@ def load_runtime_config(
 
 def resolve_runtime_config_sources(
     config: ResolvedRuntimeConfig,
-    store: AssetStore | None = None,
+    locator: AssetLocator | None = None,
 ) -> tuple[Path, ...]:
     """Resolve both built-in asset paths and user-supplied absolute config override files."""
-    asset_store = store or discover_asset_store()
+    asset_locator = locator or discover_asset_locator()
     resolved: list[Path] = []
     seen: set[Path] = set()
     for source in config.sources:
@@ -861,7 +861,7 @@ def resolve_runtime_config_sources(
             if not path.is_file():
                 raise ConfigError(f"runtime configuration source does not exist: {path}")
         else:
-            path = asset_store.require(source)
+            path = asset_locator.require(source)
         if path not in seen:
             seen.add(path)
             resolved.append(path)

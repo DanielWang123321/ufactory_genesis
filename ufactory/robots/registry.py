@@ -8,7 +8,7 @@ from pathlib import Path
 from ufactory.robots.asset_root import default_asset_root
 
 # Unified asset root (source checkout root in editable installs; ``ufactory/_bundled`` in wheels).
-# Kept as a 0.3.x compatibility alias; prefer ``ufactory.config.discover_asset_store()`` for new code.
+# Kept as a 0.3.x compatibility alias; prefer ``ufactory.config.discover_asset_locator()`` for new code.
 PROJECT_ROOT = default_asset_root()
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
 

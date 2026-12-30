@@ -24,7 +24,7 @@ from typing import Any
 
 import yaml
 
-from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_runtime_config
 from ufactory.quality.evidence_summary import write_evidence_summary
 from ufactory.quality.packaging import (
     find_built_artifacts,
@@ -378,19 +378,19 @@ class ProjectCheck:
         self.results.append(CheckResult(name, "INCOMPLETE", 0.0, reason=reason))
 
     def config_and_assets(self) -> dict[str, Any]:
-        store = RepositoryAssetStore.discover(self.root)
-        manifest = store.validate_manifest()
-        hashes = manifest.get("sha256", {})
+        locator = RepositoryAssetLocator.discover(self.root)
+        asset_index = locator.validate_index()
+        hashes = asset_index.get("sha256", {})
         if not isinstance(hashes, dict):
-            raise ValueError("asset manifest sha256 must be a mapping")
+            raise ValueError("asset index sha256 must be a mapping")
         for relative, expected in hashes.items():
-            actual = sha256_file(store.require(relative))
+            actual = sha256_file(locator.require(relative))
             if actual != expected:
                 raise ValueError(f"asset hash mismatch: {relative}")
-        configs = {key: load_runtime_config(key, asset_store=store).sha256 for key in ROBOT_KEYS}
+        configs = {key: load_runtime_config(key, asset_locator=locator).sha256 for key in ROBOT_KEYS}
         if len(set(configs.values())) != len(configs):
             raise ValueError("robot default configurations unexpectedly share a hash")
-        return {"manifest_version": manifest["manifest_version"], "config_sha256": configs}
+        return {"index_version": asset_index["index_version"], "config_sha256": configs}
 
     def fast(self) -> None:
         python = sys.executable
@@ -1121,7 +1121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("report paths and -o/--output are only valid with evidence-summary")
     if args.mode != "packaging" and (args.dist_dir is not None or args.no_isolation):
         parser.error("--dist-dir and --no-isolation are only valid with packaging")
-    root = RepositoryAssetStore.discover().root
+    root = RepositoryAssetLocator.discover().root
     check = ProjectCheck(root, args.mode)
     if args.mode == "fast":
         check.fast()

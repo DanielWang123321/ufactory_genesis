@@ -7,7 +7,7 @@ from contextlib import nullcontext
 import numpy as np
 import pytest
 
-from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_runtime_config
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation.commands import build_arm_controller
 from ufactory.robots.assembly import resolve_robot_urdf
@@ -19,7 +19,10 @@ ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 def _kinematics(robot: str):
     config = load_runtime_config(robot)
     urdf = resolve_robot_urdf(
-        config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=RepositoryAssetStore.discover()
+        config.robot.key,
+        config.robot.urdf,
+        assets_dir=config.robot.assets_dir,
+        locator=RepositoryAssetLocator.discover(),
     )
     return config, build_arm_controller(config, urdf)
 

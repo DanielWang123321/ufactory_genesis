@@ -12,7 +12,7 @@ from ufactory.cli.pick_place import (
     _home_xyz_m,
     _scene_layout_kwargs,
 )
-from ufactory.config import RepositoryAssetStore, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_runtime_config
 from ufactory.robots.assembly import resolve_robot_urdf
 
 
@@ -177,8 +177,8 @@ def test_default_pick_place_program_trajectory_check_passes_servo_j():
     from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config("xarm6")
-    store = RepositoryAssetStore.discover()
-    urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+    locator = RepositoryAssetLocator.discover()
+    urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, locator=locator)
     passive = {config.gripper.drive_joint: config.gripper.open_drive}
     kinematics = build_arm_controller(config, urdf)
     params = config.task.parameters
@@ -243,8 +243,8 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
     from ufactory.trajectory.trajectory_check import create_safety_gate
 
     config = load_runtime_config(robot, gripper=gripper)
-    store = RepositoryAssetStore.discover()
-    urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, store=store)
+    locator = RepositoryAssetLocator.discover()
+    urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, locator=locator)
     kinematics, collision = _backends(config, urdf, calibrated_g2=True)
     q_home = solve_arm_home_q(kinematics, _home_xyz_m(config), default_qpos_rad=config.arm.default_qpos_rad)
     offset_m = np.asarray(kinematics.forward(q_home), dtype=np.float64)[:3] - _home_xyz_m(config)

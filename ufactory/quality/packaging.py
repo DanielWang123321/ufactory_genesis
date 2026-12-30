@@ -24,7 +24,7 @@ MAX_SDIST_BYTES: Final[int] = 50 * 1024 * 1024
 REQUIRED_WHEEL_ENTRIES: Final[tuple[str, ...]] = (
     "ufactory/__init__.py",
     "ufactory/py.typed",
-    "ufactory/_bundled/assets/manifest.json",
+    "ufactory/_bundled/assets/asset_index.json",
     "ufactory/_bundled/assets/urdf/robots/LICENSE",
 )
 
@@ -36,7 +36,7 @@ REQUIRED_SDIST_SUFFIXES: Final[tuple[str, ...]] = (
     "LICENSE",
     "NOTICE",
     "ufactory/py.typed",
-    "assets/manifest.json",
+    "assets/asset_index.json",
 )
 
 REQUIRED_LICENSE_FILES: Final[tuple[str, ...]] = (
@@ -147,11 +147,11 @@ pkg_before = _snapshot_pkg()
 
 from ufactory.robots.assembly import AssemblyError
 
-store = ufactory.config.discover_asset_store()
-assert isinstance(store, ufactory.config.PackageAssetStore), f"got {type(store)}"
-assert not isinstance(store, ufactory.config.RepositoryAssetStore)
-manifest = store.validate_manifest()
-assert manifest.get("format_version") == 1
+locator = ufactory.config.discover_asset_locator()
+assert isinstance(locator, ufactory.config.PackageAssetLocator), f"got {type(locator)}"
+assert not isinstance(locator, ufactory.config.RepositoryAssetLocator)
+asset_index = locator.validate_index()
+assert asset_index.get("format_version") == 1
 
 reach_cfg = ufactory.config.load_runtime_config("xarm6_1305", task="reach")
 pick_cfg = ufactory.config.load_runtime_config("xarm6_1305", task="pick_place")

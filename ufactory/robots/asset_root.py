@@ -14,7 +14,7 @@ WHEEL_EXCLUDED_CAMERAS: Final[frozenset[str]] = frozenset({"gemini_305", "zed_x_
 
 def _is_ufactory_repository_root(root: Path, *, package_dir: Path | None = None) -> bool:
     """Return True when ``root`` is a UFACTORY source checkout (pure stat checks, zero file reads)."""
-    if not ((root / "pyproject.toml").is_file() and (root / "assets" / "manifest.json").is_file()):
+    if not ((root / "pyproject.toml").is_file() and (root / "assets" / "asset_index.json").is_file()):
         return False
     if package_dir is not None:
         return (root / "ufactory").is_dir() and (root / "ufactory").resolve() == package_dir

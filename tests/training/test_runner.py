@@ -87,8 +87,8 @@ def test_shared_runner_logs_completed_episodes_and_saves_task_contract(
     saved = torch.load(checkpoint, weights_only=True)
     assert saved["infos"]["validation"] == "passed"
     assert saved["infos"]["ufactory_env_state"]["counter"].tolist() == [7]
-    _, manifest = validate_checkpoint_artifacts(checkpoint, config_path)
-    assert manifest.executor_action_contract == contract
+    _, meta = validate_checkpoint_artifacts(checkpoint, config_path)
+    assert meta.executor_action_contract == contract
 
 
 @pytest.mark.parametrize("auto_advance", [False, True])

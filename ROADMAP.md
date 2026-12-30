@@ -10,8 +10,8 @@ Current commands, example directories and `ufactory` root exports are listed bel
 
 - Commands: `ufactory-pick-place`, `ufactory-packaging-showcase`, `ufactory-ft-sensor-check`, `ufactory-gen-kinematics-params`, `dynamics-sim-check`, `dynamics-sim-collision-check`, `dynamics-hardware-check`, `dynamics-report-compare`. `project-check` and `observe-hold-current` are maintainer tools.
 - Examples: `examples/visualization`, `examples/kinematics`, `examples/simulation/pick_place`, `examples/simulation/packaging`, including the `runtime.example.yaml` files beside the pick-place and packaging entries. See the [examples guide](examples/README.md) for usage. RL and Sim2Real examples (`reach`, `pick_place`, `sim2real_pick_place`) moved to [ufactory_genesis_examples](https://github.com/DanielWang123321/ufactory_genesis_examples).
-- Library exports from `ufactory` (`ufactory.__all__`): `PROJECT_ROOT`, `ROBOT_PROFILES`, `RobotModelSpec`, `ArmController`, `AssetLayoutError`, `PackageAssetStore`, `compose_robot_urdf`, `RepositoryAssetStore`, `discover_asset_store`, `get_robot_profile`, `robot_assets`, `robot_cli_choices`, `robot_urdf`, `robot_visual_glb_urdf`, `supported_end_effectors`.
-- Compatibility note: `PROJECT_ROOT` resolves to the active asset root in both source checkouts and installed wheels (`ufactory/_bundled`) and is retained as a compatibility alias; prefer `discover_asset_store()` for new code.
+- Library exports from `ufactory` (`ufactory.__all__`): `PROJECT_ROOT`, `ROBOT_PROFILES`, `RobotModelSpec`, `ArmController`, `AssetLayoutError`, `PackageAssetLocator`, `compose_robot_urdf`, `RepositoryAssetLocator`, `discover_asset_locator`, `get_robot_profile`, `robot_assets`, `robot_cli_choices`, `robot_urdf`, `robot_visual_glb_urdf`, `supported_end_effectors`.
+- Compatibility note: `PROJECT_ROOT` resolves to the active asset root in both source checkouts and installed wheels (`ufactory/_bundled`) and is retained as a compatibility alias; prefer `discover_asset_locator()` for new code.
 
 ## Out of scope for public CI
 

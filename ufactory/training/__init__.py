@@ -2,15 +2,15 @@
 
 from ufactory.training.artifacts import (
     ArtifactError,
-    CheckpointManifest,
+    CheckpointMeta,
     detect_checkpoint_framework,
-    load_checkpoint_manifest,
+    load_checkpoint_meta,
     load_training_config,
     runtime_env_contract,
     validate_and_load_rsl_checkpoint,
     validate_checkpoint_artifacts,
     write_checkpoint_index,
-    write_checkpoint_manifest,
+    write_checkpoint_meta,
     write_run_provenance,
     write_training_config,
 )
@@ -37,7 +37,7 @@ from ufactory.training.wrappers import wrap_vec_env
 __all__ = [
     "ArtifactError",
     "BatchedEnvProtocol",
-    "CheckpointManifest",
+    "CheckpointMeta",
     "SB3_ALGORITHMS",
     "SB3_TRAINABLE_ALGORITHMS",
     "SUPPORTED_FRAMEWORKS",
@@ -48,7 +48,7 @@ __all__ = [
     "detect_checkpoint_framework",
     "env_action_bounds",
     "find_forbidden_imports_in_tree",
-    "load_checkpoint_manifest",
+    "load_checkpoint_meta",
     "load_training_config",
     "load_training_recipe",
     "normalize_framework_name",
@@ -60,7 +60,7 @@ __all__ = [
     "validate_checkpoint_artifacts",
     "wrap_vec_env",
     "write_checkpoint_index",
-    "write_checkpoint_manifest",
+    "write_checkpoint_meta",
     "write_run_provenance",
     "write_training_config",
 ]
