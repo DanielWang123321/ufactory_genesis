@@ -14,12 +14,14 @@ class _ReachedConnect(Exception):
 
 
 def _run(cli: str, robot: str, gripper: str, mode: str, monkeypatch) -> None:
+    from ufactory.manipulation import task_runner
+
     module = importlib.import_module(f"ufactory.cli.{cli}")
 
     def connect(ip: str):
         raise _ReachedConnect(ip)
 
-    monkeypatch.setattr(module, "_connect", connect)
+    monkeypatch.setattr(task_runner, "connect", connect)
     argv = ["--robot", robot, "--gripper", gripper, "--mode", mode, "--executor", "servo_j"]
     argv += ["--ip", "192.0.2.1", "--calibration", "unused.yaml", "--confirm-real"]
     module.main(argv)

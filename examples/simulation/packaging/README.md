@@ -59,7 +59,7 @@ python examples/simulation/packaging/run.py \
 # xArm6 + Gripper G2: packaging physics simulation with partial configuration override
 python examples/simulation/packaging/run.py \
   --robot xarm6 --mode sim --executor servo_j \
-  --config examples/simulation/packaging/runtime.example.yaml
+  --config examples/simulation/packaging/config.example.yaml
 ```
 
 ## Real robot

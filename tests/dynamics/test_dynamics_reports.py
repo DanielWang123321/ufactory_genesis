@@ -28,8 +28,8 @@ from ufactory.dynamics.report import (
     write_jsonl_report,
 )
 from ufactory.kinematics.calibration import build_calibrated_urdf
+from ufactory.robots.params import get_robot_params
 from ufactory.robots.paths import robot_urdf, xarm6_1305_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile
 
 
 def test_xarm6_urdf_dynamics_static_checks_have_no_errors():
@@ -58,7 +58,7 @@ def test_sim_only_robot_urdf_dynamics_static_checks_have_no_errors():
     ],
 )
 def test_non_xarm6_default_pose_set_is_balanced_hardware_profile(robot_key: str, expected_dof: int):
-    runtime = get_robot_runtime_profile(robot_key)
+    runtime = get_robot_params(robot_key)
     configs = dynamics_default_configs(robot_key)
     names = {name for name, _ in configs}
 
@@ -155,7 +155,7 @@ def test_explicit_report_paths_take_precedence(tmp_path: Path):
 
 
 def test_v3_report_rows_expose_human_readable_torque_fields(tmp_path: Path):
-    runtime = get_robot_runtime_profile("xarm7")
+    runtime = get_robot_params("xarm7")
     pose = SafePose("5", np.zeros(7), 500.0)
     genesis = GenesisDynamicsSample(
         q_actual=np.zeros(7),
@@ -171,14 +171,14 @@ def test_v3_report_rows_expose_human_readable_torque_fields(tmp_path: Path):
     sample = build_dynamics_sample(
         pose,
         genesis,
-        runtime_profile=runtime,
+        robot_params=runtime,
         tau_real=np.array([0.0, 34.159194, 0.0, 0.0, 0.0, 0.0, 0.0]),
         tau_real_std=np.array([0.0, 0.298257, 0.0, 0.0, 0.0, 0.0, 0.0]),
         n_real_samples=31,
     )
 
     csv = tmp_path / "report.csv"
-    write_csv_report([sample], csv, runtime_profile=runtime)
+    write_csv_report([sample], csv, robot_params=runtime)
     text = csv.read_text(encoding="utf-8")
 
     assert "genesis_tau_J2_nm" in text
@@ -186,10 +186,10 @@ def test_v3_report_rows_expose_human_readable_torque_fields(tmp_path: Path):
     assert "abs_limit_J2_nm" in text
     assert "20.824854" in text
     assert "34.159194" in text
-    summary = torque_summary(sample, runtime_profile=runtime)
+    summary = torque_summary(sample, robot_params=runtime)
     assert summary["worst_joint"] == "J2"
     assert summary["torque_l2_limit_nm"] == runtime.dynamics.l2_err_limit
-    rows = joint_torque_rows(sample, runtime_profile=runtime)
+    rows = joint_torque_rows(sample, robot_params=runtime)
     assert rows[1]["genesis_tau_nm"] == 20.824854
     assert rows[1]["sdk_tau_mean_nm"] == 34.159194
 
@@ -251,7 +251,7 @@ def test_read_report_records_distinguishes_v4_and_v6_csv_and_jsonl(tmp_path: Pat
 
 
 def test_failure_detail_prints_theory_sdk_and_thresholds(capsys):
-    runtime = get_robot_runtime_profile("xarm7")
+    runtime = get_robot_params("xarm7")
     pose = SafePose("5", np.zeros(7), 500.0)
     genesis = GenesisDynamicsSample(
         q_actual=np.zeros(7),
@@ -267,13 +267,13 @@ def test_failure_detail_prints_theory_sdk_and_thresholds(capsys):
     sample = build_dynamics_sample(
         pose,
         genesis,
-        runtime_profile=runtime,
+        robot_params=runtime,
         tau_real=np.array([0.0, 40.824854, 0.0, 0.0, 0.0, 0.0, 0.0]),
         tau_real_std=np.array([0.0, 0.298257, 0.0, 0.0, 0.0, 0.0, 0.0]),
         n_real_samples=31,
     )
 
-    print_compare_table([sample], runtime_profile=runtime)
+    print_compare_table([sample], robot_params=runtime)
     out = capsys.readouterr().out
 
     assert "genesis_tau_nm" in out
@@ -285,8 +285,8 @@ def test_failure_detail_prints_theory_sdk_and_thresholds(capsys):
 
 def test_torque_plot_layouts_and_generation(tmp_path: Path):
     pytest.importorskip("matplotlib")
-    runtime6 = get_robot_runtime_profile("xarm6")
-    runtime7 = get_robot_runtime_profile("xarm7")
+    runtime6 = get_robot_params("xarm6")
+    runtime7 = get_robot_params("xarm7")
     assert torque_plot_layout(6) == (2, 3)
     assert torque_plot_layout(7) == (3, 3)
 
@@ -302,9 +302,9 @@ def test_torque_plot_layouts_and_generation(tmp_path: Path):
         pos_err=0.0,
         vel_mag=0.0,
     )
-    sample6 = build_dynamics_sample(pose6, genesis6, runtime_profile=runtime6, tau_real=np.ones(6), n_real_samples=3)
+    sample6 = build_dynamics_sample(pose6, genesis6, robot_params=runtime6, tau_real=np.ones(6), n_real_samples=3)
     out6 = tmp_path / "xarm6_torque.png"
-    assert write_torque_plot([sample6], out6, runtime_profile=runtime6)
+    assert write_torque_plot([sample6], out6, robot_params=runtime6)
     assert out6.exists() and out6.stat().st_size > 0
 
     pose7 = SafePose("0", np.zeros(7), 100.0)
@@ -319,13 +319,13 @@ def test_torque_plot_layouts_and_generation(tmp_path: Path):
         pos_err=0.0,
         vel_mag=0.0,
     )
-    sample7 = build_dynamics_sample(pose7, genesis7, runtime_profile=runtime7, tau_real=np.ones(7), n_real_samples=3)
+    sample7 = build_dynamics_sample(pose7, genesis7, robot_params=runtime7, tau_real=np.ones(7), n_real_samples=3)
     out7 = tmp_path / "xarm7_torque.png"
-    assert write_torque_plot([sample7], out7, runtime_profile=runtime7)
+    assert write_torque_plot([sample7], out7, robot_params=runtime7)
     assert out7.exists() and out7.stat().st_size > 0
 
-    dry_run_sample = build_dynamics_sample(pose6, genesis6, runtime_profile=runtime6, skip_reason="dry-run")
-    assert not write_torque_plot([dry_run_sample], tmp_path / "dry_run.png", runtime_profile=runtime6)
+    dry_run_sample = build_dynamics_sample(pose6, genesis6, robot_params=runtime6, skip_reason="dry-run")
+    assert not write_torque_plot([dry_run_sample], tmp_path / "dry_run.png", robot_params=runtime6)
 
 
 def test_compare_report_records_uses_signed_residuals():
@@ -355,7 +355,7 @@ def test_calibrated_urdf_defaults_to_cache(tmp_path: Path):
 
 
 def test_report_roundtrip_and_compare_table_include_physical_current_fields(tmp_path: Path, capsys):
-    runtime = get_robot_runtime_profile("xarm6")
+    runtime = get_robot_params("xarm6")
     pose = SafePose("0", np.zeros(6), 150.0)
     g_ref = np.array([0.0, -7.33, -9.85, -0.22, -0.91, 0.0], dtype=np.float64)
     genesis = GenesisDynamicsSample(
@@ -374,7 +374,7 @@ def test_report_roundtrip_and_compare_table_include_physical_current_fields(tmp_
     sample = build_dynamics_sample(
         pose,
         genesis,
-        runtime_profile=runtime,
+        robot_params=runtime,
         tau_real=g_ref,
         current_real=current,
         current_real_std=np.full(6, 0.02),
@@ -385,8 +385,8 @@ def test_report_roundtrip_and_compare_table_include_physical_current_fields(tmp_
     csv_path = tmp_path / "with_current.csv"
     jsonl_path = tmp_path / "with_current.jsonl"
     run_config = DynamicsRunConfig(robot_key="xarm6_1305", urdf_path=xarm6_1305_urdf(), mode="unit")
-    write_csv_report([sample], csv_path, runtime_profile=runtime)
-    write_jsonl_report([sample], jsonl_path, run_config=run_config, runtime_profile=runtime)
+    write_csv_report([sample], csv_path, robot_params=runtime)
+    write_jsonl_report([sample], jsonl_path, run_config=run_config, robot_params=runtime)
 
     csv_text = csv_path.read_text(encoding="utf-8")
     assert "tau_current_excess_l2_nm" in csv_text
@@ -401,7 +401,7 @@ def test_report_roundtrip_and_compare_table_include_physical_current_fields(tmp_
     assert jsonl_rec["torque_compare"]["source_sdk_semantics"] == "controller_gravity_model_at_static_hold"
     assert jsonl_rec["torque_compare"]["source_physical_current"] == "kt_output_times_actual_current_mean"
 
-    print_compare_table([sample], runtime_profile=runtime)
+    print_compare_table([sample], robot_params=runtime)
     out = capsys.readouterr().out
     assert "Physical motor current check" in out
     assert "PASS" in out

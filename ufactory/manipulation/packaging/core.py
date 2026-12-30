@@ -7,7 +7,7 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config import ResolvedRuntimeConfig, resolve_manipulation_object_spec
+from ufactory.config import RobotConfig, resolve_manipulation_object_spec
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation.tcp import ToolTcpSpec, resolve_tool_tcp_spec
 from ufactory.safety.adapters import EnvironmentObstacle
@@ -117,7 +117,7 @@ class PackagingLayout:
         )
 
 
-def packaging_layout(config: ResolvedRuntimeConfig) -> PackagingLayout:
+def packaging_layout(config: RobotConfig) -> PackagingLayout:
     if config.task.name != PACKAGING_TASK_NAME:
         raise ValueError(f"expected task {PACKAGING_TASK_NAME!r}, got {config.task.name!r}")
     p = config.task.parameters
@@ -213,7 +213,7 @@ def packaging_obstacles(layout: PackagingLayout) -> tuple[EnvironmentObstacle, .
 
 
 def build_packaging_program(
-    config: ResolvedRuntimeConfig,
+    config: RobotConfig,
     *,
     q_home: FloatArray | None = None,
     kinematics: Any | None = None,
@@ -315,6 +315,6 @@ def build_packaging_program(
         linear_speed_m_s=config.motion.cartesian_speed_m_s,
         linear_acc_m_s2=config.motion.cartesian_acceleration_m_s2,
         z_min_m=config.safety.z_min_m,
-        runtime_config=config,
+        robot_config=config,
     )
     return plan_mixed_waypoints(planner, waypoints, start_q=start_q, start_xyz=home.tolist())

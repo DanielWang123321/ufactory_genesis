@@ -208,12 +208,12 @@ def test_runtime_version_boundaries_match_pyproject(monkeypatch):
     from packaging.requirements import Requirement
     from packaging.specifiers import SpecifierSet
 
-    from ufactory.training.runtime import (
+    from ufactory.training.env_setup import (
         GYMNASIUM_VERSION_SPEC,
         RSL_RL_VERSION_SPEC,
         SB3_VERSION_SPEC,
-        require_rsl_runtime,
-        require_sb3_runtime,
+        check_rsl_rl_installed,
+        check_sb3_installed,
     )
 
     pyproject = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text(encoding="utf-8"))
@@ -231,7 +231,7 @@ def test_runtime_version_boundaries_match_pyproject(monkeypatch):
             "version",
             lambda name, v=ok_ver: (_ for _ in ()).throw(meta.PackageNotFoundError(name)) if name == "rsl-rl" else v,
         )
-        require_rsl_runtime("test")
+        check_rsl_rl_installed("test")
 
     for bad_ver in ("5.4.2", "7.0.0rc1", "7.0.0"):
         monkeypatch.setattr(
@@ -240,11 +240,11 @@ def test_runtime_version_boundaries_match_pyproject(monkeypatch):
             lambda name, v=bad_ver: (_ for _ in ()).throw(meta.PackageNotFoundError(name)) if name == "rsl-rl" else v,
         )
         with pytest.raises(ImportError, match="rsl-rl-lib>=5.5.0,<7"):
-            require_rsl_runtime("test")
+            check_rsl_rl_installed("test")
 
     monkeypatch.setattr(meta, "version", lambda name: "2.4.0" if name == "stable-baselines3" else "1.0.0")
-    require_sb3_runtime("test")
+    check_sb3_installed("test")
     for sb3_v, gym_v in (("2.3.9", "1.0.0"), ("3.0.0rc1", "1.0.0"), ("2.4.0", "2.0.0rc1")):
         monkeypatch.setattr(meta, "version", lambda name, sv=sb3_v, gv=gym_v: sv if name == "stable-baselines3" else gv)
         with pytest.raises(ImportError, match="stable-baselines3>=2.4,<3"):
-            require_sb3_runtime("test")
+            check_sb3_installed("test")

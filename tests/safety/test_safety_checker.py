@@ -9,7 +9,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.safety import CollisionResult, SafetyFailureKind
 from ufactory.safety.checker import SafetyChecker
 from ufactory.safety.sdk_sim import (
@@ -97,7 +97,7 @@ _UNSET = object()
 
 
 def gate(*, kin=_UNSET, collision=_UNSET, config=None):
-    cfg = config or load_runtime_config("xarm6")
+    cfg = config or load_robot_config("xarm6")
     return SafetyChecker(
         cfg,
         joint_lower_rad=[-3.0] * 6,
@@ -135,7 +135,7 @@ def test_trajectory_check_margin_query_failure_is_fail_closed_without_exact_fall
 def test_constructor_rejects_bad_bounds():
     with pytest.raises(ValueError, match="shape"):
         SafetyChecker(
-            load_runtime_config("xarm6"),
+            load_robot_config("xarm6"),
             joint_lower_rad=[0],
             joint_upper_rad=[1],
             kinematics=None,
@@ -143,7 +143,7 @@ def test_constructor_rejects_bad_bounds():
         )
     with pytest.raises(ValueError, match="finite"):
         SafetyChecker(
-            load_runtime_config("xarm6"),
+            load_robot_config("xarm6"),
             joint_lower_rad=[-3] * 5 + [np.nan],
             joint_upper_rad=[3] * 6,
             kinematics=None,
@@ -151,7 +151,7 @@ def test_constructor_rejects_bad_bounds():
         )
     with pytest.raises(ValueError, match="below"):
         SafetyChecker(
-            load_runtime_config("xarm6"),
+            load_robot_config("xarm6"),
             joint_lower_rad=[3] * 6,
             joint_upper_rad=[3] * 6,
             kinematics=None,
@@ -170,7 +170,7 @@ def test_identity_executor_rate_and_required_backend_fail_closed():
 
 
 def test_joint_workspace_orientation_and_motion_limits_are_reported():
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     cfg = replace(
         cfg,
         motion=replace(cfg.motion, joint_speed_rad_s=0.01, joint_acceleration_rad_s2=0.01),
@@ -203,18 +203,23 @@ def test_collision_failure_classes(result, expected):
     assert expected in kinds(report)
 
 
-def test_collision_exception_and_runtime_monitor_fail_closed():
+def test_collision_exception_and_check_tracking_step_fail_closed():
     failing = gate(collision=Collision(fail=True))
     assert SafetyFailureKind.BACKEND_UNAVAILABLE in kinds(failing.check_trajectory(program(), executor="servo_j"))
-    assert failing.runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
-    assert gate().runtime_monitor(np.full(6, np.nan), "run").type is SafetyFailureKind.FEEDBACK
-    assert gate().runtime_monitor(np.full(6, 3.1), "run").type is SafetyFailureKind.JOINT_LIMIT
-    assert gate(kin=Kin(xyz=(2.0, 0.0, 0.3))).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.WORKSPACE
+    assert failing.check_tracking_step(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
+    assert gate().check_tracking_step(np.full(6, np.nan), "run").type is SafetyFailureKind.FEEDBACK
+    assert gate().check_tracking_step(np.full(6, 3.1), "run").type is SafetyFailureKind.JOINT_LIMIT
+    assert (
+        gate(kin=Kin(xyz=(2.0, 0.0, 0.3))).check_tracking_step(np.zeros(6), "run").type is SafetyFailureKind.WORKSPACE
+    )
     collision = Collision(CollisionResult(True, -0.01, "link1", "table", environment=True))
-    assert gate(collision=collision).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.ENVIRONMENT_COLLISION
+    assert (
+        gate(collision=collision).check_tracking_step(np.zeros(6), "run").type
+        is SafetyFailureKind.ENVIRONMENT_COLLISION
+    )
     nan_collision = Collision(CollisionResult(False, float("nan"), "link1", "table", environment=True))
-    assert gate(collision=nan_collision).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.INVALID_INPUT
-    assert gate().runtime_monitor(np.zeros(6), "run") is None
+    assert gate(collision=nan_collision).check_tracking_step(np.zeros(6), "run").type is SafetyFailureKind.INVALID_INPUT
+    assert gate().check_tracking_step(np.zeros(6), "run") is None
 
 
 def test_movel_ik_jump_and_invalid_results():
@@ -261,7 +266,7 @@ def test_segment_order_gripper_range_and_fk_outputs_fail_closed():
     start = Segment("movej", 0.02, 1.0, 2.0, "start", q_start=q, q_end=q, q_samples=q[None, :], samples_count=1)
     out_of_range = Program([start, grip], rate=50.0, robot_key="xarm6_1305")
     assert SafetyFailureKind.INVALID_INPUT in kinds(gate().check_trajectory(out_of_range, executor="servo_j"))
-    no_gripper = replace(load_runtime_config("xarm6"), gripper=None)
+    no_gripper = replace(load_robot_config("xarm6"), gripper=None)
     assert SafetyFailureKind.INVALID_INPUT in kinds(
         gate(config=no_gripper).check_trajectory(out_of_range, executor="servo_j")
     )
@@ -301,14 +306,14 @@ def _line_program():
 
 
 def test_allowed_task_contacts_and_optional_collision_backend():
-    finger = next(iter(load_runtime_config("xarm6").gripper.allowed_contact_links))
+    finger = next(iter(load_robot_config("xarm6").gripper.allowed_contact_links))
     allowed = Collision(CollisionResult(True, -0.001, finger, "object", environment=True))
     assert gate(collision=allowed).check_trajectory(program(label="grip"), executor="servo_j").passed
 
     object_table = Collision(CollisionResult(True, -0.001, "object", "table", environment=True))
     assert gate(collision=object_table).check_trajectory(program(label="place-descend"), executor="servo_j").passed
 
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     optional = replace(cfg, safety=replace(cfg.safety, require_collision=False))
     assert gate(config=optional, collision=None).check_trajectory(program(), executor="servo_j").passed
 
@@ -325,7 +330,7 @@ def test_prepare_real_rejects_empty_serial_and_cartesian_without_current_sdk_rep
         checker.prepare_real(joint_program, cart_report, expected_serial_number="XI130506XXXXXX")
 
     shadow, stages = checker.shadow_joint_stream(joint_program)
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     sdk_report = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
@@ -367,7 +372,7 @@ def test_prepare_real_rejects_empty_serial_and_cartesian_without_current_sdk_rep
 
 
 def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     shadow = np.zeros((2, 6))
     sdk_report = validate_sdk_simulation(
         robot_key=cfg.robot.key,
@@ -635,7 +640,7 @@ def test_checked_program_rejects_failed_report_and_invalid_fields():
 def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     import math
 
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     shadow = np.zeros((2, 6))
 
     # Mismatched dimensions (1D shadow, mismatched firmware shape, mismatched stage length)
@@ -784,11 +789,13 @@ def test_prepare_real_and_prepare_sim_reject_failed_and_cross_robot_reports():
         checker.prepare_sim(wrong_prog, report)
 
 
-def test_runtime_monitor_backend_unavailable_invalid_fk_and_include_collision_false():
-    assert gate(kin=None).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
-    assert gate(kin=Kin(fail=True)).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
+def test_check_tracking_step_backend_unavailable_invalid_fk_and_include_collision_false():
+    assert gate(kin=None).check_tracking_step(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
     assert (
-        gate(kin=Kin(xyz=(np.nan, 0.0, 0.3))).runtime_monitor(np.zeros(6), "run").type
+        gate(kin=Kin(fail=True)).check_tracking_step(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
+    )
+    assert (
+        gate(kin=Kin(xyz=(np.nan, 0.0, 0.3))).check_tracking_step(np.zeros(6), "run").type
         is SafetyFailureKind.BACKEND_UNAVAILABLE
     )
 
@@ -796,11 +803,11 @@ def test_runtime_monitor_backend_unavailable_invalid_fk_and_include_collision_fa
         def forward(self, q):
             return np.array([0.3, 0.0], dtype=np.float64)
 
-    assert gate(kin=ShortKin()).runtime_monitor(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
-    assert gate(collision=Collision(fail=True)).runtime_monitor(np.zeros(6), "run", include_collision=False) is None
-    assert gate(collision=None).runtime_monitor(np.zeros(6), "run", include_collision=False) is None
+    assert gate(kin=ShortKin()).check_tracking_step(np.zeros(6), "run").type is SafetyFailureKind.BACKEND_UNAVAILABLE
+    assert gate(collision=Collision(fail=True)).check_tracking_step(np.zeros(6), "run", include_collision=False) is None
+    assert gate(collision=None).check_tracking_step(np.zeros(6), "run", include_collision=False) is None
     assert (
-        gate(collision=None).runtime_monitor(np.zeros(6), "run", include_collision=True).type
+        gate(collision=None).check_tracking_step(np.zeros(6), "run", include_collision=True).type
         is SafetyFailureKind.BACKEND_UNAVAILABLE
     )
 
@@ -918,7 +925,7 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
                 gate().shadow_joint_stream(bad_prog)
 
     # MoveJ+MoveL with kin=None and require_kinematics=False fails closed (no valid FK -> current_q stays None)
-    cfg_no_kin = load_runtime_config("xarm6")
+    cfg_no_kin = load_robot_config("xarm6")
     cfg_no_kin = replace(cfg_no_kin, safety=replace(cfg_no_kin.safety, require_kinematics=False))
     q0 = np.zeros(6)
     movej_then_movel = Program(
@@ -944,7 +951,7 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     assert any("MoveL requires a preceding joint state" in v.message for v in no_kin_report.failures)
 
     # Zero-span gripper: exact closed_gap_m passes, offset fails
-    cfg_zero_span = load_runtime_config("xarm6")
+    cfg_zero_span = load_robot_config("xarm6")
     assert cfg_zero_span.gripper is not None
     cfg_zero_span = replace(
         cfg_zero_span,
@@ -1062,7 +1069,7 @@ def test_safety_gate_maps_robotiq_gap_segments_to_drive_rad(variant: str, open_m
                 self.drives.append(float(gripper_drive))
             return CollisionResult(colliding=False, min_distance_m=0.05)
 
-    config = load_runtime_config("xarm6", gripper=variant)
+    config = load_robot_config("xarm6", gripper=variant)
     collision = _RecordingCollision()
     urdf_path = Path(compose_robot_urdf("xarm6", variant))
     robotiq_gate = create_safety_checker(

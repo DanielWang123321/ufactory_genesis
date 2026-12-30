@@ -7,15 +7,15 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.config.models import GripperProfile
-from ufactory.robots.runtime import (
+from ufactory.config.models import GripperConfig
+from ufactory.robots.params import (
     get_gripper_control_params,
-    get_robot_runtime_profile,
+    get_robot_params,
 )
 
 
-def test_zero_dof_gripper_profile_and_runtime_params() -> None:
-    profile = GripperProfile(
+def test_zero_dof_gripper_config_and_robot_params() -> None:
+    profile = GripperConfig(
         adapter="vacuum_gripper",
         drive_joint="",
         all_joint_names=(),
@@ -48,9 +48,9 @@ def test_zero_dof_gripper_profile_and_runtime_params() -> None:
     assert lite6_vac_params.has_actuated_joints is False
     assert lite6_vac_params.has_finger_links is False
 
-    rt_vac = get_robot_runtime_profile("xarm6", gripper="vacuum_gripper")
+    rt_vac = get_robot_params("xarm6", gripper="vacuum_gripper")
     assert rt_vac.gripper == vac_params
-    rt_bare = get_robot_runtime_profile("xarm6", gripper="bare")
+    rt_bare = get_robot_params("xarm6", gripper="bare")
     assert rt_bare.gripper is None
 
 
@@ -121,13 +121,13 @@ def test_zero_dof_drive_gap_and_tool_center_fallbacks() -> None:
 def test_build_scene_and_mirror_support_zero_dof_end_effectors(gripper: str) -> None:
     pytest.importorskip("torch")
     pytest.importorskip("genesis")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.mirror_executor import KinematicCarryTracker, TrajKinematicMirror
     from ufactory.trajectory.scene import build_scene
     from ufactory.trajectory.segments import JointLimits, Program, make_gripper, make_movel
 
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     with GenesisRuntimeManager(cfg.simulation):
         ctx = build_scene(robot_key="xarm6", gripper=gripper, show_viewer=False, calibrated_g2=False)
         assert ctx.left_finger is None

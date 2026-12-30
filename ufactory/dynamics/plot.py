@@ -24,7 +24,7 @@ def write_torque_plot(
     results: Sequence[DynamicsSample],
     path: str | Path,
     *,
-    runtime_profile: Any | None = None,
+    robot_params: Any | None = None,
 ) -> bool:
     """Write a per-joint Genesis-vs-SDK torque plot.
 
@@ -35,7 +35,7 @@ def write_torque_plot(
     if not samples:
         return False
 
-    dof = max((len(joint_torque_rows(r, runtime_profile=runtime_profile)) for r in samples), default=0)
+    dof = max((len(joint_torque_rows(r, robot_params=robot_params)) for r in samples), default=0)
     if dof <= 0:
         return False
 
@@ -56,7 +56,7 @@ def write_torque_plot(
         sdk_std_vals: list[float] = []
         abs_err_vals: list[float] = []
         for sample in samples:
-            joint_rows = joint_torque_rows(sample, runtime_profile=runtime_profile)
+            joint_rows = joint_torque_rows(sample, robot_params=robot_params)
             row = joint_rows[joint_idx] if joint_idx < len(joint_rows) else {}
             genesis_vals.append(float(row["genesis_tau_nm"]) if row.get("genesis_tau_nm") is not None else np.nan)
             sdk_vals.append(float(row["sdk_tau_mean_nm"]) if row.get("sdk_tau_mean_nm") is not None else np.nan)

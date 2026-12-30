@@ -21,9 +21,9 @@ from ufactory.kinematics.orientation import quat_wxyz_to_rpy as quat_to_rpy
 from ufactory.kinematics.orientation import rpy_to_quat_wxyz as rpy_to_quat
 from ufactory.kinematics.orientation import wrap_angle_rad
 from ufactory.kinematics.tcp_offset import pose_flange_to_tcp, pose_tcp_to_flange, read_tcp_offset
+from ufactory.robots.params import RobotParams, get_robot_params
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.registry import get_robot_profile, joint_names
-from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
+from ufactory.robots.registry import get_robot_model, joint_names
 
 PASS_POS_MM = 1.0
 PASS_RPY_DEG = 0.5
@@ -54,7 +54,7 @@ def angle_diff_deg(a: float, b: float) -> float:
     return abs(wrap_angle_rad(a - b)) * 180.0 / math.pi
 
 
-def validation_configs(runtime: RobotRuntimeProfile) -> list[tuple[str, np.ndarray]]:
+def validation_configs(runtime: RobotParams) -> list[tuple[str, np.ndarray]]:
     dof = runtime.model.dof
     configs = [("home", np.asarray(runtime.arm.home_qpos, dtype=np.float64))]
     configs.append(("default", np.asarray(runtime.arm.default_qpos, dtype=np.float64)))
@@ -98,7 +98,7 @@ def genesis_robot_context(
         yield build_genesis_robot(urdf_path, backend=backend, show_viewer=show_viewer)
 
 
-def _resolve_arm_dof_idx(robot, runtime: RobotRuntimeProfile) -> list[int]:
+def _resolve_arm_dof_idx(robot, runtime: RobotParams) -> list[int]:
     jnames = joint_names(runtime.model)
     joint_map = {j.name.split("/")[-1]: j for j in getattr(robot, "joints", ())}
     if joint_map and all(name in joint_map for name in jnames):
@@ -144,7 +144,7 @@ def _connect_sdk(ip: str, robot_key: str):
     return arm
 
 
-def _prepare_sdk_and_urdf(args, runtime: RobotRuntimeProfile) -> tuple[object, str, str | None, np.ndarray]:
+def _prepare_sdk_and_urdf(args, runtime: RobotParams) -> tuple[object, str, str | None, np.ndarray]:
     """Connect and read identity/TCP offset only: FK/IK validation never enables, re-modes or restarts the arm."""
     arm = _connect_sdk(args.ip, runtime.model.key)
     try:
@@ -154,9 +154,7 @@ def _prepare_sdk_and_urdf(args, runtime: RobotRuntimeProfile) -> tuple[object, s
         raise
 
 
-def _prepare_connected_sdk_and_urdf(
-    arm, args, runtime: RobotRuntimeProfile
-) -> tuple[object, str, str | None, np.ndarray]:
+def _prepare_connected_sdk_and_urdf(arm, args, runtime: RobotParams) -> tuple[object, str, str | None, np.ndarray]:
     sn = get_robot_sn(arm)
     cli_suffix = args.kinematics_suffix
     resolved_suffix = resolve_kinematics_suffix(
@@ -205,7 +203,7 @@ def _prepare_connected_sdk_and_urdf(
 
 
 def run_fk_validation(args) -> int:
-    runtime = get_robot_runtime_profile(args.robot)
+    runtime = get_robot_params(args.robot)
     arm, urdf_path, kinematics_yaml_path, tcp_offset = _prepare_sdk_and_urdf(args, runtime)
     try:
         return _run_fk_checks(arm, args, runtime, urdf_path, kinematics_yaml_path, tcp_offset)
@@ -213,7 +211,7 @@ def run_fk_validation(args) -> int:
         arm.disconnect()
 
 
-def _run_fk_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematics_yaml_path, tcp_offset) -> int:
+def _run_fk_checks(arm, args, runtime: RobotParams, urdf_path, kinematics_yaml_path, tcp_offset) -> int:
     print(f"Robot: {runtime.model.key}")
     print(f"URDF : {Path(urdf_path).resolve()}")
     if kinematics_yaml_path:
@@ -247,7 +245,7 @@ def _run_fk_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematic
 
 
 def run_ik_validation(args) -> int:
-    runtime = get_robot_runtime_profile(args.robot)
+    runtime = get_robot_params(args.robot)
     arm, urdf_path, kinematics_yaml_path, tcp_offset = _prepare_sdk_and_urdf(args, runtime)
     try:
         return _run_ik_checks(arm, args, runtime, urdf_path, kinematics_yaml_path, tcp_offset)
@@ -255,7 +253,7 @@ def run_ik_validation(args) -> int:
         arm.disconnect()
 
 
-def _run_ik_checks(arm, args, runtime: RobotRuntimeProfile, urdf_path, kinematics_yaml_path, tcp_offset) -> int:
+def _run_ik_checks(arm, args, runtime: RobotParams, urdf_path, kinematics_yaml_path, tcp_offset) -> int:
     print(f"Robot: {runtime.model.key}")
     print(f"URDF : {Path(urdf_path).resolve()}")
     if kinematics_yaml_path:
@@ -347,7 +345,7 @@ def _to_numpy(value) -> np.ndarray:
 
 def run_robot_verification(profile_key: str, urdf_path: str, visual: bool, *, backend: str = "gpu") -> list[str]:
     """Run the Genesis URDF load, FK and PD-tracking checks; return failure messages (empty when all pass)."""
-    profile = get_robot_profile(profile_key)
+    profile = get_robot_model(profile_key)
     jnames = joint_names(profile)
     ee = profile.ee_link
     failures: list[str] = []
@@ -383,7 +381,7 @@ def run_robot_verification(profile_key: str, urdf_path: str, visual: bool, *, ba
 
         joint_map = {_resolve_entity_name(robot, j.name, "joint"): j for j in robot.joints}
         arm_idx = [joint_map[n].dofs_idx_local[0] for n in jnames]
-        JointServoDrive.configure_entity(robot, arm_idx, runtime_profile=get_robot_runtime_profile(profile.key))
+        JointServoDrive.configure_entity(robot, arm_idx, robot_params=get_robot_params(profile.key))
         q = np.linspace(-0.2, 0.2, profile.dof)
         robot.set_dofs_position(q, arm_idx)
 

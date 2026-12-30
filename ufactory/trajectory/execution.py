@@ -224,7 +224,7 @@ def execute_real(
     bindings: ExecutionBindings,
     confirm_real: bool,
     clock: Clock | None = None,
-    runtime_monitor: RuntimeMonitor | None = None,
+    check_tracking_step: RuntimeMonitor | None = None,
     gripper_sender: Callable[[float], int] | None = None,
     on_tick: TickCallback | None = None,
     not_ready_codes: frozenset[int] = frozenset((1,)),
@@ -431,15 +431,15 @@ def execute_real(
                     minor_lateness_count=minor_total,
                     max_lateness_ns=max_lateness,
                 )
-        if runtime_monitor is not None:
+        if check_tracking_step is not None:
             try:
-                failure = runtime_monitor(feedback_q, command.stage)
+                failure = check_tracking_step(feedback_q, command.stage)
             except Exception as exc:
                 return _fault_report(
                     driver,
                     timing,
                     FaultClass.STOP,
-                    f"runtime_monitor failed: {type(exc).__name__}: {exc}",
+                    f"check_tracking_step failed: {type(exc).__name__}: {exc}",
                     sample_index=index,
                     sent_samples=sent,
                     minor_lateness_count=minor_total,

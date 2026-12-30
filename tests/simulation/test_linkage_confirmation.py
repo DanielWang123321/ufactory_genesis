@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.config.models import G2SimulationConfig, RobotiqSimulationConfig
 from ufactory.simulation.g2_model import G2Model
 from ufactory.trajectory.g2_confirmation import (
@@ -37,7 +37,7 @@ def build_program(config, speed_percent=50, position_mm=0):
 
 @pytest.fixture(scope="module")
 def config():
-    return load_runtime_config("xarm6")
+    return load_robot_config("xarm6")
 
 
 def test_arm_path_matches_source_example(config):

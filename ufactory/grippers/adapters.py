@@ -7,7 +7,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
-from ufactory.config.models import GripperProfile
+from ufactory.config.models import GripperConfig
 from ufactory.grippers.bio_g2 import bio_gripper_g2_gap_m_to_sim_drive, bio_gripper_g2_sim_drive_to_gap_m
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive, gripper_g2_sim_drive_to_gap_m
 from ufactory.grippers.robotiq import RobotiqSpec, get_robotiq_spec, robotiq_percent_to_register
@@ -24,7 +24,7 @@ class GripperCapabilities:
 
 @runtime_checkable
 class GripperAdapter(Protocol):
-    profile: GripperProfile
+    profile: GripperConfig
 
     @property
     def capabilities(self) -> GripperCapabilities: ...
@@ -37,7 +37,7 @@ class GripperAdapter(Protocol):
 class ConfiguredGripperAdapter:
     """Linear mapping shared by reversed and conventional drive directions."""
 
-    def __init__(self, profile: GripperProfile) -> None:
+    def __init__(self, profile: GripperConfig) -> None:
         self.profile = profile
 
     @property
@@ -146,7 +146,7 @@ class BioG2Adapter(ConfiguredGripperAdapter):
 
     def __init__(
         self,
-        profile: GripperProfile,
+        profile: GripperConfig,
         *,
         speed_rpm: float = 2000.0,
         force_percent: float = 50.0,
@@ -220,7 +220,7 @@ class RobotiqAdapter(ConfiguredGripperAdapter):
 
     def __init__(
         self,
-        profile: GripperProfile,
+        profile: GripperConfig,
         *,
         speed_percent: float = 50.0,
         force_percent: float = 50.0,
@@ -298,10 +298,10 @@ class Robotiq2F140Adapter(RobotiqAdapter):
     """Robotiq 2F-140 adapter."""
 
 
-class VacuumProfileAdapter(ConfiguredGripperAdapter):
-    """0-DOF pneumatic vacuum gripper adapter for runtime GripperProfile streaming."""
+class VacuumAdapter(ConfiguredGripperAdapter):
+    """0-DOF pneumatic vacuum gripper adapter for runtime GripperConfig streaming."""
 
-    def __init__(self, profile: GripperProfile, *, hardware_version: int = 1) -> None:
+    def __init__(self, profile: GripperConfig, *, hardware_version: int = 1) -> None:
         super().__init__(profile)
         self._vacuum = VacuumGripperAdapter(hardware_version=hardware_version)
         self.hardware_version: int = self._vacuum.hardware_version
@@ -390,15 +390,15 @@ _ADAPTERS: dict[str, type[ConfiguredGripperAdapter]] = {
     "lite6": Lite6Adapter,
     "robotiq_2f_85": Robotiq2F85Adapter,
     "robotiq_2f_140": Robotiq2F140Adapter,
-    "vacuum_gripper": VacuumProfileAdapter,
+    "vacuum_gripper": VacuumAdapter,
 }
 
 
-def create_gripper_adapter(profile: GripperProfile, *, hardware_version: int = 1) -> GripperAdapter:
+def create_gripper_adapter(profile: GripperConfig, *, hardware_version: int = 1) -> GripperAdapter:
     try:
         adapter_type = _ADAPTERS[profile.adapter]
     except KeyError as exc:
         raise ValueError(f"unknown gripper adapter: {profile.adapter}") from exc
-    if adapter_type is VacuumProfileAdapter:
-        return VacuumProfileAdapter(profile, hardware_version=hardware_version)
+    if adapter_type is VacuumAdapter:
+        return VacuumAdapter(profile, hardware_version=hardware_version)
     return adapter_type(profile)

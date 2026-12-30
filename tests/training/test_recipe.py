@@ -87,7 +87,7 @@ def test_recipe_rejects_unknown_top_level_and_runtime_owned_fields(tmp_path: Pat
     assert isinstance(env, dict)
     env["object_mass_kg"] = 0.1
     physical = _write_yaml(tmp_path / "physical.yaml", recipe)
-    with pytest.raises(ArtifactError, match="ResolvedRuntimeConfig"):
+    with pytest.raises(ArtifactError, match="RobotConfig"):
         load_training_recipe(physical)
 
 

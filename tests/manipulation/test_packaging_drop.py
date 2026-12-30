@@ -7,13 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.manipulation.packaging import drop as drop_mod
 from ufactory.manipulation.packaging.drop import measure_natural_drop
 
 
 def test_natural_drop_rejects_invalid_windows() -> None:
-    config = load_runtime_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging_showcase")
     with pytest.raises(ValueError, match="positive"):
         measure_natural_drop(config, max_steps=0)
     with pytest.raises(ValueError, match="positive"):
@@ -41,7 +41,7 @@ def test_natural_drop_uses_simulation_rate_and_scales_windows(
     expected_settle_samples: int,
 ) -> None:
     torch = pytest.importorskip("torch")
-    config = load_runtime_config("xarm6", task="packaging_showcase", overrides=overrides)
+    config = load_robot_config("xarm6", task="packaging_showcase", overrides=overrides)
     recorded_sim_dt: list[float] = []
 
     class _DummyRuntimeManager:
@@ -86,8 +86,8 @@ def test_natural_drop_uses_simulation_rate_and_scales_windows(
         obj_size=(0.03, 0.03, 0.03),
     )
 
-    def fake_build_scene(*, sim_dt: float, show_viewer: bool, runtime_config):
-        del show_viewer, runtime_config
+    def fake_build_scene(*, sim_dt: float, show_viewer: bool, robot_config):
+        del show_viewer, robot_config
         recorded_sim_dt.append(sim_dt)
         return _DummyScene(), object(), block, display
 
@@ -111,7 +111,7 @@ def test_natural_drop_uses_simulation_rate_and_scales_windows(
 
 @pytest.mark.gpu
 def test_natural_drop_records_contact_without_rebound_threshold() -> None:
-    config = load_runtime_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging_showcase")
     report = measure_natural_drop(config)
 
     assert report.samples > 0

@@ -51,7 +51,7 @@ from ufactory.kinematics.controller_fk import (
 )
 from ufactory.kinematics.tcp_offset import read_tcp_offset
 from ufactory.robots.paths import kinematics_user_dir
-from ufactory.robots.registry import get_robot_profile, joint_names, robot_name_for_controller
+from ufactory.robots.registry import get_robot_model, joint_names, robot_name_for_controller
 from ufactory.types import FloatArray
 
 
@@ -83,7 +83,7 @@ def _export(arm: Any, args: argparse.Namespace) -> int:
     if robot_name is None:
         print(f"[Failed] controller reports axis={axis}, device_type={device_type}: not a registered robot model")
         return 1
-    profile = get_robot_profile(robot_name)
+    profile = get_robot_model(robot_name)
     sn = get_robot_sn(arm)
     if not sn:
         print("[Failed] controller did not report a serial number")

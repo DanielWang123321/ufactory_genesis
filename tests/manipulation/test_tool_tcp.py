@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.manipulation.tcp import (
     DEFAULT_REAL_TCP_POS_TOL_MM,
     DEFAULT_REAL_TCP_ROT_TOL_DEG,
@@ -17,7 +17,7 @@ from ufactory.manipulation.tcp import (
     tcp_offset_mm_deg_to_mm_rad,
     tcp_offset_mm_rad_to_mm_deg,
 )
-from ufactory.robots.runtime import get_gripper_control_params
+from ufactory.robots.params import get_gripper_control_params
 
 
 @pytest.mark.parametrize(
@@ -38,7 +38,7 @@ def test_resolve_tool_tcp_spec_matches_expected_grasp_flange_waypoints(
     gripper: str | None,
     expected_grasp_flange_xyz: tuple[float, float, float],
 ) -> None:
-    cfg = load_runtime_config(robot, gripper=gripper)
+    cfg = load_robot_config(robot, gripper=gripper)
     spec = resolve_tool_tcp_spec(cfg)
     obj = cfg.task.parameters["fixed_object_position_m"]
     flange = spec.tcp_to_flange_xyz([float(obj[0]), float(obj[1]), spec.grasp_tcp_z_m])
@@ -112,7 +112,7 @@ def test_resolve_tool_tcp_spec_includes_ft_sensor_tool_lift(robot: str, gripper:
     from ufactory.robots.assembly import ft_sensors
 
     lift_m = ft_sensors()["ft_sensor_ai1500"].tool_lift_m
-    base_cfg = load_runtime_config(robot, gripper=gripper)
+    base_cfg = load_robot_config(robot, gripper=gripper)
     base = resolve_tool_tcp_spec(base_cfg)
     with_ft = resolve_tool_tcp_spec(
         replace(

@@ -22,7 +22,7 @@ from ufactory.cli.args import (
     canonical_robot_name,
     resolve_ip,
 )
-from ufactory.config import dump_runtime_config, load_runtime_config
+from ufactory.config import dump_robot_config, load_robot_config
 from ufactory.manipulation.commands import (
     build_packaging_backends as _backends,
 )
@@ -273,7 +273,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.allow_approx_motion:
         cli_overrides["motion.allow_approx_motion"] = True
     try:
-        config = load_runtime_config(
+        config = load_robot_config(
             robot_name,
             task="packaging_showcase",
             gripper=selected_gripper,
@@ -285,7 +285,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.backend is not None:
         config = override_simulation_backend(config, args.backend)
     if args.print_config:
-        print(dump_runtime_config(config), end="")
+        print(dump_robot_config(config), end="")
         return 0
     if args.mode == "real":
         gripper_error = real_gripper_error(config, task_label="packaging")

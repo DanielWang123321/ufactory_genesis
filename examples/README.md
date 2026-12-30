@@ -36,7 +36,7 @@ Pick-place and packaging run the MuJoCo `SafetyChecker` trajectory and collision
 
 3. Cache directory rules differ between standard simulation and RL examples:
    - **Standard simulation & viewers (`ufactory.simulation`)**: automatically initialize the 6 unset cache variables (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) under `~/.cache/ufactory_genesis` (honoring `UFACTORY_CACHE_DIR`, `XDG_CACHE_HOME`, and Windows `LOCALAPPDATA`), preserving any pre-set non-empty environment variables.
-   - **RL runtime helper (`ufactory.training.runtime.configure_runtime`)**: requires an explicit `cache_root` inside `project_root`, **overwrites (`override=True`) 8 cache variables** (the 6 above plus `XDG_CACHE_HOME` and `TORCH_HOME`), and sets `PYTHONDONTWRITEBYTECODE=1`. Pre-set shell cache variables do not override RL entries; see the [`ufactory_genesis_examples` guide](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/README.md) for per-task cache defaults.
+   - **RL runtime helper (`ufactory.training.env_setup.setup_training_env`)**: requires an explicit `cache_root` inside `project_root`, **overwrites (`override=True`) 8 cache variables** (the 6 above plus `XDG_CACHE_HOME` and `TORCH_HOME`), and sets `PYTHONDONTWRITEBYTECODE=1`. Pre-set shell cache variables do not override RL entries; see the [`ufactory_genesis_examples` guide](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/README.md) for per-task cache defaults.
 
    To override `NUMBA_CACHE_DIR` explicitly for standard simulation:
 

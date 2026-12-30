@@ -25,7 +25,7 @@ from ufactory.hardware.xarm import (
     prime_servo_angle_j,
     verify_controller_robot,
 )
-from ufactory.robots.registry import get_robot_profile
+from ufactory.robots.registry import get_robot_model
 
 # (axis, device_type) read from the five supported controllers (firmware v2.8.x).
 CONTROLLER_IDENTITIES = {
@@ -183,7 +183,7 @@ def test_prime_servo_angle_j_raises_after_retries(make_arm):
 def test_verify_controller_robot_accepts_matching_model(make_arm, robot_key):
     axis, device_type = CONTROLLER_IDENTITIES[robot_key]
     arm = make_arm(axis=axis, device_type=device_type)
-    expected = get_robot_profile(robot_key).robot_name
+    expected = get_robot_model(robot_key).robot_name
 
     assert controller_robot_name(arm) == expected
     assert verify_controller_robot(arm, robot_key) == expected
@@ -197,7 +197,7 @@ def test_verify_controller_robot_refuses_another_six_axis_model(make_arm, robot_
     axis, device_type = CONTROLLER_IDENTITIES[connected]
     arm = make_arm(axis=axis, device_type=device_type)
 
-    with pytest.raises(RuntimeError, match=f"controller reports {get_robot_profile(connected).robot_name} "):
+    with pytest.raises(RuntimeError, match=f"controller reports {get_robot_model(connected).robot_name} "):
         verify_controller_robot(arm, robot_key)
 
 

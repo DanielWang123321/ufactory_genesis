@@ -25,7 +25,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ufactory.dynamics.poses import (
-    xarm6_runtime,
+    xarm6_params,
 )
 from ufactory.dynamics.reference import armature_aligned_mass
 from ufactory.dynamics.report import (
@@ -38,13 +38,13 @@ from ufactory.dynamics.report import (
     SafePose,
     UrdfDynamicsIssue,
     ValidationStatus,
-    abs_err_limits_for_runtime,
-    effort_limits_for_runtime,
+    abs_err_limits_for_robot,
+    effort_limits_for_robot,
 )
 from ufactory.types import FloatArray
 
 if TYPE_CHECKING:
-    from ufactory.robots.runtime import RobotRuntimeProfile
+    from ufactory.robots.params import RobotParams
 
 LAYER_L2A = "L2a"
 LAYER_L2B = "L2b"
@@ -69,7 +69,7 @@ def evaluate_pd_hold_check(
     genesis_sample: GenesisDynamicsSample,
     target_q: FloatArray,
     *,
-    runtime_profile: RobotRuntimeProfile,
+    robot_params: RobotParams,
     reference: Any | None = None,
 ) -> PdHoldCheckResult:
     """Return whether Genesis PD-hold failure should block real-robot motion."""
@@ -77,7 +77,7 @@ def evaluate_pd_hold_check(
         return PdHoldCheckResult(block_hardware=False, reason="ok")
 
     target = np.asarray(target_q, dtype=np.float64).reshape(-1)
-    limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
+    limits = np.asarray(robot_params.arm.effort_limits, dtype=np.float64)
     tau = np.asarray(genesis_sample.pd_hold_tau, dtype=np.float64).reshape(-1)
     q_actual = np.asarray(genesis_sample.q_actual, dtype=np.float64).reshape(-1)
     per_joint_pos_err = np.abs(q_actual - target)
@@ -255,7 +255,7 @@ def _layer_result(
 def analyze_genesis_internal(
     sample: Any,
     *,
-    runtime_profile: Any,
+    robot_params: Any,
 ) -> StaticLayerResult:
     """L2a: Genesis static net smooth DOF force equilibrium residual.
 
@@ -266,8 +266,8 @@ def analyze_genesis_internal(
     spurious ``~G(q)`` residual. Non-zero ``actual_dof_force`` flags unsettled
     acceleration, joint-limit clamping, or unintended contacts.
     """
-    dyn = runtime_profile.dynamics
-    limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
+    dyn = robot_params.dynamics
+    limits = np.asarray(robot_params.arm.effort_limits, dtype=np.float64)
     signed = np.asarray(sample.actual_dof_force, dtype=np.float64)
     return _layer_result(
         LAYER_L2A,
@@ -287,7 +287,7 @@ def analyze_pd_vs_reference(
     q_actual: Sequence[float] | npt.NDArray[Any],
     *,
     reference: Any,
-    runtime_profile: Any,
+    robot_params: Any,
 ) -> StaticLayerResult:
     """L2b: Genesis PD hold torque vs reference URDF gravity oracle ``ref_G(q_actual)``.
 
@@ -295,8 +295,8 @@ def analyze_pd_vs_reference(
     Genesis controller output at the settled configuration, which at steady state
     carries the gravity-compensating torque plus joint friction/damping.
     """
-    dyn = runtime_profile.dynamics
-    limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
+    dyn = robot_params.dynamics
+    limits = np.asarray(robot_params.arm.effort_limits, dtype=np.float64)
     ref_gravity = np.asarray(reference.gravity(np.asarray(q_actual, dtype=np.float64)), dtype=np.float64)
     signed = np.asarray(pd_hold_tau, dtype=np.float64) - ref_gravity
     return _layer_result(
@@ -316,7 +316,7 @@ def analyze_mass_matrices(
     mass_genesis: FloatArray,
     mass_ref: FloatArray,
     *,
-    runtime_profile: Any,
+    robot_params: Any,
     armature: Sequence[float] | FloatArray | None = None,
 ) -> tuple[StaticLayerResult, float]:
     m_gen = np.asarray(mass_genesis, dtype=np.float64)
@@ -335,7 +335,7 @@ def analyze_mass_matrices(
     diff = m_gen - m_ref
     ref_norm = float(np.linalg.norm(m_ref))
     rel_fro = float(np.linalg.norm(diff) / max(ref_norm, 1e-9))
-    dyn = runtime_profile.dynamics
+    dyn = robot_params.dynamics
     if rel_fro <= dyn.mass_rel_fro_limit_warn:
         severity = "pass"
         passed = True
@@ -361,7 +361,7 @@ def analyze_reference_vs_real(
     ref_gravity: FloatArray,
     tau_real: FloatArray,
     *,
-    runtime_profile: Any,
+    robot_params: Any,
 ) -> StaticLayerResult:
     """L3b: Reference URDF gravity vs controller-reported static hold torque.
 
@@ -372,8 +372,8 @@ def analyze_reference_vs_real(
     (``Kt * I``) is validated separately against the static Coulomb friction
     band via :func:`analyze_current_vs_gravity`.
     """
-    dyn = runtime_profile.dynamics
-    limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
+    dyn = robot_params.dynamics
+    limits = np.asarray(robot_params.arm.effort_limits, dtype=np.float64)
     base_abs = np.asarray(dyn.abs_err_limits, dtype=np.float64)
     ref_abs = base_abs * dyn.ref_vs_real_abs_scale
     signed = ref_gravity - tau_real
@@ -392,10 +392,10 @@ def analyze_reference_vs_real(
 
 def motor_current_to_torque(
     current_a: Sequence[float] | FloatArray,
-    runtime_profile: Any,
+    robot_params: Any,
 ) -> FloatArray | None:
     """Convert per-joint servo currents (A) to output-shaft torque ``Kt * I`` (Nm)."""
-    arm_dyn = getattr(getattr(runtime_profile, "arm", None), "dynamics", None)
+    arm_dyn = getattr(getattr(robot_params, "arm", None), "dynamics", None)
     if arm_dyn is None:
         return None
     kt = np.asarray(arm_dyn.kt_output_nm_per_a, dtype=np.float64).reshape(-1)
@@ -405,9 +405,9 @@ def motor_current_to_torque(
     return cur * kt
 
 
-def static_friction_band_nm(runtime_profile: Any, dof: int) -> FloatArray:
+def static_friction_band_nm(robot_params: Any, dof: int) -> FloatArray:
     """Return physical static dry-friction half-band (Nm) from the robot's ``raw`` profile."""
-    arm_dyn = getattr(getattr(runtime_profile, "arm", None), "dynamics", None)
+    arm_dyn = getattr(getattr(robot_params, "arm", None), "dynamics", None)
     if arm_dyn is not None and getattr(arm_dyn, "raw", None) is not None:
         fl = np.asarray(arm_dyn.raw.frictionloss, dtype=np.float64).reshape(-1)
         if fl.shape == (dof,) and np.isfinite(fl).all():
@@ -419,7 +419,7 @@ def analyze_current_vs_gravity(
     tau_current_nm: Sequence[float] | FloatArray,
     reference_gravity_nm: Sequence[float] | FloatArray,
     *,
-    runtime_profile: Any,
+    robot_params: Any,
     friction_band_nm: Sequence[float] | FloatArray | None = None,
 ) -> CurrentFrictionBandResult:
     """Evaluate physical static-hold motor torque ``Kt * I`` against ``G ± friction_band``.
@@ -440,14 +440,14 @@ def analyze_current_vs_gravity(
     band = (
         np.maximum(np.asarray(friction_band_nm, dtype=np.float64).reshape(-1)[:n], 0.0)
         if friction_band_nm is not None
-        else static_friction_band_nm(runtime_profile, n)
+        else static_friction_band_nm(robot_params, n)
     )
     signed_delta = tau_cur - ref_g
     excess = np.maximum(0.0, np.abs(signed_delta) - band)
     signed_excess = np.sign(signed_delta) * excess
 
-    dyn = runtime_profile.dynamics
-    limits = np.asarray(runtime_profile.arm.effort_limits, dtype=np.float64)
+    dyn = robot_params.dynamics
+    limits = np.asarray(robot_params.arm.effort_limits, dtype=np.float64)
     res = _layer_result(
         "current_band",
         signed_excess,
@@ -491,7 +491,7 @@ def build_static_pose_analysis(
     q_target: Sequence[float] | npt.NDArray[Any],
     genesis_sample: Any,
     *,
-    runtime_profile: Any,
+    robot_params: Any,
     reference: Any | None = None,
     tau_real: FloatArray | None = None,
 ) -> StaticPoseAnalysis:
@@ -500,8 +500,8 @@ def build_static_pose_analysis(
         q_target,
         genesis_sample.q_actual,
         genesis_sample.qvel,
-        kp=runtime_profile.arm.kp,
-        kv=runtime_profile.arm.kv,
+        kp=robot_params.arm.kp,
+        kv=robot_params.arm.kv,
     )
     analysis.clamp_slack_est = np.asarray(genesis_sample.pd_hold_tau, dtype=np.float64) - pd_residual
     armature = getattr(genesis_sample, "armature", None)
@@ -512,7 +512,7 @@ def build_static_pose_analysis(
         analysis.warnings.append("not settled: static layers may be unreliable")
         return analysis
 
-    analysis.layers.append(analyze_genesis_internal(genesis_sample, runtime_profile=runtime_profile))
+    analysis.layers.append(analyze_genesis_internal(genesis_sample, robot_params=robot_params))
 
     if reference is None:
         analysis.warnings.append("mujoco reference unavailable")
@@ -528,13 +528,13 @@ def build_static_pose_analysis(
             genesis_sample.pd_hold_tau,
             genesis_sample.q_actual,
             reference=reference,
-            runtime_profile=runtime_profile,
+            robot_params=robot_params,
         )
     )
     mass_layer, rel_fro = analyze_mass_matrices(
         genesis_sample.mass_matrix,
         static_ref["mass_ref"],
-        runtime_profile=runtime_profile,
+        robot_params=robot_params,
         armature=analysis.armature,
     )
     analysis.layers.append(mass_layer)
@@ -543,7 +543,7 @@ def build_static_pose_analysis(
 
     if tau_real is not None and np.isfinite(np.asarray(tau_real, dtype=np.float64)).all():
         analysis.layers.append(
-            analyze_reference_vs_real(ref_g, np.asarray(tau_real, dtype=np.float64), runtime_profile=runtime_profile)
+            analyze_reference_vs_real(ref_g, np.asarray(tau_real, dtype=np.float64), robot_params=robot_params)
         )
 
     for layer in analysis.layers:
@@ -585,15 +585,15 @@ def compare_torques(
     tau_genesis: FloatArray,
     tau_real: FloatArray,
     *,
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
     effort_limits: FloatArray | None = None,
     abs_limits: FloatArray | None = None,
     l2_limit: float = L2_ERR_LIMIT,
     rel_limit: float = REL_ERR_LIMIT,
 ) -> tuple[FloatArray, FloatArray, float, bool]:
-    runtime = runtime_profile or xarm6_runtime()
-    limits = effort_limits if effort_limits is not None else effort_limits_for_runtime(runtime)
-    abs_lims = abs_limits if abs_limits is not None else abs_err_limits_for_runtime(runtime)
+    runtime = robot_params or xarm6_params()
+    limits = effort_limits if effort_limits is not None else effort_limits_for_robot(runtime)
+    abs_lims = abs_limits if abs_limits is not None else abs_err_limits_for_robot(runtime)
 
     tau_g = np.asarray(tau_genesis, dtype=np.float64).reshape(-1)
     tau_r = np.asarray(tau_real, dtype=np.float64).reshape(-1)
@@ -612,7 +612,7 @@ def classify_torque_result(
     abs_err: FloatArray | None = None,
     rel_err: FloatArray | None = None,
     l2_err: float | None = None,
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
     abs_limits: FloatArray | None = None,
     l2_limit: float = L2_ERR_LIMIT,
     rel_limit: float = REL_ERR_LIMIT,
@@ -626,8 +626,8 @@ def classify_torque_result(
     if abs_err is None or rel_err is None or l2_err is None:
         return ValidationStatus.INSUFFICIENT_DATA
 
-    runtime = runtime_profile or xarm6_runtime()
-    limits = abs_limits if abs_limits is not None else abs_err_limits_for_runtime(runtime)
+    runtime = robot_params or xarm6_params()
+    limits = abs_limits if abs_limits is not None else abs_err_limits_for_robot(runtime)
     if bool((abs_err <= limits).all() and (rel_err <= rel_limit).all() and l2_err <= l2_limit):
         return ValidationStatus.PASS
     failed = np.where(abs_err > limits)[0]
@@ -664,7 +664,7 @@ def build_dynamics_sample(
     pose: SafePose,
     genesis_sample: GenesisDynamicsSample,
     *,
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
     tau_real: FloatArray | None = None,
     tau_real_median: FloatArray | None = None,
     tau_real_std: FloatArray | None = None,
@@ -682,7 +682,7 @@ def build_dynamics_sample(
     skip_reason: str = "",
     notes: list[str] | None = None,
 ) -> DynamicsSample:
-    runtime = runtime_profile or xarm6_runtime()
+    runtime = robot_params or xarm6_params()
     abs_err = rel_err = signed_err = None
     l2_err: float | None = None
     if tau_real is not None and np.isfinite(np.asarray(tau_real, dtype=np.float64)).all():
@@ -690,7 +690,7 @@ def build_dynamics_sample(
         abs_err, rel_err, l2_err, _ = compare_torques(
             genesis_sample.pd_hold_tau,
             tau_real,
-            runtime_profile=runtime,
+            robot_params=runtime,
             l2_limit=runtime.dynamics.l2_err_limit,
             rel_limit=runtime.dynamics.rel_err_limit,
         )
@@ -702,7 +702,7 @@ def build_dynamics_sample(
         abs_err=abs_err,
         rel_err=rel_err,
         l2_err=l2_err,
-        runtime_profile=runtime,
+        robot_params=runtime,
         l2_limit=runtime.dynamics.l2_err_limit,
         rel_limit=runtime.dynamics.rel_err_limit,
     )
@@ -747,7 +747,7 @@ def build_dynamics_sample(
         pose.name,
         pose.q,
         genesis_sample,
-        runtime_profile=runtime,
+        robot_params=runtime,
         reference=reference,
         tau_real=tau_real,
     )
@@ -764,7 +764,7 @@ def build_dynamics_sample(
             gravity_ref = (
                 sample.reference_gravity_tau if sample.reference_gravity_tau is not None else genesis_sample.pd_hold_tau
             )
-            band_res = analyze_current_vs_gravity(tau_cur, gravity_ref, runtime_profile=runtime)
+            band_res = analyze_current_vs_gravity(tau_cur, gravity_ref, robot_params=runtime)
             sample.tau_current_real = band_res.tau_current_nm
             sample.tau_current_friction_band = band_res.friction_band_nm
             sample.tau_current_excess = band_res.excess_nm

@@ -66,12 +66,12 @@ python examples/simulation/pick_place/run.py \
 # xArm6 + Gripper G2：使用局部配置覆盖文件运行抓放离线轨迹检查
 python examples/simulation/pick_place/run.py \
   --robot xarm6 --mode dry-run --executor servo_j \
-  --config examples/simulation/pick_place/runtime.example.yaml
+  --config examples/simulation/pick_place/config.example.yaml
 ```
 
 ## 覆盖配置
 
-`runtime.example.yaml` 是严格的局部覆盖文件；未写出的机器人、几何、运动、安全和仿真值仍由 `assets/configs/runtime` 解析。示例将笛卡尔速度和加速度降为 0.10 m/s、0.5 m/s²。`--config` 对所有机型最后合并，其中的值也会覆盖机型自身调参（Lite6 抓放默认 0.12 m/s）。
+`config.example.yaml` 是严格的局部覆盖文件；未写出的机器人、几何、运动、安全和仿真值仍由 `assets/configs` 解析。示例将笛卡尔速度和加速度降为 0.10 m/s、0.5 m/s²。`--config` 对所有机型最后合并，其中的值也会覆盖机型自身调参（Lite6 抓放默认 0.12 m/s）。
 
 ## 真机
 

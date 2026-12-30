@@ -232,7 +232,7 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
     monkeypatch.setattr(pick_place, "require_genesis_capabilities", lambda **_kwargs: calls.append("capabilities"))
     monkeypatch.setattr(
         pick_place,
-        "load_runtime_config",
+        "load_robot_config",
         lambda *_args, **_kwargs: SimpleNamespace(
             robot=SimpleNamespace(key=robot),
             gripper=SimpleNamespace(adapter="lite6" if robot == "lite6" else "g2"),
@@ -377,7 +377,7 @@ def test_run_sim_rebinds_arm_controller_on_ik_ctx(monkeypatch, has_rebind):
     monkeypatch.setattr(pick_place, "require_genesis_capabilities", lambda **_kwargs: None)
     monkeypatch.setattr(
         pick_place,
-        "load_runtime_config",
+        "load_robot_config",
         lambda *_args, **_kwargs: SimpleNamespace(
             robot=SimpleNamespace(key="lite6"),
             gripper=SimpleNamespace(adapter="lite6"),

@@ -18,8 +18,8 @@ from ufactory.robots.paths import (
 )
 from ufactory.robots.registry import (
     PROJECT_ROOT,
-    get_profile_key_for_robot_name,
-    get_robot_profile,
+    get_robot_model,
+    resolve_robot_key,
     robot_cli_choices,
     robot_name_for_controller,
 )
@@ -38,12 +38,12 @@ from ufactory.robots.registry import (
         ("uf850", "uf850"),
     ],
 )
-def test_get_profile_key_for_robot_name(name: str, expected_key: str) -> None:
-    assert get_profile_key_for_robot_name(name) == expected_key
+def test_resolve_robot_key(name: str, expected_key: str) -> None:
+    assert resolve_robot_key(name) == expected_key
 
 
-def test_get_robot_profile_accepts_short_names() -> None:
-    profile = get_robot_profile("xarm6")
+def test_get_robot_model_accepts_short_names() -> None:
+    profile = get_robot_model("xarm6")
     assert profile.key == "xarm6_1305"
     assert profile.default_urdf == "xarm6_1305.urdf"
 
@@ -144,7 +144,7 @@ def test_vacuum_gripper_urdf_resolution() -> None:
         assert combo.name.startswith(f"{key}__vacuum_gripper__glb.")
         assert combo.is_file()
         mount = ET.parse(combo).getroot().find("./joint[@name='vacuum_gripper_fix']")
-        assert mount.find("parent").get("link") == get_robot_profile(robot).ee_link
+        assert mount.find("parent").get("link") == get_robot_model(robot).ee_link
 
     with pytest.raises(ValueError, match="does not support Vacuum Gripper"):
         robot_visual_glb_urdf("lite6", with_vacuum_gripper=True)

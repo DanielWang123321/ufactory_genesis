@@ -36,7 +36,7 @@ pip install -e .
 
 3. 缓存目录规则区分普通仿真与 RL 示例：
    - **普通仿真与查看器（`ufactory.simulation`）**：默认将未设置的 6 个缓存变量（`NUMBA_CACHE_DIR`、`GS_CACHE_FILE_PATH`、`QD_OFFLINE_CACHE_FILE_PATH`、`CUDA_CACHE_PATH`、`__GL_SHADER_DISK_CACHE_PATH`、`MPLCONFIGDIR`）引导至 `~/.cache/ufactory_genesis`（依次支持 `UFACTORY_CACHE_DIR`、`XDG_CACHE_HOME` 与 Windows `LOCALAPPDATA`），采用不覆盖已有非空环境变量的语义。
-   - **RL 运行时辅助函数（`ufactory.training.runtime.configure_runtime`）**：要求调用方显式传入项目根目录内的 `cache_root`，在启动时以 `override=True` 强制覆盖 8 个缓存变量（除上述 6 项外还含 `XDG_CACHE_HOME` 与 `TORCH_HOME`）并设置 `PYTHONDONTWRITEBYTECODE=1`，因此外部手动 `export` 的缓存环境变量对 RL 入口不生效；各任务默认缓存目录见 [`ufactory_genesis_examples` 示例指南](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/README_zh.md)。
+   - **RL 运行时辅助函数（`ufactory.training.env_setup.setup_training_env`）**：要求调用方显式传入项目根目录内的 `cache_root`，在启动时以 `override=True` 强制覆盖 8 个缓存变量（除上述 6 项外还含 `XDG_CACHE_HOME` 与 `TORCH_HOME`）并设置 `PYTHONDONTWRITEBYTECODE=1`，因此外部手动 `export` 的缓存环境变量对 RL 入口不生效；各任务默认缓存目录见 [`ufactory_genesis_examples` 示例指南](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/README_zh.md)。
 
    普通仿真如需显式指定缓存目录：
 

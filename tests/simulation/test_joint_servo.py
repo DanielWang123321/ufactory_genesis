@@ -12,11 +12,11 @@ import pytest
 
 torch = pytest.importorskip("torch")
 
-from ufactory.config import load_runtime_config  # noqa: E402
+from ufactory.config import load_robot_config  # noqa: E402
 from ufactory.control import ArmController  # noqa: E402
 from ufactory.dynamics.probe import make_rigid_options  # noqa: E402
 from ufactory.robots import robot_urdf  # noqa: E402
-from ufactory.robots.runtime import get_robot_runtime_profile  # noqa: E402
+from ufactory.robots.params import get_robot_params  # noqa: E402
 from ufactory.simulation import (  # noqa: E402
     JOINT_SERVO_LAG_PRESETS,
     JointServoConfig,
@@ -34,19 +34,19 @@ def test_presets_and_config_validation() -> None:
     assert JOINT_SERVO_LAG_PRESETS["xarm6_1305"].lpf_tau_ms == (54.0, 56.0, 56.0, 62.0, 62.0, 62.0)
     assert JOINT_SERVO_LAG_PRESETS["uf850"].delay_ms[:3] == (20.0, 20.0, 20.0)
     for rkey in CANONICAL_ROBOTS:
-        rt = get_robot_runtime_profile(rkey)
+        rt = get_robot_params(rkey)
         spec = JOINT_SERVO_LAG_PRESETS[rkey]
         assert len(spec.delay_ms) == rt.model.dof
         assert len(spec.lpf_tau_ms) == rt.model.dof
         assert all(d > 0.0 for d in spec.delay_ms)
         assert all(tau > 0.0 for tau in spec.lpf_tau_ms)
 
-        drv = JointServoDrive.from_runtime_profile(rt, enable_delay=True, enable_integral=True)
+        drv = JointServoDrive.from_robot_params(rt, enable_delay=True, enable_integral=True)
         assert drv.dof == rt.model.dof
 
-    # Alias key resolves preset via get_profile_key_for_robot_name
-    drv_alias = JointServoDrive.from_runtime_profile(
-        get_robot_runtime_profile("xarm6"),
+    # Alias key resolves preset via resolve_robot_key
+    drv_alias = JointServoDrive.from_robot_params(
+        get_robot_params("xarm6"),
         enable_delay=True,
     )
     assert drv_alias.dof == 6
@@ -68,7 +68,7 @@ def test_presets_and_config_validation() -> None:
     with pytest.raises(ValueError):
         JointServoConfig(kp=(10.0,), kv=(1.0,), effort_limits=(10.0,), velocity_limit_rad_s=(0.0,))
     with pytest.raises(ValueError):
-        JointServoDrive.from_runtime_profile(get_robot_runtime_profile("xarm6"), integral_limit_ratio=-0.1)
+        JointServoDrive.from_robot_params(get_robot_params("xarm6"), integral_limit_ratio=-0.1)
     with pytest.raises(ValueError):
         JointServoDrive(JointServoConfig(kp=(10.0,), kv=(1.0,), effort_limits=(10.0,)), num_envs=0)
 
@@ -174,8 +174,8 @@ def test_conditional_anti_windup() -> None:
 
 def test_batched_partial_reset_and_delay_reseeding() -> None:
     num_envs = 64
-    rt = get_robot_runtime_profile("xarm6_1305")
-    drv = JointServoDrive.from_runtime_profile(
+    rt = get_robot_params("xarm6_1305")
+    drv = JointServoDrive.from_robot_params(
         rt,
         enable_delay=True,
         enable_integral=True,
@@ -261,9 +261,9 @@ def test_degenerate_bias_and_apply_batch_shapes() -> None:
 
 
 def test_resolved_runtime_config_and_shared_helpers() -> None:
-    cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    cfg = load_robot_config("xarm6", task="packaging_showcase")
 
-    drv = JointServoDrive.from_runtime_profile(cfg, enable_delay=False, dtype=torch.float64)
+    drv = JointServoDrive.from_robot_params(cfg, enable_delay=False, dtype=torch.float64)
     expected_kp = torch.tensor(cfg.arm.kp, dtype=torch.float64)
     assert torch.allclose(drv.kp, expected_kp)
 
@@ -306,8 +306,8 @@ def test_resolved_runtime_config_and_shared_helpers() -> None:
     from ufactory.dynamics.calibration import resolve_arm_joint_dynamics
 
     entity = _FakeEntity()
-    JointServoDrive.configure_entity(entity, list(range(6)), runtime_profile=cfg)
-    _profile_name, dyn_values = resolve_arm_joint_dynamics(cfg)
+    JointServoDrive.configure_entity(entity, list(range(6)), robot_params=cfg)
+    _mode_name, dyn_values = resolve_arm_joint_dynamics(cfg)
     assert dyn_values is not None
     np.testing.assert_allclose(recorded["kp"], np.asarray(cfg.arm.kp), rtol=1e-5)
     np.testing.assert_allclose(recorded["kv"], np.asarray(cfg.arm.kv), rtol=1e-5)
@@ -346,8 +346,8 @@ def test_resolved_runtime_config_and_shared_helpers() -> None:
 
 
 def test_joint_servo_partial_reset_reseed_flags_without_sync() -> None:
-    cfg = get_robot_runtime_profile("xarm6_1305")
-    drv = JointServoDrive.from_runtime_profile(
+    cfg = get_robot_params("xarm6_1305")
+    drv = JointServoDrive.from_robot_params(
         cfg,
         enable_delay=True,
         enable_integral=True,
@@ -481,7 +481,7 @@ def test_xarm6_3kg_extended_hold_without_droop(tmp_path: Path) -> None:
     gs = pytest.importorskip("genesis")
 
     urdf_path = _build_xarm6_with_3kg_payload_urdf(tmp_path)
-    runtime = get_robot_runtime_profile("xarm6_1305")
+    runtime = get_robot_params("xarm6_1305")
     ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
     ctrl.set_tcp_load(3.0, [0.0, 0.0, 21.0])
 
@@ -519,8 +519,8 @@ def test_xarm6_3kg_extended_hold_without_droop(tmp_path: Path) -> None:
             JointServoDrive.configure_entity(
                 robot,
                 dof_idx,
-                runtime_profile=runtime,
-                dynamics_profile="raw",
+                robot_params=runtime,
+                dynamics_mode="raw",
             )
             ee_link = robot.get_link(runtime.arm.ee_link)
 
@@ -529,7 +529,7 @@ def test_xarm6_3kg_extended_hold_without_droop(tmp_path: Path) -> None:
 
             servo: JointServoDrive | None = None
             if mode == "servo_ppi":
-                servo = JointServoDrive.from_runtime_profile(
+                servo = JointServoDrive.from_robot_params(
                     runtime,
                     enable_delay=False,
                     enable_integral=True,
@@ -540,7 +540,7 @@ def test_xarm6_3kg_extended_hold_without_droop(tmp_path: Path) -> None:
                 )
                 servo.reset(initial_q=q_target)
             elif mode == "ctrl_ff_servo_ppi":
-                servo = JointServoDrive.from_runtime_profile(
+                servo = JointServoDrive.from_robot_params(
                     runtime,
                     enable_delay=False,
                     enable_integral=True,

@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.grippers import create_gripper_adapter
 from ufactory.grippers.g2 import (
     g2_gripper_defaults,
@@ -27,7 +27,7 @@ from ufactory.robots.paths import lite6_gripper_movable_visual_urdf
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
 def test_g2_mapping_and_real_sdk_contract(robot):
     g2_defaults = g2_gripper_defaults()
-    adapter = create_gripper_adapter(load_runtime_config(robot).gripper)
+    adapter = create_gripper_adapter(load_robot_config(robot).gripper)
     assert adapter.profile.open_drive == g2_defaults.open_drive
     assert adapter.profile.closed_drive == g2_defaults.closed_drive
     arm = MagicMock()
@@ -50,7 +50,7 @@ def test_g2_mapping_and_real_sdk_contract(robot):
 
 
 def test_g2_never_cleans_existing_error():
-    adapter = create_gripper_adapter(load_runtime_config("xarm6").gripper)
+    adapter = create_gripper_adapter(load_robot_config("xarm6").gripper)
     arm = MagicMock()
     arm.get_gripper_err_code.return_value = (0, 7)
     with pytest.raises(RuntimeError, match="recover manually"):
@@ -59,7 +59,7 @@ def test_g2_never_cleans_existing_error():
 
 
 def test_lite6_quantizes_gap_to_binary_commands():
-    adapter = create_gripper_adapter(load_runtime_config("lite6").gripper)
+    adapter = create_gripper_adapter(load_robot_config("lite6").gripper)
     arm = MagicMock()
     arm.open_lite6_gripper.return_value = 0
     arm.close_lite6_gripper.return_value = 0
@@ -71,7 +71,7 @@ def test_lite6_quantizes_gap_to_binary_commands():
 
 
 def test_lite6_real_precheck_requires_all_sdk_commands():
-    adapter = create_gripper_adapter(load_runtime_config("lite6").gripper)
+    adapter = create_gripper_adapter(load_robot_config("lite6").gripper)
 
     class IncompleteArm:
         def open_lite6_gripper(self, **_kwargs):
@@ -86,7 +86,7 @@ def test_lite6_real_precheck_requires_all_sdk_commands():
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0])
 def test_gripper_mapping_rejects_invalid_gap(value):
-    adapter = create_gripper_adapter(load_runtime_config("xarm6").gripper)
+    adapter = create_gripper_adapter(load_robot_config("xarm6").gripper)
     with pytest.raises(ValueError):
         adapter.gap_to_drive(value)
 
@@ -131,7 +131,7 @@ def test_lite6_collision_demo_labels_snap_at_hold_boundary():
 
 
 def test_lite6_runtime_config_and_drive_setup_match_calibrated_pneumatic_dynamics():
-    config = load_runtime_config("lite6")
+    config = load_robot_config("lite6")
     lite6_cfg = lite6_gripper_defaults()
     assert list(config.arm.kv) == pytest.approx([300.0, 300.0, 200.0, 4.0, 8.0, 4.0])
     assert config.gripper is not None
@@ -155,11 +155,11 @@ def test_lite6_runtime_config_and_drive_setup_match_calibrated_pneumatic_dynamic
 
 
 def _bio_g2_test_profile():
-    from ufactory.config.models import GripperProfile
+    from ufactory.config.models import GripperConfig
     from ufactory.grippers.bio_g2 import bio_gripper_g2_defaults
 
     bio = bio_gripper_g2_defaults()
-    return GripperProfile(
+    return GripperConfig(
         adapter="bio_g2",
         drive_joint="bio_gripper_g2_right_finger_joint",
         all_joint_names=("bio_gripper_g2_right_finger_joint", "bio_gripper_g2_left_finger_joint"),
@@ -283,7 +283,7 @@ def test_robotiq_adapter_mapping_and_sdk_safety_contract(
     variant: str, open_m: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("ufactory.grippers.adapters.time.sleep", lambda _s: None)
-    config = load_runtime_config("xarm6", gripper=variant)
+    config = load_robot_config("xarm6", gripper=variant)
     assert config.gripper is not None
     adapter = create_gripper_adapter(config.gripper)
 
@@ -360,7 +360,7 @@ def test_robotiq_prepare_real_rereads_stale_communication_timeout(variant: str, 
     from ufactory.grippers.adapters import RobotiqAdapter
 
     monkeypatch.setattr("ufactory.grippers.adapters.time.sleep", lambda _s: None)
-    config = load_runtime_config("xarm6", gripper=variant)
+    config = load_robot_config("xarm6", gripper=variant)
     assert config.gripper is not None
     adapter = create_gripper_adapter(config.gripper)
 

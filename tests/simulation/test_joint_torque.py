@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from ufactory.control import ERROR_INVALID_ARG, ERROR_NONE, ArmController
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
 from ufactory.simulation import (
     ArmJointTorqueAdapter,
     ArmJointTorqueConfig,
@@ -167,7 +167,7 @@ def test_torque_config_and_adapter_validation() -> None:
         with pytest.raises(ValueError):
             ArmJointTorqueConfig(**bad_cfg)  # type: ignore[arg-type]
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     ctrl_no_dyn = ArmController(ctrl.chain, dynamics=None)
     robot = _FakeRobotEntity(6)
 
@@ -288,8 +288,8 @@ def test_compute_sim_net_joint_torque_torch_parity() -> None:
 
 
 def test_three_regime_switching_hysteresis_tcp_load_gravity_and_rtoi() -> None:
-    ctrl_comp = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
-    ctrl_raw = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl_comp = ArmController.from_robot("xarm6_1305", dynamics_mode="compensated")
+    ctrl_raw = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl_comp.dynamics is not None and ctrl_raw.dynamics is not None
 
     q = np.array([0.0, -0.5, -0.3, 0.1, 0.6, -0.2], dtype=np.float64)
@@ -447,9 +447,9 @@ def test_three_regime_switching_hysteresis_tcp_load_gravity_and_rtoi() -> None:
 def test_five_robot_static_band_and_empirical_summary() -> None:
     robot_keys = ("lite6", "xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850")
     for key in robot_keys:
-        runtime = get_robot_runtime_profile(key)
+        runtime = get_robot_params(key)
         raw_fl = np.asarray(runtime.arm.dynamics.raw.frictionloss, dtype=np.float64)
-        ctrl = ArmController.from_robot(key, dynamics_profile="compensated")
+        ctrl = ArmController.from_robot(key, dynamics_mode="compensated")
         assert ctrl.dynamics is not None
         fake_robot = _FakeRobotEntity(ctrl.dof, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)
         adapter = ArmJointTorqueAdapter(fake_robot, list(range(ctrl.dof)), ctrl)
@@ -461,7 +461,7 @@ def test_traj_scene_context_get_joints_torque_delegates_and_falls_back() -> None
     pytest.importorskip("genesis")
     from ufactory.trajectory.scene import TrajSceneContext
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="compensated")
     assert ctrl.dynamics is not None
     q = np.array([0.0, -0.4, -0.3, 0.0, 0.5, 0.0], dtype=np.float64)
     robot = _FakeRobotEntity(6, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)
@@ -512,7 +512,7 @@ def test_traj_scene_context_get_joints_torque_delegates_and_falls_back() -> None
 def _setup_xarm6_genesis_scene(
     gs: Any,
     *,
-    dynamics_profile: str,
+    dynamics_mode: str,
     q_init: np.ndarray,
     dt_s: float = 0.004,
     substeps: int = 2,
@@ -523,7 +523,7 @@ def _setup_xarm6_genesis_scene(
     from ufactory.simulation import JointServoDrive, make_rigid_options, reset_arm_servo
 
     urdf_path = robot_urdf("xarm6")
-    runtime = get_robot_runtime_profile("xarm6_1305")
+    runtime = get_robot_params("xarm6_1305")
     scene = gs.Scene(
         sim_options=gs.options.SimOptions(dt=dt_s, substeps=substeps),
         rigid_options=make_rigid_options(gs),
@@ -551,10 +551,10 @@ def _setup_xarm6_genesis_scene(
     JointServoDrive.configure_entity(
         robot,
         dof_idx,
-        runtime_profile=runtime,
-        dynamics_profile=dynamics_profile,
+        robot_params=runtime,
+        dynamics_mode=dynamics_mode,
     )
-    servo = JointServoDrive.from_runtime_profile(
+    servo = JointServoDrive.from_robot_params(
         runtime,
         enable_delay=False,
         enable_integral=True,
@@ -566,7 +566,7 @@ def _setup_xarm6_genesis_scene(
     ctrl = ArmController.from_robot(
         "xarm6_1305",
         urdf_path=urdf_path,
-        dynamics_profile=dynamics_profile,
+        dynamics_mode=dynamics_mode,
         check_torque_limits=False,
     )
     robot.set_dofs_position(q_init.astype(np.float32), dof_idx)
@@ -594,7 +594,7 @@ def test_genesis_torque_adapter_compensated_vs_raw_and_tcp_load() -> None:
         for profile in ("compensated", "raw"):
             scene, robot, dof_idx, servo, ctrl, adapter = _setup_xarm6_genesis_scene(
                 gs,
-                dynamics_profile=profile,
+                dynamics_mode=profile,
                 q_init=q0,
                 dt_s=dt_s,
                 substeps=2,
@@ -731,7 +731,7 @@ def test_genesis_torque_adapter_obstacle_contact_disturbed_hold() -> None:
     with GenesisRuntimeManager.for_backend("gpu", require_gpu_device=True):
         scene, robot, dof_idx, servo, ctrl, adapter = _setup_xarm6_genesis_scene(
             gs,
-            dynamics_profile="raw",
+            dynamics_mode="raw",
             q_init=q_start,
             dt_s=dt_s,
             substeps=2,
@@ -784,13 +784,13 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
     torch = pytest.importorskip("torch")
     pytest.importorskip("genesis")
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.manipulation.packaging import simulation as pkg_sim
     from ufactory.manipulation.packaging.scene import make_layout
     from ufactory.trajectory.scene import TrajSceneContext
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
-    rebound_ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="compensated")
+    rebound_ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="compensated")
     assert ctrl.dynamics is not None and rebound_ctrl.dynamics is not None
     q = np.array([0.0, -0.4, -0.3, 0.0, 0.5, 0.0], dtype=np.float64)
     robot = _FakeRobotEntity(6, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)
@@ -856,8 +856,8 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
         def set_quat(self, *_args, **_kwargs) -> None:
             return None
 
-    cfg = load_runtime_config("xarm6", task="packaging_showcase")
-    layout = make_layout(runtime_config=cfg)
+    cfg = load_robot_config("xarm6", task="packaging_showcase")
+    layout = make_layout(robot_config=cfg)
     pkg_robot = _FakeGripperRobot(
         7, damping=np.r_[ctrl.dynamics.damping, 0.0], frictionloss=np.r_[ctrl.dynamics.frictionloss, 0.0]
     )
@@ -895,7 +895,7 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
 
 
 def test_build_arm_torque_adapter_contracts() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="compensated")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="compensated")
     assert ctrl.dynamics is not None
     robot = _FakeRobotEntity(6, damping=ctrl.dynamics.damping, frictionloss=ctrl.dynamics.frictionloss)
     assert build_arm_torque_adapter(robot, list(range(6)), None) is None
@@ -923,7 +923,7 @@ def test_joint_torque_adapter_edge_branches() -> None:
         def numpy(self) -> np.ndarray:
             return self._arr.copy()
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl.dynamics is not None
     q = np.array([0.0, -0.4, -0.3, 0.0, 0.5, 0.0], dtype=np.float64)
     g_nom = ctrl.compute_gravity(q)
@@ -964,7 +964,7 @@ def test_joint_torque_adapter_edge_branches() -> None:
     # 5. report_tau_or_i=1 without kt_output_nm_per_a raises RuntimeError
     from dataclasses import replace
 
-    ctrl_no_kt = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl_no_kt = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl_no_kt.dynamics is not None
     ctrl_no_kt._dynamics = replace(ctrl_no_kt.dynamics, kt_output_nm_per_a=None)  # type: ignore[assignment]
     assert ctrl_no_kt.set_report_tau_or_i(1) == ERROR_NONE

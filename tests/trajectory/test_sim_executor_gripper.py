@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config, resolve_pick_place_object_spec
+from ufactory.config import load_robot_config, resolve_pick_place_object_spec
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
-from ufactory.robots.runtime import get_gripper_control_params
+from ufactory.robots.params import get_gripper_control_params
 from ufactory.trajectory import sim_executor
 from ufactory.trajectory.mirror_executor import gap_m_from_drive
 from ufactory.trajectory.scene import (
@@ -63,7 +63,7 @@ def test_g2_scene_rejects_unsafe_substep_size_before_genesis_init() -> None:
 
 
 def test_lite6_default_grasp_height_targets_flat_finger_pad():
-    config = load_runtime_config("lite6")
+    config = load_robot_config("lite6")
     gripper = config.gripper
     assert gripper is not None
     heights = dry_heights("lite6")
@@ -642,16 +642,16 @@ def test_bilateral_finger_contact_rejects_non_finite_forces_and_invalid_threshol
 def test_replay_sim_resets_and_steps_attached_arm_servo(monkeypatch) -> None:
     torch = _torch()
     from ufactory.control import ArmController
-    from ufactory.robots.runtime import get_robot_runtime_profile
+    from ufactory.robots.params import get_robot_params
     from ufactory.simulation.joint_servo import JointServoDrive
 
     monkeypatch.setattr(
         sim_executor, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32), raising=False
     )
 
-    runtime = get_robot_runtime_profile("xarm6_1305")
+    runtime = get_robot_params("xarm6_1305")
     arm_ctrl = ArmController.from_robot("xarm6_1305", check_torque_limits=False)
-    arm_servo = JointServoDrive.from_runtime_profile(
+    arm_servo = JointServoDrive.from_robot_params(
         runtime,
         enable_delay=False,
         enable_integral=True,
@@ -750,8 +750,8 @@ def test_dry_heights_and_build_scene_defaults_with_ft_sensor(monkeypatch) -> Non
     # Exercise build_scene default rate=None -> 200 Hz and ft_sensor-aware metadata without needing GPU.
     captured_dt: list[float] = []
 
-    def _stop_after_substeps(runtime_profile, visual_model: str, *, ft_sensor: str | None = None):
-        raise RuntimeError(f"stop:{runtime_profile.model.key}:{visual_model}:{ft_sensor}")
+    def _stop_after_substeps(robot_params, visual_model: str, *, ft_sensor: str | None = None):
+        raise RuntimeError(f"stop:{robot_params.model.key}:{visual_model}:{ft_sensor}")
 
     def _fake_validate(*, dt: float, substeps: int) -> float:
         captured_dt.append(dt)
@@ -794,12 +794,12 @@ def test_physics_steps_for_tick_rates() -> None:
 
 
 def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> None:
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.trajectory.scene import resolve_gripper_control_params
 
     lite6_params = get_gripper_control_params("lite6_gripper")
     vac_params = get_gripper_control_params("vacuum_gripper")
-    cfg = load_runtime_config(
+    cfg = load_robot_config(
         "lite6",
         overrides={
             "gripper.kp": 650.0,
@@ -820,7 +820,7 @@ def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> No
     assert resolve_gripper_control_params(vac_params, cfg) is vac_params
 
     # 0-DOF grippers also receive TCP and gap overrides when adapters match.
-    vac_cfg = load_runtime_config(
+    vac_cfg = load_robot_config(
         "xarm6",
         gripper="vacuum_gripper",
         overrides={
@@ -836,7 +836,7 @@ def test_resolve_gripper_control_params_applies_runtime_config_overrides() -> No
 
 def test_pick_place_build_ik_scene_forwards_runtime_config(monkeypatch) -> None:
     from ufactory.cli import pick_place
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.trajectory import scene as scene_mod
 
     captured: dict[str, object] = {}
@@ -846,9 +846,9 @@ def test_pick_place_build_ik_scene_forwards_runtime_config(monkeypatch) -> None:
         return object()
 
     monkeypatch.setattr(scene_mod, "build_scene", _fake_build_scene)
-    config = load_runtime_config("lite6")
+    config = load_robot_config("lite6")
     pick_place._build_ik_scene(config, calibration=None)
-    assert captured["runtime_config"] is config
+    assert captured["robot_config"] is config
 
 
 def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading(monkeypatch) -> None:
@@ -856,7 +856,7 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
     from ufactory.manipulation.packaging import build_packaging_program, packaging_layout
     from ufactory.trajectory import scene as scene_mod
 
-    custom_cfg = load_runtime_config(
+    custom_cfg = load_robot_config(
         "xarm6",
         overrides={
             "gripper.tcp_offset": [12.0, -5.0, 195.0, 0.0, 0.0, 0.0],
@@ -873,8 +873,8 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
             "arm.default_qpos_rad": [0.1, -0.2, 0.3, 0.0, 0.4, -0.1],
         },
     )
-    vac_default_cfg = load_runtime_config("xarm6", gripper="vacuum_gripper")
-    vac_custom_cfg = load_runtime_config(
+    vac_default_cfg = load_robot_config("xarm6", gripper="vacuum_gripper")
+    vac_custom_cfg = load_robot_config(
         "xarm6",
         gripper="vacuum_gripper",
         overrides={
@@ -883,11 +883,11 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
             "gripper.excluded_geometry_pairs": [["link6_0", "xarm_vacuum_gripper_link_0"]],
         },
     )
-    ft_cfg = load_runtime_config(
+    ft_cfg = load_robot_config(
         "xarm6",
         overrides={"robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500"},
     )
-    pkg_custom_cfg = load_runtime_config(
+    pkg_custom_cfg = load_robot_config(
         "xarm6",
         task="packaging_showcase",
         overrides={
@@ -896,7 +896,7 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
             "gripper.grasp_height_extra_m": 0.007,
         },
     )
-    pp_parity_cfg = load_runtime_config(
+    pp_parity_cfg = load_robot_config(
         "xarm6",
         overrides={
             "gripper.tcp_offset": [12.0, -5.0, 195.0, 0.0, 0.0, 0.0],
@@ -906,11 +906,11 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
     )
 
     def _forbid_reload(*args, **kwargs):
-        raise AssertionError(f"load_runtime_config must not be called when runtime_config is passed: {args} {kwargs}")
+        raise AssertionError(f"load_robot_config must not be called when robot_config is passed: {args} {kwargs}")
 
-    monkeypatch.setattr(scene_mod, "load_runtime_config", _forbid_reload)
+    monkeypatch.setattr(scene_mod, "load_robot_config", _forbid_reload)
 
-    defaults = scene_mod._robot_defaults("xarm6", runtime_config=custom_cfg)
+    defaults = scene_mod._robot_defaults("xarm6", robot_config=custom_cfg)
     assert defaults["tcp_offset_flange_m"] == pytest.approx((0.012, -0.005, 0.195))
     assert defaults["grasp_link6_z"] == pytest.approx(0.018 + 0.007 + 0.195)
     assert defaults["home_xy"] == pytest.approx((0.34 - 0.012, -0.04 - 0.005))
@@ -922,7 +922,7 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
     assert defaults["excluded_geometry_pairs"] == (("left_finger_0", "right_finger_0"),)
     assert defaults["default_qpos_rad"] == pytest.approx((0.1, -0.2, 0.3, 0.0, 0.4, -0.1))
 
-    heights = dry_heights(runtime_config=custom_cfg)
+    heights = dry_heights(robot_config=custom_cfg)
     assert heights.finger_z_offset == pytest.approx(0.195)
     assert heights.grasp_link6_z == pytest.approx(0.220)
     assert heights.pre_grasp_link6_z == pytest.approx(0.320)
@@ -933,33 +933,33 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
     assert heights.gripper.tcp_offset_mm_deg == pytest.approx((12.0, -5.0, 195.0, 0.0, 0.0, 0.0))
 
     # 0-DOF vacuum gripper consumes YAML clearance (0.050 + 0.126 = 0.176 m) and custom overrides.
-    vac_default_heights = dry_heights(runtime_config=vac_default_cfg)
+    vac_default_heights = dry_heights(robot_config=vac_default_cfg)
     assert vac_default_heights.grasp_link6_z == pytest.approx(0.176)
-    vac_defaults = scene_mod._robot_defaults("xarm6", runtime_config=vac_custom_cfg)
+    vac_defaults = scene_mod._robot_defaults("xarm6", robot_config=vac_custom_cfg)
     assert vac_defaults["grasp_link6_z"] == pytest.approx(0.175)
     assert vac_defaults["excluded_geometry_pairs"] == (("link6_0", "xarm_vacuum_gripper_link_0"),)
-    vac_heights = dry_heights(runtime_config=vac_custom_cfg)
+    vac_heights = dry_heights(robot_config=vac_custom_cfg)
     assert vac_heights.gripper is not None
     assert vac_heights.gripper.tcp_offset_mm_deg == pytest.approx((0.0, 0.0, 140.0, 0.0, 0.0, 0.0))
 
-    # F/T sensor present in runtime_config must NOT double-count tool_lift_m (0.0586 m).
-    ft_heights = dry_heights(runtime_config=ft_cfg)
+    # F/T sensor present in robot_config must NOT double-count tool_lift_m (0.0586 m).
+    ft_heights = dry_heights(robot_config=ft_cfg)
     assert ft_heights.finger_z_offset == pytest.approx(0.1786 + 0.0586)
     assert ft_heights.grasp_link6_z == pytest.approx(0.1886 + 0.0586)
-    assert dry_heights("xarm6", ft_sensor="ft_sensor_ai1500", runtime_config=ft_cfg).grasp_link6_z == pytest.approx(
+    assert dry_heights("xarm6", ft_sensor="ft_sensor_ai1500", robot_config=ft_cfg).grasp_link6_z == pytest.approx(
         ft_heights.grasp_link6_z
     )
 
-    # Conflicting explicit arguments against runtime_config fail closed.
-    with pytest.raises(ValueError, match="conflicts with runtime_config.robot.key"):
-        dry_heights("lite6", runtime_config=custom_cfg)
-    with pytest.raises(ValueError, match="conflicts with runtime_config.gripper"):
-        dry_heights("xarm6", gripper="robotiq_2f_85", runtime_config=custom_cfg)
-    with pytest.raises(ValueError, match="conflicts with runtime_config.robot.ft_sensor"):
-        dry_heights("xarm6", ft_sensor="other_sensor", runtime_config=ft_cfg)
+    # Conflicting explicit arguments against robot_config fail closed.
+    with pytest.raises(ValueError, match="conflicts with robot_config.robot.key"):
+        dry_heights("lite6", robot_config=custom_cfg)
+    with pytest.raises(ValueError, match="conflicts with robot_config.gripper"):
+        dry_heights("xarm6", gripper="robotiq_2f_85", robot_config=custom_cfg)
+    with pytest.raises(ValueError, match="conflicts with robot_config.robot.ft_sensor"):
+        dry_heights("xarm6", ft_sensor="other_sensor", robot_config=ft_cfg)
 
     # Pick-place program, scene dry_heights, and packaging_layout agree on shared TCP & clearance overrides.
-    pp_heights = dry_heights(runtime_config=pp_parity_cfg)
+    pp_heights = dry_heights(robot_config=pp_parity_cfg)
     pp_program = pick_place._build_program(pp_parity_cfg)
     pp_descend = next(seg for seg in pp_program.segments if seg.label == "descend")
     pkg_layout = packaging_layout(pkg_custom_cfg)
@@ -974,7 +974,7 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
 def test_build_scene_derives_all_options_from_runtime_config_without_reloading(monkeypatch) -> None:
     from ufactory.trajectory import scene as scene_mod
 
-    cfg = load_runtime_config(
+    cfg = load_robot_config(
         "xarm6",
         overrides={
             "robot.urdf": "assembly:gripper_g2+ft_sensor_ai1500",
@@ -992,7 +992,7 @@ def test_build_scene_derives_all_options_from_runtime_config_without_reloading(m
     )
 
     def _forbid_reload(*args, **kwargs):
-        raise AssertionError("build_scene must not reload defaults when runtime_config is passed")
+        raise AssertionError("build_scene must not reload defaults when robot_config is passed")
 
     captured: dict[str, object] = {}
 
@@ -1029,7 +1029,7 @@ def test_build_scene_derives_all_options_from_runtime_config_without_reloading(m
         Scene=_FakeScene,
     )
 
-    monkeypatch.setattr(scene_mod, "load_runtime_config", _forbid_reload)
+    monkeypatch.setattr(scene_mod, "load_robot_config", _forbid_reload)
     monkeypatch.setattr(scene_mod.GenesisRuntimeManager, "active", staticmethod(lambda: None))
     monkeypatch.setattr(scene_mod, "_genesis", lambda: fake_gs)
     monkeypatch.setattr(scene_mod, "make_rigid_options", lambda _gs, **kw: kw)
@@ -1053,7 +1053,7 @@ def test_build_scene_derives_all_options_from_runtime_config_without_reloading(m
     monkeypatch.setattr(sim_pkg, "add_contact_force_sensor", lambda *_a, **_kw: None)
 
     with pytest.raises(_StopBuild, match="captured"):
-        build_scene(runtime_config=cfg)
+        build_scene(robot_config=cfg)
 
     assert captured["urdf_call"] == ("xarm6_1305", "g2", "glb", "ft_sensor_ai1500")
     assert captured["sim_options"] == {"dt": pytest.approx(1.0 / 200.0), "substeps": 4}

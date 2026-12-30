@@ -136,10 +136,10 @@ def test_gap_lspb_samples_stay_exactly_within_their_endpoints(gap_start: float, 
 
 
 def test_robotiq_release_samples_are_accepted_by_the_real_adapter() -> None:
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.grippers import create_gripper_adapter
 
-    config = load_runtime_config("xarm6", gripper="robotiq_2f_85")
+    config = load_robot_config("xarm6", gripper="robotiq_2f_85")
     assert config.gripper is not None
     adapter = create_gripper_adapter(config.gripper)
     gaps, _n, _duration = gap_lspb_samples(0.022, config.gripper.open_gap_m, rate=50.0, duration_s=2.0)

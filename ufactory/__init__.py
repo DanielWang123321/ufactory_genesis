@@ -11,15 +11,15 @@ from ufactory.robots.assembly import compose_robot_urdf, supported_end_effectors
 from ufactory.robots.paths import robot_assets, robot_urdf, robot_visual_glb_urdf
 from ufactory.robots.registry import (
     PROJECT_ROOT,
-    ROBOT_PROFILES,
+    ROBOT_MODELS,
     RobotModelSpec,
-    get_robot_profile,
+    get_robot_model,
     robot_cli_choices,
 )
 
 __all__ = [
     "PROJECT_ROOT",
-    "ROBOT_PROFILES",
+    "ROBOT_MODELS",
     "RobotModelSpec",
     "ArmController",
     "AssetLayoutError",
@@ -27,7 +27,7 @@ __all__ = [
     "compose_robot_urdf",
     "RepositoryAssetLocator",
     "discover_asset_locator",
-    "get_robot_profile",
+    "get_robot_model",
     "robot_assets",
     "robot_cli_choices",
     "robot_urdf",

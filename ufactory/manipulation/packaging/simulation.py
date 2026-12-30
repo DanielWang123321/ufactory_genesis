@@ -23,8 +23,8 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from ufactory.config import load_runtime_config
-from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
+from ufactory.config import load_robot_config
+from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_MODEL, ROBOTIQ_2F_140_PHYSICS_MODEL
 from ufactory.grippers import create_gripper_adapter
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.manipulation.packaging.core import build_packaging_program, packaging_layout
@@ -41,9 +41,9 @@ from ufactory.robots.capabilities import (
     is_calibrated_adaptive_gripper,
     simulation_section_for_gripper,
 )
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
 from ufactory.simulation import (
-    G2_PHYSICS_PROFILE,
+    G2_PHYSICS_MODEL,
     GenesisRuntimeManager,
 )
 from ufactory.simulation.compat import require_genesis_capabilities
@@ -159,7 +159,7 @@ def _setup_robot(
     config,
     *,
     calibrated_g2: bool = True,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
 ):
     gripper = config.gripper
     if gripper is None:
@@ -186,8 +186,8 @@ def _setup_robot(
     JointServoDrive.configure_entity(
         robot,
         arm_dof_idx,
-        runtime_profile=config,
-        dynamics_profile=dynamics_profile,
+        robot_params=config,
+        dynamics_mode=dynamics_mode,
     )
     robot.set_dofs_kp(
         torch.full((len(opening_gripper_dof_idx),), gripper.kp, device=gs.device, dtype=gs.tc_float),
@@ -302,12 +302,12 @@ def init_showcase_robot(
     layout,
     scene,
     *,
-    runtime_config=None,
+    robot_config=None,
     calibrated_g2: bool = True,
     arm_servo_delay: bool = False,
     arm_servo_integral: bool = True,
     arm_feedforward: bool = False,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
     kinematics_yaml_path: str | None = None,
@@ -322,8 +322,8 @@ def init_showcase_robot(
     from ufactory.simulation import JointServoDrive, build_arm_torque_adapter, reset_arm_servo
 
     gs = _genesis()
-    config = runtime_config or load_runtime_config(layout.robot_key, task="packaging_showcase")
-    resolved_dynamics_profile = dynamics_profile or config.arm.dynamics_profile
+    config = robot_config or load_robot_config(layout.robot_key, task="packaging_showcase")
+    resolved_dynamics_mode = dynamics_mode or config.arm.dynamics_mode
     task_layout = packaging_layout(config)
     gripper = config.gripper
     if gripper is None:
@@ -333,7 +333,7 @@ def init_showcase_robot(
         layout,
         config,
         calibrated_g2=calibrated_g2,
-        dynamics_profile=resolved_dynamics_profile,
+        dynamics_mode=resolved_dynamics_mode,
     )
     from ufactory.robots.capabilities import GripperActuationKind
     from ufactory.simulation.g2_adapter import G2GenesisController
@@ -369,7 +369,7 @@ def init_showcase_robot(
             servo_rate_hz=float(config.motion.rate_hz),
             has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
             allow_approx_motion=bool(config.motion.allow_approx_motion),
-            dynamics_profile=resolved_dynamics_profile,
+            dynamics_mode=resolved_dynamics_mode,
         )
     home_qpos_saved = _init_home_qpos(
         robot,
@@ -422,7 +422,7 @@ def init_showcase_robot(
             closed_gap_m=float(gripper.closed_gap_m),
             open_dof_idx=list(all_gripper_dof_idx),
         )
-    arm_servo = JointServoDrive.from_runtime_profile(
+    arm_servo = JointServoDrive.from_robot_params(
         config,
         enable_delay=bool(arm_servo_delay),
         enable_integral=bool(arm_servo_integral),
@@ -618,7 +618,7 @@ def prepare_packaging_cycle(
 def _with_sim_release_timing(program, *, speed: float, task_layout=None):
     """Return a copy with YAML-configured packaging-simulation release timing."""
     if task_layout is None:
-        task_layout = packaging_layout(load_runtime_config("xarm6", task="packaging_showcase"))
+        task_layout = packaging_layout(load_robot_config("xarm6", task="packaging_showcase"))
     speed_scale = max(0.25, float(speed))
     duration = task_layout.simulation_release_duration_s / speed_scale
     relax_duration = task_layout.simulation_pre_release_relax_duration_s / speed_scale
@@ -653,7 +653,7 @@ def _with_sim_release_timing(program, *, speed: float, task_layout=None):
 def _speed_config(robot_key: str, speed: float, config_path: Path | None = None, *, base_config=None):
     """Scale the resolved task without reloading or losing user overrides."""
     mult = max(0.25, float(speed))
-    base = base_config or load_runtime_config(robot_key, task="packaging_showcase", config_path=config_path)
+    base = base_config or load_robot_config(robot_key, task="packaging_showcase", config_path=config_path)
     p = base.task.parameters
     scaled = replace(
         base,
@@ -690,7 +690,7 @@ def trajectory_context(
 
     task_layout = packaging_layout(config)
     gripper_name = config.gripper.adapter if config.gripper is not None else None
-    runtime = get_robot_runtime_profile(config.robot.key, gripper=gripper_name)
+    runtime = get_robot_params(config.robot.key, gripper=gripper_name)
     gripper = resolve_gripper_control_params(runtime.gripper, config)
     if gripper is None:
         raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
@@ -774,13 +774,13 @@ def build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = Fals
         sim_dt=1.0 / float(config.simulation.rate_hz),
         show_viewer=show_viewer,
         robot_urdf_path=str(urdf),
-        runtime_config=config,
+        robot_config=config,
     )
     showcase_ctx = init_showcase_robot(
         robot,
         display_layout,
         scene,
-        runtime_config=config,
+        robot_config=config,
         calibrated_g2=False,
     )
     return trajectory_context(
@@ -806,7 +806,7 @@ def run_pick_place_cycle(
     config_path: Path | None = None,
     robot_key: str | None = None,
     executor: str = "servo_cartesian",
-    runtime_config=None,
+    robot_config=None,
     csv_path: Path | None = None,
     sim_report_path: Path | None = None,
     check_report_path: Path | None = None,
@@ -814,11 +814,11 @@ def run_pick_place_cycle(
     """Replay the shared physical trajectory without kinematic object carry."""
     selected_robot = robot_key or layout.robot_key
     if ctx is None:
-        base_config = runtime_config or load_runtime_config(
+        base_config = robot_config or load_robot_config(
             selected_robot, task="packaging_showcase", config_path=config_path
         )
-        ctx = init_showcase_robot(robot, layout, scene, runtime_config=base_config)
-        runtime_config = base_config
+        ctx = init_showcase_robot(robot, layout, scene, robot_config=base_config)
+        robot_config = base_config
     if stop_after_phase0:
         _ensure_packaging_controller_ready(ctx, robot=robot)
         hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, speed))
@@ -826,7 +826,7 @@ def run_pick_place_cycle(
             on_capture("Home")
         return None
 
-    config = _speed_config(selected_robot, speed, config_path, base_config=runtime_config)
+    config = _speed_config(selected_robot, speed, config_path, base_config=robot_config)
     task_layout = packaging_layout(config)
     traj_ctx = trajectory_context(scene, robot, block, layout, ctx, config)
     if executor == "servo_j":
@@ -925,7 +925,7 @@ def _cycle_failure_reason(report: SimReport, layout, task_layout) -> str | None:
     if not report.timing_passed:
         return "timing acceptance failed"
     if (
-        report.physics_profile in {G2_PHYSICS_PROFILE, ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE}
+        report.physics_model in {G2_PHYSICS_MODEL, ROBOTIQ_2F_85_PHYSICS_MODEL, ROBOTIQ_2F_140_PHYSICS_MODEL}
         and not report.transport_passed
     ):
         return "transport acceptance failed"
@@ -984,7 +984,7 @@ class PackagingSimulationOptions:
     calibration: Path | None = None
 
 
-def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config) -> int:
+def run_packaging_simulation(options: PackagingSimulationOptions, robot_config) -> int:
     """Execute a resolved command without parsing arguments or reloading YAML."""
     if not math.isfinite(options.speed) or options.speed <= 0:
         raise ValueError("speed must be finite and positive")
@@ -994,19 +994,19 @@ def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config
         raise ValueError("collision_sensitivity must be an integer in [0, 5]")
     if not (0 <= options.collision_sensitivity <= 5):
         raise ValueError("collision_sensitivity must lie in [0, 5]")
-    if runtime_config.gripper is None:
+    if robot_config.gripper is None:
         raise ValueError("packaging requires a configured gripper")
-    if is_calibrated_adaptive_gripper(runtime_config.gripper.adapter):
-        sim_section = simulation_section_for_gripper(runtime_config.gripper.adapter)
-        if getattr(runtime_config.simulation, sim_section).speed_percent <= 0:
+    if is_calibrated_adaptive_gripper(robot_config.gripper.adapter):
+        sim_section = simulation_section_for_gripper(robot_config.gripper.adapter)
+        if getattr(robot_config.simulation, sim_section).speed_percent <= 0:
             label = "Robotiq" if sim_section == "robotiq" else "G2"
             raise ValueError(f"automatic {label} manipulation requires speed_percent > 0")
-    urdf_path, kinematics_yaml_path = _resolve_sim_robot_model(runtime_config, options.calibration)
+    urdf_path, kinematics_yaml_path = _resolve_sim_robot_model(robot_config, options.calibration)
     require_genesis_capabilities(_genesis(), pbr=True, deferred_viewer=True)
-    with GenesisRuntimeManager(runtime_config.simulation):
+    with GenesisRuntimeManager(robot_config.simulation):
         return _run_packaging_sim_body(
             options,
-            runtime_config,
+            robot_config,
             robot_urdf_path=urdf_path,
             kinematics_yaml_path=kinematics_yaml_path,
         )
@@ -1018,38 +1018,38 @@ def _cycle_path(path: Path | None, cycle: int, limit: int) -> Path | None:
 
 def _run_packaging_sim_body(
     args: PackagingSimulationOptions,
-    runtime_config,
+    robot_config,
     *,
     robot_urdf_path: Path | None = None,
     kinematics_yaml_path: str | None = None,
 ) -> int:
     if robot_urdf_path is None:
-        robot_urdf_path, kinematics_yaml_path = _resolve_sim_robot_model(runtime_config, args.calibration)
+        robot_urdf_path, kinematics_yaml_path = _resolve_sim_robot_model(robot_config, args.calibration)
     table_top_z = (
-        args.table_height if args.table_height is not None else make_layout(runtime_config=runtime_config).table_top_z
+        args.table_height if args.table_height is not None else make_layout(robot_config=robot_config).table_top_z
     )
     scene, robot, block, layout = build_packaging_scene(
         table_top_z,
-        sim_dt=1.0 / float(runtime_config.simulation.rate_hz),
+        sim_dt=1.0 / float(robot_config.simulation.rate_hz),
         build_scene=True,
         show_viewer=False,
         robot_urdf_path=str(robot_urdf_path),
-        runtime_config=runtime_config,
+        robot_config=robot_config,
     )
 
-    print(f"{runtime_config.robot.key} packaging showcase — Ctrl+C to exit")
-    print(f"  simulation.backend={runtime_config.simulation.backend}")
+    print(f"{robot_config.robot.key} packaging showcase — Ctrl+C to exit")
+    print(f"  simulation.backend={robot_config.simulation.backend}")
     if kinematics_yaml_path is not None:
         print(f"  calibration={kinematics_yaml_path}")
     cycle_limit = _cycle_limit(args.cycles)
-    task_layout = packaging_layout(runtime_config)
+    task_layout = packaging_layout(robot_config)
     print(f"  table_top_z={layout.table_top_z:.2f}m  speed={args.speed}  cycles={cycle_limit}")
 
     ctx = init_showcase_robot(
         robot,
         layout,
         scene,
-        runtime_config=runtime_config,
+        robot_config=robot_config,
         arm_servo_delay=bool(args.arm_servo_delay),
         arm_feedforward=bool(args.arm_feedforward),
         collision_sensitivity=int(args.collision_sensitivity),
@@ -1075,9 +1075,9 @@ def _run_packaging_sim_body(
                 layout,
                 speed=args.speed,
                 ctx=ctx,
-                robot_key=runtime_config.robot.key,
+                robot_key=robot_config.robot.key,
                 executor=args.executor,
-                runtime_config=runtime_config,
+                robot_config=robot_config,
                 csv_path=_cycle_path(args.csv, cycle, cycle_limit),
                 sim_report_path=_cycle_path(args.sim_report, cycle, cycle_limit),
                 check_report_path=_cycle_path(args.report, cycle, cycle_limit),

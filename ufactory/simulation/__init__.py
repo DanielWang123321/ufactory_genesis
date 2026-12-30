@@ -5,9 +5,9 @@ from __future__ import annotations
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-from ufactory.config.models import G2_PHYSICS_PROFILE
+from ufactory.config.models import G2_PHYSICS_MODEL
 from ufactory.simulation.bio_g2_model import (
-    BIO_G2_PHYSICS_PROFILE,
+    BIO_G2_PHYSICS_MODEL,
     BioGripperG2Model,
     bio_g2_physics_summary,
 )
@@ -239,7 +239,7 @@ __all__ = [
     "build_arm_torque_adapter",
     "BIO_G2_CONTACT_SOL_PARAMS",
     "BIO_G2_MIMIC_SOL_PARAMS",
-    "BIO_G2_PHYSICS_PROFILE",
+    "BIO_G2_PHYSICS_MODEL",
     "BioG2ControlOutput",
     "BioG2GenesisAdapter",
     "BioG2GenesisController",
@@ -255,7 +255,7 @@ __all__ = [
     "G2_MAX_RIGID_SUBSTEP_DT_S",
     "G2_MIMIC_CONSTRAINT_SOL_PARAMS",
     "G2_MIMIC_EQUALITY_NAMES",
-    "G2_PHYSICS_PROFILE",
+    "G2_PHYSICS_MODEL",
     "G2Model",
     "G2Controller",
     "ControlOutput",

@@ -34,7 +34,7 @@ def _validate_finite(value: Any, path: str) -> None:
     if isinstance(value, Mapping):
         for key, item in value.items():
             if str(key) in _RUNTIME_OWNED_KEYS:
-                raise ArtifactError(f"{path}.{key} is owned by ResolvedRuntimeConfig, not the RL recipe")
+                raise ArtifactError(f"{path}.{key} is owned by RobotConfig, not the RL recipe")
             _validate_finite(item, f"{path}.{key}")
     elif isinstance(value, list):
         for index, item in enumerate(value):

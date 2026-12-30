@@ -81,9 +81,9 @@ def test_pure_numpy_fk_and_jacobian_match_mujoco(robot: str) -> None:
     mujoco = pytest.importorskip("mujoco")
     from ufactory.config import RepositoryAssetLocator
     from ufactory.robots.assembly import resolve_robot_urdf
-    from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
+    from ufactory.robots.registry import PROJECT_ROOT, get_robot_model
 
-    profile = get_robot_profile(robot)
+    profile = get_robot_model(robot)
     locator = RepositoryAssetLocator.discover()
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
     urdf = resolve_robot_urdf(profile.key, profile.default_urdf, assets_dir=assets_rel, locator=locator)

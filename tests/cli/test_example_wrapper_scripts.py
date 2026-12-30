@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from ufactory.config import dump_runtime_config, load_runtime_config
+from ufactory.config import dump_robot_config, load_robot_config
 
 ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
@@ -171,8 +171,8 @@ def test_wrappers_print_the_resolved_config_for_every_robot_and_gripper():
                 failures.append(f"{label}: exit {res['code']}\n{res['stderr'][-1500:]}")
                 continue
             printed = yaml.safe_load(res["stdout"])
-            expected = load_runtime_config(robot, task=task, gripper=None if gripper == "default" else gripper)
-            expected_dict = yaml.safe_load(dump_runtime_config(expected))
+            expected = load_robot_config(robot, task=task, gripper=None if gripper == "default" else gripper)
+            expected_dict = yaml.safe_load(dump_robot_config(expected))
             if printed["robot"]["robot_name"] != robot or printed != expected_dict:
                 failures.append(f"{label}: printed config mismatch for {printed['robot']['robot_name']}")
     assert not failures, "\n\n".join(failures)

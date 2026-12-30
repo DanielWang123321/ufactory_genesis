@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ufactory.config import ConfigError, load_runtime_config
+from ufactory.config import ConfigError, load_robot_config
 from ufactory.manipulation.commands import build_arm_controller
 from ufactory.robots.assembly import compose_robot_urdf
 
@@ -18,7 +18,7 @@ def _pick_place_module():
 
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
 def test_vacuum_gripper_runtime_config(robot: str) -> None:
-    cfg = load_runtime_config(robot, gripper="vacuum_gripper")
+    cfg = load_robot_config(robot, gripper="vacuum_gripper")
     assert cfg.robot.urdf == "assembly:vacuum_gripper"
     assert cfg.gripper is not None
     assert cfg.gripper.adapter == "vacuum_gripper"
@@ -31,9 +31,9 @@ def test_vacuum_gripper_runtime_config(robot: str) -> None:
 
 def test_vacuum_gripper_config_rejects_lite6_and_reach() -> None:
     with pytest.raises(ConfigError):
-        load_runtime_config("lite6", gripper="vacuum_gripper")
+        load_robot_config("lite6", gripper="vacuum_gripper")
     with pytest.raises(ConfigError):
-        load_runtime_config("xarm5", task="reach", gripper="vacuum_gripper")
+        load_robot_config("xarm5", task="reach", gripper="vacuum_gripper")
 
 
 @pytest.mark.parametrize(
@@ -104,7 +104,7 @@ def test_vacuum_real_visual_passes_gate_to_ip_check(
 
 def test_vacuum_xarm5_program_applies_126mm_tcp_offset() -> None:
     module = _pick_place_module()
-    cfg = load_runtime_config("xarm5", gripper="vacuum_gripper")
+    cfg = load_robot_config("xarm5", gripper="vacuum_gripper")
     urdf = Path(compose_robot_urdf("xarm5_1305", "vacuum_gripper"))
     kinematics = build_arm_controller(cfg, urdf)
     program = module._build_program(cfg, kinematics)

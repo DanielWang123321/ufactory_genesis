@@ -29,7 +29,7 @@ from ufactory.kinematics.orientation import rotation_to_quat_xyzw as rotation_to
 from ufactory.kinematics.orientation import so3_log as so3_log
 from ufactory.kinematics.tcp_offset import pose_to_matrix, rpy_matrix
 from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_model
 from ufactory.types import FloatArray
 
 
@@ -181,7 +181,7 @@ class CalibratedKinematicsChain:
     ) -> CalibratedKinematicsChain:
         """Build a pure-NumPy kinematic chain for one of the 5 UFACTORY arms."""
 
-        profile = get_robot_profile(robot_key)
+        profile = get_robot_model(robot_key)
         joint_names = tuple(f"joint{i}" for i in range(1, profile.dof + 1))
         if urdf_path is None:
             locator = asset_locator or discover_asset_locator()

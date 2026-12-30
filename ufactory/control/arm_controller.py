@@ -23,7 +23,7 @@ import numpy as np
 
 from ufactory.config.assets import AssetLocator, discover_asset_locator
 from ufactory.config.models import (
-    DYNAMICS_PROFILE_RAW,
+    DYNAMICS_MODE_RAW,
 )
 from ufactory.config.models import (
     FIRMWARE_CONTROL_RATE_HZ_NO_FT as FIRMWARE_CONTROL_RATE_HZ_NO_FT,
@@ -69,7 +69,7 @@ from ufactory.control.solvers import (
     solve_exact_ik,
 )
 from ufactory.robots.assembly import FT_SENSOR_PREFIX, resolve_robot_urdf
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_model
 from ufactory.types import FloatArray
 
 MODE_POSITION = 0
@@ -150,7 +150,7 @@ def _resolve_robot_urdf_path(
 ) -> Path:
     if urdf_path is not None:
         return Path(urdf_path).expanduser().resolve()
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     locator = asset_locator or discover_asset_locator()
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT).as_posix()
     return Path(
@@ -366,7 +366,7 @@ class ArmController:
         calibration_path: str | Path | None = None,
         serial_number: str | None = None,
         tcp_offset_mm_rpy: Sequence[float] | FloatArray | None = None,
-        dynamics_profile: str = DYNAMICS_PROFILE_RAW,
+        dynamics_mode: str = DYNAMICS_MODE_RAW,
         dynamics_calibration: Any | None = None,
         tcp_load_kg: float = 0.0,
         tcp_load_com_mm: Sequence[float] | FloatArray = (0.0, 0.0, 0.0),
@@ -404,7 +404,7 @@ class ArmController:
         dynamics = load_dynamics_chain(
             resolved_urdf,
             chain,
-            dynamics_profile=dynamics_profile,
+            dynamics_mode=dynamics_mode,
             dynamics_calibration=dynamics_calibration,
             tcp_load=tcp_load,
             gravity_direction=gravity_direction,
@@ -563,7 +563,7 @@ class ArmController:
                 gravity_direction=self._dynamics.gravity_direction,
                 gravity_vector=self._dynamics.gravity_vector,
                 tcp_load=self._dynamics.tcp_load,
-                dynamics_profile=self._dynamics.dynamics_profile,
+                dynamics_mode=self._dynamics.dynamics_mode,
                 base_mass_kg=self._dynamics.base_mass_kg,
                 kt_output_nm_per_a=self._dynamics.kt_output_nm_per_a,
             )

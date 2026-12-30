@@ -14,7 +14,7 @@ from typing import Any
 
 import numpy.typing as npt
 
-from ufactory.config import ResolvedRuntimeConfig, load_runtime_config
+from ufactory.config import RobotConfig, load_robot_config
 from ufactory.trajectory.segments import (
     JointLimits,
     Program,
@@ -48,15 +48,15 @@ class TrajectoryPlannerConfig:
     linear_speed_m_s: float | None = None
     linear_acc_m_s2: float | None = None
     z_min_m: float | None = None
-    runtime_config: ResolvedRuntimeConfig | None = None
+    robot_config: RobotConfig | None = None
 
     @property
-    def runtime(self) -> ResolvedRuntimeConfig:
-        return self.runtime_config or load_runtime_config(self.robot_key)
+    def resolved_config(self) -> RobotConfig:
+        return self.robot_config or load_robot_config(self.robot_key)
 
     @property
     def canonical_robot_key(self) -> str:
-        return self.runtime.robot.key
+        return self.resolved_config.robot.key
 
     @property
     def limits(self) -> JointLimits:
@@ -80,7 +80,7 @@ class TrajectoryPlannerConfig:
             raise ValueError("linear_speed_m_s must be positive")
         if self.linear_acc_m_s2 is not None and self.linear_acc_m_s2 <= 0.0:
             raise ValueError("linear_acc_m_s2 must be positive")
-        _ = self.runtime
+        _ = self.resolved_config
 
 
 @dataclass(frozen=True)
@@ -104,7 +104,7 @@ def _program(config: TrajectoryPlannerConfig, segments: list[Segment], *, kind: 
         "planner": "ufactory.trajectory.planner",
         "kind": kind,
         "robot_key": config.canonical_robot_key,
-        "ee_link": config.runtime.robot.ee_link,
+        "ee_link": config.resolved_config.robot.ee_link,
     }
     program = Program(
         segments=segments,
@@ -124,7 +124,7 @@ def plan_joint_waypoints(
 ) -> Program:
     """Plan chained MoveJ segments from ``start_q`` through ``waypoints``."""
     config.validate()
-    runtime = config.runtime
+    runtime = config.resolved_config
     current = validate_joint_vector(start_q, dof=runtime.robot.dof, name="start_q")
     segments: list[Segment] = []
     for index, wp in enumerate(waypoints):
@@ -176,7 +176,7 @@ def plan_mixed_waypoints(
     ``pose_start``/``pose_end``, and gripper gap fields.
     """
     config.validate()
-    runtime = config.runtime
+    runtime = config.resolved_config
     current_q = validate_joint_vector(start_q, dof=runtime.robot.dof, name="start_q") if start_q is not None else None
     current_xyz = validate_cartesian_xyz(start_xyz, name="start_xyz") if start_xyz is not None else None
     segments: list[Segment] = []
@@ -230,7 +230,7 @@ def _segment_from_mapping(
     current_q: FloatArray | None,
     current_xyz: FloatArray | None,
 ) -> tuple[Segment, FloatArray | None, FloatArray | None]:
-    runtime = config.runtime
+    runtime = config.resolved_config
     wp_type = str(wp["type"]).strip().lower()
     label = str(wp.get("label", f"{wp_type}-{index}"))
 

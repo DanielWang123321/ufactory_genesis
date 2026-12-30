@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ufactory.config.models import G2_PHYSICS_PROFILE
+from ufactory.config.models import G2_PHYSICS_MODEL
 from ufactory.training import (
     ArtifactError,
     load_training_config,
@@ -26,7 +26,7 @@ def test_safe_checkpoint_meta_and_weights_only_compatible(tmp_path: Path):
         config_path,
         task="pick_place",
         robot_key="xarm6_1305",
-        env={"physics_profile": G2_PHYSICS_PROFILE, "num_obs": 18, "num_actions": 6},
+        env={"physics_model": G2_PHYSICS_MODEL, "num_obs": 18, "num_actions": 6},
         reward={},
         robot={"joint_names": [f"joint{i}" for i in range(1, 7)]},
         train={"policy": {}},
@@ -50,7 +50,7 @@ def test_safe_checkpoint_meta_and_weights_only_compatible(tmp_path: Path):
 def test_checkpoint_with_conflicting_runtime_body_is_rejected(tmp_path: Path):
     config_path = tmp_path / "config.yaml"
     saved_env = {
-        "physics_profile": G2_PHYSICS_PROFILE,
+        "physics_model": G2_PHYSICS_MODEL,
         "num_obs": 35,
         "num_actions": 4,
         "workspace_upper": [0.65, 0.35, 0.45],
@@ -75,7 +75,7 @@ def test_checkpoint_with_conflicting_runtime_body_is_rejected(tmp_path: Path):
         validate_checkpoint_artifacts(
             checkpoint,
             config_path,
-            expected_runtime_env=expected_env,
+            expected_env=expected_env,
         )
 
 
@@ -94,7 +94,7 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
         "extra_ignored": "a",
     }
     if saved_profile is not None:
-        saved_env["physics_profile"] = saved_profile
+        saved_env["physics_model"] = saved_profile
     write_training_config(
         config_path,
         task="custom_task",
@@ -113,13 +113,13 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
         executor_action_contract="cartesian_delta_v1",
     )
 
-    expected_env = {**saved_env, "physics_profile": G2_PHYSICS_PROFILE, "extra_ignored": "b"}
-    with pytest.raises(ArtifactError, match="runtime config body.*physics_profile"):
+    expected_env = {**saved_env, "physics_model": G2_PHYSICS_MODEL, "extra_ignored": "b"}
+    with pytest.raises(ArtifactError, match="runtime config body.*physics_model"):
         validate_checkpoint_artifacts(
             checkpoint,
             config_path,
-            expected_runtime_env=expected_env,
-            runtime_env_keys=("num_obs", "physics_profile"),
+            expected_env=expected_env,
+            env_keys=("num_obs", "physics_model"),
         )
 
     with pytest.raises(ArtifactError, match="executor action contract"):
@@ -137,7 +137,7 @@ def test_checkpoint_generic_contract_keys_action_and_task_validator(
         raise AssertionError("torch.load must not run when task_validator fails")
 
     def reject_task(cfg, meta):
-        raise ArtifactError(f"task rejected for {meta.task}: {cfg['env'].get('physics_profile')}")
+        raise ArtifactError(f"task rejected for {meta.task}: {cfg['env'].get('physics_model')}")
 
     monkeypatch.setattr(torch, "load", forbidden_load)
     with pytest.raises(ArtifactError, match="task rejected for custom_task"):
@@ -158,7 +158,7 @@ def test_checkpoint_index_contains_resolved_config_and_entries(tmp_path: Path):
         task="pick_place",
         robot_key="xarm6_1305",
         env={
-            "physics_profile": G2_PHYSICS_PROFILE,
+            "physics_model": G2_PHYSICS_MODEL,
             "num_obs": 18,
             "num_actions": 6,
         },
@@ -258,7 +258,7 @@ def test_validated_rsl_loader_uses_weights_only_mode(tmp_path: Path, monkeypatch
         config_path,
         task="pick_place",
         robot_key="xarm6_1305",
-        env={"physics_profile": G2_PHYSICS_PROFILE, "num_obs": 44, "num_actions": 4},
+        env={"physics_model": G2_PHYSICS_MODEL, "num_obs": 44, "num_actions": 4},
         reward={},
         robot={},
         train={},
@@ -306,7 +306,7 @@ def test_validated_rsl_loader_rejects_config_before_deserialization(
         config_path,
         task="pick_place",
         robot_key="xarm6_1305",
-        env={"physics_profile": G2_PHYSICS_PROFILE, "num_obs": 44, "num_actions": 4},
+        env={"physics_model": G2_PHYSICS_MODEL, "num_obs": 44, "num_actions": 4},
         reward={},
         robot={},
         train={},

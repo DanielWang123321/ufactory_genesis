@@ -14,20 +14,20 @@ import yaml
 
 from ufactory.config.assets import AssetLocator, discover_asset_locator
 from ufactory.config.models import (
-    DYNAMICS_PROFILE_COMPENSATED,
-    VALID_DYNAMICS_PROFILES,
-    ArmControlProfile,
+    DYNAMICS_MODE_COMPENSATED,
+    VALID_DYNAMICS_MODES,
+    ArmControlConfig,
     ArmDynamicsSpec,
     DynamicsDomainRandomization,
     G2SimulationConfig,
-    GripperProfile,
+    GripperConfig,
     JointDynamicsValues,
     MotionConfig,
-    ResolvedRuntimeConfig,
+    RobotConfig,
     RobotiqSimulationConfig,
     RobotSpec,
     SimulationConfig,
-    TaskProfile,
+    TaskConfig,
     resolve_firmware_control_rate_hz,
 )
 from ufactory.config.safety_limits import SafetyLimits
@@ -44,7 +44,7 @@ from ufactory.robots.capabilities import (
     resolve_end_effector_name,
     validate_carrier_combination,
 )
-from ufactory.robots.registry import get_profile_key_for_robot_name
+from ufactory.robots.registry import resolve_robot_key
 
 
 class ConfigError(ValueError):
@@ -137,7 +137,7 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[str, Any]:
+def _canonical_payload(config: RobotConfig | dict[str, Any]) -> dict[str, Any]:
     if isinstance(config, dict):
         return config
     payload = cast(dict[str, Any], _plain(config))
@@ -154,7 +154,7 @@ def _canonical_payload(config: ResolvedRuntimeConfig | dict[str, Any]) -> dict[s
     return payload
 
 
-def replace_runtime_config(config: ResolvedRuntimeConfig, **changes: Any) -> ResolvedRuntimeConfig:
+def replace_robot_config(config: RobotConfig, **changes: Any) -> RobotConfig:
     """Return a copy of ``config`` with updated fields."""
     return replace(config, **changes)
 
@@ -177,13 +177,13 @@ def _parse_arm_dynamics(raw: Any, *, dof: int) -> ArmDynamicsSpec:
     kt = _tuple_floats(raw["kt_output_nm_per_a"], field="arm.dynamics.kt_output_nm_per_a", size=dof)
     if any(v <= 0.0 for v in kt):
         raise ConfigError("arm.dynamics.kt_output_nm_per_a values must be positive")
-    profiles_raw = raw["profiles"]
-    if not isinstance(profiles_raw, Mapping):
-        raise ConfigError("arm.dynamics.profiles must be a mapping")
+    modes_raw = raw["modes"]
+    if not isinstance(modes_raw, Mapping):
+        raise ConfigError("arm.dynamics.modes must be a mapping")
     compensated = _parse_joint_dynamics_values(
-        profiles_raw["compensated"], field="arm.dynamics.profiles.compensated", dof=dof
+        modes_raw["compensated"], field="arm.dynamics.modes.compensated", dof=dof
     )
-    raw_profile = _parse_joint_dynamics_values(profiles_raw["raw"], field="arm.dynamics.profiles.raw", dof=dof)
+    raw_mode = _parse_joint_dynamics_values(modes_raw["raw"], field="arm.dynamics.modes.raw", dof=dof)
     dr_raw = raw["domain_randomization"]
     if not isinstance(dr_raw, Mapping):
         raise ConfigError("arm.dynamics.domain_randomization must be a mapping")
@@ -201,24 +201,24 @@ def _parse_arm_dynamics(raw: Any, *, dof: int) -> ArmDynamicsSpec:
     return ArmDynamicsSpec(
         kt_output_nm_per_a=kt,
         compensated=compensated,
-        raw=raw_profile,
+        raw=raw_mode,
         domain_randomization=dr,
     )
 
 
-def _parse_arm_control_profile(arm_data: Mapping[str, Any], *, dof: int) -> ArmControlProfile:
-    raw_dyn_profile = arm_data.get("dynamics_profile", DYNAMICS_PROFILE_COMPENSATED)
-    if not isinstance(raw_dyn_profile, str) or raw_dyn_profile not in VALID_DYNAMICS_PROFILES:
-        raise ConfigError(f"arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}, got {raw_dyn_profile!r}")
+def _parse_arm_control_config(arm_data: Mapping[str, Any], *, dof: int) -> ArmControlConfig:
+    raw_dyn_profile = arm_data.get("dynamics_mode", DYNAMICS_MODE_COMPENSATED)
+    if not isinstance(raw_dyn_profile, str) or raw_dyn_profile not in VALID_DYNAMICS_MODES:
+        raise ConfigError(f"arm.dynamics_mode must be one of {VALID_DYNAMICS_MODES}, got {raw_dyn_profile!r}")
     arm_dynamics = _parse_arm_dynamics(arm_data["dynamics"], dof=dof) if "dynamics" in arm_data else None
-    arm = ArmControlProfile(
+    arm = ArmControlConfig(
         default_qpos_rad=_tuple_floats(arm_data["default_qpos_rad"], field="arm.default_qpos_rad", size=dof),
         kp=_tuple_floats(arm_data["kp"], field="arm.kp", size=dof),
         kv=_tuple_floats(arm_data["kv"], field="arm.kv", size=dof),
         force_lower_nm=_tuple_floats(arm_data["force_lower_nm"], field="arm.force_lower_nm", size=dof),
         force_upper_nm=_tuple_floats(arm_data["force_upper_nm"], field="arm.force_upper_nm", size=dof),
         effort_limits_nm=_tuple_floats(arm_data["effort_limits_nm"], field="arm.effort_limits_nm", size=dof),
-        dynamics_profile=raw_dyn_profile,
+        dynamics_mode=raw_dyn_profile,
         dynamics=arm_dynamics,
     )
     if any(lo >= hi for lo, hi in zip(arm.force_lower_nm, arm.force_upper_nm, strict=True)):
@@ -226,12 +226,12 @@ def _parse_arm_control_profile(arm_data: Mapping[str, Any], *, dof: int) -> ArmC
     return arm
 
 
-def _parse_gripper_profile(gripper_data: Mapping[str, Any]) -> GripperProfile:
+def _parse_gripper_config(gripper_data: Mapping[str, Any]) -> GripperConfig:
     geometry_pairs = gripper_data.get("excluded_geometry_pairs", [])
     if not isinstance(geometry_pairs, list) or any(not isinstance(pair, list | tuple) for pair in geometry_pairs):
         raise ConfigError("gripper.excluded_geometry_pairs must be a list of geometry pairs")
     tcp_offset_raw = _tuple_floats(gripper_data["tcp_offset"], field="gripper.tcp_offset", size=6)
-    return GripperProfile(
+    return GripperConfig(
         adapter=str(gripper_data["adapter"]),
         drive_joint=str(gripper_data["drive_joint"]),
         all_joint_names=tuple(map(str, gripper_data["all_joint_names"])),
@@ -265,18 +265,18 @@ def _parse_gripper_profile(gripper_data: Mapping[str, Any]) -> GripperProfile:
 
 
 @lru_cache(maxsize=32)
-def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlProfile:
-    yaml_path = root / f"assets/configs/runtime/robots/{canonical}.yaml"
+def _load_arm_control_defaults_cached(root: Path, canonical: str) -> ArmControlConfig:
+    yaml_path = root / f"assets/configs/robots/{canonical}.yaml"
     data = _read_yaml(yaml_path)
     _validate_finite(data)
     dof = int(data["robot"]["dof"])
-    return _parse_arm_control_profile(data["arm"], dof=dof)
+    return _parse_arm_control_config(data["arm"], dof=dof)
 
 
 @lru_cache(maxsize=32)
-def _load_default_arm_control_profile(canonical: str) -> ArmControlProfile:
+def _load_default_arm_control_config(canonical: str) -> ArmControlConfig:
     locator = discover_asset_locator()
-    locator.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    locator.require(f"assets/configs/robots/{canonical}.yaml")
     return _load_arm_control_defaults_cached(locator.root.resolve(), canonical)
 
 
@@ -284,59 +284,59 @@ def load_arm_control_defaults(
     robot_key: str,
     *,
     asset_locator: AssetLocator | None = None,
-) -> ArmControlProfile:
-    """Load default arm control parameters directly from ``assets/configs/runtime/robots/<key>.yaml``."""
-    canonical = get_profile_key_for_robot_name(robot_key)
+) -> ArmControlConfig:
+    """Load default arm control parameters directly from ``assets/configs/robots/<key>.yaml``."""
+    canonical = resolve_robot_key(robot_key)
     if asset_locator is None:
-        return _load_default_arm_control_profile(canonical)
-    asset_locator.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+        return _load_default_arm_control_config(canonical)
+    asset_locator.require(f"assets/configs/robots/{canonical}.yaml")
     return _load_arm_control_defaults_cached(asset_locator.root.resolve(), canonical)
 
 
 @lru_cache(maxsize=32)
-def _load_gripper_profile_defaults_cached(root: Path, canonical: str, rel_yaml: str) -> GripperProfile:
+def _load_gripper_defaults_cached(root: Path, canonical: str, rel_yaml: str) -> GripperConfig:
     yaml_path = root / rel_yaml
     data = _read_yaml(yaml_path)
     _validate_finite(data)
     if "gripper" not in data or not isinstance(data["gripper"], Mapping):
         raise ConfigError(f"{yaml_path}: missing required 'gripper' section")
-    return _parse_gripper_profile(data["gripper"])
+    return _parse_gripper_config(data["gripper"])
 
 
 @lru_cache(maxsize=32)
-def _load_default_gripper_profile(canonical: str) -> GripperProfile:
+def _load_default_gripper_config(canonical: str) -> GripperConfig:
     cap = get_end_effector_capability(canonical)
     locator = discover_asset_locator()
     locator.require(cap.config_yaml)
-    return _load_gripper_profile_defaults_cached(locator.root.resolve(), canonical, cap.config_yaml)
+    return _load_gripper_defaults_cached(locator.root.resolve(), canonical, cap.config_yaml)
 
 
-def load_gripper_profile_defaults(
+def load_gripper_defaults(
     gripper: str,
     *,
     asset_locator: AssetLocator | None = None,
-) -> GripperProfile:
-    """Load default gripper parameters directly from ``assets/configs/runtime/grippers/<name>.yaml``."""
+) -> GripperConfig:
+    """Load default gripper parameters directly from ``assets/configs/grippers/<name>.yaml``."""
     try:
         canonical = resolve_end_effector_name(gripper)
     except KeyError as exc:
         raise ConfigError(f"unknown gripper: {gripper}") from exc
     if asset_locator is None:
-        return _load_default_gripper_profile(canonical)
+        return _load_default_gripper_config(canonical)
     cap = get_end_effector_capability(canonical)
     asset_locator.require(cap.config_yaml)
-    return _load_gripper_profile_defaults_cached(asset_locator.root.resolve(), canonical, cap.config_yaml)
+    return _load_gripper_defaults_cached(asset_locator.root.resolve(), canonical, cap.config_yaml)
 
 
 def _load_arm_dynamics_spec_from_root(root: Path, canonical: str) -> tuple[str, ArmDynamicsSpec] | None:
-    rel = f"assets/configs/runtime/robots/{canonical}.yaml"
+    rel = f"assets/configs/robots/{canonical}.yaml"
     yaml_path = root / rel
     if not yaml_path.is_file():
         return None
     arm = _load_arm_control_defaults_cached(root.resolve(), canonical)
     if arm.dynamics is None:
         return None
-    return arm.dynamics_profile, arm.dynamics
+    return arm.dynamics_mode, arm.dynamics
 
 
 @lru_cache(maxsize=32)
@@ -351,7 +351,7 @@ def load_arm_dynamics_spec(
     asset_locator: AssetLocator | None = None,
 ) -> tuple[str, ArmDynamicsSpec] | None:
     """Load the model-level default dynamics profile name and spec from robot YAML."""
-    canonical = get_profile_key_for_robot_name(robot_key)
+    canonical = resolve_robot_key(robot_key)
     if asset_locator is None:
         return _load_default_arm_dynamics_spec(canonical)
     return _load_arm_dynamics_spec_from_root(asset_locator.root, canonical)
@@ -362,7 +362,7 @@ def _build_resolved(
     sources: tuple[str, ...],
     *,
     asset_root: Path | None = None,
-) -> ResolvedRuntimeConfig:
+) -> RobotConfig:
     _validate_finite(data)
     robot_data = data["robot"]
     dof = int(robot_data["dof"])
@@ -398,11 +398,11 @@ def _build_resolved(
         ),
         ft_sensor=resolved_ft_sensor,
     )
-    arm = _parse_arm_control_profile(data["arm"], dof=dof)
+    arm = _parse_arm_control_config(data["arm"], dof=dof)
     task_data = data["task"]
     task_name = str(task_data["name"])
     gripper_data = None if task_name == "reach" else data.get("gripper")
-    gripper = _parse_gripper_profile(gripper_data) if gripper_data is not None else None
+    gripper = _parse_gripper_config(gripper_data) if gripper_data is not None else None
     task_parameters = task_data["parameters"]
     if not isinstance(task_parameters, Mapping):
         raise ConfigError("task.parameters must be a mapping")
@@ -557,7 +557,7 @@ def _build_resolved(
 
         require_on_table("object", object_position[0], object_position[1], object_size[0], object_size[1])
         require_on_table("box", box_center[0], box_center[1], box_size[0], box_size[1])
-    task = TaskProfile(
+    task = TaskConfig(
         name=task_name,
         parameters=task_parameters,
         allowed_contacts=task_data["allowed_contacts"],
@@ -651,7 +651,7 @@ def _build_resolved(
         require_kinematics=_strict_bool(safety_data["require_kinematics"], field="safety.require_kinematics"),
         require_collision=_strict_bool(safety_data["require_collision"], field="safety.require_collision"),
     )
-    return ResolvedRuntimeConfig(
+    return RobotConfig(
         format_version=1,
         robot=robot,
         arm=arm,
@@ -664,7 +664,7 @@ def _build_resolved(
     )
 
 
-def load_runtime_config(
+def load_robot_config(
     robot_key: str,
     *,
     task: str = "pick_place",
@@ -673,7 +673,7 @@ def load_runtime_config(
     config_path: str | Path | None = None,
     overrides: Mapping[str, Any] | None = None,
     asset_locator: AssetLocator | None = None,
-) -> ResolvedRuntimeConfig:
+) -> RobotConfig:
     """Load defaults, an optional user YAML, and explicit dotted overrides.
 
     ``XARM_IP`` is intentionally absent: connection details are runtime input
@@ -681,14 +681,14 @@ def load_runtime_config(
     """
 
     locator = asset_locator or discover_asset_locator()
-    canonical = get_profile_key_for_robot_name(robot_key)
-    robot_path = locator.require(f"assets/configs/runtime/robots/{canonical}.yaml")
+    canonical = resolve_robot_key(robot_key)
+    robot_path = locator.require(f"assets/configs/robots/{canonical}.yaml")
     shared_base_paths = (
-        locator.require("assets/configs/runtime/motion/default.yaml"),
-        locator.require("assets/configs/runtime/simulation/default.yaml"),
-        locator.require("assets/configs/runtime/safety/default.yaml"),
+        locator.require("assets/configs/motion/default.yaml"),
+        locator.require("assets/configs/simulation/default.yaml"),
+        locator.require("assets/configs/safety/default.yaml"),
     )
-    task_path = locator.require(f"assets/configs/runtime/tasks/{task}.yaml")
+    task_path = locator.require(f"assets/configs/tasks/{task}.yaml")
     data: dict[str, Any] = {"format_version": 1}
     sources: list[str] = []
 
@@ -751,8 +751,8 @@ def load_runtime_config(
         _merge_strict(data, task_overrides)
     sources.append(str(task_path.relative_to(locator.root)))
     for relative in (
-        f"assets/configs/runtime/tasks/robots/{canonical}_{task}.yaml",
-        f"assets/configs/runtime/safety/robots/{canonical}.yaml",
+        f"assets/configs/tasks/robots/{canonical}_{task}.yaml",
+        f"assets/configs/safety/robots/{canonical}.yaml",
     ):
         path = locator.root / relative
         if path.is_file():
@@ -827,8 +827,8 @@ def load_runtime_config(
     return resolved
 
 
-def resolve_runtime_config_sources(
-    config: ResolvedRuntimeConfig,
+def resolve_robot_config_sources(
+    config: RobotConfig,
     locator: AssetLocator | None = None,
 ) -> tuple[Path, ...]:
     """Resolve both built-in asset paths and user-supplied absolute config override files."""
@@ -849,14 +849,14 @@ def resolve_runtime_config_sources(
     return tuple(resolved)
 
 
-def runtime_config_dict(config: ResolvedRuntimeConfig, *, include_sources: bool = True) -> dict[str, Any]:
+def robot_config_dict(config: RobotConfig, *, include_sources: bool = True) -> dict[str, Any]:
     payload = _canonical_payload(config)
     if include_sources:
         payload["sources"] = list(config.sources)
     return payload
 
 
-def dump_runtime_config(config: ResolvedRuntimeConfig) -> str:
+def dump_robot_config(config: RobotConfig) -> str:
     """Return stable, human-readable YAML without initializing any backend."""
 
-    return yaml.safe_dump(runtime_config_dict(config), sort_keys=False, allow_unicode=True)
+    return yaml.safe_dump(robot_config_dict(config), sort_keys=False, allow_unicode=True)

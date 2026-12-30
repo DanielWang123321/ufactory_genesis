@@ -14,7 +14,7 @@ from ufactory.dynamics import (
     load_dynamics_calibration,
     resolve_arm_joint_dynamics,
 )
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
 
 
 class _FakeRobot:
@@ -56,19 +56,19 @@ def test_load_and_apply_dynamics_calibration_orthogonal_to_profiles(tmp_path: Pa
     assert calib.robot_key == "xarm7_1305"
     assert calib.serial_number == "XS130510D43A04"
 
-    runtime = get_robot_runtime_profile("xarm7")
+    runtime = get_robot_params("xarm7")
     base_comp = runtime.arm.resolve_joint_dynamics("compensated")
     base_raw = runtime.arm.resolve_joint_dynamics("raw")
     assert base_comp is not None and base_raw is not None
 
     # Under compensated: damping overridden, armature stays nominal, frictionloss stays 0.0
-    comp_applied = apply_dynamics_calibration(base_comp, calib, profile_name="compensated")
+    comp_applied = apply_dynamics_calibration(base_comp, calib, mode_name="compensated")
     assert comp_applied.armature == base_comp.armature
     assert comp_applied.damping == pytest.approx((1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5))
     assert comp_applied.frictionloss == (0.0,) * 7
 
     # Under raw: both damping and frictionloss are overridden
-    raw_applied = apply_dynamics_calibration(base_raw, calib, profile_name="raw")
+    raw_applied = apply_dynamics_calibration(base_raw, calib, mode_name="raw")
     assert raw_applied.armature == base_raw.armature
     assert raw_applied.damping == pytest.approx((1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5))
     assert raw_applied.frictionloss == pytest.approx((0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5))
@@ -104,11 +104,11 @@ def test_dynamics_calibration_rejects_short_serial_and_bad_values(tmp_path: Path
 def test_apply_arm_joint_dynamics_injects_all_three_arrays(tmp_path: Path) -> None:
     calib_path = _write_xarm7_calib(tmp_path / "xarm7_full.yaml", include_armature=True)
     calib = load_dynamics_calibration(calib_path, robot_key="xarm7")
-    runtime = get_robot_runtime_profile("xarm7")
+    runtime = get_robot_params("xarm7")
     fake = _FakeRobot()
     dof_idx = list(range(7))
 
-    applied = apply_arm_joint_dynamics(fake, dof_idx, runtime, dynamics_profile="raw", dynamics_calibration=calib)
+    applied = apply_arm_joint_dynamics(fake, dof_idx, runtime, dynamics_mode="raw", dynamics_calibration=calib)
     assert applied is not None
     assert fake.calls["armature"][0] == pytest.approx([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7])
     assert fake.calls["damping"][0] == pytest.approx([1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5])
@@ -117,7 +117,7 @@ def test_apply_arm_joint_dynamics_injects_all_three_arrays(tmp_path: Path) -> No
     # zero_joint_frictionloss override forces frictionloss to zero even on raw
     name, vals = resolve_arm_joint_dynamics(
         runtime,
-        dynamics_profile="raw",
+        dynamics_mode="raw",
         dynamics_calibration=calib,
         zero_joint_frictionloss=True,
     )

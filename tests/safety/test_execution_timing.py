@@ -5,7 +5,7 @@ from collections import deque
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.robots.paths import robot_urdf
 from ufactory.safety import ArmState, CollisionResult, FaultClass
 from ufactory.trajectory.execution import ExecutionBindings, execute_real
@@ -89,7 +89,7 @@ class FakeArmDriver:
 
 
 def _approved(samples: int = 4):
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     q0 = np.zeros(6)
     rows = np.stack([q0 + (index + 1) * 0.0005 for index in range(samples)])
     program = Program(
@@ -417,7 +417,7 @@ def test_initial_read_state_exception_stops_and_preserves_cause():
 
 
 def test_execute_real_honors_custom_safety_limits_timing_thresholds():
-    config = load_runtime_config(
+    config = load_robot_config(
         "xarm6",
         overrides={
             "safety.minor_lateness_ratio": 0.10,

@@ -46,6 +46,17 @@ from ufactory.robots.capabilities import (
     validate_carrier_combination,
     viewer_demo_grippers,
 )
+from ufactory.robots.params import (
+    ABS_ERR_FRACTION,
+    DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
+    ArmControlParams,
+    DynamicsValidationParams,
+    GripperControlParams,
+    RobotParams,
+    abs_err_limits_from_efforts,
+    get_gripper_control_params,
+    get_robot_params,
+)
 from ufactory.robots.paths import (
     DYNAMICS_VALIDATION_POSES_YAML,
     bio_gripper_g2_movable_visual_urdf,
@@ -67,31 +78,19 @@ from ufactory.robots.paths import (
 )
 from ufactory.robots.registry import (
     PROJECT_ROOT,
-    ROBOT_PROFILES,
+    ROBOT_MODELS,
     RobotModelSpec,
-    get_profile_key_for_robot_name,
-    get_robot_profile,
+    get_robot_model,
     joint_names,
+    resolve_robot_key,
     robot_cli_choices,
-)
-from ufactory.robots.runtime import (
-    ABS_ERR_FRACTION,
-    DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S,
-    ArmControlParams,
-    DynamicsValidationParams,
-    GripperControlParams,
-    RobotRuntimeProfile,
-    TaskProfile,
-    abs_err_limits_from_efforts,
-    get_gripper_control_params,
-    get_robot_runtime_profile,
 )
 
 __all__ = [
     "PROJECT_ROOT",
-    "ROBOT_PROFILES",
+    "ROBOT_MODELS",
     "RobotModelSpec",
-    "RobotRuntimeProfile",
+    "RobotParams",
     "AssemblyError",
     "CARRIER_CAPABILITIES",
     "Carrier",
@@ -135,8 +134,8 @@ __all__ = [
     "validate_carrier_combination",
     "viewer_demo_grippers",
     "get_gripper_control_params",
-    "get_robot_profile",
-    "get_robot_runtime_profile",
+    "get_robot_model",
+    "get_robot_params",
     "robot_cli_choices",
     "robot_assets",
     "robot_urdf",

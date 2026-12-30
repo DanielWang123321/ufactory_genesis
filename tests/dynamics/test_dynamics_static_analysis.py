@@ -31,11 +31,11 @@ from ufactory.dynamics.report import (
     SafePose,
     ValidationStatus,
 )
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
 
 
 def _runtime():
-    return get_robot_runtime_profile("xarm6")
+    return get_robot_params("xarm6")
 
 
 def _genesis_sample(
@@ -75,7 +75,7 @@ def test_l2a_passes_when_dof_force_balanced():
         pd_hold=np.array([0.0, -8.38, -16.26, -0.13, -1.64, 0.0]),
         dof_force=np.zeros(6),
     )
-    layer = analyze_genesis_internal(sample, runtime_profile=_runtime())
+    layer = analyze_genesis_internal(sample, robot_params=_runtime())
     assert layer.layer == LAYER_L2A
     assert layer.severity == "pass"
     assert layer.l2_err == pytest.approx(0.0)
@@ -83,18 +83,18 @@ def test_l2a_passes_when_dof_force_balanced():
 
 def test_l2a_warns_or_fails_on_nonzero_dof_force_imbalance():
     warn_sample = _genesis_sample(dof_force=np.array([0.6, 0.0, 0.0, 0.0, 0.0, 0.0]))
-    warn_layer = analyze_genesis_internal(warn_sample, runtime_profile=_runtime())
+    warn_layer = analyze_genesis_internal(warn_sample, robot_params=_runtime())
     assert warn_layer.severity == "warn"
 
     fail_sample = _genesis_sample(dof_force=np.ones(6))
-    fail_layer = analyze_genesis_internal(fail_sample, runtime_profile=_runtime())
+    fail_layer = analyze_genesis_internal(fail_sample, robot_params=_runtime())
     assert fail_layer.severity == "fail"
 
 
 def test_mass_matrix_relative_frobenius():
     m_gen = np.eye(6)
     m_ref = np.eye(6) * 1.02
-    layer, rel = analyze_mass_matrices(m_gen, m_ref, runtime_profile=_runtime())
+    layer, rel = analyze_mass_matrices(m_gen, m_ref, robot_params=_runtime())
     assert layer.layer == LAYER_L3A
     assert rel > 0.0
     assert layer.severity in {"pass", "warn", "fail"}
@@ -105,7 +105,7 @@ def test_build_static_pose_analysis_without_reference_only_l2a():
         "0",
         np.zeros(6),
         _genesis_sample(),
-        runtime_profile=_runtime(),
+        robot_params=_runtime(),
         reference=None,
     )
     assert len(analysis.layers) == 1
@@ -122,7 +122,7 @@ def test_build_static_pose_analysis_with_mock_reference():
         "0",
         np.zeros(6),
         _genesis_sample(),
-        runtime_profile=_runtime(),
+        robot_params=_runtime(),
         reference=reference,
         tau_real=np.ones(6),
     )
@@ -153,7 +153,7 @@ def test_l1_pass_unchanged_when_l3_warns_by_default():
     sample = build_dynamics_sample(
         pose,
         _genesis_sample(),
-        runtime_profile=runtime,
+        robot_params=runtime,
         tau_real=np.ones(6),
         reference=reference,
     )
@@ -196,7 +196,7 @@ def test_analyze_reference_vs_real_uses_scaled_limits():
     ref_g = np.zeros(6)
     tau_real = np.zeros(6)
     tau_real[0] = runtime.dynamics.abs_err_limits[0] * runtime.dynamics.ref_vs_real_abs_scale + 0.01
-    layer = analyze_reference_vs_real(ref_g, tau_real, runtime_profile=runtime)
+    layer = analyze_reference_vs_real(ref_g, tau_real, robot_params=runtime)
     assert layer.layer == LAYER_L3B
     assert layer.severity in {"warn", "fail"}
 
@@ -208,7 +208,7 @@ def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
         genesis_sample_for_torque_compare,
     )
 
-    runtime = get_robot_runtime_profile("xarm5")
+    runtime = get_robot_params("xarm5")
     target_q = np.deg2rad([90.0, -90.0, -60.0, 160.0, -90.0])
     q_actual = np.deg2rad([90.0, -90.216, -59.898, 155.574, -90.005])
     j4_effort = float(runtime.arm.effort_limits[3])
@@ -229,7 +229,7 @@ def test_pd_hold_check_xarm5_pose4_tracking_saturation_bypass():
         dtype=np.float64,
     )
 
-    gate = evaluate_pd_hold_check(sample, target_q, runtime_profile=runtime, reference=reference)
+    gate = evaluate_pd_hold_check(sample, target_q, robot_params=runtime, reference=reference)
     assert gate.block_hardware is False
     assert gate.reason == "pd_tracking_saturation"
     assert gate.tracking_limited_joints == (3,)
@@ -254,7 +254,7 @@ def test_analyze_current_vs_gravity_accepts_static_friction_band():
 
     band = static_friction_band_nm(runtime, 6)
     assert np.all(band > 0.0)
-    res = analyze_current_vs_gravity(tau_cur, ref_g, runtime_profile=runtime)
+    res = analyze_current_vs_gravity(tau_cur, ref_g, robot_params=runtime)
     assert res.passed is True
     assert res.severity == "pass"
     # J2, J3, J4, J6 lie strictly inside raw frictionloss band -> zero excess
@@ -272,7 +272,7 @@ def test_analyze_current_vs_gravity_flags_out_of_band_torque():
     # Push J2 well past friction_band + 1.5 * abs_err_limit
     bad_tau = np.zeros(6, dtype=np.float64)
     bad_tau[1] = float(band[1] + runtime.dynamics.abs_err_limits[1] * 1.8)
-    res = analyze_current_vs_gravity(bad_tau, ref_g, runtime_profile=runtime)
+    res = analyze_current_vs_gravity(bad_tau, ref_g, robot_params=runtime)
     assert res.passed is False
     assert res.severity == "fail"
     assert res.excess_nm[1] > runtime.dynamics.abs_err_limits[1] * 1.5
@@ -291,7 +291,7 @@ def test_build_dynamics_sample_evaluates_current_friction_band():
     sample_ok = build_dynamics_sample(
         pose,
         genesis,
-        runtime_profile=runtime,
+        robot_params=runtime,
         tau_real=g_ref,
         current_real=cur_ok,
         reference_gravity_tau=g_ref,
@@ -306,7 +306,7 @@ def test_build_dynamics_sample_evaluates_current_friction_band():
     sample_bad = build_dynamics_sample(
         pose,
         genesis,
-        runtime_profile=runtime,
+        robot_params=runtime,
         tau_real=g_ref,
         current_real=(g_ref + bad_offset) / kt,
         reference_gravity_tau=g_ref,
@@ -322,7 +322,7 @@ def test_evaluate_pd_hold_check_ok_and_all_block_cases():
         genesis_sample_for_torque_compare,
     )
 
-    runtime = get_robot_runtime_profile("xarm5")
+    runtime = get_robot_params("xarm5")
     limits = np.asarray(runtime.arm.effort_limits, dtype=np.float64)
     target_q = np.zeros(5, dtype=np.float64)
 
@@ -338,7 +338,7 @@ def test_evaluate_pd_hold_check_ok_and_all_block_cases():
         pos_err=0.0,
         vel_mag=0.0,
     )
-    ok_gate = evaluate_pd_hold_check(ok_sample, target_q, runtime_profile=runtime, reference=None)
+    ok_gate = evaluate_pd_hold_check(ok_sample, target_q, robot_params=runtime, reference=None)
     assert ok_gate.block_hardware is False
     assert ok_gate.reason == "ok"
 
@@ -354,7 +354,7 @@ def test_evaluate_pd_hold_check_ok_and_all_block_cases():
         pos_err=0.01,
         vel_mag=0.0,
     )
-    g1 = evaluate_pd_hold_check(unsettled, target_q, runtime_profile=runtime, reference=None)
+    g1 = evaluate_pd_hold_check(unsettled, target_q, robot_params=runtime, reference=None)
     assert g1.block_hardware is True and g1.reason == "not_settled"
 
     # Case 2: saturated, reference=None
@@ -373,13 +373,13 @@ def test_evaluate_pd_hold_check_ok_and_all_block_cases():
         pos_err=0.08,
         vel_mag=0.0,
     )
-    g2 = evaluate_pd_hold_check(saturated, target_q, runtime_profile=runtime, reference=None)
+    g2 = evaluate_pd_hold_check(saturated, target_q, robot_params=runtime, reference=None)
     assert g2.block_hardware is True and g2.reason == "saturated"
 
     # Case 3: saturated, reference.gravity raises
     bad_ref = MagicMock()
     bad_ref.gravity.side_effect = RuntimeError("ref unavailable")
-    g3 = evaluate_pd_hold_check(saturated, target_q, runtime_profile=runtime, reference=bad_ref)
+    g3 = evaluate_pd_hold_check(saturated, target_q, robot_params=runtime, reference=bad_ref)
     assert g3.block_hardware is True and g3.reason == "saturated"
 
     # Case 4a: saturated joint has high true gravity (|ref_G| >= limits * 0.25)
@@ -387,7 +387,7 @@ def test_evaluate_pd_hold_check_ok_and_all_block_cases():
     high_g = np.zeros(5, dtype=np.float64)
     high_g[3] = limits[3] * 0.5
     high_g_ref.gravity.return_value = high_g
-    g4a = evaluate_pd_hold_check(saturated, target_q, runtime_profile=runtime, reference=high_g_ref)
+    g4a = evaluate_pd_hold_check(saturated, target_q, robot_params=runtime, reference=high_g_ref)
     assert g4a.block_hardware is True and g4a.reason == "saturated"
     assert genesis_sample_for_torque_compare(saturated, g4a) is saturated
 
@@ -407,5 +407,5 @@ def test_evaluate_pd_hold_check_ok_and_all_block_cases():
     )
     low_g_ref = MagicMock()
     low_g_ref.gravity.return_value = np.zeros(5, dtype=np.float64)
-    g4b = evaluate_pd_hold_check(saturated_other_worst, target_q, runtime_profile=runtime, reference=low_g_ref)
+    g4b = evaluate_pd_hold_check(saturated_other_worst, target_q, robot_params=runtime, reference=low_g_ref)
     assert g4b.block_hardware is True and g4b.reason == "saturated"

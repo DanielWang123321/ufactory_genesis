@@ -19,13 +19,13 @@ import numpy.typing as npt
 import yaml
 
 from ufactory.dynamics.report import SafePose
+from ufactory.robots.params import get_robot_params
 from ufactory.robots.paths import DYNAMICS_VALIDATION_POSES_YAML
-from ufactory.robots.registry import get_robot_profile
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.registry import get_robot_model
 from ufactory.types import FloatArray
 
 if TYPE_CHECKING:
-    from ufactory.robots.runtime import RobotRuntimeProfile
+    from ufactory.robots.params import RobotParams
 
 XARM6_JOINT_NAMES: tuple[str, ...] = ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
 JOINT_NAMES = XARM6_JOINT_NAMES
@@ -37,12 +37,12 @@ ANCHOR_COUNT = 5
 
 
 def _resolve_robot_key(robot_key: str) -> str:
-    return get_robot_profile(robot_key).key
+    return get_robot_model(robot_key).key
 
 
 def _yaml_robot_key(robot_key: str) -> str:
     """Map profile keys to top-level YAML robot names (e.g. xarm6_1305 -> xarm6)."""
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     return profile.robot_name
 
 
@@ -116,7 +116,7 @@ def load_dynamics_pose_lists(
     entry = _load_yaml(yaml_path).get(yaml_key)
     if entry is None:
         return []
-    dof = get_robot_profile(key).dof
+    dof = get_robot_model(key).dof
     points = entry.get("points")
     anchors = _parse_anchor_rows(points, robot_key=yaml_key, dof=dof)
     home_a, end_a, home_b, end_b, home_c = anchors
@@ -150,14 +150,14 @@ def default_configs_named_tuple(
 
 
 @lru_cache(maxsize=1)
-def xarm6_runtime() -> RobotRuntimeProfile:
+def xarm6_params() -> RobotParams:
     """Lazily load and cache the default xArm6 runtime profile (zero I/O on import)."""
-    return get_robot_runtime_profile("xarm6")
+    return get_robot_params("xarm6")
 
 
 def __getattr__(name: str) -> Any:
     if name == "XARM6_RUNTIME":
-        return xarm6_runtime()
+        return xarm6_params()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -184,7 +184,7 @@ def xarm6_default_dynamics_configs() -> list[tuple[str, FloatArray]]:
 def dynamics_default_configs(
     robot_key: str = "xarm6",
 ) -> list[tuple[str, FloatArray]]:
-    runtime = get_robot_runtime_profile(robot_key)
+    runtime = get_robot_params(robot_key)
     return [(name, np.asarray(q, dtype=np.float64)) for name, q in runtime.dynamics.default_configs]
 
 

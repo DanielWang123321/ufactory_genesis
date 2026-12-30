@@ -13,8 +13,8 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config.loader import load_gripper_profile_defaults
-from ufactory.config.models import GripperProfile
+from ufactory.config.loader import load_gripper_defaults
+from ufactory.config.models import GripperConfig
 from ufactory.robots.capabilities import END_EFFECTOR_CAPABILITIES, gripper_mode_error
 
 RIGHT_JOINT = "bio_gripper_g2_right_finger_joint"
@@ -38,9 +38,9 @@ BIO_G2_BLOCKED_MODES = _BIO_G2_CAPABILITY.blocked_controller_modes
 BIO_G2_CONTROLLER_VALIDATED = _BIO_G2_CAPABILITY.hardware_validated_tasks
 
 
-def bio_gripper_g2_defaults() -> GripperProfile:
+def bio_gripper_g2_defaults() -> GripperConfig:
     """Return Bio Gripper G2 control and stroke defaults from the single YAML source."""
-    return load_gripper_profile_defaults("bio_gripper_g2")
+    return load_gripper_defaults("bio_gripper_g2")
 
 
 def bio_g2_controller_mode_error(task: str, robot: str, gripper: str, mode: str) -> str | None:

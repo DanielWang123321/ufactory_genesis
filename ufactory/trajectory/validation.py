@@ -13,14 +13,14 @@ import math
 import numpy as np
 import numpy.typing as npt
 
-from ufactory.config import ResolvedRuntimeConfig, load_runtime_config
+from ufactory.config import RobotConfig, load_robot_config
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 
 
-def runtime_for_robot(robot_key: str) -> ResolvedRuntimeConfig:
+def robot_config_for(robot_key: str) -> RobotConfig:
     """Resolve ``robot_key`` and return its runtime profile."""
-    return load_runtime_config(robot_key)
+    return load_robot_config(robot_key)
 
 
 def validate_rate(rate: float) -> float:
@@ -53,7 +53,7 @@ def validate_cartesian_xyz(xyz: npt.ArrayLike, *, name: str = "xyz") -> FloatArr
 def validate_segment(
     seg: Segment,
     *,
-    runtime: ResolvedRuntimeConfig | None = None,
+    runtime: RobotConfig | None = None,
     z_min_m: float | None = None,
 ) -> None:
     """Validate one trajectory segment against the generic trajectory contract."""
@@ -129,6 +129,6 @@ def validate_program(
     """
     validate_rate(program.rate)
     key = robot_key or program.robot_key
-    runtime = runtime_for_robot(key) if key else None
+    runtime = robot_config_for(key) if key else None
     for seg in program.segments:
         validate_segment(seg, runtime=runtime, z_min_m=z_min_m)

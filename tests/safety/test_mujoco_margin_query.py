@@ -3,7 +3,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from ufactory.config import RepositoryAssetLocator, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_robot_config
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
 
@@ -11,7 +11,7 @@ from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend
 @pytest.fixture()
 def collision_backend() -> tuple[object, MujocoCollisionBackend]:
     pytest.importorskip("mujoco")
-    config = load_runtime_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging_showcase")
     urdf = resolve_robot_urdf(
         config.robot.key,
         config.robot.urdf,

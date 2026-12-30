@@ -9,7 +9,7 @@ import numpy as np
 import yaml
 
 from ufactory.cli.pick_place import _build_program
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.control import ArmController
 from ufactory.kinematics.controller_fk import CALIBRATION_FIELDS, load_nominal_chain
 from ufactory.manipulation.commands import build_arm_controller, resolve_model_urdf
@@ -46,7 +46,7 @@ def _write_synthetic_calibration(
     deltas: dict[str, dict[str, float]],
 ) -> Path:
     """Write a deterministic synthetic format-v1 calibration YAML for CI-safe testing."""
-    cfg = load_runtime_config(robot_type)
+    cfg = load_robot_config(robot_type)
     nominal_urdf = resolve_model_urdf(cfg, None, None)
     chain = load_nominal_chain(nominal_urdf, cfg.robot.joint_names)
     joints = {
@@ -82,7 +82,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
         "FX851000TEST01",
         {"joint4": {"y": 0.002, "roll": 0.004}},
     )
-    cfg_off = load_runtime_config("uf850")
+    cfg_off = load_robot_config("uf850")
     urdf = resolve_model_urdf(cfg_off, cal, None)
     ctrl_off = build_arm_controller(cfg_off, urdf)
 
@@ -124,7 +124,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
     assert tl_off.details["approx_steps"] == 0
     assert rep_off.warnings == ()
 
-    cfg_on = load_runtime_config("uf850", overrides={"motion.allow_approx_motion": True})
+    cfg_on = load_robot_config("uf850", overrides={"motion.allow_approx_motion": True})
     assert cfg_on.motion.allow_approx_motion is True and cfg_off.motion.allow_approx_motion is False
     ctrl_on = build_arm_controller(cfg_on, urdf)
     gate_on = create_safety_checker(
@@ -144,8 +144,8 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
 
 
 def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
-    cfg_on = load_runtime_config("uf850", overrides={"motion.allow_approx_motion": True})
-    cfg_off = load_runtime_config("uf850")
+    cfg_on = load_robot_config("uf850", overrides={"motion.allow_approx_motion": True})
+    cfg_off = load_robot_config("uf850")
     q0 = np.asarray(cfg_off.arm.default_qpos_rad, dtype=np.float64)
     limits = JointLimits(1.0, 12.0, 0.15, 0.8)
     prog = Program(
@@ -197,7 +197,7 @@ def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_i
             "joint4": {"y": 0.0015, "roll": -0.003, "pitch": 0.002},
         },
     )
-    cfg = load_runtime_config("xarm5")
+    cfg = load_robot_config("xarm5")
     urdf = resolve_model_urdf(cfg, cal, None)
     ctrl = build_arm_controller(cfg, urdf)
     prog = _build_program(cfg, kinematics=ctrl)

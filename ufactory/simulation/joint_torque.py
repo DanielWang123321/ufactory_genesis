@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ufactory.control import ERROR_NONE, ArmController
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
 from ufactory.types import FloatArray
 
 if TYPE_CHECKING:
@@ -244,7 +244,7 @@ def _resolve_static_band(
         return np.asarray(config.static_band_nm, dtype=np.float64)
     if config.static_band_scale <= 0.0:
         return np.zeros(dof, dtype=np.float64)
-    dyn_spec = get_robot_runtime_profile(arm_controller.robot_key).arm.dynamics
+    dyn_spec = get_robot_params(arm_controller.robot_key).arm.dynamics
     if dyn_spec is not None:
         raw_fl = np.asarray(dyn_spec.raw.frictionloss, dtype=np.float64)
         base_fl = np.maximum(raw_fl, entity_frictionloss)

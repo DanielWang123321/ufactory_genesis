@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from ufactory.config.loader import load_gripper_profile_defaults
+from ufactory.config.loader import load_gripper_defaults
 from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
     gripper_mode_error,
@@ -255,7 +255,7 @@ def get_robotiq_spec(variant: str) -> RobotiqSpec:
         raise ValueError(f"unknown Robotiq variant: {variant}")
     display_name, prefix, speed_min, speed_max, force_min, force_max = _ROBOTIQ_DATASHEET_META[key]
     dims = _ROBOTIQ_LINKAGE_DIMENSIONS[key]
-    cfg = load_gripper_profile_defaults(key)
+    cfg = load_gripper_defaults(key)
     linkage = RobotiqLinkageGeometry(
         base_joint_y_m=dims["base_joint_y_m"],
         finger_joint_y_m=dims["finger_joint_y_m"],

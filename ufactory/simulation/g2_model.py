@@ -10,7 +10,7 @@ from bisect import bisect_right
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 
-from ufactory.config.loader import load_gripper_profile_defaults
+from ufactory.config.loader import load_gripper_defaults
 from ufactory.grippers.g2 import G2LinkageGeometry
 from ufactory.robots.paths import gripper_g2_movable_visual_urdf
 from ufactory.simulation.physics import (
@@ -28,7 +28,7 @@ G2_CONSTRAINT_TIMECONST = 0.005
 
 def g2_default_pd_gains() -> tuple[float, float]:
     """Return calibrated G2 ``(kp, kv)`` from the single YAML source."""
-    cfg = load_gripper_profile_defaults("gripper_g2")
+    cfg = load_gripper_defaults("gripper_g2")
     return float(cfg.kp), float(cfg.kv)
 
 
@@ -531,12 +531,12 @@ class G2Model:
 
 def validate_g2_contact_substeps(*, dt: float, substeps: int) -> float:
     """Enforce the project's conservative G2 production-step policy."""
-    from ufactory.config.models import G2_PHYSICS_PROFILE
+    from ufactory.config.models import G2_PHYSICS_MODEL
 
     return validate_linkage_contact_substeps(
         dt=dt,
         substeps=substeps,
-        profile_name=G2_PHYSICS_PROFILE,
+        model_name=G2_PHYSICS_MODEL,
         label="G2",
         max_substep_dt_s=G2_MAX_RIGID_SUBSTEP_DT_S,
     )
@@ -544,12 +544,12 @@ def validate_g2_contact_substeps(*, dt: float, substeps: int) -> float:
 
 def g2_physics_summary(*, simulation=None, rate_hz: float = G2_RATE_HZ) -> dict:
     """Effective controller constants and calibrated G2 model parameters."""
-    from ufactory.config.models import G2_PHYSICS_PROFILE
+    from ufactory.config.models import G2_PHYSICS_MODEL
 
     model = G2Model.load()
     kp, kv = g2_default_pd_gains()
     summary = {
-        "physics_profile": G2_PHYSICS_PROFILE,
+        "physics_model": G2_PHYSICS_MODEL,
         "kp": kp,
         "kv": kv,
         "ki": G2_KI,

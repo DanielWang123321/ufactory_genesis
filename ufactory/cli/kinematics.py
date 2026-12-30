@@ -89,12 +89,12 @@ def build_verify_robot_parser() -> argparse.ArgumentParser:
 def main_verify_robot(argv: Sequence[str] | None = None) -> int:
     from ufactory.kinematics.calibration import prepare_robot_model_for_verification
     from ufactory.robots.paths import robot_urdf
-    from ufactory.robots.registry import get_robot_profile
+    from ufactory.robots.registry import get_robot_model
 
     parser = build_verify_robot_parser()
     args = parser.parse_args(argv)
 
-    profile = get_robot_profile(args.robot)
+    profile = get_robot_model(args.robot)
     default_urdf = args.urdf or robot_urdf(args.robot)
     urdf_path, _ = prepare_robot_model_for_verification(
         default_urdf,

@@ -25,8 +25,8 @@ from ufactory.hardware.xarm import (
     verify_controller_robot,
 )
 from ufactory.kinematics.tcp_offset import read_tcp_offset
-from ufactory.robots.registry import get_robot_profile
-from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
+from ufactory.robots.params import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
+from ufactory.robots.registry import get_robot_model
 from ufactory.types import FloatArray
 
 DEFAULT_GRAVITY_DIRECTION = [0.0, 0.0, -1.0]
@@ -384,7 +384,7 @@ class RobotConnection:
     ):
         from xarm.wrapper import XArmAPI
 
-        profile = get_robot_profile(robot_key)
+        profile = get_robot_model(robot_key)
         self.ip = ip
         self.robot_key = profile.key
         self.dof = int(profile.dof)

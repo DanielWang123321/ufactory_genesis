@@ -38,7 +38,7 @@ from ufactory.cli.args import (
     resolve_ip,
 )
 from ufactory.quality import project_check
-from ufactory.robots.registry import ROBOT_PROFILES, robot_cli_choices
+from ufactory.robots.registry import ROBOT_MODELS, robot_cli_choices
 
 ROOT = Path(__file__).resolve().parents[2]
 FENCE = re.compile(r"^\s*(```|~~~)")
@@ -81,7 +81,7 @@ def test_canonical_choices_and_robot_mapping() -> None:
 
     assert canonical_robot_name("xarm6") == "xarm6"
     assert canonical_robot_name("xarm6_1305") == "xarm6"
-    for key, profile in ROBOT_PROFILES.items():
+    for key, profile in ROBOT_MODELS.items():
         assert canonical_robot_name(key) == profile.robot_name
 
 

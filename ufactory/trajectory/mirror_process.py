@@ -34,9 +34,9 @@ def paced_start_hold(mirror: Any, hold_s: float) -> None:
 def effective_config_json(config: Any) -> str:
     """Canonical JSON of the full resolved payload, including post-load overrides such as ``--backend``."""
 
-    from ufactory.config import runtime_config_dict
+    from ufactory.config import robot_config_dict
 
-    return json.dumps(runtime_config_dict(config, include_sources=False), sort_keys=True, separators=(",", ":"))
+    return json.dumps(robot_config_dict(config, include_sources=False), sort_keys=True, separators=(",", ":"))
 
 
 @dataclass(frozen=True)
@@ -77,10 +77,10 @@ class MirrorConfigSpec:
         )
 
     def resolve(self) -> Any:
-        from ufactory.config import load_runtime_config
+        from ufactory.config import load_robot_config
         from ufactory.simulation import override_simulation_backend
 
-        config = load_runtime_config(
+        config = load_robot_config(
             self.robot_key,
             task=self.task,
             gripper=self.gripper,

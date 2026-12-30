@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ufactory.config import RepositoryAssetLocator, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_robot_config
 from ufactory.manipulation.commands import build_manipulation_backends
 from ufactory.robots.assembly import compose_robot_urdf, resolve_robot_urdf
 from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend
@@ -30,7 +30,7 @@ def _pairs(backend: MujocoCollisionBackend) -> dict[tuple[str, str], frozenset[s
 
 
 def test_tool_root_skips_only_pairs_inside_the_flange_subtree() -> None:
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     urdf = compose_robot_urdf("xarm6_1305", "gripper_g2", accessory="d435")
     table = (EnvironmentObstacle("table", (1.2, 1.2, 0.05), (0.3, 0.0, -0.025)),)
     plain = _backend(config, urdf, obstacles=table)
@@ -53,7 +53,7 @@ def test_tool_root_skips_only_pairs_inside_the_flange_subtree() -> None:
 
 
 def test_unknown_tool_root_fails_closed() -> None:
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     with pytest.raises(ValueError, match="tool root link 'flange' missing"):
         _backend(config, compose_robot_urdf("xarm6_1305", "gripper_g2"), tool_root_link="flange")
 
@@ -61,7 +61,7 @@ def test_unknown_tool_root_fails_closed() -> None:
 @pytest.mark.parametrize("gripper", ["robotiq_2f_85", "robotiq_2f_140"])
 def test_trajectory_check_backend_ignores_robotiq_internal_clearance(gripper: str) -> None:
     """Regression: 2F-85 outer/inner knuckles sit 4.06 / 4.34 mm apart when open, below the 5 mm margin."""
-    config = load_runtime_config("xarm6", gripper=gripper)
+    config = load_robot_config("xarm6", gripper=gripper)
     urdf = resolve_robot_urdf(
         config.robot.key,
         config.robot.urdf,
@@ -113,7 +113,7 @@ def _lite6_finger_pairs(results):
 def test_lite6_finger_pairs_are_skipped_and_external_collisions_remain(urdf: str) -> None:
     from ufactory.robots.paths import robot_urdf
 
-    config = load_runtime_config("lite6")
+    config = load_robot_config("lite6")
     assert config.gripper is not None
     kwargs = dict(
         joint_names=config.robot.joint_names,

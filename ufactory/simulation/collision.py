@@ -72,7 +72,7 @@ def configure_lite6_collision_filters(robot: Any) -> None:
 
     if not any(link.name == "uflite_finger1" for link in robot.links):
         return
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
 
-    gripper = load_runtime_config("lite6").gripper
+    gripper = load_robot_config("lite6").gripper
     apply_collision_geometry_filters(robot, gripper.excluded_geometry_pairs if gripper is not None else ())

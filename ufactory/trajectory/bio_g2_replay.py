@@ -15,7 +15,7 @@ from typing import Any
 
 import numpy as np
 
-from ufactory.config.models import ResolvedRuntimeConfig, resolve_firmware_control_rate_hz
+from ufactory.config.models import RobotConfig, resolve_firmware_control_rate_hz
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_urdf
@@ -140,8 +140,8 @@ def standalone_bio_g2_path() -> Path:
 
 
 @lru_cache(maxsize=1)
-def _xarm6_runtime() -> Any:
-    return BioG2TaskFrames.load().runtime
+def _xarm6_params() -> Any:
+    return BioG2TaskFrames.load().robot_params
 
 
 @lru_cache(maxsize=1)
@@ -160,11 +160,11 @@ def __getattr__(name: str) -> Any:
     lazy_exports = {
         "COMBO_MODEL_PATH": combo_model_path,
         "STANDALONE_BIO_G2_PATH": standalone_bio_g2_path,
-        "ARM_JOINT_NAMES": lambda: _xarm6_runtime().arm.joint_names,
-        "XARM6_KP": lambda: _xarm6_runtime().arm.kp,
-        "XARM6_KV": lambda: _xarm6_runtime().arm.kv,
-        "XARM6_EFFORT_LIMITS": lambda: _xarm6_runtime().arm.effort_limits,
-        "XARM6_DEFAULT_QPOS": lambda: _xarm6_runtime().arm.default_qpos,
+        "ARM_JOINT_NAMES": lambda: _xarm6_params().arm.joint_names,
+        "XARM6_KP": lambda: _xarm6_params().arm.kp,
+        "XARM6_KV": lambda: _xarm6_params().arm.kv,
+        "XARM6_EFFORT_LIMITS": lambda: _xarm6_params().arm.effort_limits,
+        "XARM6_DEFAULT_QPOS": lambda: _xarm6_params().arm.default_qpos,
         "REAGENT_KIT_SIZE_M": reagent_kit_size_m,
         "REAGENT_KIT_REST_Z": reagent_kit_rest_z,
     }
@@ -235,7 +235,7 @@ def build_combo_model(robot: str = "xarm6", *, ft_sensor: str | None = None) -> 
     attach_joint = root.find("joint[@name='bio_gripper_g2_attach']")
     attach_origin = attach_joint.find("origin") if attach_joint is not None else None
     return {
-        "robot": frames.runtime.model.key,
+        "robot": frames.robot_params.model.key,
         "ft_sensor": frames.ft_sensor,
         "visual_format": "glb",
         "arm_mass_kg": sum(arm_masses.values()),
@@ -539,7 +539,7 @@ def arm_joint_limits(robot: str = "xarm6", *, ft_sensor: str | None = None) -> n
     return np.array(
         [
             [float(root.find(f"joint[@name='{name}']/limit").get(key)) for key in ("lower", "upper", "velocity")]
-            for name in frames.runtime.arm.joint_names
+            for name in frames.robot_params.arm.joint_names
         ],
         dtype=np.float64,
     )
@@ -795,8 +795,8 @@ class BioG2PickPlaceSimulation:
         if not math.isfinite(transport_speed_mm_s) or transport_speed_mm_s <= 0:
             raise ValueError("transport_speed_mm_s must be finite and positive")
         self.frames = BioG2TaskFrames.load(robot, ft_sensor=resolved_ft_sensor)
-        self.runtime = self.frames.runtime
-        self.arm_joint_names = self.runtime.arm.joint_names
+        self.robot_params = self.frames.robot_params
+        self.arm_joint_names = self.robot_params.arm.joint_names
         self.plate_urdf = microplate_urdf_path()
 
         from ufactory.simulation.compat import require_genesis_runtime
@@ -846,13 +846,13 @@ class BioG2PickPlaceSimulation:
             self.ik_total_ms = 0.0
             self.ik_calls = 0
             self.arm_controller = ArmController.from_robot(
-                self.runtime.model.key,
+                self.robot_params.model.key,
                 urdf_path=self.frames.urdf_path,
                 check_torque_limits=False,
                 has_ft_sensor=self.has_ft_sensor,
             )
-            self.arm_servo = JointServoDrive.from_runtime_profile(
-                self.runtime,
+            self.arm_servo = JointServoDrive.from_robot_params(
+                self.robot_params,
                 enable_delay=False,
                 enable_integral=True,
                 velocity_limit_rad_s=None,
@@ -980,13 +980,13 @@ class BioG2PickPlaceSimulation:
             JointServoDrive.configure_entity(
                 self.robot,
                 self.arm_dof_idx,
-                runtime_profile=self.runtime,
+                robot_params=self.robot_params,
             )
 
             self.adapter = PickPlaceAdapter(self.robot, self.scene, parameters)
             self.controller = GripperController(self.adapter, parameters)
             self.gripper_base_link = self.robot.get_link("bio_gripper_g2_base_link")
-            self.flange_link = self.robot.get_link(self.runtime.arm.ee_link)
+            self.flange_link = self.robot.get_link(self.robot_params.arm.ee_link)
             self.gripper_link_indices = [
                 link.idx_local for link in (self.gripper_base_link, self.left_link, self.right_link)
             ]
@@ -1332,7 +1332,7 @@ class BioG2PickPlaceSimulation:
         row.update(
             time_s=round(self.time_s, 6),
             executor=self.executor,
-            robot=self.runtime.model.key,
+            robot=self.robot_params.model.key,
             target_index=tick["target_index"],
             tcp_frame="world",
             flange_frame="robot_base",
@@ -1661,12 +1661,12 @@ def save_trajectory_artifacts(sim: BioG2PickPlaceSimulation, base_path: Path) ->
         if tick["phase"] not in {"enter_task", "return_flange", "home_settle"}:
             public.append(common)
     target_path.write_text(
-        json.dumps({"robot": sim.runtime.model.key, "dt_s": DT, "samples": samples}, indent=2) + "\n"
+        json.dumps({"robot": sim.robot_params.model.key, "dt_s": DT, "samples": samples}, indent=2) + "\n"
     )
     joint_path.write_text(
         json.dumps(
             {
-                "robot": sim.runtime.model.key,
+                "robot": sim.robot_params.model.key,
                 "executor": sim.executor,
                 "joint_names": sim.arm_joint_names,
                 "initial_arm_q_rad": sim.home_arm_q.tolist() if hasattr(sim, "home_arm_q") else None,
@@ -1858,9 +1858,9 @@ def run_bio_g2_pick_place(
             "backend": backend,
             "headless": headless,
             "executor": sim.executor,
-            "robot": frames.runtime.model.key,
+            "robot": frames.robot_params.model.key,
             "ft_sensor": resolved_ft_sensor,
-            "flange_link": frames.runtime.arm.ee_link,
+            "flange_link": frames.robot_params.arm.ee_link,
             "home_flange_target": pose_report(frames.home_flange(), "robot_base"),
             "task_start_tcp_target": pose_report(pose_matrix(TASK_START_TCP_WORLD_M, DOWN_QUAT_WXYZ), "world"),
             "home_tcp_target": pose_report(frames.flange_to_tcp_pose(frames.home_flange(ROBOT_BASE_POS)), "world"),
@@ -1933,10 +1933,10 @@ class BioG2SimContext:
 
 
 def bio_g2_safety_config(
-    base_config: ResolvedRuntimeConfig,
+    base_config: RobotConfig,
     *,
     transport_speed_mm_s: float = DEFAULT_TRANSPORT_SPEED_MM_S,
-) -> ResolvedRuntimeConfig:
+) -> RobotConfig:
     """Derive tightly bounded runtime motion and collision limits for Bio G2 without touching YAMLs."""
     speed_mm_s = float(transport_speed_mm_s)
     if not math.isfinite(speed_mm_s) or speed_mm_s <= 0.0:
@@ -1984,7 +1984,7 @@ def ticks_from_bio_g2_program(
         nonlocal arm_ctrl
         if arm_ctrl is None:
             arm_ctrl = ArmController.from_robot(
-                frames.runtime.model.key,
+                frames.robot_params.model.key,
                 urdf_path=frames.urdf_path,
                 check_torque_limits=False,
             )
@@ -2168,7 +2168,9 @@ def build_bio_g2_program(
     arm_ctrl = (
         kinematics
         if kinematics is not None
-        else ArmController.from_robot(frames.runtime.model.key, urdf_path=frames.urdf_path, check_torque_limits=False)
+        else ArmController.from_robot(
+            frames.robot_params.model.key, urdf_path=frames.urdf_path, check_torque_limits=False
+        )
     )
     home_xyz_base, home_quat_wxyz = pose_components(frames.home_flange())
     home_pose_7 = np.concatenate((home_xyz_base, _wxyz_to_xyzw(home_quat_wxyz)))
@@ -2291,11 +2293,11 @@ def build_bio_g2_program(
     return Program(
         segments=segments,
         rate=rate_hz,
-        robot_key=frames.runtime.model.key,
+        robot_key=frames.robot_params.model.key,
         metadata={
             "task": "bio_g2_microplate",
-            "robot": frames.runtime.model.key,
-            "robot_name": frames.runtime.model.robot_name,
+            "robot": frames.robot_params.model.key,
+            "robot_name": frames.robot_params.model.robot_name,
             "ft_sensor": frames.ft_sensor,
             "executor": executor,
             "speed_mm_s": float(speed_mm_s),
@@ -2369,7 +2371,7 @@ def replay_bio_g2(
         timing_passed=passed,
         transport_passed=passed,
         failure_reason=summary.get("failure"),
-        physics_profile="bio_g2_microplate",
+        physics_model="bio_g2_microplate",
         acceptance=dict(summary),
         record_paths=dict(summary.get("trajectory_files", {})),
     )

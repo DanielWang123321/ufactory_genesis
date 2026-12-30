@@ -37,7 +37,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
     import genesis as gs
 
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
@@ -45,7 +45,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
     from ufactory.trajectory.sim_executor import replay_sim
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config(
+    config = load_robot_config(
         robot, overrides={"simulation.g2.speed_percent": speed, "simulation.g2.force_percent": force}
     )
     name = f"{robot}_{executor}_s{speed}_f{force}" + (f"_{fault}" if fault else "")
@@ -117,7 +117,7 @@ def test_pick_place_timeout_stops_following_motion(executor, fault, monkeypatch,
 def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
     import genesis as gs
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
         SETTLE_STEPS,
@@ -128,11 +128,11 @@ def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
     )
     from ufactory.simulation import GenesisRuntimeManager
 
-    config = load_runtime_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging_showcase")
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
-        scene, arm, block, layout = build_packaging_scene(show_viewer=False, runtime_config=config)
-        ctx = init_showcase_robot(arm, layout, scene, runtime_config=config)
+        scene, arm, block, layout = build_packaging_scene(show_viewer=False, robot_config=config)
+        ctx = init_showcase_robot(arm, layout, scene, robot_config=config)
         hold_robot_home(arm, scene, ctx, steps=SETTLE_STEPS)
         for cycle in range(cycles):
             csv, report_path, check_path = _paths(tmp_path, "pack-matrix", f"{robot}_{executor}_cycle{cycle + 1}")
@@ -144,7 +144,7 @@ def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
                 layout,
                 ctx=ctx,
                 executor=executor,
-                runtime_config=config,
+                robot_config=config,
                 csv_path=csv,
                 sim_report_path=report_path,
                 check_report_path=check_path,
@@ -161,7 +161,7 @@ def test_dynamic_demo_opens_and_closes_without_teleport(monkeypatch, tmp_path):
     import genesis as gs
 
     from ufactory.robots.paths import robot_visual_glb_urdf
-    from ufactory.robots.registry import get_robot_profile
+    from ufactory.robots.registry import get_robot_model
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.visualization.robot_viewer import run_glb_viewer
 
@@ -175,7 +175,7 @@ def test_dynamic_demo_opens_and_closes_without_teleport(monkeypatch, tmp_path):
 
     monkeypatch.setattr(GenesisRuntimeManager, "__enter__", spy_enter)
     result = run_glb_viewer(
-        get_robot_profile("xarm6"),
+        get_robot_model("xarm6"),
         robot_visual_glb_urdf("xarm6", with_gripper_g2=True),
         headless=True,
         gripper_demo=True,

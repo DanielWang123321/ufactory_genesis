@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.safety import CollisionResult
 from ufactory.safety.sdk_sim import _quaternion_angle, validate_sdk_simulation
 
@@ -47,7 +47,7 @@ def _validate(
     collision=None,
     allowed_collision=None,
 ):
-    config = load_runtime_config("xarm7" if dof == 7 else "xarm6")
+    config = load_robot_config("xarm7" if dof == 7 else "xarm6")
     shadow = np.zeros((3, dof))
     firmware = shadow + np.asarray(firmware_offset, dtype=np.float64)
     return validate_sdk_simulation(
@@ -225,7 +225,7 @@ def test_validate_sdk_simulation_fails_closed_on_invalid_fk_outputs(side, bad_in
 
 
 def test_validate_sdk_simulation_rejects_empty_streams():
-    config = load_runtime_config("xarm7")
+    config = load_robot_config("xarm7")
     report = validate_sdk_simulation(
         robot_key=config.robot.key,
         serial_number="XS130502XXXXXX",
@@ -355,7 +355,7 @@ def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_l
     assert not ev_inverted.passed
     assert any("lower <= upper" in f for f in ev_inverted.failures)
 
-    config6 = load_runtime_config("xarm6")
+    config6 = load_robot_config("xarm6")
     ev_one_sided = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
@@ -387,7 +387,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
             recorded_drives.append(gripper_drive)
             return (CollisionResult(False, 0.05, "left_finger", "object", environment=True),)
 
-    config6 = load_runtime_config("xarm6")
+    config6 = load_robot_config("xarm6")
     drives = np.asarray([0.05, 0.66, 0.05], dtype=np.float64)
     ev = validate_sdk_simulation(
         robot_key=config6.robot.key,

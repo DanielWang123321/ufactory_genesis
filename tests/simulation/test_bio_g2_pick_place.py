@@ -19,8 +19,8 @@ def transport_phases():
 def ik_sim():
     sim = object.__new__(pick_place.XArm6BioG2PickPlaceSimulation)
     sim.frames = pick_place.BioG2TaskFrames.load()
-    sim.runtime = sim.frames.runtime
-    sim.arm_joint_names = sim.runtime.arm.joint_names
+    sim.robot_params = sim.frames.robot_params
+    sim.arm_joint_names = sim.robot_params.arm.joint_names
     sim.flange_link = object()
     sim.measured_pose = lambda: {"flange_position_error_mm": 0, "flange_rotation_error_rad": 0}
     sim.arm_dof_idx = list(range(6))
@@ -550,8 +550,8 @@ def test_control_arm_uses_integral_servo_and_measured_velocity(ik_sim):
         return seeded_gravity
 
     sim.arm_controller = SimpleNamespace(dynamics=object(), compute_gravity=compute_gravity)
-    sim.arm_servo = JointServoDrive.from_runtime_profile(
-        sim.runtime,
+    sim.arm_servo = JointServoDrive.from_robot_params(
+        sim.robot_params,
         enable_delay=False,
         enable_integral=True,
         num_envs=1,
@@ -795,8 +795,8 @@ def test_common_flange_home_and_complete_tcp_roundtrip(robot):
     tcp = frames.flange_to_tcp_pose(flange)
     np.testing.assert_allclose(frames.tcp_to_flange(tcp), flange, atol=2e-16)
     np.testing.assert_allclose(tcp[:3, 3], flange[:3, 3] + flange[:3, :3] @ frames.flange_to_tcp[:3, 3])
-    assert len(frames.ik_seed) == frames.runtime.model.dof
-    assert pick_place.arm_joint_limits(robot).shape == (frames.runtime.model.dof, 3)
+    assert len(frames.ik_seed) == frames.robot_params.model.dof
+    assert pick_place.arm_joint_limits(robot).shape == (frames.robot_params.model.dof, 3)
     if robot == "xarm7":
         np.testing.assert_array_equal(frames.ik_seed, [0, 0, 0, 0.5, -np.pi, -0.5, np.pi])
 
@@ -948,8 +948,8 @@ def test_invalid_pose_still_saves_finite_json_and_separate_joint_artifact(tmp_pa
     tick[field][0] = np.nan
     sim = SimpleNamespace(
         frames=frames,
-        runtime=frames.runtime,
-        arm_joint_names=frames.runtime.arm.joint_names,
+        robot_params=frames.robot_params,
+        arm_joint_names=frames.robot_params.arm.joint_names,
         executor="servo_cartesian",
         cartesian_targets=[tick],
         joint_targets=[],
@@ -1017,7 +1017,7 @@ def test_collision_audit_rejects_nan_left_finger_and_empty_samples():
         "right_finger_m": 0.0,
         "left_finger_m": float("nan"),
     }
-    for name, val in zip(frames.runtime.arm.joint_names, frames.ik_seed, strict=True):
+    for name, val in zip(frames.robot_params.arm.joint_names, frames.ik_seed, strict=True):
         row[f"target_{name}_rad"] = float(val)
         row[f"actual_{name}_rad"] = float(val)
     with pytest.raises(ValueError, match="non-finite left finger"):

@@ -6,10 +6,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.grippers import (
+    VacuumAdapter,
     VacuumGripperAdapter,
-    VacuumProfileAdapter,
     create_gripper_adapter,
     vacuum_controller_mode_error,
     vacuum_io_pins,
@@ -83,11 +83,11 @@ def test_vacuum_adapter_sync_false_and_read_real_output(version: int, pins: tupl
 
 
 @pytest.mark.parametrize("version", [1, 2])
-def test_vacuum_profile_adapter_deduplicates_and_shuts_down(version: int) -> None:
-    cfg = load_runtime_config("xarm5", gripper="vacuum_gripper")
+def test_vacuum_adapter_deduplicates_and_shuts_down(version: int) -> None:
+    cfg = load_robot_config("xarm5", gripper="vacuum_gripper")
     assert cfg.gripper is not None
     adapter = create_gripper_adapter(cfg.gripper, hardware_version=version)
-    assert isinstance(adapter, VacuumProfileAdapter)
+    assert isinstance(adapter, VacuumAdapter)
     assert adapter.gap_to_drive(1.0) == 0.0
     assert adapter.gap_to_drive(0.0) == 0.0
     assert adapter.drive_to_gap(0.0) == 1.0

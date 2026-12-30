@@ -35,7 +35,7 @@ import ufactory.training.artifacts
 import ufactory.training.asymmetric
 import ufactory.training.train_config
 from ufactory.simulation import (
-    G2_PHYSICS_PROFILE,
+    G2_PHYSICS_MODEL,
     GenesisRuntimeManager,
     make_rigid_options,
     validate_g2_contact_substeps,

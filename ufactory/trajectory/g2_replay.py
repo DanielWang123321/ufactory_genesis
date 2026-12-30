@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from ufactory.config.models import G2_PHYSICS_PROFILE, G2SimulationConfig, RobotiqSimulationConfig
+from ufactory.config.models import G2_PHYSICS_MODEL, G2SimulationConfig, RobotiqSimulationConfig
 from ufactory.grippers.g2 import g2_gripper_defaults
 from ufactory.simulation.firmware_stepper import step_single_arm_firmware_subticks
 from ufactory.simulation.g2_adapter import G2GenesisController
@@ -175,7 +175,7 @@ def _replay_calibrated(
     adapter,
     settings,
     open_mm: float,
-    physics_profile: str,
+    physics_model: str,
     physics_summary: dict,
     grip_deadline_fn,
     release_deadline_fn,
@@ -222,7 +222,7 @@ def _replay_calibrated(
             arm_collision_monitor=arm_collision_monitor,
         )
         report = SimReport(
-            physics_profile=physics_profile,
+            physics_model=physics_model,
             physics_parameters=dict(physics_summary),
             total_ticks=0,
             total_duration=0.0,
@@ -261,7 +261,7 @@ def _replay_calibrated(
         )
     else:
         adapter.command(open_mm, settings.speed_percent, settings.force_percent)
-    report = SimReport(physics_profile=physics_profile, physics_parameters=physics_summary)
+    report = SimReport(physics_model=physics_model, physics_parameters=physics_summary)
     report.physics_parameters["command"] = asdict(settings)
     report.physics_parameters.update(getattr(ctx, "simulation_parameters", {}))
     report.physics_parameters["rate_hz"] = program.rate
@@ -748,7 +748,7 @@ def replay_g2(
         adapter=adapter,
         settings=settings,
         open_mm=g2_gripper_defaults().open_gap_m * 1000.0,
-        physics_profile=G2_PHYSICS_PROFILE,
+        physics_model=G2_PHYSICS_MODEL,
         physics_summary=g2_physics_summary(),
         grip_deadline_fn=grip_timeout_s,
         release_deadline_fn=release_timeout_s,
@@ -782,7 +782,7 @@ def replay_robotiq(
         adapter=adapter,
         settings=settings,
         open_mm=adapter.model.spec.open_gap_mm,
-        physics_profile=summary["physics_profile"],
+        physics_model=summary["physics_model"],
         physics_summary=summary,
         grip_deadline_fn=lambda ref, pos, spd: robotiq_grip_timeout_s(variant, ref, pos, spd),
         release_deadline_fn=lambda ref, spd: robotiq_release_timeout_s(variant, ref, spd),

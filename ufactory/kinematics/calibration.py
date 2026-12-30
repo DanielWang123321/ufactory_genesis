@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from ufactory.robots.asset_root import default_urdf_cache_dir
 from ufactory.robots.paths import kinematics_user_dir
-from ufactory.robots.registry import get_robot_profile, robot_name_for_controller
+from ufactory.robots.registry import get_robot_model, robot_name_for_controller
 
 # SN positions 3-6 (1-based) = four-digit model code, e.g. XI130506... -> 1305
 XARM_KINEMATICS_MIN_SN_MODEL_CODE = 1304  # xarm5/6/7: code < 1304 => no compensation
@@ -89,7 +89,7 @@ def load_kinematics_calibration(
     except ImportError as e:
         raise ImportError("PyYAML is required to load kinematics YAML.") from e
 
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     expected_joints = joint_names or tuple(f"joint{i}" for i in range(1, profile.dof + 1))
     yaml_path = Path(kinematics_yaml_path).expanduser().resolve()
     if not yaml_path.is_file():
@@ -148,7 +148,7 @@ def find_kinematics_yaml(
     if not suffix:
         raise ValueError("kinematics_suffix is empty")
 
-    profile = get_robot_profile(robot_name)
+    profile = get_robot_model(robot_name)
     prefix = profile.kinematics_prefix
 
     search_dirs = []
@@ -302,7 +302,7 @@ def prepare_robot_model_for_verification(
 
     Returns (urdf_path, kinematics_yaml_path_or_none).
     """
-    profile = get_robot_profile(robot_name)
+    profile = get_robot_model(robot_name)
     dof = joint_count or profile.dof
     base_default = default_base_urdf or str(profile.assets_dir / profile.default_urdf)
     model_path = Path(robot_model).expanduser().resolve() if robot_model else Path(base_default)

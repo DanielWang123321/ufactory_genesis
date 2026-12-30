@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ufactory.config.models import ResolvedRuntimeConfig
+from ufactory.config.models import RobotConfig
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
 from ufactory.grippers.robotiq import robotiq_gap_m_to_sim_drive
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
@@ -89,7 +89,7 @@ class SafetyChecker:
 
     def __init__(
         self,
-        config: ResolvedRuntimeConfig,
+        config: RobotConfig,
         *,
         joint_lower_rad: Iterable[float],
         joint_upper_rad: Iterable[float],
@@ -906,7 +906,7 @@ class SafetyChecker:
         timeline = self.shadow_timeline(program)
         return timeline.q_rad, timeline.stages
 
-    def runtime_monitor(
+    def check_tracking_step(
         self,
         q_rad: FloatArray,
         stage: str,

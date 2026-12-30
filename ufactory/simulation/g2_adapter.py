@@ -10,7 +10,7 @@ from typing import Any
 
 import torch
 
-from ufactory.config.models import G2_PHYSICS_PROFILE
+from ufactory.config.models import G2_PHYSICS_MODEL
 from ufactory.grippers.g2 import G2_JOINT_NAMES, g2_gripper_defaults
 from ufactory.simulation.g2_controller import ControlOutput, G2Controller
 from ufactory.simulation.g2_model import (
@@ -67,7 +67,7 @@ def configure_g2_mimic_constraints(robot: Any) -> int:
     return configure_linkage_mimic_constraints(
         robot,
         equality_names=G2_MIMIC_EQUALITY_NAMES,
-        profile_name=G2_PHYSICS_PROFILE,
+        model_name=G2_PHYSICS_MODEL,
         label="G2",
         sol_params=G2_MIMIC_CONSTRAINT_SOL_PARAMS,
     )
@@ -133,7 +133,7 @@ class G2GenesisController(LinkageGenesisController):
             ),
             drive_joint_name="drive_joint",
             sim_capabilities=sim_capabilities_for("gripper_g2"),
-            physics_profile=G2_PHYSICS_PROFILE,
+            physics_model=G2_PHYSICS_MODEL,
             open_gap_mm=open_gap_mm,
             axis_link=axis_link,
         )

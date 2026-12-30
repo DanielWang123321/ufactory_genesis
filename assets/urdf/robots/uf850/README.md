@@ -29,7 +29,7 @@ Why the links use several hulls: see [xArm6 collision meshes](../xarm6/README.md
 
 ## Joint dynamics
 
-URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [uf850.yaml](../../../configs/runtime/robots/uf850.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
+URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [uf850.yaml](../../../configs/robots/uf850.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
 
 ## Source / License
 

@@ -15,15 +15,15 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
-from ufactory.config import load_runtime_config, resolve_manipulation_object_spec
+from ufactory.config import load_robot_config, resolve_manipulation_object_spec
 from ufactory.config.models import resolve_firmware_control_rate_hz
 from ufactory.kinematics.calibration import prepare_robot_model_for_verification
 from ufactory.kinematics.genesis import solve_home_ik
 from ufactory.kinematics.orientation import GRIPPER_DOWN_RPY_RAD
 from ufactory.robots.assembly import compose_robot_urdf, get_ft_sensor, supports_ft_sensor
 from ufactory.robots.capabilities import find_end_effector_capability
-from ufactory.robots.registry import get_profile_key_for_robot_name, joint_names
-from ufactory.robots.runtime import GripperControlParams, RobotRuntimeProfile, get_robot_runtime_profile
+from ufactory.robots.params import GripperControlParams, RobotParams, get_robot_params
+from ufactory.robots.registry import joint_names, resolve_robot_key
 from ufactory.simulation import (
     DEFAULT_CONSTRAINT_SOLVER,
     DEFAULT_CONSTRAINT_TIMECONST,
@@ -189,7 +189,7 @@ def _base_to_world(base_pos_world: tuple[float, float, float], pos_base) -> list
 
 
 def _robot_urdf_for_visual_model(
-    runtime: RobotRuntimeProfile,
+    runtime: RobotParams,
     visual_model: str,
     *,
     ft_sensor: str | None = None,
@@ -252,20 +252,20 @@ def _resolve_runtime_selections(
     *,
     gripper: str | None = None,
     ft_sensor: str | None = None,
-    runtime_config: Any | None = None,
+    robot_config: Any | None = None,
 ) -> tuple[str, str | None, str | None]:
-    """Resolve ``(robot_key, gripper, ft_sensor)`` consistently with an optional ``runtime_config``."""
-    if runtime_config is None:
+    """Resolve ``(robot_key, gripper, ft_sensor)`` consistently with an optional ``robot_config``."""
+    if robot_config is None:
         return ("xarm6" if robot_key is None else robot_key, gripper, ft_sensor)
 
-    cfg_robot_key = str(runtime_config.robot.key)
+    cfg_robot_key = str(robot_config.robot.key)
     if robot_key is not None:
-        canonical = get_profile_key_for_robot_name(robot_key)
+        canonical = resolve_robot_key(robot_key)
         if canonical != cfg_robot_key:
-            raise ValueError(f"robot_key ({robot_key!r}) conflicts with runtime_config.robot.key ({cfg_robot_key!r})")
+            raise ValueError(f"robot_key ({robot_key!r}) conflicts with robot_config.robot.key ({cfg_robot_key!r})")
     resolved_robot_key = cfg_robot_key
 
-    cfg_gripper = getattr(runtime_config, "gripper", None)
+    cfg_gripper = getattr(robot_config, "gripper", None)
     cfg_gripper_name = str(cfg_gripper.adapter) if cfg_gripper is not None else "bare"
     if gripper in (None, "default"):
         resolved_gripper_name: str | None = cfg_gripper_name
@@ -278,17 +278,15 @@ def _resolve_runtime_selections(
             if arg_cap is not None and cfg_cap is not None:
                 if arg_cap is not cfg_cap:
                     raise ValueError(
-                        f"gripper ({gripper!r}) conflicts with runtime_config.gripper ({cfg_gripper.adapter!r})"
+                        f"gripper ({gripper!r}) conflicts with robot_config.gripper ({cfg_gripper.adapter!r})"
                     )
             elif str(gripper) != str(cfg_gripper.adapter):
-                raise ValueError(
-                    f"gripper ({gripper!r}) conflicts with runtime_config.gripper ({cfg_gripper.adapter!r})"
-                )
+                raise ValueError(f"gripper ({gripper!r}) conflicts with robot_config.gripper ({cfg_gripper.adapter!r})")
         resolved_gripper_name = gripper
 
-    cfg_ft = getattr(runtime_config.robot, "ft_sensor", None)
+    cfg_ft = getattr(robot_config.robot, "ft_sensor", None)
     if ft_sensor is not None and cfg_ft is not None and str(ft_sensor) != str(cfg_ft):
-        raise ValueError(f"ft_sensor ({ft_sensor!r}) conflicts with runtime_config.robot.ft_sensor ({cfg_ft!r})")
+        raise ValueError(f"ft_sensor ({ft_sensor!r}) conflicts with robot_config.robot.ft_sensor ({cfg_ft!r})")
     resolved_ft_sensor = str(ft_sensor) if ft_sensor is not None else cfg_ft
     return resolved_robot_key, resolved_gripper_name, resolved_ft_sensor
 
@@ -298,11 +296,11 @@ def _robot_defaults(
     *,
     gripper: str | None = None,
     ft_sensor: str | None = None,
-    runtime_config: Any | None = None,
+    robot_config: Any | None = None,
 ) -> dict:
     """Per-robot default scene geometry (object/place xy, TCP offset, key heights).
 
-    When ``runtime_config`` is supplied, all task, arm, and gripper geometry
+    When ``robot_config`` is supplied, all task, arm, and gripper geometry
     values are read directly from it without reloading YAML defaults.
     """
     from ufactory.manipulation.tcp import ToolTcpSpec, resolve_tool_tcp_spec
@@ -311,14 +309,14 @@ def _robot_defaults(
         robot_key,
         gripper=gripper,
         ft_sensor=ft_sensor,
-        runtime_config=runtime_config,
+        robot_config=robot_config,
     )
-    runtime = get_robot_runtime_profile(resolved_robot_key, gripper=resolved_gripper_name)
-    is_bare = resolved_gripper_name == "bare" or (runtime_config is not None and runtime_config.gripper is None)
-    if runtime_config is not None:
-        config = runtime_config
+    runtime = get_robot_params(resolved_robot_key, gripper=resolved_gripper_name)
+    is_bare = resolved_gripper_name == "bare" or (robot_config is not None and robot_config.gripper is None)
+    if robot_config is not None:
+        config = robot_config
     else:
-        config = load_runtime_config(runtime.model.key, gripper=None if is_bare else resolved_gripper_name)
+        config = load_robot_config(runtime.model.key, gripper=None if is_bare else resolved_gripper_name)
     cfg_ft_sensor = getattr(config.robot, "ft_sensor", None)
     sensor_lift_m = _resolve_ft_sensor_lift_m(runtime.model.key, resolved_ft_sensor)
     params = config.task.parameters
@@ -337,8 +335,8 @@ def _robot_defaults(
         grasp_gap_m = 0.0
         excluded_geometry_pairs: tuple[tuple[str, str], ...] = ()
     else:
-        gripper_profile = config.gripper
-        if gripper_profile is None:
+        gripper_cfg = config.gripper
+        if gripper_cfg is None:
             raise ValueError(f"{runtime.model.key} has no configured gripper geometry")
         tool_tcp = resolve_tool_tcp_spec(config)
         # resolve_tool_tcp_spec(config) already adds ft_sensor tool lift when
@@ -354,10 +352,10 @@ def _robot_defaults(
             )
         grasp_gap_m = (
             0.0
-            if not gripper_profile.has_actuated_joints
+            if not gripper_cfg.has_actuated_joints
             else (LITE6_DEFAULT_GRIPPER_GRASP_GAP_M if is_lite6 else DEFAULT_GRIPPER_GRASP_GAP_M)
         )
-        excluded_geometry_pairs = gripper_profile.excluded_geometry_pairs
+        excluded_geometry_pairs = gripper_cfg.excluded_geometry_pairs
 
     grasp_flange = tool_tcp.grasp_flange_xyz(obj_pos_base[:2])
     grasp_link6_z = float(grasp_flange[2])
@@ -411,24 +409,24 @@ def dry_heights(
     *,
     gripper: str | None = None,
     ft_sensor: str | None = None,
-    runtime_config: Any | None = None,
+    robot_config: Any | None = None,
 ) -> DryHeights:
-    """Build a :class:`DryHeights` for ``robot_key`` or ``runtime_config`` without a Genesis scene."""
+    """Build a :class:`DryHeights` for ``robot_key`` or ``robot_config`` without a Genesis scene."""
     resolved_robot_key, resolved_gripper_name, resolved_ft_sensor = _resolve_runtime_selections(
         robot_key,
         gripper=gripper,
         ft_sensor=ft_sensor,
-        runtime_config=runtime_config,
+        robot_config=robot_config,
     )
-    runtime = get_robot_runtime_profile(resolved_robot_key, gripper=resolved_gripper_name)
-    resolved_gripper = resolve_gripper_control_params(runtime.gripper, runtime_config)
+    runtime = get_robot_params(resolved_robot_key, gripper=resolved_gripper_name)
+    resolved_gripper = resolve_gripper_control_params(runtime.gripper, robot_config)
     if resolved_gripper is None and resolved_gripper_name != "bare":
         raise ValueError(f"{runtime.model.key} has no supported gripper for the trajectory scene")
     defaults = _robot_defaults(
         runtime.model.key,
         gripper=resolved_gripper_name,
         ft_sensor=resolved_ft_sensor,
-        runtime_config=runtime_config,
+        robot_config=robot_config,
     )
     obj_xy = defaults["obj_xy"]
     home_xy = defaults["home_xy"]
@@ -448,12 +446,12 @@ def dry_heights(
 
 def resolve_gripper_control_params(
     base: GripperControlParams | None,
-    runtime_config: Any | None,
+    robot_config: Any | None,
 ) -> GripperControlParams | None:
     """Apply configured YAML gripper parameter overrides onto ``base``."""
-    if base is None or runtime_config is None:
+    if base is None or robot_config is None:
         return base
-    cfg_gripper = getattr(runtime_config, "gripper", None)
+    cfg_gripper = getattr(robot_config, "gripper", None)
     if cfg_gripper is None:
         return base
     base_cap = find_end_effector_capability(base.family)
@@ -517,17 +515,17 @@ def build_scene(
     arm_servo_delay: bool = False,
     arm_servo_integral: bool = True,
     arm_feedforward: bool = False,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     servo_rate_hz: float | None = None,
     allow_approx_motion: bool | None = None,
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
     ft_sensor: str | None = None,
-    runtime_config: Any | None = None,
+    robot_config: Any | None = None,
 ) -> TrajSceneContext:
     """Build the single-env Genesis scene and configure PD gains + TCP/grasp heights.
 
-    When ``runtime_config`` is provided, every unset parameter (robot, gripper,
+    When ``robot_config`` is provided, every unset parameter (robot, gripper,
     F/T sensor, simulation options, arm/gripper gains, task layout, TCP offset,
     grasp height, and collision exclusion pairs) is derived directly from it
     without reloading YAML defaults; explicit keyword arguments act as local
@@ -539,18 +537,18 @@ def build_scene(
         robot_key,
         gripper=gripper,
         ft_sensor=ft_sensor,
-        runtime_config=runtime_config,
+        robot_config=robot_config,
     )
-    runtime = get_robot_runtime_profile(resolved_robot_key, gripper=resolved_gripper_name)
+    runtime = get_robot_params(resolved_robot_key, gripper=resolved_gripper_name)
     if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
         raise ValueError("collision_sensitivity must be an integer in [0, 5]")
     if not (0 <= collision_sensitivity <= 5):
         raise ValueError(f"collision_sensitivity must lie in [0, 5], got {collision_sensitivity}")
     if not isinstance(collision_rebound, bool):
         raise TypeError("collision_rebound must be a bool")
-    arm_profile_source: Any = runtime_config if runtime_config is not None else runtime
-    resolved_dynamics_profile = dynamics_profile or (
-        runtime_config.arm.dynamics_profile if runtime_config is not None else runtime.arm.dynamics_profile
+    arm_profile_source: Any = robot_config if robot_config is not None else runtime
+    resolved_dynamics_mode = dynamics_mode or (
+        robot_config.arm.dynamics_mode if robot_config is not None else runtime.arm.dynamics_mode
     )
     profile = runtime.model
     resolved_gripper = runtime.gripper
@@ -560,13 +558,13 @@ def build_scene(
         profile.key,
         gripper=resolved_gripper_name,
         ft_sensor=resolved_ft_sensor,
-        runtime_config=runtime_config,
+        robot_config=robot_config,
     )
-    gripper_spec = resolve_gripper_control_params(resolved_gripper, runtime_config)
+    gripper_spec = resolve_gripper_control_params(resolved_gripper, robot_config)
     gripper_family = gripper_spec.family if gripper_spec is not None else None
 
-    cfg_sim = runtime_config.simulation if runtime_config is not None else None
-    cfg_motion = runtime_config.motion if runtime_config is not None else None
+    cfg_sim = robot_config.simulation if robot_config is not None else None
+    cfg_motion = robot_config.motion if robot_config is not None else None
     resolved_show_viewer = (
         bool(cfg_sim.show_viewer) if show_viewer is None and cfg_sim is not None else bool(show_viewer)
     )
@@ -862,8 +860,8 @@ def build_scene(
     JointServoDrive.configure_entity(
         robot,
         arm_dof_idx,
-        runtime_profile=arm_profile_source,
-        dynamics_profile=resolved_dynamics_profile,
+        robot_params=arm_profile_source,
+        dynamics_mode=resolved_dynamics_mode,
     )
     if has_actuated_joints and gripper_spec is not None:
         robot.set_dofs_kp(
@@ -939,7 +937,7 @@ def build_scene(
         home_controller = ArmController.from_robot(
             profile.key,
             urdf_path=robot_urdf_path,
-            dynamics_profile=resolved_dynamics_profile,
+            dynamics_mode=resolved_dynamics_mode,
             has_ft_sensor=resolved_ft_sensor is not None,
             allow_approx_motion=resolved_allow_approx_motion,
             **({"servo_rate_hz": resolved_servo_rate_hz} if resolved_servo_rate_hz is not None else {}),
@@ -953,7 +951,7 @@ def build_scene(
         arm_controller=home_controller,
         target_pos_base=home_pos_base,
         default_qpos_rad=(
-            runtime_config.arm.default_qpos_rad if runtime_config is not None else defaults["default_qpos_rad"]
+            robot_config.arm.default_qpos_rad if robot_config is not None else defaults["default_qpos_rad"]
         ),
     )
     init_qpos = torch.zeros(1, robot.n_dofs, device=gs.device, dtype=gs.tc_float)
@@ -1007,7 +1005,7 @@ def build_scene(
             profile.key,
             urdf_path=robot_urdf_path,
             check_torque_limits=False,
-            dynamics_profile=resolved_dynamics_profile,
+            dynamics_mode=resolved_dynamics_mode,
             has_ft_sensor=resolved_ft_sensor is not None,
             allow_approx_motion=resolved_allow_approx_motion,
             **({"servo_rate_hz": resolved_servo_rate_hz} if resolved_servo_rate_hz is not None else {}),
@@ -1026,7 +1024,7 @@ def build_scene(
             ),
         )
     arm_torque_adapter = build_arm_torque_adapter(robot, arm_dof_idx, servo_controller)
-    arm_servo = JointServoDrive.from_runtime_profile(
+    arm_servo = JointServoDrive.from_robot_params(
         arm_profile_source,
         enable_delay=bool(arm_servo_delay),
         enable_integral=bool(arm_servo_integral),

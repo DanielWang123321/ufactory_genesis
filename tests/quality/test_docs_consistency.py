@@ -64,6 +64,8 @@ def _anchors(path: Path) -> set[str]:
 def _link_problems(doc: Path) -> list[str]:
     problems = []
     for line in _prose_lines(doc.read_text(encoding="utf-8")):
+        if doc.name == "CHANGELOG.md" and re.match(r"^## \[\d", line):
+            break
         for target in LINK.findall(line):
             if re.match(r"^[a-z][a-z0-9+.-]*:", target):  # http:, https:, mailto:, ...
                 continue

@@ -23,8 +23,8 @@ from ufactory.cli.args import (
     resolve_ip,
 )
 from ufactory.config import (
-    dump_runtime_config,
-    load_runtime_config,
+    dump_robot_config,
+    load_robot_config,
     resolve_pick_place_object_spec,
 )
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
@@ -226,7 +226,7 @@ def _build_program(config: Any, kinematics: Any | None = None, *, q_home: FloatA
         linear_speed_m_s=config.motion.cartesian_speed_m_s,
         linear_acc_m_s2=config.motion.cartesian_acceleration_m_s2,
         z_min_m=config.safety.z_min_m,
-        runtime_config=config,
+        robot_config=config,
     )
     waypoints: list[Any] = [
         CartesianWaypoint(pre_grasp, label="home->pregrasp"),
@@ -292,7 +292,7 @@ def _build_ik_scene(
     from ufactory.trajectory.scene import build_scene
 
     return build_scene(
-        runtime_config=config,
+        robot_config=config,
         show_viewer=show_viewer,
         kinematics_yaml=str(calibration) if calibration is not None else None,
         calibrated_g2=calibrated_g2,
@@ -936,7 +936,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cli_overrides["motion.allow_approx_motion"] = True
     selected_gripper = None if args.gripper == "default" else args.gripper
     try:
-        config = load_runtime_config(
+        config = load_robot_config(
             robot_name,
             gripper=selected_gripper,
             config_path=args.config,
@@ -952,7 +952,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.backend is not None:
         config = override_simulation_backend(config, args.backend)
     if args.print_config:
-        print(dump_runtime_config(config), end="")
+        print(dump_robot_config(config), end="")
         return 0
     if bio_sim_options is not None:
         return _run_bio_sim(args, config, bio_sim_options)

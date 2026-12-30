@@ -30,8 +30,8 @@ def _build_workstation_backend(frames: BioG2TaskFrames) -> MujocoCollisionBacken
     )
     backend = MujocoCollisionBackend(
         frames.urdf_path,
-        joint_names=frames.runtime.arm.joint_names,
-        ee_link=frames.runtime.arm.ee_link,
+        joint_names=frames.robot_params.arm.joint_names,
+        ee_link=frames.robot_params.arm.ee_link,
         obstacles=obstacles,
         passive_joint_positions={RIGHT_JOINT: gap_to_q(150.0)},
         tool_root_link=None,
@@ -92,7 +92,7 @@ def audit_collisions(
     )
     left_idx = backend.joint_qpos_index(LEFT_JOINT)
     flange_body_id = int(
-        backend.mujoco.mj_name2id(backend.model, backend.mujoco.mjtObj.mjOBJ_BODY, frames.runtime.arm.ee_link)
+        backend.mujoco.mj_name2id(backend.model, backend.mujoco.mjtObj.mjOBJ_BODY, frames.robot_params.arm.ee_link)
     )
     gripper_body_id = int(
         backend.mujoco.mj_name2id(backend.model, backend.mujoco.mjtObj.mjOBJ_BODY, "bio_gripper_g2_base_link")
@@ -104,7 +104,7 @@ def audit_collisions(
     for row in joint_artifact["executed"]:
         right, left = row["right_finger_m"], row["left_finger_m"]
         for kind in ("target", "actual"):
-            arm = [row[f"{kind}_{name}_rad"] for name in frames.runtime.arm.joint_names]
+            arm = [row[f"{kind}_{name}_rad"] for name in frames.robot_params.arm.joint_names]
             samples.append((kind, row["target_index"], row["phase"], arm, right, -right if kind == "target" else left))
 
     if not samples:

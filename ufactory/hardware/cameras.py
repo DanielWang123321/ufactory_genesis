@@ -176,7 +176,7 @@ class RealSenseCamera:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def get_calibration_profile(self) -> CameraCalibration:
+    def get_calibration(self) -> CameraCalibration:
         if self._profile is None or self._rs is None:
             raise RuntimeError("RealSenseCamera is not open.")
         rs = self._rs
@@ -396,7 +396,7 @@ class OrbbecCamera:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def get_calibration_profile(self) -> CameraCalibration:
+    def get_calibration(self) -> CameraCalibration:
         if self._pipeline is None:
             raise RuntimeError("OrbbecCamera is not open.")
         if self._depth_scale is None:
@@ -521,7 +521,7 @@ class ZedCamera:
     def __exit__(self, *_: object) -> None:
         self.close()
 
-    def get_calibration_profile(self) -> CameraCalibration:
+    def get_calibration(self) -> CameraCalibration:
         if self._cam is None:
             raise RuntimeError("ZedCamera is not open.")
         info = self._cam.get_camera_information()
@@ -563,7 +563,7 @@ class ZedCamera:
             # ZED returns BGRA in CPU Mat.
             rgb = rgba[..., 2::-1].copy()
         depth_m = np.asarray(depth.get_data(), dtype=np.float32).copy()
-        intr = self.get_calibration_profile().stream_intrinsics("left")
+        intr = self.get_calibration().stream_intrinsics("left")
         return RealCameraFrame(
             rgb=rgb,
             depth_m=depth_m,

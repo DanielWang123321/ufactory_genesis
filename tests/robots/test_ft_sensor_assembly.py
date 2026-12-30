@@ -25,7 +25,7 @@ from ufactory.robots.assembly import (
     validate_robot_urdf,
 )
 from ufactory.robots.paths import ft_sensor_ai1500_urdf, robot_urdf, robot_visual_glb_urdf
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_model
 
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
 SENSOR_DIR = URDF_ROOT / "accessories" / "ft_sensor_ai1500"
@@ -51,11 +51,11 @@ def test_catalog_registers_ft_sensor_ai1500_for_xarm_and_uf850_only() -> None:
     for arm in XARM_ARMS:
         assert supported_ft_sensors(arm) == ("ft_sensor_ai1500",)
         assert supports_ft_sensor(arm, "ft_sensor_ai1500")
-        assert get_robot_profile(arm).supports_ft_sensor_ai1500
+        assert get_robot_model(arm).supports_ft_sensor_ai1500
 
     assert supported_ft_sensors("lite6") == ()
     assert not supports_ft_sensor("lite6", "ft_sensor_ai1500")
-    assert not get_robot_profile("lite6").supports_ft_sensor_ai1500
+    assert not get_robot_model("lite6").supports_ft_sensor_ai1500
 
     with pytest.raises(AssemblyError, match="unknown F/T sensor"):
         get_ft_sensor("ft_sensor_missing")
@@ -220,7 +220,7 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
         return float(rel[2]), float(model.body_mass.sum())
 
     for robot_key in XARM_ARMS:
-        profile = get_robot_profile(robot_key)
+        profile = get_robot_model(robot_key)
         bare_urdf = str(profile.assets_dir / profile.default_urdf)
         bare_model, _ = _compile_mj(bare_urdf)
         m_bare = float(bare_model.body_mass.sum())
@@ -367,7 +367,7 @@ def test_mujoco_cumulative_lift_mass_and_internal_clearance() -> None:
 def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
     gs = pytest.importorskip("genesis")
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
     from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
 
@@ -385,7 +385,7 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
         )
         return float(rel[2])
 
-    config = load_runtime_config("xarm6_1305")
+    config = load_robot_config("xarm6_1305")
     arm_urdf_stl = compose_robot_urdf(
         "xarm6_1305",
         "gripper_g2",
@@ -448,12 +448,12 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
 
 
 def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
-    from ufactory.config import ConfigError, discover_asset_locator, load_runtime_config
+    from ufactory.config import ConfigError, discover_asset_locator, load_robot_config
     from ufactory.manipulation.commands import resolve_model_urdf
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
     locator = discover_asset_locator()
-    profile = get_robot_profile("xarm6_1305")
+    profile = get_robot_model("xarm6_1305")
 
     assets_rel = profile.assets_dir.relative_to(PROJECT_ROOT)
 
@@ -515,11 +515,11 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
             ft_sensor="ft_sensor_ai1500",
         )
     with pytest.raises(ConfigError, match="ft_sensor_ai1500"):
-        load_runtime_config("lite6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
+        load_robot_config("lite6", task="reach", overrides={"robot.ft_sensor": "ft_sensor_ai1500"})
 
     ft_yaml = tmp_path / "reach_ft.yaml"
     ft_yaml.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
-    cfg = load_runtime_config("xarm6", task="reach", config_path=ft_yaml)
+    cfg = load_robot_config("xarm6", task="reach", config_path=ft_yaml)
     resolved_ft_urdf = robot_urdf(cfg.robot.key, cfg.robot.urdf, ft_sensor=cfg.robot.ft_sensor)
     assert "ft_sensor_ai1500_output" in {
         link.attrib["name"] for link in ET.parse(resolved_ft_urdf).getroot().findall("link")

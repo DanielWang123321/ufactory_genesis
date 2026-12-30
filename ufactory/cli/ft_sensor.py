@@ -38,12 +38,12 @@ from ufactory.hardware.ft_sensor import (
 )
 from ufactory.hardware.xarm import verify_controller_robot
 from ufactory.robots.assembly import supported_ft_sensors
-from ufactory.robots.registry import ROBOT_PROFILES, get_profile_key_for_robot_name
+from ufactory.robots.registry import ROBOT_MODELS, resolve_robot_key
 
 
 def _supported_robot_choices() -> list[str]:
     choices: set[str] = set()
-    for key, profile in ROBOT_PROFILES.items():
+    for key, profile in ROBOT_MODELS.items():
         if supported_ft_sensors(key):
             choices.add(key)
             choices.add(profile.robot_name)
@@ -195,7 +195,7 @@ def main(
 ) -> int:
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
-    robot_key = get_profile_key_for_robot_name(args.robot)
+    robot_key = resolve_robot_key(args.robot)
 
     if args.command in ("identify-load", "admittance-test", "force-test") and not args.confirm_real:
         raise RuntimeError(f"Subcommand '{args.command}' requires --confirm-real before connecting to the controller")

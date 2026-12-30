@@ -7,7 +7,7 @@ from dataclasses import asdict
 
 import pytest
 
-from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
+from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_MODEL, ROBOTIQ_2F_140_PHYSICS_MODEL
 from ufactory.grippers.g2 import (
     G2_LINKAGE_GEOMETRY,
     g2_gripper_defaults,
@@ -155,10 +155,10 @@ def test_rated_torque_does_not_clip_curve(g2_model):
 
 
 @pytest.mark.parametrize(
-    ("variant", "open_mm", "f_min", "f_max", "profile_name"),
+    ("variant", "open_mm", "f_min", "f_max", "model_name"),
     [
-        ("robotiq_2f_85", 85.0, 20.0, 235.0, ROBOTIQ_2F_85_PHYSICS_PROFILE),
-        ("robotiq_2f_140", 140.0, 10.0, 125.0, ROBOTIQ_2F_140_PHYSICS_PROFILE),
+        ("robotiq_2f_85", 85.0, 20.0, 235.0, ROBOTIQ_2F_85_PHYSICS_MODEL),
+        ("robotiq_2f_140", 140.0, 10.0, 125.0, ROBOTIQ_2F_140_PHYSICS_MODEL),
     ],
 )
 def test_robotiq_linkage_and_model_roundtrip(
@@ -166,7 +166,7 @@ def test_robotiq_linkage_and_model_roundtrip(
     open_mm: float,
     f_min: float,
     f_max: float,
-    profile_name: str,
+    model_name: str,
 ) -> None:
     pytest.importorskip("trimesh")  # RobotiqLinkageGeometry.from_urdf reads the pad mesh (sim extra)
     spec = get_robotiq_spec(variant)
@@ -193,7 +193,7 @@ def test_robotiq_linkage_and_model_roundtrip(
     assert math.isfinite(model.motor_torque_estimate_nm(1.0))
 
     summary = robotiq_physics_summary(variant)
-    assert summary["physics_profile"] == profile_name
+    assert summary["physics_model"] == model_name
     assert summary["open_gap_mm"] == open_mm
     assert summary["force_range_n"] == [f_min, f_max]
 

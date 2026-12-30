@@ -65,10 +65,10 @@ def test_grippers_without_calibrated_demo_are_rejected(gripper: str) -> None:
 
 @pytest.mark.parametrize("gripper", CALIBRATED_DEMO_GRIPPERS)
 def test_demo_position_ranges_match_gripper_yaml_defaults(gripper: str) -> None:
-    from ufactory.config.loader import load_gripper_profile_defaults
+    from ufactory.config.loader import load_gripper_defaults
     from ufactory.visualization.demo_settings import _position_range_mm
 
-    profile = load_gripper_profile_defaults(gripper)
+    profile = load_gripper_defaults(gripper)
     low, high = _position_range_mm(gripper)
     assert low == pytest.approx(profile.closed_gap_m * 1000.0)
     assert high == pytest.approx(profile.open_gap_m * 1000.0)

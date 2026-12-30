@@ -32,7 +32,7 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
     import genesis as gs
 
     from ufactory.cli.pick_place import _backends, _build_ik_scene, _build_program, _home_xyz_m
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
@@ -41,7 +41,7 @@ def _pick_case(robot, variant, speed, force, executor, *, tmp_path: Path, fault=
     from ufactory.trajectory.sim_executor import replay_sim
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config(
+    config = load_robot_config(
         robot,
         gripper=variant,
         overrides={"simulation.robotiq.speed_percent": speed, "simulation.robotiq.force_percent": force},
@@ -117,7 +117,7 @@ def test_robotiq_timeout_stops_following_motion(variant, fault, monkeypatch, tmp
 def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycles, tmp_path):
     import genesis as gs
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
         init_showcase_robot,
@@ -127,12 +127,12 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
     )
     from ufactory.simulation import GenesisRuntimeManager
 
-    config = load_runtime_config(robot, task="packaging_showcase", gripper=variant)
+    config = load_robot_config(robot, task="packaging_showcase", gripper=variant)
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
-        table_top = make_layout(runtime_config=config).table_top_z
-        scene, robot_ent, block, layout = build_packaging_scene(table_top, show_viewer=False, runtime_config=config)
-        ctx = init_showcase_robot(robot_ent, layout, scene, runtime_config=config)
+        table_top = make_layout(robot_config=config).table_top_z
+        scene, robot_ent, block, layout = build_packaging_scene(table_top, show_viewer=False, robot_config=config)
+        ctx = init_showcase_robot(robot_ent, layout, scene, robot_config=config)
         for c in range(1, cycles + 1):
             prepare_packaging_cycle(scene, robot_ent, block, layout, ctx)
             csv, report_path, check_path = _paths(tmp_path, "packaging", f"{robot}_{variant}_{executor}_c{c}")
@@ -143,7 +143,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
                 layout,
                 ctx=ctx,
                 executor=executor,
-                runtime_config=config,
+                robot_config=config,
                 csv_path=csv,
                 sim_report_path=report_path,
                 check_report_path=check_path,
@@ -156,7 +156,7 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
 def test_robotiq_batch_controller_four_envs(variant):
     import genesis as gs
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf
     from ufactory.simulation import (
@@ -172,7 +172,7 @@ def test_robotiq_batch_controller_four_envs(variant):
 
     spec = get_robotiq_spec(variant)
     urdf = robotiq_2f_85_movable_visual_urdf() if variant == "robotiq_2f_85" else robotiq_2f_140_movable_visual_urdf()
-    sim_cfg = load_runtime_config("xarm6", gripper=variant).simulation
+    sim_cfg = load_robot_config("xarm6", gripper=variant).simulation
     dt = 1.0 / sim_cfg.rate_hz
     with GenesisRuntimeManager(sim_cfg):
         scene = gs.Scene(

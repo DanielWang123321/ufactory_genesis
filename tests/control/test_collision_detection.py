@@ -525,7 +525,7 @@ def test_mode1_default_dt_uses_control_rate_not_servo_rate() -> None:
     ctrl = ArmController.from_robot(
         "xarm6_1305",
         collision_sensitivity=3,
-        dynamics_profile="raw",
+        dynamics_mode="raw",
         check_torque_limits=False,
     )
     assert ctrl.control_rate_hz == pytest.approx(250.0)
@@ -558,7 +558,7 @@ def test_overload_at_sensitivity_zero_not_reported_as_collision() -> None:
     ctrl = ArmController.from_robot(
         "xarm6_1305",
         collision_sensitivity=0,
-        dynamics_profile="raw",
+        dynamics_mode="raw",
         check_torque_limits=True,
         overload_duration_s=0.0,
     )
@@ -601,7 +601,7 @@ def test_lite6_sensitivity2_15nm_current_roundtrip_boundary_no_false_trigger() -
     ctrl = ArmController.from_robot(
         "lite6",
         collision_sensitivity=2,
-        dynamics_profile="raw",
+        dynamics_mode="raw",
         check_torque_limits=False,
     )
     assert ctrl.dynamics is not None
@@ -655,7 +655,7 @@ def test_lite6_sensitivity2_15nm_current_roundtrip_boundary_no_false_trigger() -
 
 
 def test_latched_collision_survives_sensitivity_change_and_rejects_set_state_before_clean_error() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, dynamics_mode="raw")
     q = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
     qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
     ctrl.reset_state(q, qd)
@@ -980,7 +980,7 @@ def test_mark_latched_collision_rebounded_idempotency_and_reset() -> None:
 
     from ufactory.control.collision_detection import CollisionCheckResult
 
-    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", collision_sensitivity=3, dynamics_mode="raw")
     assert ctrl.latched_collision_rebounded is False
     assert ctrl.mark_latched_collision_rebounded() is False
 

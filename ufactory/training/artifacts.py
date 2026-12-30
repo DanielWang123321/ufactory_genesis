@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-from ufactory.robots.registry import get_robot_profile
+from ufactory.robots.registry import get_robot_model
 from ufactory.training.env_protocol import SUPPORTED_FRAMEWORKS, normalize_framework_name
 
 
@@ -287,7 +287,7 @@ def _resolve_robot_dof(training_config: Mapping[str, Any]) -> int:
     robot_key = str(training_config.get("robot_key", "")).strip()
     if robot_key:
         try:
-            return int(get_robot_profile(robot_key).dof)
+            return int(get_robot_model(robot_key).dof)
         except KeyError:
             pass
     raise ArtifactError(
@@ -434,10 +434,10 @@ def validate_checkpoint_artifacts(
     *,
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
-    expected_runtime_env: Mapping[str, Any] | None = None,
+    expected_env: Mapping[str, Any] | None = None,
     expected_framework: str | None = None,
     expected_action_contract: str | None = None,
-    runtime_env_keys: Sequence[str] | None = None,
+    env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[dict[str, Any], CheckpointMeta]:
     checkpoint = Path(checkpoint_path)
@@ -466,10 +466,10 @@ def validate_checkpoint_artifacts(
         raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
     if task_validator is not None:
         task_validator(config, meta)
-    if expected_runtime_env is not None:
-        keys = tuple(runtime_env_keys) if runtime_env_keys is not None else tuple(sorted(expected_runtime_env))
+    if expected_env is not None:
+        keys = tuple(env_keys) if env_keys is not None else tuple(sorted(expected_env))
         saved_contract = runtime_env_contract(env, keys=keys)
-        expected_contract = runtime_env_contract(expected_runtime_env, keys=keys)
+        expected_contract = runtime_env_contract(expected_env, keys=keys)
         mismatched_keys = [key for key in keys if saved_contract.get(key) != expected_contract.get(key)]
         if mismatched_keys:
             failures.append(f"runtime config body ({', '.join(mismatched_keys)})")
@@ -491,9 +491,9 @@ def validate_and_load_rsl_checkpoint(
     map_location: Any = "cpu",
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
-    expected_runtime_env: Mapping[str, Any] | None = None,
+    expected_env: Mapping[str, Any] | None = None,
     expected_action_contract: str | None = None,
-    runtime_env_keys: Sequence[str] | None = None,
+    env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], CheckpointMeta]:
     """Validate checkpoint metadata and contracts before safely loading RSL-RL weights.
@@ -509,10 +509,10 @@ def validate_and_load_rsl_checkpoint(
         meta_path,
         expected_task=expected_task,
         expected_robot_key=expected_robot_key,
-        expected_runtime_env=expected_runtime_env,
+        expected_env=expected_env,
         expected_framework="rsl_rl",
         expected_action_contract=expected_action_contract,
-        runtime_env_keys=runtime_env_keys,
+        env_keys=env_keys,
         task_validator=task_validator,
     )
 

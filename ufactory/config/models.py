@@ -11,12 +11,12 @@ from ufactory.config.safety_limits import SafetyLimits
 
 FloatTuple = tuple[float, ...]
 TcpOffsetTuple = tuple[float, float, float, float, float, float]
-DYNAMICS_PROFILE_COMPENSATED = "compensated"
-DYNAMICS_PROFILE_RAW = "raw"
-VALID_DYNAMICS_PROFILES: tuple[str, str] = (DYNAMICS_PROFILE_COMPENSATED, DYNAMICS_PROFILE_RAW)
-G2_PHYSICS_PROFILE = "g2_calibrated_v1"
-ROBOTIQ_2F_85_PHYSICS_PROFILE = "robotiq_2f_85_calibrated_v1"
-ROBOTIQ_2F_140_PHYSICS_PROFILE = "robotiq_2f_140_calibrated_v1"
+DYNAMICS_MODE_COMPENSATED = "compensated"
+DYNAMICS_MODE_RAW = "raw"
+VALID_DYNAMICS_MODES: tuple[str, str] = (DYNAMICS_MODE_COMPENSATED, DYNAMICS_MODE_RAW)
+G2_PHYSICS_MODEL = "g2_calibrated_v1"
+ROBOTIQ_2F_85_PHYSICS_MODEL = "robotiq_2f_85_calibrated_v1"
+ROBOTIQ_2F_140_PHYSICS_MODEL = "robotiq_2f_140_calibrated_v1"
 FIRMWARE_CONTROL_RATE_HZ_NO_FT = 250.0  # Official UFACTORY controller->servo rate without F/T sensor (4 ms)
 FIRMWARE_CONTROL_RATE_HZ_WITH_FT = 200.0  # Official UFACTORY controller->servo rate with F/T sensor (5 ms)
 
@@ -131,19 +131,19 @@ class ArmDynamicsSpec:
             raise ValueError(f"arm.dynamics.kt_output_nm_per_a expected {dof} values")
         if any(not math.isfinite(val) or val <= 0.0 for val in self.kt_output_nm_per_a):
             raise ValueError("arm.dynamics.kt_output_nm_per_a values must be finite and positive")
-        self.compensated.validate_dof(dof, prefix="arm.dynamics.profiles.compensated")
-        self.raw.validate_dof(dof, prefix="arm.dynamics.profiles.raw")
+        self.compensated.validate_dof(dof, prefix="arm.dynamics.modes.compensated")
+        self.raw.validate_dof(dof, prefix="arm.dynamics.modes.raw")
 
-    def profile(self, name: str) -> JointDynamicsValues:
-        if name == DYNAMICS_PROFILE_COMPENSATED:
+    def mode(self, name: str) -> JointDynamicsValues:
+        if name == DYNAMICS_MODE_COMPENSATED:
             return self.compensated
-        if name == DYNAMICS_PROFILE_RAW:
+        if name == DYNAMICS_MODE_RAW:
             return self.raw
-        raise ValueError(f"unknown dynamics_profile: {name!r}; expected one of {VALID_DYNAMICS_PROFILES}")
+        raise ValueError(f"unknown dynamics_mode: {name!r}; expected one of {VALID_DYNAMICS_MODES}")
 
 
 @dataclass(frozen=True)
-class ArmControlProfile:
+class ArmControlConfig:
     """Joint-space controller defaults, with explicit SI-unit field names."""
 
     default_qpos_rad: FloatTuple
@@ -152,20 +152,18 @@ class ArmControlProfile:
     force_lower_nm: FloatTuple
     force_upper_nm: FloatTuple
     effort_limits_nm: FloatTuple
-    dynamics_profile: str = DYNAMICS_PROFILE_COMPENSATED
+    dynamics_mode: str = DYNAMICS_MODE_COMPENSATED
     dynamics: ArmDynamicsSpec | None = None
 
     def __post_init__(self) -> None:
-        if self.dynamics_profile not in VALID_DYNAMICS_PROFILES:
-            raise ValueError(
-                f"arm.dynamics_profile must be one of {VALID_DYNAMICS_PROFILES}, got {self.dynamics_profile!r}"
-            )
+        if self.dynamics_mode not in VALID_DYNAMICS_MODES:
+            raise ValueError(f"arm.dynamics_mode must be one of {VALID_DYNAMICS_MODES}, got {self.dynamics_mode!r}")
 
-    def resolve_joint_dynamics(self, profile_name: str | None = None) -> JointDynamicsValues | None:
+    def resolve_joint_dynamics(self, mode_name: str | None = None) -> JointDynamicsValues | None:
         if self.dynamics is None:
             return None
-        chosen = self.dynamics_profile if profile_name is None else str(profile_name)
-        return self.dynamics.profile(chosen)
+        chosen = self.dynamics_mode if mode_name is None else str(mode_name)
+        return self.dynamics.mode(chosen)
 
     def validate_dof(self, dof: int) -> None:
         for name in (
@@ -183,7 +181,7 @@ class ArmControlProfile:
 
 
 @dataclass(frozen=True)
-class GripperProfile:
+class GripperConfig:
     """Gripper mapping and capabilities consumed through an adapter."""
 
     adapter: str
@@ -260,7 +258,7 @@ class GripperProfile:
 
 
 @dataclass(frozen=True)
-class TaskProfile:
+class TaskConfig:
     """Task geometry, timing, and explicitly allowed contact phases."""
 
     name: str
@@ -298,10 +296,10 @@ class GraspObjectSpec:
         return float(self.size_m[2]) / 2.0
 
 
-def resolve_manipulation_object_spec(config: ResolvedRuntimeConfig | TaskProfile) -> GraspObjectSpec:
+def resolve_manipulation_object_spec(config: RobotConfig | TaskConfig) -> GraspObjectSpec:
     """Resolve the shared manipulation-object contract from task configuration."""
 
-    task = config.task if isinstance(config, ResolvedRuntimeConfig) else config
+    task = config.task if isinstance(config, RobotConfig) else config
     if task.name not in {"pick_place", "packaging_showcase"}:
         raise ValueError(f"task {task.name!r} has no manipulation-object specification")
     size = tuple(float(value) for value in task.parameters["object_size_m"])
@@ -311,10 +309,10 @@ def resolve_manipulation_object_spec(config: ResolvedRuntimeConfig | TaskProfile
     )
 
 
-def resolve_pick_place_object_spec(config: ResolvedRuntimeConfig | TaskProfile) -> GraspObjectSpec:
+def resolve_pick_place_object_spec(config: RobotConfig | TaskConfig) -> GraspObjectSpec:
     """Resolve the pick-place reference-object specification."""
 
-    task = config.task if isinstance(config, ResolvedRuntimeConfig) else config
+    task = config.task if isinstance(config, RobotConfig) else config
     if task.name != "pick_place":
         raise ValueError(f"task {task.name!r} has no pick-place object specification")
     return resolve_manipulation_object_spec(task)
@@ -441,7 +439,7 @@ class SimulationConfig:
 
 
 @dataclass(frozen=True)
-class CarrierProfile:
+class CarrierConfig:
     """Linear rail / external carrier mounted below link_base."""
 
     name: str
@@ -455,30 +453,30 @@ class CarrierProfile:
 
     def __post_init__(self) -> None:
         if not self.name or not self.joint_names:
-            raise ValueError("CarrierProfile name and joint_names are required")
+            raise ValueError("CarrierConfig name and joint_names are required")
         if self.joint_type not in {"prismatic", "revolute", "continuous", "fixed"}:
-            raise ValueError(f"unsupported CarrierProfile joint_type: {self.joint_type!r}")
+            raise ValueError(f"unsupported CarrierConfig joint_type: {self.joint_type!r}")
         for attr in ("travel_lower_m", "travel_upper_m", "mount_z_m", "mount_yaw_rad"):
             if not math.isfinite(float(getattr(self, attr))):
-                raise ValueError(f"CarrierProfile {attr} must be finite")
+                raise ValueError(f"CarrierConfig {attr} must be finite")
         if self.travel_upper_m < self.travel_lower_m:
-            raise ValueError("CarrierProfile travel_upper_m cannot be less than travel_lower_m")
+            raise ValueError("CarrierConfig travel_upper_m cannot be less than travel_lower_m")
 
 
 @dataclass(frozen=True)
-class ResolvedRuntimeConfig:
+class RobotConfig:
     """Fully merged runtime configuration and resolved source paths."""
 
     format_version: int
     robot: RobotSpec
-    arm: ArmControlProfile
-    gripper: GripperProfile | None
-    task: TaskProfile
+    arm: ArmControlConfig
+    gripper: GripperConfig | None
+    task: TaskConfig
     motion: MotionConfig
     simulation: SimulationConfig
     safety: SafetyLimits
     sources: tuple[str, ...]
-    carrier: CarrierProfile | None = None
+    carrier: CarrierConfig | None = None
 
     def __post_init__(self) -> None:
         if self.format_version != 1:

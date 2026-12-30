@@ -20,7 +20,7 @@ from ufactory.control import (  # noqa: E402
     ArmController,
 )
 from ufactory.robots import robot_urdf  # noqa: E402
-from ufactory.robots.runtime import get_robot_runtime_profile  # noqa: E402
+from ufactory.robots.params import get_robot_params  # noqa: E402
 from ufactory.simulation import (  # noqa: E402
     ArmCollisionMonitor,
     ArmCollisionMonitorConfig,
@@ -73,7 +73,7 @@ def test_monitor_config_validation_and_friction_autodetect() -> None:
     with pytest.raises(ValueError):
         ArmCollisionMonitorConfig(qdd_lpf_tau_s=-0.01)
 
-    ctrl_raw = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl_raw = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     robot_comp = _FakeRobot(6, np.zeros(6))
     mon_comp = ArmCollisionMonitor(robot_comp, list(range(6)), ctrl_raw)
     assert mon_comp.include_friction is False
@@ -93,7 +93,7 @@ def test_monitor_config_validation_and_friction_autodetect() -> None:
 
 
 def test_monitor_fake_loop_rebound_and_error_dict() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl.dynamics is not None
     q0 = np.array([0.1, -0.4, -0.3, 0.0, 0.4, 0.0], dtype=np.float64)
     qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
@@ -182,7 +182,7 @@ def _setup_genesis_arm(
     gs,
     *,
     urdf_path: str | Path,
-    dynamics_profile: str,
+    dynamics_mode: str,
     q_init: np.ndarray,
     dt_s: float = 0.02,
     substeps: int = 8,
@@ -192,7 +192,7 @@ def _setup_genesis_arm(
     obstacle_rho: float = 10000.0,
     obstacle_friction: float = 0.8,
 ):
-    runtime = get_robot_runtime_profile("xarm6_1305")
+    runtime = get_robot_params("xarm6_1305")
     scene = gs.Scene(
         sim_options=gs.options.SimOptions(dt=dt_s, substeps=substeps),
         rigid_options=make_rigid_options(gs),
@@ -224,10 +224,10 @@ def _setup_genesis_arm(
     JointServoDrive.configure_entity(
         robot,
         dof_idx,
-        runtime_profile=runtime,
-        dynamics_profile=dynamics_profile,
+        robot_params=runtime,
+        dynamics_mode=dynamics_mode,
     )
-    servo = JointServoDrive.from_runtime_profile(
+    servo = JointServoDrive.from_robot_params(
         runtime,
         enable_delay=False,
         enable_integral=True,
@@ -239,7 +239,7 @@ def _setup_genesis_arm(
     ctrl = ArmController.from_robot(
         "xarm6_1305",
         urdf_path=urdf_path,
-        dynamics_profile=dynamics_profile,
+        dynamics_mode=dynamics_mode,
         check_torque_limits=False,
     )
     robot.set_dofs_position(q_init.astype(np.float32), dof_idx)
@@ -249,8 +249,8 @@ def _setup_genesis_arm(
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("dynamics_profile", ["compensated", "raw"])
-def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: str) -> None:
+@pytest.mark.parametrize("dynamics_mode", ["compensated", "raw"])
+def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_mode: str) -> None:
     gs = pytest.importorskip("genesis")
     dt_s = 0.004
     q0 = np.array([0.0, -0.5, -0.3, 0.0, 0.8, 0.0], dtype=np.float64)
@@ -261,7 +261,7 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
         scene, robot, dof_idx, servo, ctrl = _setup_genesis_arm(
             gs,
             urdf_path=robot_urdf("xarm6"),
-            dynamics_profile=dynamics_profile,
+            dynamics_mode=dynamics_mode,
             q_init=q0,
             dt_s=dt_s,
             substeps=2,
@@ -284,7 +284,7 @@ def test_genesis_freespace_movej_has_zero_false_c31_triggers(dynamics_profile: s
             )
             scene.step()
             res = monitor.observe_step(dt_s=dt_s)
-            assert not res.triggered, f"unexpected C31 at step {k} ({dynamics_profile}): {res.message}"
+            assert not res.triggered, f"unexpected C31 at step {k} ({dynamics_mode}): {res.message}"
 
         # Settle hold after motion (0.5 s = 125 steps at 250 Hz)
         zero_qd = np.zeros(6, dtype=np.float64)
@@ -323,7 +323,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         scene, robot, dof_idx, servo, ctrl = _setup_genesis_arm(
             gs,
             urdf_path=robot_urdf("xarm6"),
-            dynamics_profile="raw",
+            dynamics_mode="raw",
             q_init=q_start,
             dt_s=dt_s,
             substeps=2,
@@ -382,7 +382,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         scene_off, robot_off, dof_idx_off, servo_off, ctrl_off = _setup_genesis_arm(
             gs,
             urdf_path=robot_urdf("xarm6"),
-            dynamics_profile="raw",
+            dynamics_mode="raw",
             q_init=q_start,
             dt_s=dt_s,
             substeps=2,
@@ -413,7 +413,7 @@ def test_genesis_rigid_obstacle_collision_rebound_low_speed_press_and_sensitivit
         scene_fix, robot_fix, dof_idx_fix, servo_fix, ctrl_fix = _setup_genesis_arm(
             gs,
             urdf_path=robot_urdf("xarm6"),
-            dynamics_profile="raw",
+            dynamics_mode="raw",
             q_init=q_start,
             dt_s=dt_s,
             substeps=2,
@@ -494,7 +494,7 @@ def test_genesis_unmodeled_payload_mismatch_triggers_c31(tmp_path: Path) -> None
         scene, robot, dof_idx, servo, ctrl_modeled = _setup_genesis_arm(
             gs,
             urdf_path=urdf_heavy,
-            dynamics_profile="raw",
+            dynamics_mode="raw",
             q_init=q0,
             dt_s=dt_s,
             substeps=2,
@@ -524,7 +524,7 @@ def test_genesis_unmodeled_payload_mismatch_triggers_c31(tmp_path: Path) -> None
         ctrl_unmodeled = ArmController.from_robot(
             "xarm6_1305",
             urdf_path=robot_urdf("xarm6"),
-            dynamics_profile="raw",
+            dynamics_mode="raw",
             check_torque_limits=False,
         )
         reset_arm_servo(servo, q0, arm_controller=ctrl_unmodeled, seed_gravity_integral=True)
@@ -574,7 +574,7 @@ def test_monitor_rejects_hardware_bound_controller() -> None:
 
 
 def test_monitor_runtime_rebound_sync_reset_isolation_and_event_error_code() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl.dynamics is not None
     q0 = np.array([0.1, -0.4, -0.3, 0.0, 0.4, 0.0], dtype=np.float64)
     qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
@@ -760,7 +760,7 @@ def _make_replay_collision_ctx(
 
     ctrl = ArmController.from_robot(
         "xarm6_1305",
-        dynamics_profile="raw",
+        dynamics_mode="raw",
         collision_sensitivity=sensitivity,
         check_torque_limits=check_torque_limits,
         overload_duration_s=0.0,
@@ -938,7 +938,7 @@ def test_replay_sim_failure_report_metrics_and_stop_gate(monkeypatch: pytest.Mon
 
 @pytest.mark.gpu
 def test_genesis_xarm7_stop_gate_cannot_be_bypassed_without_clean_error() -> None:
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.trajectory.scene import build_scene
     from ufactory.trajectory.segments import JointLimits, Program, make_movej
     from ufactory.trajectory.sim_executor import replay_sim
@@ -952,10 +952,10 @@ def test_genesis_xarm7_stop_gate_cannot_be_bypassed_without_clean_error() -> Non
     ee_hit = ctrl_probe.chain.forward_matrix(q_hit, include_tcp=False)[:3, 3]
     obstacle_pos = (float(ee_hit[0]), float(ee_hit[1]), float(ee_hit[2]))
 
-    cfg = load_runtime_config("xarm7")
+    cfg = load_robot_config("xarm7")
     with GenesisRuntimeManager(cfg.simulation):
         # 1. Rigid-obstacle impact on xArm7 GPU simulation -> C31 + STATE_STOP via replay_sim
-        runtime = get_robot_runtime_profile("xarm7_1305")
+        runtime = get_robot_params("xarm7_1305")
         scene = gs.Scene(
             sim_options=gs.options.SimOptions(dt=dt_s, substeps=8),
             rigid_options=make_rigid_options(gs),
@@ -969,12 +969,12 @@ def test_genesis_xarm7_stop_gate_cannot_be_bypassed_without_clean_error() -> Non
         obj = scene.add_entity(gs.morphs.Box(size=(0.03, 0.03, 0.03), pos=(0.0, 0.0, 0.015), fixed=True))
         scene.build(n_envs=1)
         dof_idx = [robot.get_joint(name).dofs_idx_local[0] for name in runtime.arm.joint_names]
-        JointServoDrive.configure_entity(robot, dof_idx, runtime_profile=runtime, dynamics_profile="raw")
-        servo = JointServoDrive.from_runtime_profile(
+        JointServoDrive.configure_entity(robot, dof_idx, robot_params=runtime, dynamics_mode="raw")
+        servo = JointServoDrive.from_robot_params(
             runtime, enable_delay=False, enable_integral=True, num_envs=1, device=gs.device, dtype=gs.tc_float
         )
         ctrl = ArmController.from_robot(
-            "xarm7_1305", urdf_path=robot_urdf("xarm7"), dynamics_profile="raw", check_torque_limits=False
+            "xarm7_1305", urdf_path=robot_urdf("xarm7"), dynamics_mode="raw", check_torque_limits=False
         )
         robot.set_dofs_position(q_start.astype(np.float32), dof_idx)
         robot.set_dofs_velocity(np.zeros(7, dtype=np.float32), dof_idx)
@@ -1093,10 +1093,10 @@ def test_genesis_xarm7_stop_gate_cannot_be_bypassed_without_clean_error() -> Non
 @pytest.mark.gpu
 def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -> None:
     from ufactory.cli.pick_place import _arm_q_from_scene, _backends, _build_ik_scene, _resolve_model_urdf
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.manipulation.commands import build_arm_controller
 
-    cfg = load_runtime_config("xarm7", overrides={"motion.rate_hz": 100.0, "motion.allow_approx_motion": True})
+    cfg = load_robot_config("xarm7", overrides={"motion.rate_hz": 100.0, "motion.allow_approx_motion": True})
     urdf_init = _resolve_model_urdf(cfg, None, None)
 
     with GenesisRuntimeManager(cfg.simulation, require_gpu_device=True):
@@ -1120,9 +1120,9 @@ def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -
         assert ctx0.arm_controller.is_approx_motion is True
         assert ctx3.arm_controller.is_approx_motion is True
         assert ctx0.arm_controller.dynamics is not None
-        assert ctx0.arm_controller.dynamics.dynamics_profile == cfg.arm.dynamics_profile
+        assert ctx0.arm_controller.dynamics.dynamics_mode == cfg.arm.dynamics_mode
         assert ctx3.arm_controller.dynamics is not None
-        assert ctx3.arm_controller.dynamics.dynamics_profile == cfg.arm.dynamics_profile
+        assert ctx3.arm_controller.dynamics.dynamics_mode == cfg.arm.dynamics_mode
 
         # Step both scenes along a short free-space MoveJ segment and verify parity with zero false C31 triggers.
         q_target = q0.copy()
@@ -1160,7 +1160,7 @@ def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -
 
 
 def test_clean_error_invalidates_rebound_and_respects_rebound_switch() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl.dynamics is not None
     q0 = np.array([0.1, -0.4, -0.3, 0.0, 0.4, 0.0], dtype=np.float64)
     qd = np.array([0.5, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
@@ -1241,7 +1241,7 @@ def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.Monkey
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
     monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw")
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw")
     assert ctrl.dynamics is not None
     q_cur = np.array([0.25, -0.3, -0.2, 0.0, 0.4, 0.0], dtype=np.float64)
     q_home = np.zeros(6, dtype=np.float64)
@@ -1501,7 +1501,7 @@ def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(
     q_home = np.zeros(6, dtype=np.float64)
 
     # 1. With monitor attached: step 1 triggers C31 immediately -> stops at step 1, never sends 199 more targets
-    ctrl_m = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl_m = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     assert ctrl_m.dynamics is not None
     robot_m = _FakeRobot(6, ctrl_m.dynamics.frictionloss)
     robot_m.q = torch.as_tensor(q_cur, dtype=torch.float32).unsqueeze(0)
@@ -1539,7 +1539,7 @@ def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(
     assert len(robot_m.commands) == 2
 
     # 2. Without monitor: external C31 latch on step 1 still aborts before issuing step 2..200
-    ctrl_nom = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", collision_sensitivity=5)
+    ctrl_nom = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", collision_sensitivity=5)
     assert ctrl_nom.dynamics is not None
     robot_nom = _FakeRobot(6, ctrl_nom.dynamics.frictionloss)
     robot_nom.q = torch.as_tensor(q_cur, dtype=torch.float32).unsqueeze(0)
@@ -1576,7 +1576,7 @@ def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(
 
 
 def test_stale_result_rejected_after_opposite_collision_and_duplicate_rebound() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     assert ctrl.dynamics is not None
     q0 = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
     qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
@@ -1717,7 +1717,7 @@ def test_non_integer_100hz_control_250hz_sim_timing_and_pre_rebound_trigger_snap
         adapter=adapter_g2,
         settings=G2SimulationConfig(),
         open_mm=84.0,
-        physics_profile="g2_calibrated",
+        physics_model="g2_calibrated",
         physics_summary={},
         grip_deadline_fn=lambda *_a: 1.0,
         release_deadline_fn=lambda *_a: 1.0,
@@ -1762,7 +1762,7 @@ def test_non_integer_100hz_control_250hz_sim_timing_and_pre_rebound_trigger_snap
         adapter=adapter_reb_g2,
         settings=G2SimulationConfig(),
         open_mm=84.0,
-        physics_profile="g2_calibrated",
+        physics_model="g2_calibrated",
         physics_summary={},
         grip_deadline_fn=lambda *_a: 1.0,
         release_deadline_fn=lambda *_a: 1.0,
@@ -1795,7 +1795,7 @@ def test_on_trigger_sensor_exception_preserves_hold_rebound_and_c31_report(
     monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
 
     # Part 1: direct observe_and_raise with raising on_trigger hook (rebound False -> hold_stopped, True -> rebound)
-    ctrl_hook = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl_hook = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     assert ctrl_hook.dynamics is not None
     q0 = np.zeros(6, dtype=np.float64)
     qd = np.full(6, 0.5, dtype=np.float64)
@@ -1903,7 +1903,7 @@ def test_on_trigger_sensor_exception_preserves_hold_rebound_and_c31_report(
         adapter=dummy_adapter,
         settings=G2SimulationConfig(),
         open_mm=84.0,
-        physics_profile="g2_calibrated",
+        physics_model="g2_calibrated",
         physics_summary={},
         grip_deadline_fn=lambda *_a: 1.0,
         release_deadline_fn=lambda *_a: 1.0,
@@ -1930,7 +1930,7 @@ def test_on_trigger_sensor_exception_preserves_hold_rebound_and_c31_report(
 
 
 def test_reset_observe_step_and_new_monitor_cannot_rebound_same_event() -> None:
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     assert ctrl.dynamics is not None
     q0 = np.array([0.0, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
     qd = np.array([0.4, 0.0, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)

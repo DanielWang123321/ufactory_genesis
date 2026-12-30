@@ -34,7 +34,7 @@ The base is the production version A: flat top at z = 150.35 mm, body Ø95.4 mm.
 
 ## Joint dynamics
 
-URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [xarm6_1305.yaml](../../../configs/runtime/robots/xarm6_1305.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
+URDF `<dynamics>` tags preserve the upstream `xarm_ros2` baseline. Runtime Genesis joint dynamics (`armature`, `damping`, `frictionloss`, `kt_output_nm_per_a`) are managed centrally in [xarm6_1305.yaml](../../../configs/robots/xarm6_1305.yaml) (`compensated` default / `raw` optional) and can be overlaid per unit via `load_dynamics_calibration(...)`.
 
 ## Source / License
 

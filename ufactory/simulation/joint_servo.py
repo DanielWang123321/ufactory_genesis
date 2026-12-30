@@ -23,8 +23,8 @@ import numpy as np
 import torch
 
 from ufactory.dynamics.calibration import DynamicsCalibration, apply_arm_joint_dynamics
-from ufactory.robots.registry import get_profile_key_for_robot_name
-from ufactory.robots.runtime import RobotRuntimeProfile
+from ufactory.robots.params import RobotParams
+from ufactory.robots.registry import resolve_robot_key
 
 FloatTuple = tuple[float, ...]
 
@@ -211,9 +211,9 @@ class JointServoDrive:
         self._delay_qd_buf: torch.Tensor | None = None
 
     @classmethod
-    def from_runtime_profile(
+    def from_robot_params(
         cls,
-        runtime_profile: RobotRuntimeProfile | Any,
+        robot_params: RobotParams | Any,
         *,
         enable_delay: bool = False,
         enable_integral: bool = True,
@@ -226,17 +226,17 @@ class JointServoDrive:
         device: Any = "cpu",
         dtype: torch.dtype = torch.float32,
     ) -> JointServoDrive:
-        """Instantiate :class:`JointServoDrive` from a :class:`RobotRuntimeProfile` or :class:`ResolvedRuntimeConfig`."""
+        """Instantiate :class:`JointServoDrive` from a :class:`RobotParams` or :class:`RobotConfig`."""
 
         if not math.isfinite(integral_limit_ratio) or integral_limit_ratio < 0.0:
             raise ValueError("integral_limit_ratio must be finite and non-negative")
-        key, kp, kv, _fl, _fu, efforts = _extract_arm_profile(runtime_profile)
+        key, kp, kv, _fl, _fu, efforts = _extract_arm_params(robot_params)
         eff_ti = integral_time_s if enable_integral else None
         eff_delay: Sequence[float] | None = delay_ms
         eff_lpf: Sequence[float] | None = lpf_tau_ms
         if enable_delay and (eff_delay is None or eff_lpf is None):
             if key not in JOINT_SERVO_LAG_PRESETS:
-                key = get_profile_key_for_robot_name(key)
+                key = resolve_robot_key(key)
             preset = JOINT_SERVO_LAG_PRESETS[key]
             if eff_delay is None:
                 eff_delay = preset.delay_ms
@@ -260,14 +260,14 @@ class JointServoDrive:
         robot: Any,
         dof_idx: Sequence[int],
         *,
-        runtime_profile: RobotRuntimeProfile | Any,
-        dynamics_profile: str | None = None,
+        robot_params: RobotParams | Any,
+        dynamics_mode: str | None = None,
         dynamics_calibration: DynamicsCalibration | None = None,
         zero_joint_frictionloss: bool = False,
     ) -> Any:
         """Apply arm PD gains, force range, and electromechanical joint dynamics to a Genesis entity."""
 
-        _key, kp, kv, force_lower, force_upper, _eff = _extract_arm_profile(runtime_profile)
+        _key, kp, kv, force_lower, force_upper, _eff = _extract_arm_params(robot_params)
         robot.set_dofs_kp(np.asarray(kp, dtype=np.float32), dof_idx)
         robot.set_dofs_kv(np.asarray(kv, dtype=np.float32), dof_idx)
         robot.set_dofs_force_range(
@@ -278,8 +278,8 @@ class JointServoDrive:
         return apply_arm_joint_dynamics(
             robot,
             dof_idx,
-            runtime_profile,
-            dynamics_profile=dynamics_profile,
+            robot_params,
+            dynamics_mode=dynamics_mode,
             dynamics_calibration=dynamics_calibration,
             zero_joint_frictionloss=zero_joint_frictionloss,
         )
@@ -535,7 +535,7 @@ def _as_numpy_f64(value: Any) -> np.ndarray:
     return np.asarray(value, dtype=np.float64)
 
 
-def _extract_arm_profile(
+def _extract_arm_params(
     arm_source: Any,
 ) -> tuple[str, FloatTuple, FloatTuple, FloatTuple, FloatTuple, FloatTuple]:
     arm = getattr(arm_source, "arm", None)

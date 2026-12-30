@@ -8,8 +8,8 @@ import sys
 import numpy as np
 import pytest
 
-from ufactory.robots.registry import ROBOT_PROFILES
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
+from ufactory.robots.registry import ROBOT_MODELS
 from ufactory.trajectory.planner import (
     CartesianWaypoint,
     JointWaypoint,
@@ -37,9 +37,9 @@ def test_planner_import_does_not_load_heavy_modules():
     assert result.stdout.strip() == "False False"
 
 
-@pytest.mark.parametrize("robot_key", sorted(ROBOT_PROFILES))
+@pytest.mark.parametrize("robot_key", sorted(ROBOT_MODELS))
 def test_plan_joint_waypoints_supports_all_robot_dofs(robot_key: str):
-    runtime = get_robot_runtime_profile(robot_key)
+    runtime = get_robot_params(robot_key)
     dof = runtime.model.dof
     start = np.zeros(dof)
     waypoint = np.asarray(runtime.arm.default_qpos, dtype=np.float64)

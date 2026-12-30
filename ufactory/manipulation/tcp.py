@@ -134,7 +134,7 @@ class ToolTcpSpec:
 
 
 def resolve_tool_tcp_spec(config_or_gripper: Any) -> ToolTcpSpec:
-    """Resolve a :class:`ToolTcpSpec` from runtime config, GripperProfile, GripperControlParams, or ``None``."""
+    """Resolve a :class:`ToolTcpSpec` from runtime config, GripperConfig, GripperControlParams, or ``None``."""
     if config_or_gripper is None:
         return ToolTcpSpec()
     if hasattr(config_or_gripper, "gripper") and hasattr(config_or_gripper, "robot"):

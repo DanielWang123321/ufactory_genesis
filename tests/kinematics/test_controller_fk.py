@@ -22,7 +22,7 @@ from ufactory.kinematics.controller_fk import (
     sweep_angles,
 )
 from ufactory.kinematics.tcp_offset import matrix_to_pose, pose_to_matrix, rpy_matrix
-from ufactory.robots.registry import ROBOT_PROFILES, get_robot_profile, joint_names
+from ufactory.robots.registry import ROBOT_MODELS, get_robot_model, joint_names
 
 ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
@@ -30,7 +30,7 @@ _DEFAULT_TILT_RAD = math.radians(0.02)
 
 
 def _chain(robot: str):
-    profile = get_robot_profile(robot)
+    profile = get_robot_model(robot)
     return load_nominal_chain(profile.assets_dir / profile.default_urdf, joint_names(profile))
 
 
@@ -130,7 +130,7 @@ class FakeArm:
         world_offset=(0.0,) * 6,
         fail=False,
     ):
-        profile = get_robot_profile(robot)
+        profile = get_robot_model(robot)
         self.axis = profile.dof
         self.device_type = profile.controller_device_type
         self._sn = sn
@@ -177,7 +177,7 @@ def test_export_writes_a_loadable_calibration_that_reproduces_the_controller(tmp
     assert script._export(arm, args) == 0
     path = tmp_path / "xarm6_kinematics_TEST01.yaml"
     calibration = load_kinematics_calibration(str(path), robot_key="xarm6", serial_number="XI130505TEST01")
-    profile = ROBOT_PROFILES["xarm6_1305"]
+    profile = ROBOT_MODELS["xarm6_1305"]
     urdf = build_calibrated_urdf(
         str(profile.assets_dir / profile.default_urdf), calibration, joint_count=6, output_dir=str(tmp_path)
     )
@@ -254,7 +254,7 @@ def test_export_allows_low_batch_sn_with_force(tmp_path, monkeypatch, capsys, ro
     assert script._export(arm, args) == 0
     out = capsys.readouterr().out
     assert "SN rule overridden" in out
-    profile = get_robot_profile(robot)
+    profile = get_robot_model(robot)
     path = tmp_path / f"{profile.kinematics_prefix}_kinematics_TEST01.yaml"
     calibration = load_kinematics_calibration(str(path), robot_key=robot, serial_number=sn)
     assert calibration.serial_number == sn
@@ -275,7 +275,7 @@ def test_export_accepts_threshold_and_uf850_without_force(tmp_path, monkeypatch,
     args = argparse.Namespace(kinematics_suffix=None, output_dir=str(tmp_path), force=False)
 
     assert script._export(arm, args) == 0
-    profile = get_robot_profile(robot)
+    profile = get_robot_model(robot)
     path = tmp_path / f"{profile.kinematics_prefix}_kinematics_TEST01.yaml"
     calibration = load_kinematics_calibration(str(path), robot_key=robot, serial_number=sn)
     assert calibration.serial_number == sn

@@ -19,7 +19,7 @@ import numpy as np
 
 from ufactory.config.assets import AssetLocator
 from ufactory.config.loader import load_arm_dynamics_spec
-from ufactory.config.models import DYNAMICS_PROFILE_RAW, VALID_DYNAMICS_PROFILES
+from ufactory.config.models import DYNAMICS_MODE_RAW, VALID_DYNAMICS_MODES
 from ufactory.control.kinematics_chain import CalibratedKinematicsChain
 from ufactory.kinematics.controller_fk import axis_angle_matrix, load_nominal_chain
 from ufactory.kinematics.tcp_offset import rpy_matrix
@@ -197,12 +197,12 @@ def _resolve_electromechanical_params(
     robot_key: str,
     dof: int,
     *,
-    dynamics_profile: str,
+    dynamics_mode: str,
     dynamics_calibration: Any | None,
     asset_locator: AssetLocator | None,
 ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray | None]:
-    if dynamics_profile not in VALID_DYNAMICS_PROFILES:
-        raise ValueError(f"unknown dynamics_profile: {dynamics_profile!r}; expected one of {VALID_DYNAMICS_PROFILES}")
+    if dynamics_mode not in VALID_DYNAMICS_MODES:
+        raise ValueError(f"unknown dynamics_mode: {dynamics_mode!r}; expected one of {VALID_DYNAMICS_MODES}")
     zeros: FloatArray = np.zeros(dof, dtype=np.float64)
     try:
         loaded = load_arm_dynamics_spec(robot_key, asset_locator=asset_locator)
@@ -211,7 +211,7 @@ def _resolve_electromechanical_params(
     if loaded is None:
         return zeros, zeros.copy(), zeros.copy(), None
     _default_name, spec = loaded
-    values = spec.profile(dynamics_profile)
+    values = spec.mode(dynamics_mode)
     armature: FloatArray = np.asarray(values.armature, dtype=np.float64).copy()
     damping: FloatArray = np.asarray(values.damping, dtype=np.float64).copy()
     frictionloss: FloatArray = np.asarray(values.frictionloss, dtype=np.float64).copy()
@@ -230,7 +230,7 @@ def _resolve_electromechanical_params(
                 armature[idx] = float(ov_arm)
             if ov_dmp is not None:
                 damping[idx] = float(ov_dmp)
-            if dynamics_profile == DYNAMICS_PROFILE_RAW and ov_frc is not None:
+            if dynamics_mode == DYNAMICS_MODE_RAW and ov_frc is not None:
                 frictionloss[idx] = float(ov_frc)
     return armature, damping, frictionloss, kt_output
 
@@ -248,7 +248,7 @@ class ArmDynamicsChain:
     gravity_direction: FloatArray  # (3,) unit vector
     gravity_vector: FloatArray  # (3,) m/s^2
     tcp_load: TcpLoad
-    dynamics_profile: str = DYNAMICS_PROFILE_RAW
+    dynamics_mode: str = DYNAMICS_MODE_RAW
     base_mass_kg: float = 0.0
     kt_output_nm_per_a: FloatArray | None = None
 
@@ -279,7 +279,7 @@ class ArmDynamicsChain:
             gravity_direction=self.gravity_direction,
             gravity_vector=self.gravity_vector,
             tcp_load=load,
-            dynamics_profile=self.dynamics_profile,
+            dynamics_mode=self.dynamics_mode,
             base_mass_kg=self.base_mass_kg,
             kt_output_nm_per_a=None if self.kt_output_nm_per_a is None else self.kt_output_nm_per_a.copy(),
         )
@@ -299,7 +299,7 @@ class ArmDynamicsChain:
             gravity_direction=g_dir,
             gravity_vector=g_vec,
             tcp_load=self.tcp_load,
-            dynamics_profile=self.dynamics_profile,
+            dynamics_mode=self.dynamics_mode,
             base_mass_kg=self.base_mass_kg,
             kt_output_nm_per_a=None if self.kt_output_nm_per_a is None else self.kt_output_nm_per_a.copy(),
         )
@@ -597,7 +597,7 @@ class ArmDynamicsChain:
         joint_names: Sequence[str],
         *,
         robot_key: str = "custom",
-        dynamics_profile: str = DYNAMICS_PROFILE_RAW,
+        dynamics_mode: str = DYNAMICS_MODE_RAW,
         dynamics_calibration: Any | None = None,
         effort_limits: Sequence[float] | FloatArray | None = None,
         tcp_load: TcpLoad | None = None,
@@ -612,7 +612,7 @@ class ArmDynamicsChain:
         return load_dynamics_chain(
             resolved,
             chain,
-            dynamics_profile=dynamics_profile,
+            dynamics_mode=dynamics_mode,
             dynamics_calibration=dynamics_calibration,
             effort_limits=effort_limits,
             tcp_load=tcp_load,
@@ -625,7 +625,7 @@ def load_dynamics_chain(
     urdf_path: str | Path,
     chain: CalibratedKinematicsChain,
     *,
-    dynamics_profile: str = DYNAMICS_PROFILE_RAW,
+    dynamics_mode: str = DYNAMICS_MODE_RAW,
     dynamics_calibration: Any | None = None,
     effort_limits: Sequence[float] | FloatArray | None = None,
     tcp_load: TcpLoad | None = None,
@@ -704,7 +704,7 @@ def load_dynamics_chain(
     armature, damping, frictionloss, kt_output = _resolve_electromechanical_params(
         chain.robot_key,
         chain.dof,
-        dynamics_profile=dynamics_profile,
+        dynamics_mode=dynamics_mode,
         dynamics_calibration=dynamics_calibration,
         asset_locator=asset_locator,
     )
@@ -721,7 +721,7 @@ def load_dynamics_chain(
         gravity_direction=g_dir,
         gravity_vector=g_vec,
         tcp_load=TcpLoad() if tcp_load is None else tcp_load,
-        dynamics_profile=dynamics_profile,
+        dynamics_mode=dynamics_mode,
         base_mass_kg=float(base_mass),
         kt_output_nm_per_a=kt_output,
     )

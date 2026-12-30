@@ -3,7 +3,7 @@
 Mirrors :mod:`ufactory.kinematics.calibration` so real-hardware users who swap
 between physical units of the same model can optionally layer unit-specific
 friction/damping (and optional armature) overrides on top of the model-level
-nominal profiles in ``assets/configs/runtime/robots/*.yaml`` without risk of
+nominal profiles in ``assets/configs/robots/*.yaml`` without risk of
 silently applying a previous robot's calibration file.
 """
 
@@ -19,12 +19,12 @@ import numpy as np
 import yaml
 
 from ufactory.config.models import (
-    DYNAMICS_PROFILE_COMPENSATED,
-    DYNAMICS_PROFILE_RAW,
-    VALID_DYNAMICS_PROFILES,
+    DYNAMICS_MODE_COMPENSATED,
+    DYNAMICS_MODE_RAW,
+    VALID_DYNAMICS_MODES,
     JointDynamicsValues,
 )
-from ufactory.robots.registry import get_profile_key_for_robot_name, get_robot_profile, joint_names
+from ufactory.robots.registry import get_robot_model, joint_names, resolve_robot_key
 
 
 @dataclass(frozen=True)
@@ -101,11 +101,11 @@ def load_dynamics_calibration(
     if unknown_root:
         raise ValueError(f"{path}: unknown top-level field(s): {unknown_root}")
 
-    expected_robot = get_profile_key_for_robot_name(robot_key)
+    expected_robot = resolve_robot_key(robot_key)
     file_robot_raw = data.get("robot_key")
     if not isinstance(file_robot_raw, str) or not file_robot_raw.strip():
         raise ValueError(f"{path}: robot_key is required")
-    file_robot = get_profile_key_for_robot_name(file_robot_raw)
+    file_robot = resolve_robot_key(file_robot_raw)
     if file_robot != expected_robot:
         raise ValueError(f"{path}: robot_key mismatch (file={file_robot!r}, expected={expected_robot!r})")
 
@@ -118,7 +118,7 @@ def load_dynamics_calibration(
         if expected_serial and file_serial != expected_serial:
             raise ValueError(f"{path}: serial_number mismatch (file={file_serial!r}, expected={expected_serial!r})")
 
-    spec = get_robot_profile(expected_robot)
+    spec = get_robot_model(expected_robot)
     expected_joints = joint_names(spec)
     raw_joints = data.get("joints")
     if not isinstance(raw_joints, Mapping):
@@ -170,17 +170,17 @@ def apply_dynamics_calibration(
     base_values: JointDynamicsValues,
     calibration: DynamicsCalibration,
     *,
-    profile_name: str = DYNAMICS_PROFILE_COMPENSATED,
+    mode_name: str = DYNAMICS_MODE_COMPENSATED,
 ) -> JointDynamicsValues:
-    """Layer a per-unit calibration onto nominal profile values orthogonally.
+    """Layer a per-unit calibration onto nominal mode values orthogonally.
 
     - ``armature`` and ``damping`` are overridden whenever specified in ``calibration``.
     - ``frictionloss`` is overridden ONLY under ``raw``; under ``compensated``
       it remains equal to ``base_values.frictionloss`` (0.0) because dry Coulomb
       friction is treated as compensated by the controller servo loop.
     """
-    if profile_name not in VALID_DYNAMICS_PROFILES:
-        raise ValueError(f"unknown dynamics_profile: {profile_name!r}; expected one of {VALID_DYNAMICS_PROFILES}")
+    if mode_name not in VALID_DYNAMICS_MODES:
+        raise ValueError(f"unknown dynamics_mode: {mode_name!r}; expected one of {VALID_DYNAMICS_MODES}")
     dof = len(calibration.joint_names)
     base_values.validate_dof(dof)
 
@@ -191,7 +191,7 @@ def apply_dynamics_calibration(
         ov = calibration.joints[jname]
         armature.append(base_values.armature[idx] if ov.armature is None else ov.armature)
         damping.append(base_values.damping[idx] if ov.damping is None else ov.damping)
-        if profile_name == DYNAMICS_PROFILE_RAW and ov.frictionloss is not None:
+        if mode_name == DYNAMICS_MODE_RAW and ov.frictionloss is not None:
             frictionloss.append(ov.frictionloss)
         else:
             frictionloss.append(base_values.frictionloss[idx])
@@ -205,30 +205,30 @@ def apply_dynamics_calibration(
 def resolve_arm_joint_dynamics(
     arm_source: Any,
     *,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     dynamics_calibration: DynamicsCalibration | None = None,
     zero_joint_frictionloss: bool = False,
 ) -> tuple[str, JointDynamicsValues | None]:
-    """Resolve effective ``(profile_name, JointDynamicsValues)`` from runtime/config objects."""
+    """Resolve effective ``(mode_name, JointDynamicsValues)`` from robot/config objects."""
     arm = getattr(arm_source, "arm", arm_source)
-    default_profile = str(getattr(arm, "dynamics_profile", DYNAMICS_PROFILE_COMPENSATED))
-    profile_name = default_profile if dynamics_profile is None else str(dynamics_profile)
-    if profile_name not in VALID_DYNAMICS_PROFILES:
-        raise ValueError(f"unknown dynamics_profile: {profile_name!r}; expected one of {VALID_DYNAMICS_PROFILES}")
+    default_mode = str(getattr(arm, "dynamics_mode", DYNAMICS_MODE_COMPENSATED))
+    mode_name = default_mode if dynamics_mode is None else str(dynamics_mode)
+    if mode_name not in VALID_DYNAMICS_MODES:
+        raise ValueError(f"unknown dynamics_mode: {mode_name!r}; expected one of {VALID_DYNAMICS_MODES}")
 
     spec = getattr(arm, "dynamics", None)
     if spec is None:
-        return profile_name, None
-    values: JointDynamicsValues = spec.profile(profile_name)
+        return mode_name, None
+    values: JointDynamicsValues = spec.mode(mode_name)
     if dynamics_calibration is not None:
-        values = apply_dynamics_calibration(values, dynamics_calibration, profile_name=profile_name)
+        values = apply_dynamics_calibration(values, dynamics_calibration, mode_name=mode_name)
     if zero_joint_frictionloss:
         values = JointDynamicsValues(
             armature=values.armature,
             damping=values.damping,
             frictionloss=tuple(0.0 for _ in values.frictionloss),
         )
-    return profile_name, values
+    return mode_name, values
 
 
 def apply_arm_joint_dynamics(
@@ -236,14 +236,14 @@ def apply_arm_joint_dynamics(
     dof_idx: Sequence[int],
     arm_source: Any,
     *,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     dynamics_calibration: DynamicsCalibration | None = None,
     zero_joint_frictionloss: bool = False,
 ) -> JointDynamicsValues | None:
     """Apply resolved arm ``armature``, ``damping``, and ``frictionloss`` to a Genesis robot."""
-    _profile_name, values = resolve_arm_joint_dynamics(
+    _mode_name, values = resolve_arm_joint_dynamics(
         arm_source,
-        dynamics_profile=dynamics_profile,
+        dynamics_mode=dynamics_mode,
         dynamics_calibration=dynamics_calibration,
         zero_joint_frictionloss=zero_joint_frictionloss,
     )

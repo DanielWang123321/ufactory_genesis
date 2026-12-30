@@ -56,7 +56,7 @@ python examples/simulation/packaging/run.py \
 # xArm6 + Gripper G2：使用局部配置覆盖文件运行装箱物理仿真
 python examples/simulation/packaging/run.py \
   --robot xarm6 --mode sim --executor servo_j \
-  --config examples/simulation/packaging/runtime.example.yaml
+  --config examples/simulation/packaging/config.example.yaml
 ```
 
 ## 真机

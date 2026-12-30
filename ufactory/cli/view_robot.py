@@ -16,7 +16,7 @@ from ufactory.cli.args import (
 from ufactory.robots.assembly import accessories, ft_sensors, mounting_plate_for
 from ufactory.robots.capabilities import get_end_effector_capability, viewer_demo_grippers
 from ufactory.robots.paths import robot_visual_glb_urdf
-from ufactory.robots.registry import get_robot_profile
+from ufactory.robots.registry import get_robot_model
 from ufactory.visualization.demo_settings import (
     DEFAULT_DEMO_FORCE_PERCENT,
     DEFAULT_DEMO_SPEED_PERCENT,
@@ -104,7 +104,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    profile = get_robot_profile(args.robot)
+    profile = get_robot_model(args.robot)
     end_effector: str | None = args.gripper
     if args.gripper_demo and end_effector not in DEMO_GRIPPERS:
         parser.error(f"--gripper-demo requires --gripper {', '.join(DEMO_GRIPPERS)}")
@@ -150,7 +150,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Imported after parsing: the viewer loads Genesis and Torch.
     from ufactory.visualization.robot_viewer import run_glb_diagnose, run_glb_viewer
 
-    profile = get_robot_profile(args.robot)
+    profile = get_robot_model(args.robot)
     urdf_path = robot_visual_glb_urdf(
         args.robot,
         with_bio_gripper_g2=args.gripper == "bio_gripper_g2",

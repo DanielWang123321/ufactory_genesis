@@ -153,8 +153,8 @@ assert not isinstance(locator, ufactory.config.RepositoryAssetLocator)
 asset_index = locator.validate_index()
 assert asset_index.get("format_version") == 1
 
-reach_cfg = ufactory.config.load_runtime_config("xarm6_1305", task="reach")
-pick_cfg = ufactory.config.load_runtime_config("xarm6_1305", task="pick_place")
+reach_cfg = ufactory.config.load_robot_config("xarm6_1305", task="reach")
+pick_cfg = ufactory.config.load_robot_config("xarm6_1305", task="pick_place")
 assert str(reach_cfg.robot.assets_dir).startswith("assets/urdf/robots/")
 assert str(pick_cfg.robot.assets_dir).startswith("assets/urdf/robots/")
 

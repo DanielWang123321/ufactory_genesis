@@ -99,7 +99,7 @@ def _assets(robot: str) -> Path:
     return URDF_ROOT / "robots" / robot
 
 
-def _xarm_profile(dof: int) -> RobotModelSpec:
+def _xarm_model(dof: int) -> RobotModelSpec:
     robot = f"xarm{dof}"
     key = f"{robot}_1305"
     return RobotModelSpec(
@@ -116,9 +116,9 @@ def _xarm_profile(dof: int) -> RobotModelSpec:
     )
 
 
-ROBOT_PROFILES: dict[str, RobotModelSpec] = {
-    "xarm5_1305": _xarm_profile(5),
-    "xarm7_1305": _xarm_profile(7),
+ROBOT_MODELS: dict[str, RobotModelSpec] = {
+    "xarm5_1305": _xarm_model(5),
+    "xarm7_1305": _xarm_model(7),
     "lite6": RobotModelSpec(
         key="lite6",
         robot_name="lite6",
@@ -143,30 +143,30 @@ ROBOT_PROFILES: dict[str, RobotModelSpec] = {
         kinematics_prefix="uf850",
         controller_device_type=12,
     ),
-    "xarm6_1305": _xarm_profile(6),
+    "xarm6_1305": _xarm_model(6),
 }
 
 
-def get_robot_profile(key: str) -> RobotModelSpec:
-    return ROBOT_PROFILES[get_profile_key_for_robot_name(key)]
+def get_robot_model(key: str) -> RobotModelSpec:
+    return ROBOT_MODELS[resolve_robot_key(key)]
 
 
 def joint_names(profile: RobotModelSpec) -> tuple[str, ...]:
     return tuple(f"joint{i}" for i in range(1, profile.dof + 1))
 
 
-def get_profile_key_for_robot_name(robot_name: str) -> str:
+def resolve_robot_key(robot_name: str) -> str:
     """Resolve a robot name or profile key to a canonical profile key.
 
     Accepts both profile keys (``xarm6_1305``) and short robot names (``xarm6``).
     Short xArm names resolve to the XI1305 profile (``xarm6`` -> ``xarm6_1305``).
     """
-    if robot_name in ROBOT_PROFILES:
+    if robot_name in ROBOT_MODELS:
         return robot_name
     preferred = f"{robot_name}_1305"
-    if preferred in ROBOT_PROFILES:
+    if preferred in ROBOT_MODELS:
         return preferred
-    matches = [key for key, profile in ROBOT_PROFILES.items() if profile.robot_name == robot_name]
+    matches = [key for key, profile in ROBOT_MODELS.items() if profile.robot_name == robot_name]
     if matches:
         return sorted(matches)[0]
     raise KeyError(f"Unknown robot: {robot_name}")
@@ -176,7 +176,7 @@ def robot_name_for_controller(axis: int, device_type: int) -> str | None:
     """Robot name of a controller reporting ``(axis, device_type)``; ``None`` if no single model matches."""
     names = {
         profile.robot_name
-        for profile in ROBOT_PROFILES.values()
+        for profile in ROBOT_MODELS.values()
         if (profile.dof, profile.controller_device_type) == (axis, device_type)
     }
     return names.pop() if len(names) == 1 else None
@@ -184,6 +184,6 @@ def robot_name_for_controller(axis: int, device_type: int) -> str | None:
 
 def robot_cli_choices() -> list[str]:
     """Sorted ``--robot`` choices: profile keys plus short robot-name aliases."""
-    keys = set(ROBOT_PROFILES)
-    aliases = {profile.robot_name for profile in ROBOT_PROFILES.values()}
+    keys = set(ROBOT_MODELS)
+    aliases = {profile.robot_name for profile in ROBOT_MODELS.values()}
     return sorted(keys | aliases)

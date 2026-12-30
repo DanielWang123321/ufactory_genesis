@@ -147,7 +147,7 @@ def _stub_callbacks(
             events.append(f"gate.prepare_real(sdk_report={sdk_report is not None})")
             return SimpleNamespace(program=program)
 
-        def runtime_monitor(self, *_a: Any, **_kw: Any) -> None:
+        def check_tracking_step(self, *_a: Any, **_kw: Any) -> None:
             return None
 
     def _start_mirror(_checked: Any, _kinematics: Any, _urdf: Path) -> Any:
@@ -526,7 +526,7 @@ def test_task_runner_forwards_preposition_limits_and_shadow_gripper_drives(
         def prepare_real(self, program: Any, *_a: Any, **_kw: Any) -> Any:
             return SimpleNamespace(program=program)
 
-        def runtime_monitor(self, *_a: Any, **_kw: Any) -> None:
+        def check_tracking_step(self, *_a: Any, **_kw: Any) -> None:
             return None
 
     def _plan_preposition(*_a: Any, **_kw: Any) -> PrepositionPlan:

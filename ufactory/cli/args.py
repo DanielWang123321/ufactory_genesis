@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from typing import Final
 
 from ufactory.robots.capabilities import canonical_end_effectors, task_gripper_choices
-from ufactory.robots.registry import get_robot_profile, robot_cli_choices
+from ufactory.robots.registry import get_robot_model, robot_cli_choices
 
 CANONICAL_END_EFFECTORS: Final[tuple[str, ...]] = canonical_end_effectors()
 
@@ -23,7 +23,7 @@ EXECUTOR_CHOICES: Final[tuple[str, ...]] = ("servo_j", "servo_cartesian")
 
 def canonical_robot_name(robot: str) -> str:
     """Resolve a CLI robot key or alias (e.g. ``xarm6_1305``) to its canonical robot name."""
-    return str(get_robot_profile(robot).robot_name)
+    return str(get_robot_model(robot).robot_name)
 
 
 def add_robot_arg(

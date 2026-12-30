@@ -14,7 +14,7 @@ from ufactory.grippers.adapters import (
     Robotiq2F85Adapter,
     Robotiq2F140Adapter,
     RobotiqAdapter,
-    VacuumProfileAdapter,
+    VacuumAdapter,
     create_gripper_adapter,
 )
 from ufactory.grippers.bio_g2 import (
@@ -133,7 +133,7 @@ __all__ = [
     "VACUUM_GRIPPER_MASS_KG",
     "VACUUM_GRIPPER_SUPPORTED_ROBOTS",
     "VacuumGripperAdapter",
-    "VacuumProfileAdapter",
+    "VacuumAdapter",
     "create_gripper_adapter",
     "vacuum_controller_mode_error",
     "vacuum_gripper_supported_robots",

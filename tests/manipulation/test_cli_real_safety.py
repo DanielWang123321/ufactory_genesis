@@ -13,7 +13,7 @@ import yaml
 
 import ufactory.trajectory as trajectory_pkg
 from ufactory.cli import packaging, pick_place
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.manipulation import task_runner
 from ufactory.manipulation.commands import sdk_report_path
 from ufactory.simulation import override_simulation_backend
@@ -38,7 +38,7 @@ def _forbid(name: str):
 def test_real_mode_requires_confirm_before_config_or_connection(
     monkeypatch, capsys, cli, cli_name, gripper, expected_err
 ):
-    monkeypatch.setattr(cli, "load_runtime_config", _forbid(f"{cli_name}.load_runtime_config"))
+    monkeypatch.setattr(cli, "load_robot_config", _forbid(f"{cli_name}.load_robot_config"))
     monkeypatch.setattr(task_runner, "connect", _forbid("task_runner.connect"))
     with pytest.raises(SystemExit) as exc:
         cli.main(
@@ -100,8 +100,8 @@ def _fake_replay(monkeypatch) -> list[dict]:
     fake.build_bio_g2_program = (  # type: ignore[attr-defined]
         lambda frames, *_a, **kw: Program(
             rate=50.0,
-            robot_key=frames.runtime.model.key,
-            metadata={"task": "bio_g2_microplate", "robot_name": frames.runtime.model.robot_name, **kw},
+            robot_key=frames.robot_params.model.key,
+            metadata={"task": "bio_g2_microplate", "robot_name": frames.robot_params.model.robot_name, **kw},
         )
     )
     fake.run_bio_g2_pick_place = lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}  # type: ignore[attr-defined]
@@ -203,7 +203,7 @@ def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag
 @pytest.mark.parametrize("gripper", ["default", "gripper_g2", "robotiq_2f_85", "vacuum_gripper"])
 @pytest.mark.parametrize("flag", [["--speed-mm-s", "100"], ["--transport-speed-mm-s", "100"]])
 def test_bio_only_flags_are_rejected_for_other_grippers(monkeypatch, capsys, gripper, flag):
-    monkeypatch.setattr(pick_place, "load_runtime_config", _forbid("load_runtime_config"))
+    monkeypatch.setattr(pick_place, "load_robot_config", _forbid("load_robot_config"))
     argv = ["--robot", "xarm6", "--gripper", gripper, "--mode", "dry-run", "--executor", "servo_j", *flag]
     with pytest.raises(SystemExit) as exc:
         pick_place.main(argv)
@@ -239,7 +239,7 @@ def _packaging_spec(config, **overrides):
 
 
 def test_mirror_config_spec_reproduces_parent_config_across_pickle():
-    parent = load_runtime_config(
+    parent = load_robot_config(
         "xarm6",
         task="packaging_showcase",
         gripper="g2",
@@ -257,7 +257,7 @@ def test_mirror_config_spec_reproduces_parent_config_across_pickle():
 
 def test_mirror_refuses_a_config_that_differs_from_the_executing_process():
     parent = override_simulation_backend(
-        load_runtime_config("xarm6", task="packaging_showcase", gripper="g2"),
+        load_robot_config("xarm6", task="packaging_showcase", gripper="g2"),
         "cpu",
     )
     # The pre-fix mirror dropped --backend and CLI overrides; that must now be detected.

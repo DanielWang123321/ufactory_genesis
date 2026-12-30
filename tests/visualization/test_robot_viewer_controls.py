@@ -12,7 +12,7 @@ _TESTS_ROOT = Path(__file__).resolve().parents[1]
 if str(_TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(_TESTS_ROOT))
 from ufactory.grippers.lite6 import lite6_gripper_defaults  # noqa: E402
-from ufactory.robots.registry import get_robot_profile  # noqa: E402
+from ufactory.robots.registry import get_robot_model  # noqa: E402
 
 
 class _FakeOptions:
@@ -187,7 +187,7 @@ def test_g2_demo_holds_arm_with_pd_and_only_drives_master(monkeypatch, tmp_path)
     )
 
     robot_viewer.run_glb_viewer(
-        get_robot_profile("xarm5_1305"),
+        get_robot_model("xarm5_1305"),
         str(model),
         headless=True,
         pd_demo=False,
@@ -273,7 +273,7 @@ def test_lite6_gripper_demo_runs_in_headless_viewer(monkeypatch, tmp_path):
     model.write_text('<robot><joint name="finger_joint1"/></robot>')
 
     robot_viewer.run_glb_viewer(
-        get_robot_profile("lite6"),
+        get_robot_model("lite6"),
         str(model),
         headless=True,
         pd_demo=False,
@@ -309,7 +309,7 @@ def test_bio_g2_demo_holds_arm_with_pd_and_drives_both_fingers_symmetrically(mon
     model.write_text('<robot><joint name="bio_gripper_g2_right_finger_joint"/></robot>')
 
     result = robot_viewer.run_glb_viewer(
-        get_robot_profile("xarm6_1305"),
+        get_robot_model("xarm6_1305"),
         str(model),
         headless=True,
         pd_demo=False,
@@ -460,7 +460,7 @@ def test_diagnose_compares_the_given_glb_urdf_with_the_stl_urdf(monkeypatch, cap
         robot_viewer, "resolve_robot_link", lambda *_args: types.SimpleNamespace(get_pos=lambda: np.zeros(3))
     )
     monkeypatch.setattr(robot_viewer, "_fk_link_pos", lambda *_args: np.zeros(3))
-    profile = get_robot_profile("xarm5_1305")
+    profile = get_robot_model("xarm5_1305")
 
     robot_viewer.run_glb_diagnose(profile, "combo.glb.urdf", backend="cpu")
 

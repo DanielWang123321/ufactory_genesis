@@ -33,7 +33,7 @@ from ufactory.robots.paths import (
     uf850_mounting_plate_urdf,
     xarm_mounting_plate_urdf,
 )
-from ufactory.robots.registry import ROBOT_PROFILES, get_robot_profile
+from ufactory.robots.registry import ROBOT_MODELS, get_robot_model
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
@@ -106,11 +106,11 @@ def test_catalog_partitions_all_five_robots() -> None:
         assert get_mounting_plate(name) == plate
         for arm in plate.robots:
             assert mounting_plate_for(arm) == plate
-            profile = get_robot_profile(arm)
+            profile = get_robot_model(arm)
             assert profile.supports_mounting_plate
             assert profile.mounting_plate == name
             covered.append(arm)
-    assert sorted(covered) == sorted(ROBOT_PROFILES)
+    assert sorted(covered) == sorted(ROBOT_MODELS)
     with pytest.raises(AssemblyError, match="unknown mounting plate"):
         get_mounting_plate("missing_plate")
     with pytest.raises(KeyError):
@@ -412,7 +412,7 @@ def test_plate_assets_geometry_openings_and_inertials(plate: str) -> None:
 
 def _base_mesh_vertices_mm(arm: str, *, glb: bool) -> np.ndarray:
     trimesh = pytest.importorskip("trimesh")
-    profile = get_robot_profile(arm)
+    profile = get_robot_model(arm)
     urdf = profile.assets_dir / (profile.visual_glb_urdf if glb else profile.default_urdf)
     root = ET.parse(urdf).getroot()
     fn = root.find("./link[@name='link_base']/visual/geometry/mesh").attrib["filename"]  # type: ignore[union-attr]
@@ -478,7 +478,7 @@ def test_kinematics_dynamics_and_safety_collision_with_mounting_plate(arm: str) 
     from ufactory.dynamics.reference import MujocoReference
     from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
 
-    profile = get_robot_profile(arm)
+    profile = get_robot_model(arm)
     plate = mounting_plate_for(arm)
     bare_urdf = str(profile.assets_dir / profile.default_urdf)
     plated_urdf = compose_robot_urdf(arm, None, mounting_plate=True, visual="stl")
@@ -534,10 +534,10 @@ def test_kinematics_dynamics_and_safety_collision_with_mounting_plate(arm: str) 
 
 def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
     pytest.importorskip("mujoco")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.safety.adapters.mujoco import MujocoCollisionBackend
 
-    x_cfg = load_runtime_config("xarm6")
+    x_cfg = load_robot_config("xarm6")
     assert x_cfg.gripper is not None
     xarm_urdf = compose_robot_urdf("xarm6", "gripper_g2", accessory="d435", mounting_plate=True)
     x_backend = MujocoCollisionBackend(
@@ -551,7 +551,7 @@ def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
     x_res = x_backend.check(q_ready, stage="ready")
     assert not x_res.colliding and x_res.min_distance_m > 0.001
 
-    l_cfg = load_runtime_config("lite6")
+    l_cfg = load_robot_config("lite6")
     assert l_cfg.gripper is not None
     lite_urdf = compose_robot_urdf("lite6", "lite6_gripper", accessory="d435", mounting_plate=True)
     l_backend = MujocoCollisionBackend(
@@ -579,11 +579,11 @@ def test_full_stack_camera_and_gripper_safety_with_mounting_plate() -> None:
 def test_genesis_builds_arm_with_mounting_plate(arm: str) -> None:
     gs = pytest.importorskip("genesis")
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
     plate = mounting_plate_for(arm)
-    config = load_runtime_config(arm)
+    config = load_robot_config(arm)
     ee = "lite6_gripper" if arm == "lite6" else ("gripper_g2" if arm == "xarm6_1305" else None)
     acc = "d435" if arm == "xarm6_1305" else None
     urdf = compose_robot_urdf(arm, ee, accessory=acc, mounting_plate=True)
@@ -620,10 +620,10 @@ def test_genesis_drop_sphere_lands_on_plate_and_filled_holes(
     points_mm: tuple[tuple[float, float], ...],
 ) -> None:
     gs = pytest.importorskip("genesis")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     plate_urdf = compose_standalone_mounting_plate_urdf(plate, visual="glb")
     solid_points = ((0.0, 0.0), (0.0, 75.0), (0.0, 105.0), (0.0, 70.0))
 

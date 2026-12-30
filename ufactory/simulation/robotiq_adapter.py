@@ -6,7 +6,7 @@ from typing import Any
 
 import torch
 
-from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
+from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_MODEL, ROBOTIQ_2F_140_PHYSICS_MODEL
 from ufactory.grippers.robotiq import get_robotiq_spec
 from ufactory.simulation.gripper_protocol import sim_capabilities_for
 from ufactory.simulation.linkage_collision import (
@@ -49,9 +49,9 @@ _MIMIC_SUFFIXES = (
 )
 
 
-def _profile_name(variant: str) -> str:
+def _physics_model_name(variant: str) -> str:
     spec = get_robotiq_spec(variant)
-    return ROBOTIQ_2F_85_PHYSICS_PROFILE if spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_PROFILE
+    return ROBOTIQ_2F_85_PHYSICS_MODEL if spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_MODEL
 
 
 def robotiq_mimic_equality_names(variant: str) -> frozenset[str]:
@@ -66,7 +66,7 @@ def configure_robotiq_mimic_constraints(robot: Any, variant: str = "robotiq_2f_8
     return configure_linkage_mimic_constraints(
         robot,
         equality_names=robotiq_mimic_equality_names(variant),
-        profile_name=_profile_name(variant),
+        model_name=_physics_model_name(variant),
         label="Robotiq",
         sol_params=ROBOTIQ_MIMIC_CONSTRAINT_SOL_PARAMS,
     )
@@ -131,7 +131,7 @@ class RobotiqGenesisController(LinkageGenesisController):
             controller=RobotiqController(model, initial_position_mm=init_mm, kp=kp, kv=kv),
             drive_joint_name=model.spec.drive_joint_name,
             sim_capabilities=sim_capabilities_for(model.spec.adapter),
-            physics_profile=_profile_name(model.spec.adapter),
+            physics_model=_physics_model_name(model.spec.adapter),
             open_gap_mm=float(model.spec.open_gap_mm),
             axis_link=axis_link,
         )

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 
-from ufactory.config.loader import load_gripper_profile_defaults
+from ufactory.config.loader import load_gripper_defaults
 from ufactory.robots.capabilities import (
     DemoTuningSpec,
     EndEffectorCapability,
@@ -39,7 +39,7 @@ def _demo_capability(gripper: str) -> tuple[EndEffectorCapability, DemoTuningSpe
 
 def _position_range_mm(gripper: str) -> tuple[float, float]:
     cap, _ = _demo_capability(gripper)
-    profile = load_gripper_profile_defaults(cap.name)
+    profile = load_gripper_defaults(cap.name)
     return (
         round(profile.closed_gap_m * 1000.0, 6),
         round(profile.open_gap_m * 1000.0, 6),
@@ -64,7 +64,7 @@ def check_demo_settings(
     ``speed_mm_s`` is only accepted for ``bio_gripper_g2``.
     """
     cap, spec = _demo_capability(gripper)
-    profile = load_gripper_profile_defaults(cap.name)
+    profile = load_gripper_defaults(cap.name)
     low_mm = round(profile.closed_gap_m * 1000.0, 6)
     high_mm = round(profile.open_gap_m * 1000.0, 6)
     _checked(position_mm, low_mm, high_mm, "position_mm")

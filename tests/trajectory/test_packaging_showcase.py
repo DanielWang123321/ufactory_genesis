@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config, resolve_manipulation_object_spec
+from ufactory.config import load_robot_config, resolve_manipulation_object_spec
 from ufactory.manipulation.packaging import (
     build_packaging_program,
     packaging_layout,
@@ -19,8 +19,8 @@ from ufactory.trajectory.sim_executor import PhaseStatus, SimReport
 
 
 def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
-    config = load_runtime_config("xarm6", task="packaging_showcase")
-    grasp_config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6", task="packaging_showcase")
+    grasp_config = load_robot_config("xarm6")
     layout = packaging_layout(config)
 
     assert config.task.name == "packaging_showcase"
@@ -41,7 +41,7 @@ def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
 
 
 def test_packaging_program_uses_shared_lspb_phases_without_box_descent() -> None:
-    config = load_runtime_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging_showcase")
     layout = packaging_layout(config)
     program = build_packaging_program(config)
     labels = [segment.label for segment in program.segments]
@@ -214,7 +214,7 @@ def test_display_home_is_directly_above_cube_center() -> None:
 
 
 def test_packaging_obstacles_include_hollow_box_and_object() -> None:
-    layout = packaging_layout(load_runtime_config("xarm6", task="packaging_showcase"))
+    layout = packaging_layout(load_robot_config("xarm6", task="packaging_showcase"))
     obstacles = packaging_obstacles(layout)
     names = {obstacle.name for obstacle in obstacles}
 
@@ -231,7 +231,7 @@ def test_packaging_obstacles_include_hollow_box_and_object() -> None:
 
 
 def test_payload_clearance_rejects_excessive_margin() -> None:
-    layout = packaging_layout(load_runtime_config("xarm6", task="packaging_showcase"))
+    layout = packaging_layout(load_robot_config("xarm6", task="packaging_showcase"))
     with pytest.raises(ValueError, match="does not fit"):
         validate_payload_box_clearance(layout, margin_m=0.2)
 
@@ -524,13 +524,13 @@ def test_packaging_cycle_failure_reason(
 
 @pytest.mark.parametrize("transport_passed", [True, False])
 def test_packaging_g2_cycle_requires_transport_acceptance(transport_passed: bool) -> None:
-    from ufactory.config.models import G2_PHYSICS_PROFILE
+    from ufactory.config.models import G2_PHYSICS_MODEL
     from ufactory.manipulation.packaging.simulation import _cycle_failure_reason
 
     report = SimReport(
         phases=[PhaseStatus("lift", 0, 1, 0.02, 1.0, 1.0, obj_pos_mm=(0.0, 0.0, 900.0))],
         home_drift_mm=2.0,
-        physics_profile=G2_PHYSICS_PROFILE,
+        physics_model=G2_PHYSICS_MODEL,
         transport_passed=transport_passed,
     )
     reason = _cycle_failure_reason(report, SimpleNamespace(table_top_z=0.75), SimpleNamespace())
@@ -554,7 +554,7 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
     from ufactory.trajectory.sim_executor import replay_sim
 
-    config = load_runtime_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging_showcase")
     with GenesisRuntimeManager(config.simulation):
         scene, robot, block, display_layout = build_packaging_scene(show_viewer=False)
         showcase_ctx = init_showcase_robot(robot, display_layout, scene)
@@ -657,7 +657,7 @@ def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapt
     from ufactory.robots.paths import robot_urdf
     from ufactory.simulation import ArmJointTorqueAdapter, JointServoDrive
 
-    cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    cfg = load_robot_config("xarm6", task="packaging_showcase")
     urdf_path = str(robot_urdf("xarm6"))
 
     class _FakeRobot:
@@ -692,14 +692,14 @@ def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapt
     )
     monkeypatch.setattr(pkg_sim, "_init_home_qpos", lambda *_a, **_kw: torch.zeros((1, 7), dtype=torch.float32))
     monkeypatch.setattr(pkg_sim, "_measure_finger_offset", lambda *_a, **_kw: 0.17)
-    monkeypatch.setattr(JointServoDrive, "from_runtime_profile", lambda *_a, **_kw: object())
+    monkeypatch.setattr(JointServoDrive, "from_robot_params", lambda *_a, **_kw: object())
     monkeypatch.setattr("ufactory.simulation.reset_arm_servo", lambda *_a, **_kw: None)
 
     ctx = pkg_sim.init_showcase_robot(
         _FakeRobot(),
         layout,
         SimpleNamespace(step=lambda: None),
-        runtime_config=cfg,
+        robot_config=cfg,
         calibrated_g2=False,
     )
     assert isinstance(ctx.arm_torque_adapter, ArmJointTorqueAdapter)
@@ -775,14 +775,14 @@ def test_packaging_sim_rejects_invalid_calibration_before_genesis(
     monkeypatch.setattr(pkg_sim, "require_genesis_capabilities", _forbid)
     monkeypatch.setattr(pkg_sim, "GenesisRuntimeManager", _forbid)
 
-    xarm6_cfg = load_runtime_config("xarm6", task="packaging_showcase")
+    xarm6_cfg = load_robot_config("xarm6", task="packaging_showcase")
     with pytest.raises(FileNotFoundError):
         pkg_sim.run_packaging_simulation(
             pkg_sim.PackagingSimulationOptions(calibration=tmp_path / "missing.yaml"),
             xarm6_cfg,
         )
 
-    lite6_cfg = load_runtime_config("lite6", task="packaging_showcase")
+    lite6_cfg = load_robot_config("lite6", task="packaging_showcase")
     wrong_cal, _x = _write_synthetic_calibration(
         tmp_path,
         Path(resolve_packaging_base_urdf(lite6_cfg)),
@@ -804,7 +804,7 @@ def test_packaging_sim_resolves_calibrated_glb_urdf(tmp_path: Path, robot: str) 
     from ufactory.manipulation.packaging.scene import resolve_packaging_base_urdf
     from ufactory.manipulation.packaging.simulation import _resolve_sim_robot_model
 
-    config = load_runtime_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging_showcase")
     base_urdf = Path(resolve_packaging_base_urdf(config))
 
     nom_urdf, nom_yaml = _resolve_sim_robot_model(config, None)
@@ -852,7 +852,7 @@ def test_packaging_sim_body_wires_calibration_to_checker_and_context(
     from ufactory.manipulation.packaging.scene import make_layout, resolve_packaging_base_urdf
     from ufactory.trajectory import trajectory_check as check_mod
 
-    config = load_runtime_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging_showcase")
     base_urdf = Path(resolve_packaging_base_urdf(config))
     cal_path, _ = _write_synthetic_calibration(
         tmp_path,
@@ -861,7 +861,7 @@ def test_packaging_sim_body_wires_calibration_to_checker_and_context(
         joint_names=config.robot.joint_names,
     )
     cal_urdf, cal_yaml_path = pkg_sim._resolve_sim_robot_model(config, cal_path)
-    layout = make_layout(runtime_config=config)
+    layout = make_layout(robot_config=config)
 
     captured: dict[str, object] = {}
 

@@ -23,7 +23,7 @@ from ufactory.robots.assembly import (
     supported_accessories,
 )
 from ufactory.robots.paths import robot_visual_glb_urdf, robotiq_mounting_urdf
-from ufactory.robots.registry import get_robot_profile
+from ufactory.robots.registry import get_robot_model
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 URDF_ROOT = PROJECT_ROOT / "assets" / "urdf"
@@ -285,7 +285,7 @@ def test_robotiq_assemblies_insert_adapter_and_lift_gripper(tmp_path: Path) -> N
     for arm, ee, visual in itertools.product(XARM_ARMS, ROBOTIQ_EES, ("glb", "stl")):
         path = Path(compose_robot_urdf(arm, ee, visual=visual))
         root = ET.parse(path).getroot()
-        flange = get_robot_profile(arm).ee_link
+        flange = get_robot_model(arm).ee_link
 
         ad_joint = root.find("./joint[@name='robotiq_mounting_fix']")
         assert ad_joint is not None and ad_joint.get("type") == "fixed"
@@ -374,10 +374,10 @@ def test_adapter_frames_and_robotiq_tcp_offsets() -> None:
         np.testing.assert_allclose(frame_mm(name), xyz, atol=1e-6, err_msg=name)
 
     for arm in ("xarm6_1305", "uf850"):
-        bare_urdf = get_robot_profile(arm).assets_dir / get_robot_profile(arm).visual_glb_urdf
+        bare_urdf = get_robot_model(arm).assets_dir / get_robot_model(arm).visual_glb_urdf
         bm, _ = _compile_mj(bare_urdf)
         bare_mass = float(bm.body_mass.sum())
-        flange = get_robot_profile(arm).ee_link
+        flange = get_robot_model(arm).ee_link
 
         for ee in ROBOTIQ_EES:
             rq_part, _ = _compile_mj(URDF_ROOT / "end_effectors" / ee / f"{ee}_movable_visual.urdf")
@@ -452,7 +452,7 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
 ) -> None:
     gs = pytest.importorskip("genesis")
     mujoco = pytest.importorskip("mujoco")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.grippers.robotiq import get_robotiq_spec
     from ufactory.simulation import (
         GenesisRuntimeManager,
@@ -462,12 +462,12 @@ def test_genesis_builds_robotiq_with_adapter_mass_and_offset(
     )
 
     spec = get_robotiq_spec(ee)
-    cfg = load_runtime_config(arm, gripper=ee)
+    cfg = load_robot_config(arm, gripper=ee)
     urdf = compose_robot_urdf(arm, ee, accessory=accessory, mounting_plate=mounting_plate)
     mj_spec = mujoco.MjSpec.from_file(urdf)
     mj_spec.compiler.fusestatic = False
     mj_model = mj_spec.compile()
-    flange_name = get_robot_profile(arm).ee_link
+    flange_name = get_robot_model(arm).ee_link
 
     with GenesisRuntimeManager(cfg.simulation):
         sim_dt = 1.0 / cfg.simulation.rate_hz

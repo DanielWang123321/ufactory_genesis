@@ -66,12 +66,12 @@ python examples/simulation/pick_place/run.py \
 # xArm6 + Gripper G2: offline trajectory check with partial configuration override
 python examples/simulation/pick_place/run.py \
   --robot xarm6 --mode dry-run --executor servo_j \
-  --config examples/simulation/pick_place/runtime.example.yaml
+  --config examples/simulation/pick_place/config.example.yaml
 ```
 
 ## Configuration override
 
-`runtime.example.yaml` is a strict partial override file. Omitted robot, geometry, motion, safety, and simulation values continue to resolve from `assets/configs/runtime`. The example lowers Cartesian speed and acceleration to 0.10 m/s and 0.5 m/s². `--config` is merged last for every robot, so its values also replace per-robot tuning (Lite6 pick-place defaults to 0.12 m/s).
+`config.example.yaml` is a strict partial override file. Omitted robot, geometry, motion, safety, and simulation values continue to resolve from `assets/configs`. The example lowers Cartesian speed and acceleration to 0.10 m/s and 0.5 m/s². `--config` is merged last for every robot, so its values also replace per-robot tuning (Lite6 pick-place defaults to 0.12 m/s).
 
 ## Real robot
 

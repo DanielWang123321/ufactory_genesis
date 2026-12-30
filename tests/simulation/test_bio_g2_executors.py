@@ -17,8 +17,8 @@ from ufactory.trajectory import bio_g2_replay as replay
 def ik_sim():
     sim = object.__new__(replay.XArm6BioG2PickPlaceSimulation)
     sim.frames = replay.BioG2TaskFrames.load()
-    sim.runtime = sim.frames.runtime
-    sim.arm_joint_names = sim.runtime.arm.joint_names
+    sim.robot_params = sim.frames.robot_params
+    sim.arm_joint_names = sim.robot_params.arm.joint_names
     sim.arm_dof_idx = list(range(6))
     sim.arm_limits = replay.arm_joint_limits()
     sim.last_arm_q = np.asarray(replay.XARM6_DEFAULT_QPOS)
@@ -445,7 +445,7 @@ def test_ik_failure_preserves_csv_and_structured_json(monkeypatch, tmp_path, sta
         joint_targets=[],
         joint_rows=[],
     )
-    sim.runtime, sim.arm_joint_names = sim.frames.runtime, sim.frames.runtime.arm.joint_names
+    sim.robot_params, sim.arm_joint_names = sim.frames.robot_params, sim.frames.robot_params.arm.joint_names
 
     def prepare(phases):
         sim.ik_total_ms += 2
@@ -512,7 +512,7 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     pytest.importorskip("mujoco")
     from dataclasses import replace
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
     from ufactory.simulation.bio_g2_controller import BioGripperG2Controller
@@ -524,7 +524,7 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
     frames = BioG2TaskFrames.load("xarm6")
-    safety_config = replay.bio_g2_safety_config(load_runtime_config("xarm6", gripper="bio_gripper_g2"))
+    safety_config = replay.bio_g2_safety_config(load_robot_config("xarm6", gripper="bio_gripper_g2"))
     kinematics = build_arm_controller(safety_config, frames.urdf_path)
     collision = BioG2WorkstationCollisionBackend(frames)
     gate = create_safety_checker(
@@ -600,8 +600,8 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     class _FastSimDouble:
         def __init__(self, **_kwargs) -> None:
             self.frames = frames
-            self.runtime = frames.runtime
-            self.arm_joint_names = self.runtime.arm.joint_names
+            self.robot_params = frames.robot_params
+            self.arm_joint_names = self.robot_params.arm.joint_names
             self.arm_dof_idx = list(range(6))
             self.last_environment_contacts = {"robot_table_contacts": 0, "robot_nest_contacts": 0}
             self.executor = "servo_cartesian"
@@ -629,7 +629,7 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
                 get_quat=lambda: np.array([1.0, 0.0, 0.0, 0.0]),
             )
             self.gripping_planes = []
-            self.home_arm_q = np.asarray(self.runtime.arm.default_qpos, dtype=np.float64)
+            self.home_arm_q = np.asarray(self.robot_params.arm.default_qpos, dtype=np.float64)
             self._grip_steps = 0
 
         def _solve_home(self) -> None:
@@ -749,7 +749,7 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
 def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(monkeypatch, tmp_path):
     pytest.importorskip("mujoco")
     from ufactory.cli import pick_place
-    from ufactory.config import ConfigError, load_runtime_config
+    from ufactory.config import ConfigError, load_robot_config
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
     from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
@@ -769,14 +769,14 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
     bad_override = tmp_path / "bad_ft.yaml"
     bad_override.write_text("format_version: 1\nrobot:\n  ft_sensor: ft_sensor_ai1500\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="conflicts with assembly urdf"):
-        load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=bad_override)
+        load_robot_config("xarm6", gripper="bio_gripper_g2", config_path=bad_override)
 
     ft_override = tmp_path / "ft_urdf.yaml"
     ft_override.write_text(
         "format_version: 1\nrobot:\n  urdf: assembly:bio_gripper_g2+ft_sensor_ai1500\n",
         encoding="utf-8",
     )
-    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2", config_path=ft_override)
+    cfg = load_robot_config("xarm6", gripper="bio_gripper_g2", config_path=ft_override)
     scfg = replay.bio_g2_safety_config(cfg)
     kin = build_arm_controller(scfg, ft_frames.urdf_path)
     col = BioG2WorkstationCollisionBackend(ft_frames)

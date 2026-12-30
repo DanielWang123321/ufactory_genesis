@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
-from ufactory.config import ResolvedRuntimeConfig
+from ufactory.config import RobotConfig
 from ufactory.manipulation.packaging.core import packaging_layout
 from ufactory.manipulation.packaging.scene import build_packaging_scene
 from ufactory.simulation import GenesisRuntimeManager
@@ -38,7 +38,7 @@ class NaturalDropReport:
 
 
 def measure_natural_drop(
-    config: ResolvedRuntimeConfig,
+    config: RobotConfig,
     *,
     max_steps: int | None = None,
     settle_velocity_m_s: float = 0.002,
@@ -86,7 +86,7 @@ def measure_natural_drop(
         scene, _robot, block, display = build_packaging_scene(
             sim_dt=dt,
             show_viewer=False,
-            runtime_config=config,
+            robot_config=config,
         )
         release = task.release_object_center_m
         block.set_pos(

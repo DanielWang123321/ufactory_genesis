@@ -19,7 +19,7 @@ from ufactory.hardware.xarm import (
     verify_stationary_ready,
 )
 from ufactory.robots.assembly import supports_ft_sensor
-from ufactory.robots.registry import get_profile_key_for_robot_name
+from ufactory.robots.registry import resolve_robot_key
 from ufactory.types import FloatArray
 
 # F/T controller application modes (XArmAPI.set_ft_sensor_mode).
@@ -519,7 +519,7 @@ class XArmFTSensor:
         sensor_name: str = AI1500_NAME,
     ) -> None:
         if robot_key is not None:
-            resolved_key = get_profile_key_for_robot_name(robot_key)
+            resolved_key = resolve_robot_key(robot_key)
             if not supports_ft_sensor(resolved_key, sensor_name):
                 raise ValueError(f"Robot {resolved_key} does not support F/T sensor {sensor_name}")
             self.robot_key: str | None = resolved_key

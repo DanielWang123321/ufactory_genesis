@@ -270,7 +270,7 @@ def configure_linkage_mimic_constraints(
     robot: Any,
     *,
     equality_names: frozenset[str],
-    profile_name: str,
+    model_name: str,
     label: str,
     sol_params: tuple[float, ...] = LINKAGE_MIMIC_CONSTRAINT_SOL_PARAMS,
 ) -> int:
@@ -279,7 +279,7 @@ def configure_linkage_mimic_constraints(
     equalities = {str(equality.name): equality for equality in robot.equalities}
     missing = sorted(equality_names - equalities.keys())
     if missing:
-        raise RuntimeError(f"{profile_name} is missing {label} mimic equalities: {', '.join(missing)}")
+        raise RuntimeError(f"{model_name} is missing {label} mimic equalities: {', '.join(missing)}")
     for name in sorted(equality_names):
         equalities[name].set_sol_params(sol)
     return len(equality_names)
@@ -366,7 +366,7 @@ class LinkageGenesisController(ABC):
         controller: LinkageServoController,
         drive_joint_name: str,
         sim_capabilities: GripperSimCapabilities,
-        physics_profile: str,
+        physics_model: str,
         open_gap_mm: float,
         axis_link: Any = None,
     ) -> None:
@@ -376,7 +376,7 @@ class LinkageGenesisController(ABC):
         self.drive_idx = [robot.get_joint(drive_joint_name).dofs_idx_local[0]]
         self.controller = controller
         self.open_gap_mm = float(open_gap_mm)
-        self.physics_profile = physics_profile
+        self.physics_model = physics_model
         self._capabilities = sim_capabilities
         self.last_limit: float | None = None
         self.output: ControlOutput | None = None

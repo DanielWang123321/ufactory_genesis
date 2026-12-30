@@ -10,9 +10,9 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("genesis")
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.robots.assembly import compose_robot_urdf
-from ufactory.robots.runtime import get_gripper_control_params, get_robot_runtime_profile
+from ufactory.robots.params import get_gripper_control_params, get_robot_params
 from ufactory.simulation import GenesisRuntimeManager
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.mirror_executor import (
@@ -41,7 +41,7 @@ def test_gripper_dof_multipliers_bio_and_g2() -> None:
 
 
 def test_robot_urdf_for_visual_model_supports_bio_gripper_g2() -> None:
-    runtime = get_robot_runtime_profile("xarm6", gripper="bio_gripper_g2")
+    runtime = get_robot_params("xarm6", gripper="bio_gripper_g2")
     urdf_path, use_glb = _robot_urdf_for_visual_model(runtime, "glb")
     assert use_glb is True
     assert urdf_path == compose_robot_urdf("xarm6_1305", "bio_gripper_g2")
@@ -83,7 +83,7 @@ def test_bio_g2_drive_gap_roundtrip(gap_m: float, expected_drive: float) -> None
 
 @pytest.mark.gpu
 def test_bio_g2_headless_kinematic_mirror_symmetry_and_empty_grasp() -> None:
-    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
+    cfg = load_robot_config("xarm6", gripper="bio_gripper_g2")
     module = importlib.import_module("ufactory.cli.pick_place")
 
     with GenesisRuntimeManager(cfg.simulation):

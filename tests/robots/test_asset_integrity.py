@@ -933,7 +933,7 @@ def test_lite6_vacuum_collision_uses_two_convex_hulls() -> None:
 
 
 def test_vacuum_gripper_static_urdfs_and_parameters() -> None:
-    from ufactory.robots.registry import get_robot_profile
+    from ufactory.robots.registry import get_robot_model
 
     expected_inertia = {
         "ixx": 0.00047106,
@@ -955,7 +955,7 @@ def test_vacuum_gripper_static_urdfs_and_parameters() -> None:
     ]
     cases = [(_URDF_ROOT / "end_effectors" / "vacuum_gripper" / "vacuum_gripper.urdf", "vacuum_mount", 0)]
     for key in end_effectors()["vacuum_gripper"].robots:
-        profile = get_robot_profile(key)
+        profile = get_robot_model(key)
         cases += [(urdf, profile.ee_link, profile.dof) for urdf in _assembly_urdfs("vacuum_gripper", robot=key)]
     for urdf, expected_parent, expected_dof in cases:
         root = ET.parse(urdf).getroot()

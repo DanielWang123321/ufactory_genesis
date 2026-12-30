@@ -54,7 +54,7 @@ def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_pat
     assert result.returncode == 0, (report, result.stdout[-3000:], result.stderr[-3000:])
     assert report["passed"], report
     assert report["executor"] == executor
-    assert report["robot"] == BioG2TaskFrames.load(robot).runtime.model.key
+    assert report["robot"] == BioG2TaskFrames.load(robot).robot_params.model.key
     for pose in (report["initial_pose"], report["final_pose"]):
         assert pose["flange_position_error_mm"] <= 0.5
         assert pose["flange_rotation_error_rad"] <= 1e-3

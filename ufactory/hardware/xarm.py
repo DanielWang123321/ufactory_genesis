@@ -9,7 +9,7 @@ import numbers
 import time
 from typing import Any
 
-from ufactory.robots.registry import get_robot_profile, robot_name_for_controller
+from ufactory.robots.registry import get_robot_model, robot_name_for_controller
 
 # set_mode values
 MODE_POSITION = 0  # set_servo_angle, set_position
@@ -71,7 +71,7 @@ def verify_controller_robot(arm: Any, robot_key: str) -> str | None:
     known model, prints a warning and returns ``None``: the caller's declared robot is trusted.
     Raises ``RuntimeError`` on a definite mismatch; call it before any controller command.
     """
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     axis = _reported_int(arm, "axis")
     device_type = _reported_int(arm, "device_type")
     if axis is not None and axis != profile.dof:

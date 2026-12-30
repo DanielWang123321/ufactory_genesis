@@ -33,7 +33,7 @@ pytestmark = pytest.mark.gpu
 from ufactory.cli.dynamics import main_sim_check  # noqa: E402
 from ufactory.dynamics.poses import dynamics_default_configs  # noqa: E402
 from ufactory.dynamics.report import REPORT_VERSION  # noqa: E402
-from ufactory.robots.runtime import get_robot_runtime_profile  # noqa: E402
+from ufactory.robots.params import get_robot_params  # noqa: E402
 
 _HARDWARE_DYNAMICS_ROBOTS = ("xarm5", "xarm6", "xarm7", "lite6", "uf850")
 
@@ -64,7 +64,7 @@ def test_dynamics_sim_regression_layers_finite_representative(tmp_path):
 
 
 def test_dynamics_sim_regression_raw_profile_l2a_passes(tmp_path):
-    _assert_dynamics_sim_regression(tmp_path, "xarm6", dynamics_profile="raw", strict_l2a=True)
+    _assert_dynamics_sim_regression(tmp_path, "xarm6", dynamics_mode="raw", strict_l2a=True)
 
 
 @pytest.mark.slow
@@ -77,12 +77,12 @@ def _assert_dynamics_sim_regression(
     tmp_path,
     robot_key: str,
     *,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     strict_l2a: bool = False,
 ) -> None:
-    runtime = get_robot_runtime_profile(robot_key)
+    runtime = get_robot_params(robot_key)
     n_dof = len(runtime.arm.joint_names)
-    suffix = f"_{dynamics_profile}" if dynamics_profile else ""
+    suffix = f"_{dynamics_mode}" if dynamics_mode else ""
     csv_path = tmp_path / f"sim_{robot_key}{suffix}.csv"
     jsonl_path = tmp_path / f"sim_{robot_key}{suffix}.jsonl"
     argv = [
@@ -98,15 +98,15 @@ def _assert_dynamics_sim_regression(
         "--jsonl-report",
         str(jsonl_path),
     ]
-    if dynamics_profile is not None:
-        argv.extend(["--dynamics-profile", dynamics_profile])
+    if dynamics_mode is not None:
+        argv.extend(["--dynamics-mode", dynamics_mode])
     if strict_l2a:
         argv.extend(["--strict-static", "--strict-static-layers", "l2a"])
     rc = main_sim_check(argv)
     import genesis as gs
 
     assert not getattr(gs, "_initialized", False)
-    assert rc == 0, f"main_sim_check({robot_key}, profile={dynamics_profile}) exited {rc}; see {csv_path}/{jsonl_path}"
+    assert rc == 0, f"main_sim_check({robot_key}, profile={dynamics_mode}) exited {rc}; see {csv_path}/{jsonl_path}"
 
     records = _load_jsonl(jsonl_path)
     run_config = next(r[1] for r in records if isinstance(r, tuple) and r[0] == "run_config")
@@ -115,8 +115,8 @@ def _assert_dynamics_sim_regression(
     expected_poses = dynamics_default_configs(robot_key)
     assert len(samples) == len(expected_poses), f"expected {len(expected_poses)} poses, got {len(samples)}"
     assert run_config["version"] == REPORT_VERSION
-    expected_profile = dynamics_profile or "compensated"
-    assert run_config["dynamics_profile"] == expected_profile
+    expected_profile = dynamics_mode or "compensated"
+    assert run_config["dynamics_mode"] == expected_profile
     actual_fl = np.asarray(run_config["joint_frictionloss"], dtype=np.float64)
     if expected_profile == "raw":
         np.testing.assert_allclose(actual_fl, runtime.arm.dynamics.raw.frictionloss, atol=1e-6)

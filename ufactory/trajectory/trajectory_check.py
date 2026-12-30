@@ -5,7 +5,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from ufactory.config import ResolvedRuntimeConfig, discover_asset_locator
+from ufactory.config import RobotConfig, discover_asset_locator
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety import CollisionBackend, KinematicsBackend, SafetyChecker, TrajectoryCheckReport
 from ufactory.trajectory.segments import Program
@@ -38,7 +38,7 @@ def load_joint_position_limits(
 
 
 def create_safety_checker(
-    config: ResolvedRuntimeConfig,
+    config: RobotConfig,
     *,
     kinematics: KinematicsBackend | None,
     collision: CollisionBackend | None,
@@ -68,7 +68,7 @@ def create_safety_checker(
 
 def check_trajectory(
     program: Program,
-    config: ResolvedRuntimeConfig,
+    config: RobotConfig,
     *,
     executor: str,
     kinematics: KinematicsBackend | None,

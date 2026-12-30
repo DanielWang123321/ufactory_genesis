@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.simulation import (
     BACKEND_INIT_HINT,
     SIMULATION_CACHE_ENV_VARS,
@@ -21,7 +21,7 @@ from ufactory.simulation import (
     override_simulation_backend,
 )
 from ufactory.simulation import compat as compat_mod
-from ufactory.training.runtime import configure_runtime as configure_training_runtime
+from ufactory.training.env_setup import setup_training_env as configure_training_runtime
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,22 +29,22 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_override_simulation_backend_cpu(tmp_path: Path) -> None:
     from ufactory.trajectory.mirror_process import effective_config_json
 
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     assert config.simulation.backend == "gpu"
     overridden = override_simulation_backend(config, "cpu")
     assert overridden.simulation.backend == "cpu"
     assert config.simulation.backend == "gpu"
     assert effective_config_json(overridden) != effective_config_json(config)
 
-    via_override = load_runtime_config("xarm6", overrides={"simulation.backend": "cpu"})
+    via_override = load_robot_config("xarm6", overrides={"simulation.backend": "cpu"})
     yaml_cfg = tmp_path / "cpu.yaml"
     yaml_cfg.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
-    via_yaml = load_runtime_config("xarm6", config_path=yaml_cfg)
+    via_yaml = load_robot_config("xarm6", config_path=yaml_cfg)
     assert effective_config_json(overridden) == effective_config_json(via_override) == effective_config_json(via_yaml)
 
 
 def test_override_simulation_backend_noop() -> None:
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     same = override_simulation_backend(config, "gpu")
     assert same is config
 
@@ -62,13 +62,13 @@ def test_genesis_backend_constant_maps_cpu_gpu() -> None:
 def test_packaging_simulation_does_not_hardcode_gs_gpu() -> None:
     source = Path("ufactory/manipulation/packaging/simulation.py").read_text(encoding="utf-8")
     assert "gs.init(backend=gs.gpu" not in source
-    assert "GenesisRuntimeManager(runtime_config.simulation)" in source
+    assert "GenesisRuntimeManager(robot_config.simulation)" in source
 
 
 def test_backend_init_hint_mentions_cpu_path(monkeypatch: pytest.MonkeyPatch) -> None:
     from importlib import metadata
 
-    import ufactory.training.runtime as training_runtime_mod
+    import ufactory.training.env_setup as training_runtime_mod
 
     assert "--backend cpu" in BACKEND_INIT_HINT
     assert "pytorch.org" in BACKEND_INIT_HINT
@@ -80,7 +80,7 @@ def test_backend_init_hint_mentions_cpu_path(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(training_runtime_mod.metadata, "version", _missing_pkg)
     with pytest.raises(ImportError) as exc_info:
-        training_runtime_mod.require_sb3_runtime("SAC")
+        training_runtime_mod.check_sb3_installed("SAC")
     msg = str(exc_info.value)
     assert 'pip install -e ".[rl]"' in msg
     assert ".[sim" not in msg
@@ -181,7 +181,7 @@ def test_configure_cache_environment_setdefault_vs_override(monkeypatch: pytest.
     assert os.environ["NUMBA_CACHE_DIR"] == str(outside_root.resolve() / "numba")
 
 
-def test_training_configure_runtime_enforces_project_root_and_overrides(
+def test_training_setup_training_env_enforces_project_root_and_overrides(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     project_root = tmp_path / "repo"

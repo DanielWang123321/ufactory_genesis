@@ -9,8 +9,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from ufactory.config.loader import load_gripper_profile_defaults
-from ufactory.config.models import GripperProfile
+from ufactory.config.loader import load_gripper_defaults
+from ufactory.config.models import GripperConfig
 
 G2_JOINT_NAMES = (
     "drive_joint",
@@ -31,9 +31,9 @@ G2_GAP_QUANTIZATION_MM = 1.0
 G2_STAGE_A_MEASURED_CYCLE_S = 1.755
 
 
-def g2_gripper_defaults() -> GripperProfile:
+def g2_gripper_defaults() -> GripperConfig:
     """Return Gripper G2 control and stroke defaults from the single YAML source."""
-    return load_gripper_profile_defaults("gripper_g2")
+    return load_gripper_defaults("gripper_g2")
 
 
 def _default_g2_drive_lower_rad() -> float:

@@ -20,16 +20,16 @@ from pathlib import Path
 
 import numpy as np
 
-from ufactory.config.loader import load_gripper_profile_defaults
-from ufactory.config.models import GripperProfile
+from ufactory.config.loader import load_gripper_defaults
+from ufactory.config.models import GripperConfig
 
 LITE6_GRIPPER_DEMO_HOLD_STEPS = 200
 LITE6_GRIPPER_HOLD_BIAS_GAP_M = 0.018
 
 
-def lite6_gripper_defaults() -> GripperProfile:
+def lite6_gripper_defaults() -> GripperConfig:
     """Return Lite6 gripper control and stroke defaults from the single YAML source."""
-    return load_gripper_profile_defaults("lite6_gripper")
+    return load_gripper_defaults("lite6_gripper")
 
 
 _FINGER_MESH_DIR = (

@@ -52,7 +52,7 @@ def test_discover_asset_locator_falls_back_to_package_locator(monkeypatch: pytes
     assert isinstance(locator, PackageAssetLocator)
     assert locator.root == bundled
     assert locator.assets_dir == bundled / "assets"
-    assert locator.require("assets/configs/runtime/motion/default.yaml").is_file()
+    assert locator.require("assets/configs/motion/default.yaml").is_file()
     with pytest.raises(AssetLayoutError, match="repository-relative"):
         locator.require("../escape")
     with pytest.raises(AssetLayoutError, match="missing"):
@@ -125,7 +125,7 @@ def test_wheel_inside_host_project_prefers_bundled_assets_and_ignores_host_asset
     tmp_path: Path,
 ) -> None:
     import ufactory.robots.asset_root as asset_root_mod
-    from ufactory.config.loader import load_runtime_config
+    from ufactory.config.loader import load_robot_config
 
     repo = RepositoryAssetLocator.discover()
 
@@ -160,7 +160,7 @@ def test_wheel_inside_host_project_prefers_bundled_assets_and_ignores_host_asset
     locator = discover_asset_locator()
     assert isinstance(locator, PackageAssetLocator)
     assert locator.root == bundled
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     assert cfg.robot.key == "xarm6_1305"
 
     # Explicit start pointing at the real source checkout still discovers RepositoryAssetLocator.

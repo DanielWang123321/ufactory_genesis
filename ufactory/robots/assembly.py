@@ -35,7 +35,7 @@ from typing import Any, Mapping, Protocol
 import yaml
 
 from ufactory.robots.asset_root import WHEEL_EXCLUDED_CAMERAS, default_urdf_cache_dir
-from ufactory.robots.registry import PROJECT_ROOT, ROBOT_PROFILES, get_profile_key_for_robot_name, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, ROBOT_MODELS, get_robot_model, resolve_robot_key
 
 ASSEMBLY_PREFIX = "assembly:"
 ASSEMBLY_YAML = Path("assets") / "urdf" / "assembly.yaml"
@@ -230,7 +230,7 @@ def _load_flanges(data: Mapping[str, Any], path: Path) -> dict[str, tuple[str, .
     flanges: dict[str, tuple[str, ...]] = {}
     owner: dict[str, str] = {}
     for name, spec in (data.get("flanges") or {}).items():
-        robots = tuple(get_profile_key_for_robot_name(str(r)) for r in spec["robots"])
+        robots = tuple(resolve_robot_key(str(r)) for r in spec["robots"])
         for key in robots:
             if key in owner:
                 raise AssemblyError(f"{path}: {key} listed under flanges {owner[key]!r} and {name!r}")
@@ -397,7 +397,7 @@ def _load_catalog(path: Path, mtime_ns: int) -> _Catalog:
     plate_owner: dict[str, str] = {}
     for name, spec in (data.get("mounting_plates") or {}).items():
         plate_name = str(name)
-        robots = tuple(get_profile_key_for_robot_name(str(r)) for r in spec.get("robots") or ())
+        robots = tuple(resolve_robot_key(str(r)) for r in spec.get("robots") or ())
         if not robots:
             raise AssemblyError(f"{plate_name}: robots must be a non-empty list")
         for key in robots:
@@ -426,7 +426,7 @@ def _load_catalog(path: Path, mtime_ns: int) -> _Catalog:
         carrier_name = str(name)
         if not carrier_name.startswith(CARRIER_PREFIXES):
             raise AssemblyError(f"{carrier_name}: carriers entry name must start with {CARRIER_PREFIXES!r}")
-        robots = tuple(get_profile_key_for_robot_name(str(r)) for r in spec.get("robots") or ())
+        robots = tuple(resolve_robot_key(str(r)) for r in spec.get("robots") or ())
         if not robots:
             raise AssemblyError(f"{carrier_name}: robots must be a non-empty list")
         carriage_link = str(spec.get("carriage_link", "")).strip()
@@ -517,7 +517,7 @@ def get_ft_sensor(name: str, root: Path | None = None) -> FTSensor:
 
 def supported_ft_sensors(robot_key: str, root: Path | None = None) -> tuple[str, ...]:
     """F/T sensors compatible with ``robot_key``."""
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     return tuple(name for name, sensor in ft_sensors(root).items() if key in sensor.robots)
 
 
@@ -556,7 +556,7 @@ def get_carrier(name: str, root: Path | None = None) -> Carrier:
 
 def supported_carriers(robot_key: str, root: Path | None = None) -> tuple[str, ...]:
     """Carriers compatible with ``robot_key``."""
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     return tuple(name for name, carrier in carriers(root).items() if key in carrier.robots)
 
 
@@ -575,7 +575,7 @@ def get_mounting_plate(name: str, root: Path | None = None) -> MountingPlate:
 
 def mounting_plate_for(robot_key: str, root: Path | None = None) -> MountingPlate:
     """Return the mounting plate matching ``robot_key``."""
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     for plate in mounting_plates(root).values():
         if key in plate.robots:
             return plate
@@ -607,7 +607,7 @@ def get_end_effector(name: str, root: Path | None = None) -> EndEffector:
 
 
 def supported_end_effectors(robot_key: str, root: Path | None = None) -> tuple[str, ...]:
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     return tuple(name for name, ee in end_effectors(root).items() if key in ee.robots)
 
 
@@ -617,7 +617,7 @@ def supports_end_effector(robot_key: str, end_effector: str, root: Path | None =
 
 def supported_accessories(robot_key: str, end_effector: str | None = None, root: Path | None = None) -> tuple[str, ...]:
     """Accessories that fit ``robot_key`` (with ``end_effector``; ``None`` = bare arm)."""
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     if end_effector is not None and not supports_end_effector(key, end_effector, root):
         return ()
     out = []
@@ -719,7 +719,7 @@ def validate_assembly(
 ) -> EndEffector | None:
     """Check that the assembly can be composed, without writing anything."""
     root = root or PROJECT_ROOT
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     if visual not in VISUALS:
         raise AssemblyError(f"visual must be one of {VISUALS}")
     if mounting_plate and carrier is not None:
@@ -777,7 +777,7 @@ def validate_assembly(
 
 
 def _arm_source(robot_key: str, visual: str, root: Path) -> Path:
-    profile = ROBOT_PROFILES[robot_key]
+    profile = ROBOT_MODELS[robot_key]
     name = str(profile.visual_glb_urdf if visual == "glb" else profile.default_urdf)
     return root / "assets" / "urdf" / "robots" / str(profile.assets_dir.name) / name
 
@@ -967,7 +967,7 @@ def build_assembly_tree(
     """Return the composed ``<robot>`` element with resolved POSIX mesh paths."""
     root = (root or PROJECT_ROOT).resolve()
     out_dir = (out_dir or default_composed_dir()).resolve()
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     ee = validate_assembly(
         key,
         end_effector,
@@ -982,7 +982,7 @@ def build_assembly_tree(
         raise AssemblyError(f"carrier URDF composition for {carrier!r} is not yet implemented")
     urdf_root = root / "assets" / "urdf"
     arm_file = _arm_source(key, visual, root)
-    flange = get_robot_profile(key).ee_link
+    flange = get_robot_model(key).ee_link
     plate = mounting_plate_for(key, root) if mounting_plate else None
     ft = get_ft_sensor(ft_sensor, root) if ft_sensor is not None else None
     spacer, camera = resolve_accessory(accessory, root) if accessory is not None else (None, None)
@@ -1321,7 +1321,7 @@ def compose_robot_urdf(
     """
     root = (root or PROJECT_ROOT).resolve()
     out_dir = (out_dir or default_composed_dir()).resolve()
-    key = get_profile_key_for_robot_name(robot_key)
+    key = resolve_robot_key(robot_key)
     tree = build_assembly_tree(
         key,
         end_effector,
@@ -1341,7 +1341,7 @@ def compose_robot_urdf(
 
 
 def _static_urdf_visual_mode(robot_key: str, urdf: str, ft_sensor: str) -> str:
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     if urdf == profile.default_urdf:
         return "stl"
     if urdf == profile.visual_glb_urdf:
@@ -1378,7 +1378,7 @@ def resolve_robot_urdf(
                 carrier=ref.carrier,
             )
         )
-    directory = Path(assets_dir) if assets_dir is not None else get_robot_profile(robot_key).assets_dir
+    directory = Path(assets_dir) if assets_dir is not None else get_robot_model(robot_key).assets_dir
     if ft_sensor is not None:
         visual = _static_urdf_visual_mode(robot_key, urdf, ft_sensor)
         if locator is not None and not directory.is_absolute():

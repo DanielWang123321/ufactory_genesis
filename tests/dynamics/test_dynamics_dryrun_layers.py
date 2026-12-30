@@ -30,10 +30,10 @@ from ufactory.dynamics.analysis import build_dynamics_sample
 from ufactory.dynamics.poses import dynamics_default_configs
 from ufactory.dynamics.reference import load_reference_backend
 from ufactory.dynamics.report import GenesisDynamicsSample, SafePose
+from ufactory.robots.params import get_robot_params
 from ufactory.robots.paths import xarm6_1305_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile
 
-_RUNTIME = get_robot_runtime_profile("xarm6")
+_RUNTIME = get_robot_params("xarm6")
 _URDF = xarm6_1305_urdf()
 
 
@@ -72,7 +72,7 @@ def test_dryrun_layer_metrics_finite_real_urdf(pose_name, q, reference):
     sample = build_dynamics_sample(
         pose,
         gsample,
-        runtime_profile=_RUNTIME,
+        robot_params=_RUNTIME,
         reference=reference,
         tau_real=np.asarray(reference.gravity(q), dtype=np.float64),
     )
@@ -128,7 +128,7 @@ def test_armature_aligned_mass_subtracts_nonzero_armature(reference):
             vel_mag=0.0,
             armature=armature,
         ),
-        runtime_profile=_RUNTIME,
+        robot_params=_RUNTIME,
         reference=reference,
         tau_real=ref_g,
     )
@@ -146,7 +146,7 @@ def test_armature_aligned_mass_subtracts_nonzero_armature(reference):
             vel_mag=0.0,
             armature=None,
         ),
-        runtime_profile=_RUNTIME,
+        robot_params=_RUNTIME,
         reference=reference,
         tau_real=ref_g,
     )

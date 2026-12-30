@@ -27,7 +27,7 @@ from ufactory.cli.args import (
     add_viewer_arg,
     resolve_ip,
 )
-from ufactory.config.models import DYNAMICS_PROFILE_COMPENSATED, VALID_DYNAMICS_PROFILES
+from ufactory.config.models import DYNAMICS_MODE_COMPENSATED, VALID_DYNAMICS_MODES
 from ufactory.dynamics.analysis import (
     STATIC_LAYERS,
     StaticPoseAnalysis,
@@ -74,8 +74,8 @@ from ufactory.dynamics.report import (
     write_csv_report,
     write_jsonl_report,
 )
+from ufactory.robots.params import get_robot_params
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.types import FloatArray
 
 
@@ -114,7 +114,7 @@ def _display_float(value: object, width: int = 10, precision: int = 3) -> str:
 def print_compare_table(
     results: Sequence[DynamicsSample],
     *,
-    runtime_profile: Any | None = None,
+    robot_params: Any | None = None,
 ) -> None:
     print("\n--- Torque validation summary ---")
     print("torque_l2_err_nm = sqrt(sum((genesis_tau_nm - sdk_tau_mean_nm)^2))")
@@ -125,7 +125,7 @@ def print_compare_table(
     )
     print("-" * 96)
     for r in results:
-        summary = torque_summary(r, runtime_profile=runtime_profile)
+        summary = torque_summary(r, robot_params=robot_params)
         pose_name = r.pose
         print(
             f"{pose_name:<20} {r.ee_z_mm:8.1f} {summary['status']:<18} "
@@ -165,16 +165,14 @@ def print_compare_table(
             )
 
     failures = [
-        r
-        for r in results
-        if torque_summary(r, runtime_profile=runtime_profile)["status"] != ValidationStatus.PASS.value
+        r for r in results if torque_summary(r, robot_params=robot_params)["status"] != ValidationStatus.PASS.value
     ]
     if not failures:
         return
 
     print("\n--- Non-PASS pose details ---")
     for r in failures:
-        summary = torque_summary(r, runtime_profile=runtime_profile)
+        summary = torque_summary(r, robot_params=robot_params)
         pose_name = r.pose
         reason = summary["status_reason"] or "non-PASS"
         print(f"\n[{pose_name}] {summary['status']}: {reason}")
@@ -184,7 +182,7 @@ def print_compare_table(
             f"{'abs_limit_nm':>13} {'rel_limit':>9}"
         )
         print("-" * 104)
-        rows = joint_torque_rows(r, runtime_profile=runtime_profile)
+        rows = joint_torque_rows(r, robot_params=robot_params)
         printed = False
         for row in rows:
             if row["joint_status"] == "PASS" and summary["status"] in {
@@ -266,13 +264,13 @@ def _run_genesis_samples(
     dof_idx: Any,
     safe_poses: Sequence[SafePose],
     reference: Any,
-    runtime_profile: Any | None = None,
+    robot_params: Any | None = None,
 ) -> dict[str, Any]:
-    runtime = runtime_profile or get_robot_runtime_profile("xarm6")
+    runtime = robot_params or get_robot_params("xarm6")
     out: dict[str, Any] = {}
     print(f"  pd_hold_tau = PD hold torque ({_PD_HOLD_TORQUE_DEF})")
     for pose in safe_poses:
-        sample = genesis_pd_hold_torque_at_q(robot, scene, dof_idx, pose.q, runtime_profile=runtime)
+        sample = genesis_pd_hold_torque_at_q(robot, scene, dof_idx, pose.q, robot_params=runtime)
         out[pose.name] = sample
         status = "settled" if sample.settled else "NOT settled"
         sat = " SATURATED" if sample.saturated else ""
@@ -285,7 +283,7 @@ def _run_genesis_samples(
                     pose.name,
                     pose.q,
                     sample,
-                    runtime_profile=runtime,
+                    robot_params=runtime,
                     reference=reference,
                 )
                 parts = []
@@ -444,9 +442,9 @@ def build_hardware_check_parser() -> argparse.ArgumentParser:
     parser.add_argument("--poses", type=str, default=None, help="Comma-separated pose names to run")
     parser.add_argument("--require-reference", action="store_true", help="Fail if MuJoCo reference is unavailable")
     parser.add_argument(
-        "--dynamics-profile",
-        choices=VALID_DYNAMICS_PROFILES,
-        default=DYNAMICS_PROFILE_COMPENSATED,
+        "--dynamics-mode",
+        choices=VALID_DYNAMICS_MODES,
+        default=DYNAMICS_MODE_COMPENSATED,
         help="Arm joint dynamics profile: compensated (default) or raw (full dry friction)",
     )
     parser.add_argument(
@@ -549,7 +547,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
             allow_env=True,
             message="--ip or XARM_IP is required unless --dry-run",
         )
-    runtime = get_robot_runtime_profile(args.robot)
+    runtime = get_robot_params(args.robot)
     if mode == "hold-current-only":
         assert ip is not None
         return _run_hold_current_only(ip=ip, runtime=runtime)
@@ -613,7 +611,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         print(f"DynCl: {dyn_calib.source_path} (SN={dyn_calib.serial_number})")
     print(
         f"z_min: {args.z_min_mm:.1f} mm  speed: {speed_rad_s:.4f} rad/s  move_strategy: {args.move_strategy}  "
-        f"dynamics_profile: {args.dynamics_profile}  zero_joint_frictionloss: {args.zero_joint_frictionloss}"
+        f"dynamics_mode: {args.dynamics_mode}  zero_joint_frictionloss: {args.zero_joint_frictionloss}"
     )
 
     urdf_issues = validate_urdf_dynamics(urdf_path_str)
@@ -637,11 +635,11 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
     print("\n--- Building Genesis scene ---")
     with genesis_dynamics_scene(
         urdf_path_str,
-        runtime_profile=runtime,
+        robot_params=runtime,
         show_viewer=args.visual,
         backend=args.backend,
         zero_joint_frictionloss=args.zero_joint_frictionloss,
-        dynamics_profile=args.dynamics_profile,
+        dynamics_mode=args.dynamics_mode,
         dynamics_calibration=dyn_calib,
     ) as (scene, robot, ee_link, dof_idx):
         ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
@@ -682,7 +680,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         build_dynamics_sample(
                             pose,
                             genesis_data[pose.name],
-                            runtime_profile=runtime,
+                            robot_params=runtime,
                             reference_gravity_tau=ref_g,
                             reference=reference,
                             skip_reason="dry-run",
@@ -814,7 +812,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         hold_check = evaluate_pd_hold_check(
                             genesis_sample,
                             pose.q,
-                            runtime_profile=runtime,
+                            robot_params=runtime,
                             reference=reference,
                         )
                         if hold_check.block_hardware:
@@ -895,7 +893,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                         sample = build_dynamics_sample(
                             pose,
                             genesis_for_compare,
-                            runtime_profile=runtime,
+                            robot_params=runtime,
                             tau_real=real.tau,
                             tau_real_median=real.tau_median,
                             tau_real_std=real.tau_std,
@@ -997,7 +995,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
         run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
 
-    print_compare_table(results, runtime_profile=runtime)
+    print_compare_table(results, robot_params=runtime)
     _, strict_static_fail = print_static_layer_summary(results, strict_layers=strict_layers)
 
     stamp = now_stamp()
@@ -1007,12 +1005,12 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
         jsonl_report=args.jsonl_report,
         stamp=stamp,
     )
-    run_config.dynamics_profile = args.dynamics_profile
+    run_config.dynamics_mode = args.dynamics_mode
     run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
     run_config.path_checks = path_checks or None
-    write_csv_report(results, csv_path, runtime_profile=runtime)
-    write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=urdf_issues, runtime_profile=runtime)
-    plot_written = write_torque_plot(results, plot_path, runtime_profile=runtime)
+    write_csv_report(results, csv_path, robot_params=runtime)
+    write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=urdf_issues, robot_params=runtime)
+    plot_written = write_torque_plot(results, plot_path, robot_params=runtime)
     print(f"\nCSV report  : {csv_path}")
     print(f"JSONL report: {jsonl_path}")
     if plot_written:
@@ -1069,9 +1067,9 @@ def build_sim_check_parser() -> argparse.ArgumentParser:
     parser.add_argument("--random-count", type=int, default=100)
     parser.add_argument("--require-reference", action="store_true", help="Fail if MuJoCo reference is unavailable")
     parser.add_argument(
-        "--dynamics-profile",
-        choices=VALID_DYNAMICS_PROFILES,
-        default=DYNAMICS_PROFILE_COMPENSATED,
+        "--dynamics-mode",
+        choices=VALID_DYNAMICS_MODES,
+        default=DYNAMICS_MODE_COMPENSATED,
         help="Arm joint dynamics profile: compensated (default) or raw (full dry friction)",
     )
     parser.add_argument(
@@ -1109,7 +1107,7 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     # Simulation mode never inherits XARM_IP from the environment implicitly.
     ip = resolve_ip(args.ip, allow_env=False)
-    runtime = get_robot_runtime_profile(args.robot)
+    runtime = get_robot_params(args.robot)
     strict_layers = parse_strict_static_layers(args.strict_static_layers) if args.strict_static else frozenset()
     if args.z_min_mm is None:
         args.z_min_mm = runtime.dynamics.default_z_min_mm
@@ -1170,15 +1168,15 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
         mode="sim",
     )
     run_config.robot_sn = resolved_sn or run_config.robot_sn
-    run_config.dynamics_profile = args.dynamics_profile
+    run_config.dynamics_mode = args.dynamics_mode
     run_config.dynamics_calibration_path = dyn_calib.source_path if dyn_calib is not None else None
 
     with genesis_dynamics_scene(
         urdf_path_str,
-        runtime_profile=runtime,
+        robot_params=runtime,
         backend=args.backend,
         zero_joint_frictionloss=args.zero_joint_frictionloss,
-        dynamics_profile=args.dynamics_profile,
+        dynamics_mode=args.dynamics_mode,
         dynamics_calibration=dyn_calib,
     ) as (scene, robot, ee_link, dof_idx):
         ee_z_table = compute_ee_z_table_from_sim(robot, scene, ee_link, dof_idx, configs)
@@ -1188,13 +1186,13 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
 
         results: list[DynamicsSample] = []
         for pose in safe_poses:
-            gs_sample = genesis_pd_hold_torque_at_q(robot, scene, dof_idx, pose.q, runtime_profile=runtime)
+            gs_sample = genesis_pd_hold_torque_at_q(robot, scene, dof_idx, pose.q, robot_params=runtime)
             ref_g = reference.gravity(gs_sample.q_actual) if reference is not None else None
             results.append(
                 build_dynamics_sample(
                     pose,
                     gs_sample,
-                    runtime_profile=runtime,
+                    robot_params=runtime,
                     reference_gravity_tau=ref_g,
                     reference=reference,
                     skip_reason="sim-only",
@@ -1204,7 +1202,7 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
         run_config.joint_damping = read_joint_damping(robot, dof_idx).tolist()
         run_config.joint_frictionloss = read_joint_frictionloss(robot, dof_idx).tolist()
 
-    print_compare_table(results, runtime_profile=runtime)
+    print_compare_table(results, robot_params=runtime)
     _, strict_static_fail = print_static_layer_summary(results, strict_layers=strict_layers)
 
     csv_path, jsonl_path, plot_path = dynamics_report_paths(
@@ -1213,9 +1211,9 @@ def main_sim_check(argv: Sequence[str] | None = None) -> int:
         jsonl_report=args.jsonl_report,
         stamp=stamp,
     )
-    write_csv_report(results, csv_path, runtime_profile=runtime)
-    write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=issues, runtime_profile=runtime)
-    plot_written = write_torque_plot(results, plot_path, runtime_profile=runtime)
+    write_csv_report(results, csv_path, robot_params=runtime)
+    write_jsonl_report(results, jsonl_path, run_config=run_config, urdf_issues=issues, robot_params=runtime)
+    plot_written = write_torque_plot(results, plot_path, robot_params=runtime)
     n_bad = sum(1 for r in results if r.status in {ValidationStatus.NOT_SETTLED, ValidationStatus.SATURATED})
     print(f"Simulation samples: {len(results)}, unstable/saturated: {n_bad}")
     print(f"CSV report  : {csv_path}")
@@ -1343,7 +1341,7 @@ def main_sim_collision_check(argv: Sequence[str] | None = None) -> int:
     )
     assert ip is not None
 
-    runtime = get_robot_runtime_profile(args.robot)
+    runtime = get_robot_params(args.robot)
     speed_rad_s = (
         runtime.dynamics.default_move_speed_rad_s if args.joint_speed_rad_s is None else args.joint_speed_rad_s
     )

@@ -24,7 +24,7 @@ rotation_error_rad = quat_angle_rad
 quaternion_slerp = quat_slerp
 rotation_quaternion = rotation_to_quat_wxyz
 from ufactory.robots.assembly import compose_robot_urdf
-from ufactory.robots.runtime import RobotRuntimeProfile, get_robot_runtime_profile
+from ufactory.robots.params import RobotParams, get_robot_params
 from ufactory.simulation.bio_g2_adapter import origin_transform, quaternion_rotation
 from ufactory.simulation.bio_g2_model import GRASP_OFFSET_IN_BASE_LINK
 from ufactory.types import FloatArray
@@ -82,7 +82,7 @@ def pose_report(matrix: npt.NDArray[Any], frame: str) -> dict[str, Any]:
 class BioG2TaskFrames:
     """Flange/gripper/TCP transforms and runtime metadata for Bio G2 simulation."""
 
-    runtime: RobotRuntimeProfile
+    robot_params: RobotParams
     urdf_path: Path
     flange_to_gripper: FloatArray
     flange_to_tcp: FloatArray
@@ -95,7 +95,7 @@ class BioG2TaskFrames:
             if not isinstance(ft_sensor, str) or not ft_sensor.strip():
                 raise ValueError("ft_sensor must be a non-empty string or None")
             resolved_ft_sensor = ft_sensor.strip()
-        runtime = get_robot_runtime_profile(robot)
+        runtime = get_robot_params(robot)
         if runtime.model.robot_name not in SUPPORTED_ROBOTS:
             raise ValueError(f"Bio G2 simulation robot must be one of {SUPPORTED_ROBOTS}")
         path = Path(compose_robot_urdf(runtime.model.key, "bio_gripper_g2", ft_sensor=resolved_ft_sensor))
@@ -157,9 +157,9 @@ class BioG2TaskFrames:
 
     @property
     def ik_seed(self) -> FloatArray:
-        if self.runtime.model.robot_name == "xarm7":
+        if self.robot_params.model.robot_name == "xarm7":
             return np.array([0, 0, 0, 0.5, -math.pi, -0.5, math.pi])
-        return np.asarray(self.runtime.arm.default_qpos, dtype=np.float64)
+        return np.asarray(self.robot_params.arm.default_qpos, dtype=np.float64)
 
     def home_flange(self, base_xyz: Sequence[float] | npt.NDArray[Any] = (0, 0, 0)) -> FloatArray:
         grasp = np.eye(4, dtype=np.float64)

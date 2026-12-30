@@ -23,7 +23,7 @@ from ufactory.hardware.connection import (
     read_controller_settings,
 )
 from ufactory.hardware.xarm import MODE_POSITION
-from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
+from ufactory.robots.params import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 
 
 @pytest.fixture

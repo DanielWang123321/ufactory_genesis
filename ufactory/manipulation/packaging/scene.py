@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.manipulation.packaging.core import packaging_layout
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.simulation import (
@@ -120,8 +120,8 @@ def _base_xy_to_world(pos_xy: tuple[float, float]) -> tuple[float, float]:
     return ROBOT_XY[0] - float(pos_xy[1]), ROBOT_XY[1] + float(pos_xy[0])
 
 
-def make_layout(table_top_z: float = DEFAULT_TABLE_TOP_Z, runtime_config=None) -> PackagingSceneLayout:
-    config = runtime_config or load_runtime_config("xarm6", task="packaging_showcase")
+def make_layout(table_top_z: float = DEFAULT_TABLE_TOP_Z, robot_config=None) -> PackagingSceneLayout:
+    config = robot_config or load_robot_config("xarm6", task="packaging_showcase")
     core = packaging_layout(config)
     obj_xy = _base_xy_to_world(core.object_position_m[:2])
     box_xy = _base_xy_to_world(core.box_center_xy_m)
@@ -248,9 +248,9 @@ def build_packaging_scene(
     add_capture_camera: bool = False,
     capture_res: tuple[int, int] = (1280, 720),
     robot_urdf_path: str | None = None,
-    runtime_config=None,
+    robot_config=None,
 ):
-    config = runtime_config or load_runtime_config("xarm6", task="packaging_showcase")
+    config = robot_config or load_robot_config("xarm6", task="packaging_showcase")
     resolved_sim_dt = 1.0 / float(config.simulation.rate_hz) if sim_dt is None else float(sim_dt)
     layout = make_layout(table_top_z, config)
     substeps = int(config.simulation.substeps)

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.hardware.arm_driver import XArmDriver
 from ufactory.manipulation.commands import (
     ensure_cartesian_program_start as _ensure_cartesian_program_start,
@@ -191,7 +191,7 @@ def test_sdk_sim_feedback_prepositions_only_virtual_robot(monkeypatch):
         samples_count=2,
     )
     program = Program([segment], rate=50.0, robot_key="xarm6_1305")
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     arm = _FakeSdkSimArm(physical_start)
 
     feedback = _sdk_sim_feedback(arm, program, config, virtual_start)
@@ -230,7 +230,7 @@ def test_sdk_sim_feedback_disables_simulation_after_replay_failure(monkeypatch):
         _sdk_sim_feedback(
             arm,
             Program([segment], rate=50.0, robot_key="xarm6_1305"),
-            load_runtime_config("xarm6"),
+            load_robot_config("xarm6"),
             start,
         )
 
@@ -288,7 +288,7 @@ def test_sdk_sim_feedback_converts_movel_targets_to_tcp(monkeypatch, explicit_of
     arm = _FakeSdkSimArm(start, tcp_offset=G2_TCP_OFFSET)
     kwargs = {"tcp_offset": np.asarray(G2_TCP_OFFSET)} if explicit_offset else {}
 
-    _sdk_sim_feedback(arm, program, load_runtime_config("xarm6"), start, **kwargs)
+    _sdk_sim_feedback(arm, program, load_robot_config("xarm6"), start, **kwargs)
 
     cartesian = [call[1] for call in arm.calls if call[0] == "set_servo_cartesian"]
     assert cartesian
@@ -299,7 +299,7 @@ def test_sdk_sim_feedback_converts_movel_targets_to_tcp(monkeypatch, explicit_of
 
 
 def test_validate_robot_identity_refuses_another_six_axis_model():
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     arm = SimpleNamespace(axis=6, device_type=9, error_code=0)  # Lite6 controller
 
     with pytest.raises(RuntimeError, match="controller reports lite6"):
@@ -307,7 +307,7 @@ def test_validate_robot_identity_refuses_another_six_axis_model():
 
 
 def test_validate_robot_identity_accepts_matching_model():
-    config = load_runtime_config("lite6")
+    config = load_robot_config("lite6")
     arm = SimpleNamespace(axis=6, device_type=9, error_code=0)
 
     _validate_robot_identity(arm, config, "LI1006XXXXXXXX")
@@ -363,7 +363,7 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_preposition():
 def test_plan_preposition_program_servo_j_and_cartesian():
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     q_home = np.asarray([0.0, -0.5, 0.0, 0.0, 0.5, 0.0], dtype=np.float64)
     dummy_prog = Program([], rate=50.0, robot_key=cfg.robot.key)
     home_xyz = np.asarray([0.30, 0.00, 0.30], dtype=np.float64)
@@ -536,7 +536,7 @@ def test_sdk_sim_feedback_restores_approx_motion_and_reports_cleanup_failures(mo
         samples_count=1,
     )
     prog = Program([segment], rate=50.0, robot_key="xarm6_1305")
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
 
     # 1. Missing get/set_allow_approx_motion with allow_approx_motion=True fails closed
     with pytest.raises(RuntimeError, match="allow_approx_motion"):
@@ -620,7 +620,7 @@ def test_preposition_plan_propagates_effective_limits_to_preposition(
 ) -> None:
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 
-    cfg = load_runtime_config(
+    cfg = load_robot_config(
         "xarm6",
         overrides={
             "motion.joint_speed_rad_s": joint_speed,
@@ -685,7 +685,7 @@ def test_cartesian_7col_pose_matches_across_driver_and_sdk_sim(monkeypatch) -> N
     from ufactory.kinematics.tcp_offset import flange_target_to_tcp_pose
 
     monkeypatch.setattr("ufactory.manipulation.commands.time.sleep", lambda _s: None)
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     tcp_offset = np.asarray([0.0, 0.0, 173.5, 0.0, 0.0, 0.0], dtype=np.float64)
     # 90 deg yaw about gripper-down orientation as [x, y, z, w]
     rot_q = np.asarray([0.70710678, 0.70710678, 0.0, 0.0], dtype=np.float64)

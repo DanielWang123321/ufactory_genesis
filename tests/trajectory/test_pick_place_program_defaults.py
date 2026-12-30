@@ -12,7 +12,7 @@ from ufactory.cli.pick_place import (
     _home_xyz_m,
     _scene_layout_kwargs,
 )
-from ufactory.config import RepositoryAssetLocator, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_robot_config
 from ufactory.robots.assembly import resolve_robot_urdf
 
 
@@ -27,12 +27,12 @@ class _FakeKinematics:
 
 
 def _default_program(robot_key: str):
-    return _build_program(load_runtime_config(robot_key))
+    return _build_program(load_robot_config(robot_key))
 
 
 @pytest.mark.parametrize("robot_key", ["xarm5", "xarm6", "xarm7", "uf850"])
 def test_g2_pick_place_program_settles_after_grip_before_lift(robot_key: str):
-    config = load_runtime_config(robot_key)
+    config = load_robot_config(robot_key)
     program = _build_program(config)
     labels = [seg.label for seg in program.segments]
 
@@ -90,7 +90,7 @@ def test_lite6_pick_place_program_uses_fast_gripper_without_grip_settle():
 
 @pytest.mark.parametrize("robot_key", ["xarm6", "uf850", "lite6"])
 def test_default_pick_place_arm_segments_use_150mm_s_source_timing(robot_key: str):
-    config = load_runtime_config(robot_key)
+    config = load_robot_config(robot_key)
     program = _default_program(robot_key)
     max_speeds_mm_s: list[float] = []
     for seg in program.segments:
@@ -106,7 +106,7 @@ def test_default_pick_place_arm_segments_use_150mm_s_source_timing(robot_key: st
 
 
 def test_build_program_cartesian_starts_at_home_not_default_fk():
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     kinematics = _FakeKinematics()
     program = _build_program(config, kinematics)
     assert program.segments
@@ -124,7 +124,7 @@ def test_build_program_cartesian_starts_at_home_not_default_fk():
 
 
 def test_build_program_with_q_home_prepends_start_movej():
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     q_home = np.asarray(config.arm.default_qpos_rad, dtype=np.float64)
     program = _build_program(config, q_home=q_home)
     assert program.segments[0].kind == "movej"
@@ -135,7 +135,7 @@ def test_build_program_with_q_home_prepends_start_movej():
 
 
 def test_default_pick_place_layout_matches_reference_sequence():
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     params = config.task.parameters
     assert tuple(map(float, params["fixed_object_position_m"])) == pytest.approx((0.30, 0.00, 0.015))
     assert tuple(map(float, params["fixed_target_position_m"])) == pytest.approx((0.30, 0.30, 0.015))
@@ -158,7 +158,7 @@ def test_default_pick_place_layout_matches_reference_sequence():
     assert place_xyz[1] == pytest.approx(0.30, abs=1e-6)
     assert place_xyz[2] - descend_xyz[2] == pytest.approx(0.001, abs=1e-9)
 
-    zero_clearance_cfg = load_runtime_config(
+    zero_clearance_cfg = load_robot_config(
         "xarm6",
         overrides={"task.parameters.place_object_bottom_clearance_m": 0.0},
     )
@@ -176,7 +176,7 @@ def test_default_pick_place_program_trajectory_check_passes_servo_j():
     from ufactory.trajectory.ik import ArmIKContext, compile_cartesian_program_to_joint_stream, solve_arm_home_q
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     locator = RepositoryAssetLocator.discover()
     urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, locator=locator)
     passive = {config.gripper.drive_joint: config.gripper.open_drive}
@@ -240,7 +240,7 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
     from ufactory.trajectory.ik import solve_arm_home_q
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config(robot, gripper=gripper)
+    config = load_robot_config(robot, gripper=gripper)
     locator = RepositoryAssetLocator.discover()
     urdf = resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir, locator=locator)
     kinematics, collision = _backends(config, urdf, calibrated_g2=True)
@@ -271,7 +271,7 @@ def test_lite6_cartesian_trajectory_check_preserves_gripper_down_orientation():
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config("lite6")
+    config = load_robot_config("lite6")
     urdf = _resolve_model_urdf(config, None, None)
     kinematics, collision = _backends(config, urdf)
     program = _build_program(config, kinematics)
@@ -302,7 +302,7 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config("xarm7")
+    config = load_robot_config("xarm7")
     urdf = _resolve_model_urdf(config, None, None)
     kinematics, _collision = _backends(config, urdf)
     home = _home_xyz_m(config)
@@ -343,7 +343,7 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
     from ufactory.simulation import GenesisRuntimeManager
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
-    config = load_runtime_config(robot, gripper=gripper)
+    config = load_robot_config(robot, gripper=gripper)
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         ctx = _build_ik_scene(config, calibration=None, calibrated_g2=True)

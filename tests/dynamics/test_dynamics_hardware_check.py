@@ -12,8 +12,8 @@ import pytest
 from ufactory.cli.dynamics import run_sim_collision_chain
 from ufactory.dynamics.report import GenesisDynamicsSample, SafePose, read_report_records
 from ufactory.hardware.connection import RobotConnection
+from ufactory.robots.params import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 from ufactory.robots.paths import xarm6_1305_urdf
-from ufactory.robots.runtime import DEFAULT_DYNAMICS_MOVE_SPEED_RAD_S
 
 
 def test_real_robot_collect_hold_samples_uses_statistics():

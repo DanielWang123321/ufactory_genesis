@@ -32,7 +32,7 @@ def validate_linkage_contact_substeps(
     *,
     dt: float,
     substeps: int,
-    profile_name: str,
+    model_name: str,
     label: str,
     max_substep_dt_s: float = LINKAGE_MAX_RIGID_SUBSTEP_DT_S,
 ) -> float:
@@ -49,7 +49,7 @@ def validate_linkage_contact_substeps(
     if substep_dt > max_substep_dt_s + 1e-15:
         required_substeps = math.ceil(dt / max_substep_dt_s)
         raise ValueError(
-            f"The {profile_name} project policy requires a rigid substep no longer than "
+            f"The {model_name} project policy requires a rigid substep no longer than "
             f"{max_substep_dt_s * 1000.0:g} ms; dt={dt:g}s with substeps={normalized_substeps} "
             f"gives {substep_dt * 1000.0:g} ms. Use at least {required_substeps} substeps."
         )

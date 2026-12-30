@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from ufactory.cameras import project_points
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.simulation import (
     GenesisRuntimeManager,
@@ -28,7 +28,7 @@ def test_genesis_rasterizer_and_depth_camera_projection_alignment(ft_sensor: str
     gs = pytest.importorskip("genesis")
 
     urdf = compose_robot_urdf("xarm6", "gripper_g2", accessory="d435", ft_sensor=ft_sensor)
-    cfg = load_runtime_config("xarm6")
+    cfg = load_robot_config("xarm6")
     with GenesisRuntimeManager(cfg.simulation):
         scene = gs.Scene(
             show_viewer=False,

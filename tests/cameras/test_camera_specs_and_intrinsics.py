@@ -491,7 +491,7 @@ def test_hardware_camera_adapters_with_mocked_sdks(monkeypatch: pytest.MonkeyPat
 
     assert RealSenseCamera.list_devices()[0]["serial"] == "147122076712"
     with RealSenseCamera(serial="147122076712") as cam:
-        prof = cam.get_calibration_profile()
+        prof = cam.get_calibration()
         assert prof.camera_model == "d435"
         assert "depth_to_color" in prof.sensor_extrinsics
         frame = cam.read_frame(align_to_color=True)
@@ -575,14 +575,14 @@ def test_hardware_camera_adapters_with_mocked_sdks(monkeypatch: pytest.MonkeyPat
 
     assert OrbbecCamera.list_devices()[0]["serial"] == "CV2C861000RV"
     with OrbbecCamera(serial="CV2C861000RV") as ob_cam:
-        ob_prof = ob_cam.get_calibration_profile()
+        ob_prof = ob_cam.get_calibration()
         assert ob_prof.camera_model == "gemini_305"
         ob_frame = ob_cam.read_frame()
         assert ob_frame.depth_m is not None and float(ob_frame.depth_m[0, 0]) == pytest.approx(0.3, abs=1e-4)
         assert ob_frame.aligned_depth_m is not None and float(ob_frame.aligned_depth_m[0, 0]) == pytest.approx(
             0.3, abs=1e-4
         )
-        assert ob_cam.get_calibration_profile().depth_scale_m == pytest.approx(0.0001, abs=1e-9)
+        assert ob_cam.get_calibration().depth_scale_m == pytest.approx(0.0001, abs=1e-9)
 
     # 4. Mock pyzed.sl end-to-end.
     fake_zed_pkg: Any = types.ModuleType("pyzed")
@@ -637,7 +637,7 @@ def test_hardware_camera_adapters_with_mocked_sdks(monkeypatch: pytest.MonkeyPat
 
     assert ZedCamera.list_devices()[0]["serial"] == "42"
     with ZedCamera(serial=42) as z_cam:
-        z_prof = z_cam.get_calibration_profile()
+        z_prof = z_cam.get_calibration()
         assert z_prof.camera_model == "zed_x_nano"
         z_frame = z_cam.read_frame()
         assert z_frame.rgb.shape == (600, 960, 3)
@@ -989,7 +989,7 @@ def test_d405_and_orbbec_preserve_distinct_depth_intrinsics(
     monkeypatch.setitem(sys.modules, "pyrealsense2", fake_rs)
 
     with RealSenseCamera(serial="D405TEST001", color_res=color_res, depth_res=depth_res) as cam:
-        prof = cam.get_calibration_profile()
+        prof = cam.get_calibration()
         assert prof.camera_model == "d405"
         got_color = prof.stream_intrinsics("color")
         got_left = prof.stream_intrinsics("left")
@@ -1043,7 +1043,7 @@ def test_d405_and_orbbec_preserve_distinct_depth_intrinsics(
     monkeypatch.setitem(sys.modules, "pyorbbecsdk", fake_ob)
 
     with OrbbecCamera(serial="OBTEST001", color_res=color_res, depth_res=depth_res) as ob_cam:
-        ob_prof = ob_cam.get_calibration_profile()
+        ob_prof = ob_cam.get_calibration()
         got_c = ob_prof.stream_intrinsics("color")
         got_d = ob_prof.stream_intrinsics("depth")
         assert got_c is not None and got_c.res == color_res and got_c.fx == pytest.approx(color_f)
@@ -1081,9 +1081,9 @@ def test_orbbec_depth_scale_stability_across_scales_missing_frames_and_reopen(
         wait_for_frames=lambda _t: _make_frameset(1.0, raw_val=500),
         stop=lambda: None,
     )
-    before = ob_direct.get_calibration_profile()
+    before = ob_direct.get_calibration()
     frame = ob_direct.read_frame(align_to_color=False)
-    after = ob_direct.get_calibration_profile()
+    after = ob_direct.get_calibration()
     assert before.depth_scale_m == pytest.approx(0.001, abs=1e-9)
     assert after.depth_scale_m == pytest.approx(0.001, abs=1e-9)
     assert frame.depth_m is not None and float(frame.depth_m[0, 0]) == pytest.approx(0.5, abs=1e-6)
@@ -1099,7 +1099,7 @@ def test_orbbec_depth_scale_stability_across_scales_missing_frames_and_reopen(
         stop=lambda: None,
     )
     with pytest.raises(RuntimeError, match="depth scale is unknown"):
-        ob_missing.get_calibration_profile()
+        ob_missing.get_calibration()
     ob_missing.close()
 
     # 3. Reopening camera with a different scale resets prior scale cleanly via open()/close().
@@ -1139,8 +1139,8 @@ def test_orbbec_depth_scale_stability_across_scales_missing_frames_and_reopen(
 
     cam = OrbbecCamera(serial="OB-REOPEN")
     with cam:
-        assert cam.get_calibration_profile().depth_scale_m == pytest.approx(0.001, abs=1e-9)
+        assert cam.get_calibration().depth_scale_m == pytest.approx(0.001, abs=1e-9)
     assert cam._depth_scale is None
     active_scale[0] = 0.1
     with cam:
-        assert cam.get_calibration_profile().depth_scale_m == pytest.approx(0.0001, abs=1e-9)
+        assert cam.get_calibration().depth_scale_m == pytest.approx(0.0001, abs=1e-9)

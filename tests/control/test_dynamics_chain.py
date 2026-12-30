@@ -26,7 +26,7 @@ from ufactory.control.kinematics_chain import CalibratedKinematicsChain
 from ufactory.control.solvers import solve_exact_ik
 from ufactory.dynamics.calibration import DynamicsCalibration, JointDynamicsOverride
 from ufactory.robots import robot_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile
+from ufactory.robots.params import get_robot_params
 from ufactory.trajectory import bio_g2_replay as pick_place
 from ufactory.trajectory.profile import joint_lspb_trajectory
 
@@ -164,12 +164,12 @@ def test_mujoco_rnea_and_gravity_parity(robot_key: str) -> None:
     mujoco = pytest.importorskip("mujoco")
     from ufactory.dynamics.reference import MujocoReference
 
-    runtime = get_robot_runtime_profile(robot_key)
+    runtime = get_robot_params(robot_key)
     urdf_path = robot_urdf(robot_key)
     chain_dyn = load_dynamics_chain(
         urdf_path,
         CalibratedKinematicsChain.from_robot(robot_key),
-        dynamics_profile="raw",
+        dynamics_mode="raw",
     )
 
     ref = MujocoReference(urdf_path)
@@ -414,7 +414,7 @@ def test_calibrated_dynamics_and_no_dynamics_fallback() -> None:
     dyn_cal = load_dynamics_chain(
         robot_urdf("xarm6_1305"),
         chain,
-        dynamics_profile="raw",
+        dynamics_mode="raw",
         dynamics_calibration=cal,
     )
     np.testing.assert_allclose(dyn_cal.armature, 0.2)
@@ -423,7 +423,7 @@ def test_calibrated_dynamics_and_no_dynamics_fallback() -> None:
     dyn_comp = load_dynamics_chain(
         robot_urdf("xarm6_1305"),
         chain,
-        dynamics_profile="compensated",
+        dynamics_mode="compensated",
         dynamics_calibration=cal,
     )
     np.testing.assert_allclose(dyn_comp.frictionloss, 0.0)

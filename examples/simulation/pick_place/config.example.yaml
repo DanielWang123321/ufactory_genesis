@@ -1,6 +1,6 @@
 format_version: 1
 # Optional strict configuration override used with --config. Core defaults remain under
-# assets/configs/runtime and omitted fields inherit from those defaults.
+# assets/configs and omitted fields inherit from those defaults.
 # This example slows Cartesian motion below the defaults (0.15 m/s, 0.8 m/s^2).
 # --config is merged last for every robot, so these values also replace
 # per-robot tuning (Lite6 pick-place defaults to 0.12 m/s).

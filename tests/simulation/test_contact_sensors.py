@@ -478,13 +478,13 @@ def test_contact_force_sensors_match_raw_contacts_and_filter_table_gpu() -> None
     torch = pytest.importorskip("torch")
     from genesis.utils.geom import transform_by_quat
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.robots.paths import robot_urdf
     from ufactory.simulation import GenesisRuntimeManager, configure_g2_mimic_constraints, make_rigid_options
     from ufactory.simulation.g2_adapter import configure_g2_drive
 
     n_envs = 4
-    with GenesisRuntimeManager(load_runtime_config("xarm6").simulation):
+    with GenesisRuntimeManager(load_robot_config("xarm6").simulation):
         assert str(gs.device).startswith("cuda")
         scene = gs.Scene(
             sim_options=gs.options.SimOptions(dt=0.02, substeps=32),
@@ -607,13 +607,13 @@ def test_contact_force_sensor_delay_partial_reset_prevents_leak_gpu() -> None:
     gs = pytest.importorskip("genesis")
     torch = pytest.importorskip("torch")
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.robots.paths import robot_urdf
     from ufactory.simulation import GenesisRuntimeManager, configure_g2_mimic_constraints, make_rigid_options
     from ufactory.simulation.g2_adapter import configure_g2_drive
 
     n_envs = 2
-    with GenesisRuntimeManager(load_runtime_config("xarm6").simulation):
+    with GenesisRuntimeManager(load_robot_config("xarm6").simulation):
         scene = gs.Scene(
             sim_options=gs.options.SimOptions(dt=0.02, substeps=32),
             rigid_options=make_rigid_options(
@@ -681,10 +681,10 @@ def test_contact_force_sensor_random_walk_partial_reset_gpu() -> None:
     gs = pytest.importorskip("genesis")
     torch = pytest.importorskip("torch")
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.simulation import GenesisRuntimeManager
 
-    with GenesisRuntimeManager(load_runtime_config("xarm6").simulation):
+    with GenesisRuntimeManager(load_robot_config("xarm6").simulation):
         scene = gs.Scene(
             show_viewer=False,
             sim_options=gs.options.SimOptions(dt=0.02, gravity=(0, 0, 0)),
@@ -765,11 +765,11 @@ def test_bio_g2_mixed_filter_excludes_link_base_only_gpu() -> None:
     gs = pytest.importorskip("genesis")
     torch = pytest.importorskip("torch")
 
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.robots.assembly import compose_robot_urdf
     from ufactory.simulation import GenesisRuntimeManager
 
-    with GenesisRuntimeManager(load_runtime_config("xarm6").simulation):
+    with GenesisRuntimeManager(load_robot_config("xarm6").simulation):
         scene = gs.Scene(show_viewer=False)
         scene.add_entity(gs.morphs.Plane())
         table = scene.add_entity(gs.morphs.Box(size=(0.65, 0.70, 0.75), pos=(0.25, 0.0, 0.375), fixed=True))

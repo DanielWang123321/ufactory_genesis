@@ -19,7 +19,7 @@ mujoco = pytest.importorskip("mujoco")
 from _urdf_mimic import resolve_urdf_mimic_qpos  # noqa: E402
 
 from ufactory.robots.assembly import accessories, compose_robot_urdf  # noqa: E402
-from ufactory.robots.registry import get_robot_profile  # noqa: E402
+from ufactory.robots.registry import get_robot_model  # noqa: E402
 from ufactory.safety.adapters.mujoco import urdf_subtree_links  # noqa: E402
 
 # One robot per tool flange: parts and their mounts are shared by every robot on the same flange.
@@ -85,7 +85,7 @@ EXPECTED_CLOSED_SAMPLES: dict[str, list[int]] = {
 def _combinations() -> list[tuple[str, str | None, str | None]]:
     combos = []
     for robot in FLANGE_ROBOTS:
-        profile = get_robot_profile(robot)
+        profile = get_robot_model(robot)
         for end_effector in (None, *(e for e in END_EFFECTORS if profile.supports(e))):
             for accessory in (None, *accessories()):
                 if end_effector is None and accessory is None:
@@ -100,7 +100,7 @@ def _sweep(
     robot: str, end_effector: str | None, accessory: str | None
 ) -> tuple[dict[frozenset[str], list[int]], int, dict[frozenset[str], float], list[int]]:
     """Check every non-adjacent link pair in the flange subtree with ``fusestatic=False`` and ``mj_geomDistance``."""
-    profile = get_robot_profile(robot)
+    profile = get_robot_model(robot)
     urdf = Path(compose_robot_urdf(robot, end_effector, accessory=accessory, visual="stl"))
     root = ET.parse(urdf).getroot()
     arm_joints = tuple(f"joint{i}" for i in range(1, profile.dof + 1))

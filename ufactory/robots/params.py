@@ -1,14 +1,14 @@
-"""Typed runtime parameters for supported UFACTORY robot profiles."""
+"""Typed parameters for supported UFACTORY robot models."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import lru_cache
 
 from ufactory.config.models import (
-    DYNAMICS_PROFILE_COMPENSATED,
+    DYNAMICS_MODE_COMPENSATED,
     ArmDynamicsSpec,
     JointDynamicsValues,
 )
@@ -17,7 +17,7 @@ from ufactory.robots.capabilities import (
     find_end_effector_capability,
     get_end_effector_capability,
 )
-from ufactory.robots.registry import RobotModelSpec, get_robot_profile, joint_names
+from ufactory.robots.registry import RobotModelSpec, get_robot_model, joint_names
 
 FloatTuple = tuple[float, ...]
 NamedPoseTuple = tuple[tuple[str, FloatTuple], ...]
@@ -39,14 +39,14 @@ class ArmControlParams:
     force_lower: FloatTuple
     force_upper: FloatTuple
     effort_limits: FloatTuple
-    dynamics_profile: str = DYNAMICS_PROFILE_COMPENSATED
+    dynamics_mode: str = DYNAMICS_MODE_COMPENSATED
     dynamics: ArmDynamicsSpec | None = None
 
-    def resolve_joint_dynamics(self, profile_name: str | None = None) -> JointDynamicsValues | None:
+    def resolve_joint_dynamics(self, mode_name: str | None = None) -> JointDynamicsValues | None:
         if self.dynamics is None:
             return None
-        chosen = self.dynamics_profile if profile_name is None else str(profile_name)
-        return self.dynamics.profile(chosen)
+        chosen = self.dynamics_mode if mode_name is None else str(mode_name)
+        return self.dynamics.mode(chosen)
 
 
 @dataclass(frozen=True)
@@ -109,22 +109,13 @@ class GripperControlParams:
 
 
 @dataclass(frozen=True)
-class TaskProfile:
-    """Task-level defaults and capability flags."""
-
-    pick_place_supported: bool = False
-    showcase_supported: bool = False
-
-
-@dataclass(frozen=True)
-class RobotRuntimeProfile:
-    """Resolved profile plus runtime parameters used by examples and validators."""
+class RobotParams:
+    """Resolved model plus control/dynamics parameters used by examples and validators."""
 
     model: RobotModelSpec
     arm: ArmControlParams
     dynamics: DynamicsValidationParams
     gripper: GripperControlParams | None = None
-    task: TaskProfile = field(default_factory=TaskProfile)
 
 
 ABS_ERR_FRACTION = 0.10
@@ -134,10 +125,10 @@ _HARDWARE_DYNAMICS_KEYS = frozenset({"xarm5_1305", "xarm6_1305", "uf850", "lite6
 
 @lru_cache(maxsize=32)
 def _gripper_control_params_cached(canonical: str) -> GripperControlParams:
-    from ufactory.config.loader import load_gripper_profile_defaults
+    from ufactory.config.loader import load_gripper_defaults
 
     cap = get_end_effector_capability(canonical)
-    profile = load_gripper_profile_defaults(cap.name)
+    profile = load_gripper_defaults(cap.name)
     # Match canonical family key used across scene/executor paths (e.g. ``bio_gripper_g2`` vs adapter ``bio_g2``).
     family = cap.adapter_key if cap.is_base_default_adapter else cap.name
     return GripperControlParams(
@@ -212,7 +203,7 @@ def _arm_params(profile: RobotModelSpec) -> ArmControlParams:
         force_lower=arm_cfg.force_lower_nm,
         force_upper=arm_cfg.force_upper_nm,
         effort_limits=arm_cfg.effort_limits_nm,
-        dynamics_profile=arm_cfg.dynamics_profile,
+        dynamics_mode=arm_cfg.dynamics_mode,
         dynamics=arm_cfg.dynamics,
     )
 
@@ -239,18 +230,6 @@ def _dynamics_params(profile: RobotModelSpec, arm: ArmControlParams) -> Dynamics
     )
 
 
-def _task_profile(profile: RobotModelSpec) -> TaskProfile:
-    return TaskProfile(
-        pick_place_supported=any(
-            "pick_place" in cap.tasks and profile.supports(name) for name, cap in END_EFFECTOR_CAPABILITIES.items()
-        ),
-        showcase_supported=any(
-            "packaging_showcase" in cap.tasks and profile.supports(name)
-            for name, cap in END_EFFECTOR_CAPABILITIES.items()
-        ),
-    )
-
-
 def _gripper_params_for(profile: RobotModelSpec, *, gripper: str | None = None) -> GripperControlParams | None:
     choice = None if gripper in (None, "default") else str(gripper)
     if choice == "bare":
@@ -268,17 +247,16 @@ def _gripper_params_for(profile: RobotModelSpec, *, gripper: str | None = None) 
     return get_gripper_control_params(matched_cap.name)
 
 
-def _build_runtime_profile(profile: RobotModelSpec, *, gripper: str | None = None) -> RobotRuntimeProfile:
+def _build_robot_params(profile: RobotModelSpec, *, gripper: str | None = None) -> RobotParams:
     arm = _arm_params(profile)
-    return RobotRuntimeProfile(
+    return RobotParams(
         model=profile,
         arm=arm,
         dynamics=_dynamics_params(profile, arm),
         gripper=_gripper_params_for(profile, gripper=gripper),
-        task=_task_profile(profile),
     )
 
 
-def get_robot_runtime_profile(robot_key: str, *, gripper: str | None = None) -> RobotRuntimeProfile:
+def get_robot_params(robot_key: str, *, gripper: str | None = None) -> RobotParams:
     """Resolve a robot key or alias to typed runtime parameters."""
-    return _build_runtime_profile(get_robot_profile(robot_key), gripper=gripper)
+    return _build_robot_params(get_robot_model(robot_key), gripper=gripper)

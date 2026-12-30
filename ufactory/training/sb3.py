@@ -582,9 +582,9 @@ def validate_and_load_sb3_checkpoint(
     device: Any = "cpu",
     expected_task: str | None = None,
     expected_robot_key: str | None = None,
-    expected_runtime_env: Mapping[str, Any] | None = None,
+    expected_env: Mapping[str, Any] | None = None,
     expected_action_contract: str | None = None,
-    runtime_env_keys: Sequence[str] | None = None,
+    env_keys: Sequence[str] | None = None,
     task_validator: Callable[[Mapping[str, Any], CheckpointMeta], None] | None = None,
 ) -> tuple[BaseAlgorithm, dict[str, Any] | None, dict[str, Any], CheckpointMeta]:
     """Validate metadata, config, and contract rules strictly BEFORE loading SB3 weights."""
@@ -596,10 +596,10 @@ def validate_and_load_sb3_checkpoint(
         meta_path,
         expected_task=expected_task,
         expected_robot_key=expected_robot_key,
-        expected_runtime_env=expected_runtime_env,
+        expected_env=expected_env,
         expected_framework="sb3",
         expected_action_contract=expected_action_contract,
-        runtime_env_keys=runtime_env_keys,
+        env_keys=env_keys,
         task_validator=task_validator,
     )
     meta_algo = meta.algorithm.strip().upper() if isinstance(meta.algorithm, str) and meta.algorithm.strip() else None

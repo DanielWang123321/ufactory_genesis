@@ -336,7 +336,7 @@ def _prepare_and_execute_real(
                     serial_number=serial,
                 ),
                 confirm_real=True,
-                runtime_monitor=lambda q, stage: checker.runtime_monitor(
+                check_tracking_step=lambda q, stage: checker.check_tracking_step(
                     q,
                     stage,
                     gripper_drive=current_drive[0],

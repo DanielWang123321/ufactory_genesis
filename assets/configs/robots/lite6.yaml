@@ -17,10 +17,10 @@ arm:
   force_lower_nm: [-81.6, -81.6, -30.6, -1.364505, -3.274812, -1.364505]
   force_upper_nm: [81.6, 81.6, 30.6, 1.364505, 3.274812, 1.364505]
   effort_limits_nm: [81.6, 81.6, 30.6, 1.364505, 3.274812, 1.364505]
-  dynamics_profile: compensated
+  dynamics_mode: compensated
   dynamics:
     kt_output_nm_per_a: [6.12, 6.12, 6.78165, 0.67, 1.608, 0.67]
-    profiles:
+    modes:
       compensated:
         armature: [0.17, 0.048, 0.111, 0.002, 0.001, 0.001]
         damping: [1.8, 1.79, 1.7, 0.002, 0.01, 0.002]

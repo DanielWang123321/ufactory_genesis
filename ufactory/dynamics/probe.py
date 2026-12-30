@@ -21,7 +21,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ufactory.dynamics.calibration import DynamicsCalibration, apply_arm_joint_dynamics
-from ufactory.dynamics.poses import xarm6_runtime
+from ufactory.dynamics.poses import xarm6_params
 from ufactory.dynamics.report import (
     POS_ERR_TOL,
     SATURATION_MARGIN,
@@ -30,12 +30,12 @@ from ufactory.dynamics.report import (
     SIM_SUBSTEPS,
     VEL_TOL,
     GenesisDynamicsSample,
-    effort_limits_for_runtime,
+    effort_limits_for_robot,
 )
 from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
 if TYPE_CHECKING:
-    from ufactory.robots.runtime import RobotRuntimeProfile
+    from ufactory.robots.params import RobotParams
 
 
 def _to_np(tensor_or_array) -> np.ndarray:
@@ -57,21 +57,21 @@ def resolve_entity_name(entity, requested_name: str, kind: str) -> str:
 def build_genesis_scene(
     urdf_path: str,
     *,
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
     show_viewer: bool = False,
     sim_dt: float = SIM_DT,
     sim_substeps: int = SIM_SUBSTEPS,
     backend: str = "gpu",
     zero_joint_frictionloss: bool = False,
     default_armature: float | None = None,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     dynamics_calibration: DynamicsCalibration | None = None,
 ):
     """Create a minimal fixed-base Genesis scene for dynamics checks under caller's runtime.
 
     Joint ``armature``, ``damping`` and ``frictionloss`` are applied from the
-    model-level ``dynamics_profile`` (``compensated`` by default, or ``raw``)
-    in ``assets/configs/runtime/robots/*.yaml`` plus optional per-unit
+    model-level ``dynamics_mode`` (``compensated`` by default, or ``raw``)
+    in ``assets/configs/robots/*.yaml`` plus optional per-unit
     ``dynamics_calibration``. Pass an explicit scalar ``default_armature``
     only for diagnostic overrides.
     """
@@ -79,7 +79,7 @@ def build_genesis_scene(
     GenesisRuntimeManager.active()
     import genesis as gs
 
-    runtime = runtime_profile or xarm6_runtime()
+    runtime = robot_params or xarm6_params()
     scene = gs.Scene(
         viewer_options=gs.options.ViewerOptions(
             camera_pos=(1.5, -1.5, 1.5),
@@ -114,7 +114,7 @@ def build_genesis_scene(
         robot,
         dof_idx,
         runtime,
-        dynamics_profile=dynamics_profile,
+        dynamics_mode=dynamics_mode,
         dynamics_calibration=dynamics_calibration,
         zero_joint_frictionloss=zero_joint_frictionloss,
     )
@@ -127,28 +127,28 @@ def build_genesis_scene(
 def genesis_dynamics_scene(
     urdf_path: str,
     *,
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
     show_viewer: bool = False,
     sim_dt: float = SIM_DT,
     sim_substeps: int = SIM_SUBSTEPS,
     backend: str = "gpu",
     zero_joint_frictionloss: bool = False,
     default_armature: float | None = None,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
     dynamics_calibration: DynamicsCalibration | None = None,
 ) -> Iterator[tuple[Any, Any, Any, list[int]]]:
     """Own ``GenesisRuntimeManager`` for the lifetime of a dynamics scene."""
     with GenesisRuntimeManager.for_backend(backend, show_viewer=show_viewer):
         yield build_genesis_scene(
             urdf_path,
-            runtime_profile=runtime_profile,
+            robot_params=robot_params,
             show_viewer=show_viewer,
             sim_dt=sim_dt,
             sim_substeps=sim_substeps,
             backend=backend,
             zero_joint_frictionloss=zero_joint_frictionloss,
             default_armature=default_armature,
-            dynamics_profile=dynamics_profile,
+            dynamics_mode=dynamics_mode,
             dynamics_calibration=dynamics_calibration,
         )
 
@@ -212,10 +212,10 @@ def capture_self_contacts(robot, *, min_force_n: float = 1e-6) -> list[dict[str,
 def set_pd_gains(
     robot,
     dof_idx: Sequence[int],
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
 ) -> None:
     """Apply profile-specific arm PD gains and force limits."""
-    runtime = runtime_profile or xarm6_runtime()
+    runtime = robot_params or xarm6_params()
     robot.set_dofs_kp(np.asarray(runtime.arm.kp, dtype=np.float32), dof_idx)
     robot.set_dofs_kv(np.asarray(runtime.arm.kv, dtype=np.float32), dof_idx)
     robot.set_dofs_force_range(
@@ -231,7 +231,7 @@ def genesis_pd_hold_torque_at_q(
     dof_idx: Sequence[int],
     target_q: np.ndarray,
     *,
-    runtime_profile: RobotRuntimeProfile | None = None,
+    robot_params: RobotParams | None = None,
     settle_steps: int = SETTLE_STEPS,
     pos_tol: float = POS_ERR_TOL,
     vel_tol: float = VEL_TOL,
@@ -250,7 +250,7 @@ def genesis_pd_hold_torque_at_q(
     an extra backend call and is only needed for diagnosing simulation-side torque
     anomalies (not part of L1/L2/L3 validation layers).
     """
-    runtime = runtime_profile or xarm6_runtime()
+    runtime = robot_params or xarm6_params()
     set_pd_gains(robot, dof_idx, runtime)
     target = np.asarray(target_q, dtype=np.float32)
     if snap_home_first:
@@ -285,7 +285,7 @@ def genesis_pd_hold_torque_at_q(
     pos_err = float(np.abs(qpos - target).max())
     vel_mag = float(np.abs(qvel).max())
     settled = pos_err <= pos_tol and vel_mag <= vel_tol
-    limits = effort_limits if effort_limits is not None else effort_limits_for_runtime(runtime)
+    limits = effort_limits if effort_limits is not None else effort_limits_for_robot(runtime)
     saturated = bool(np.any(np.abs(pd_hold_tau) >= np.asarray(limits, dtype=np.float64) * SATURATION_MARGIN))
     self_contacts = capture_self_contacts(robot) if capture_contacts else None
     return GenesisDynamicsSample(

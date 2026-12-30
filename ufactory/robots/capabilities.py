@@ -48,7 +48,7 @@ class DemoTuningSpec:
     """Policy metadata for interactive gripper demo flags shared by view_robot and view_tool.
 
     Physical jaw position bounds (``closed_gap_m`` / ``open_gap_m``) live in each
-    end effector's runtime YAML (``assets/configs/runtime/grippers/<name>.yaml``)
+    end effector's runtime YAML (``assets/configs/grippers/<name>.yaml``)
     and are resolved lazily by :mod:`ufactory.visualization.demo_settings`.
     """
 
@@ -112,7 +112,7 @@ _G2_CAPABILITY = EndEffectorCapability(
     adapter_key="g2",
     aliases=("g2",),
     legacy_visual_flag="with_gripper_g2",
-    config_yaml="assets/configs/runtime/grippers/gripper_g2.yaml",
+    config_yaml="assets/configs/grippers/gripper_g2.yaml",
     is_base_default_adapter=True,
     actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
@@ -133,7 +133,7 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     adapter_key="bio_g2",
     aliases=("bio_g2",),
     legacy_visual_flag="with_bio_gripper_g2",
-    config_yaml="assets/configs/runtime/grippers/bio_gripper_g2.yaml",
+    config_yaml="assets/configs/grippers/bio_gripper_g2.yaml",
     tool_tip_link="bio_gripper_g2_tcp_link",
     actuation_kind=GripperActuationKind.LEAD_SCREW_PARALLEL,
     default_sim_executor="servo_cartesian",
@@ -157,7 +157,7 @@ _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
     display_name="Robotiq 2F-85",
     adapter_key="robotiq_2f_85",
     legacy_visual_flag="with_robotiq_2f_85",
-    config_yaml="assets/configs/runtime/grippers/robotiq_2f_85.yaml",
+    config_yaml="assets/configs/grippers/robotiq_2f_85.yaml",
     actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
     sim_section="robotiq",
@@ -179,7 +179,7 @@ _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
     display_name="Robotiq 2F-140",
     adapter_key="robotiq_2f_140",
     legacy_visual_flag="with_robotiq_2f_140",
-    config_yaml="assets/configs/runtime/grippers/robotiq_2f_140.yaml",
+    config_yaml="assets/configs/grippers/robotiq_2f_140.yaml",
     actuation_kind=GripperActuationKind.LINKAGE_SERVO,
     simulation_override=SimulationPhysicsOverride(G2_CONSTRAINT_TIME_CONSTANT_S, G2_NOSLIP_ITERATIONS),
     sim_section="robotiq",
@@ -201,7 +201,7 @@ _VACUUM_CAPABILITY = EndEffectorCapability(
     display_name="Vacuum Gripper",
     adapter_key="vacuum_gripper",
     legacy_visual_flag="with_vacuum_gripper",
-    config_yaml="assets/configs/runtime/grippers/vacuum_gripper.yaml",
+    config_yaml="assets/configs/grippers/vacuum_gripper.yaml",
     tool_tip_link="vacuum_tcp",
     actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,
     zero_dof=True,
@@ -216,7 +216,7 @@ _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
     adapter_key="lite6",
     aliases=("lite6",),
     legacy_visual_flag="with_lite6_gripper",
-    config_yaml="assets/configs/runtime/grippers/lite6_gripper.yaml",
+    config_yaml="assets/configs/grippers/lite6_gripper.yaml",
     is_base_default_adapter=True,
     actuation_kind=GripperActuationKind.PNEUMATIC_BINARY,
     supports_viewer_demo=True,
@@ -231,7 +231,7 @@ _LITE6_VACUUM_CAPABILITY = EndEffectorCapability(
     display_name="Lite6 Vacuum Gripper",
     adapter_key="lite6_vacuum_gripper",
     legacy_visual_flag="with_lite6_vacuum_gripper",
-    config_yaml="assets/configs/runtime/grippers/lite6_vacuum_gripper.yaml",
+    config_yaml="assets/configs/grippers/lite6_vacuum_gripper.yaml",
     tool_tip_link="link_tcp",
     actuation_kind=GripperActuationKind.PNEUMATIC_SUCTION,
     zero_dof=True,
@@ -363,10 +363,10 @@ def tool_tip_link_for_gripper(name: str | None) -> str | None:
 def supported_robot_names_for_end_effector(name: str, *, root: Path | None = None) -> tuple[str, ...]:
     """Resolve compatible short robot names in display order from ``assets/urdf/assembly.yaml``."""
     from ufactory.robots.assembly import get_end_effector
-    from ufactory.robots.registry import get_robot_profile
+    from ufactory.robots.registry import get_robot_model
 
     ee = get_end_effector(resolve_end_effector_name(name), root)
-    names = {get_robot_profile(key).robot_name for key in ee.robots}
+    names = {get_robot_model(key).robot_name for key in ee.robots}
     ordered = [r for r in ROBOT_DISPLAY_ORDER if r in names]
     ordered.extend(sorted(names - set(ordered)))
     return tuple(ordered)
@@ -389,9 +389,9 @@ def gripper_mode_error(task: str, robot: str, gripper: str | None, mode: str) ->
     cap = find_end_effector_capability(gripper)
     if cap is None:
         return None
-    from ufactory.robots.registry import get_robot_profile
+    from ufactory.robots.registry import get_robot_model
 
-    robot_name = str(get_robot_profile(robot).robot_name)
+    robot_name = str(get_robot_model(robot).robot_name)
     if cap.zero_dof and "sim" not in cap.supported_modes:
         supported_robots = supported_robot_names_for_end_effector(cap.name)
         if robot_name not in supported_robots:
@@ -439,9 +439,9 @@ def validate_carrier_combination(
         raise ValueError(
             f"carrier {carrier!r} is reserved in configuration but assets/controller support are not yet enabled"
         )
-    from ufactory.robots.registry import get_profile_key_for_robot_name
+    from ufactory.robots.registry import resolve_robot_key
 
-    canonical = get_profile_key_for_robot_name(robot_key)
+    canonical = resolve_robot_key(robot_key)
     if canonical not in spec.supported_robots:
         raise ValueError(
             f"carrier {carrier!r} is not supported on {canonical}; supported robots: {list(spec.supported_robots)}"
@@ -456,7 +456,7 @@ def render_robot_capability_table(lang: str = "en", *, root: Path | None = None)
     if lang not in {"en", "zh"}:
         raise ValueError(f"unsupported table language: {lang!r}")
     from ufactory.robots.assembly import supported_end_effectors, supports_accessory
-    from ufactory.robots.registry import get_robot_profile
+    from ufactory.robots.registry import get_robot_model
 
     sep = ", " if lang == "en" else "、"
     if lang == "en":
@@ -470,7 +470,7 @@ def render_robot_capability_table(lang: str = "en", *, root: Path | None = None)
             "|---|---|---|---|---|",
         ]
     for robot_name in ROBOT_DISPLAY_ORDER:
-        profile = get_robot_profile(robot_name)
+        profile = get_robot_model(robot_name)
         supported_set = set(supported_end_effectors(profile.key, root=root))
         ees = [name for name in END_EFFECTOR_CAPABILITIES if name in supported_set]
         ee_text = sep.join(END_EFFECTOR_CAPABILITIES[ee].display_name for ee in ees)

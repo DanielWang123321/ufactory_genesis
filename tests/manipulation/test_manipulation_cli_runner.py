@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from ufactory.cli import packaging, pick_place
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 from ufactory.manipulation import task_runner
 from ufactory.manipulation.commands import build_arm_controller
@@ -57,7 +57,7 @@ def _build_mini_program(
         linear_speed_m_s=config.motion.cartesian_speed_m_s,
         linear_acc_m_s2=config.motion.cartesian_acceleration_m_s2,
         z_min_m=config.safety.z_min_m,
-        runtime_config=config,
+        robot_config=config,
     )
     waypoints: list[Any] = [
         CartesianWaypoint(home_xyz + np.array([0.0, 0.0, -0.004]), label="home->pregrasp"),
@@ -102,9 +102,7 @@ def _prepare_cli_env(
         prog_attr = "_build_program" if cli_name == "pick_place" else "build_packaging_program"
         monkeypatch.setattr(module, prog_attr, _build_mini_program)
     config = (
-        load_runtime_config(robot)
-        if cli_name == "pick_place"
-        else load_runtime_config(robot, task="packaging_showcase")
+        load_robot_config(robot) if cli_name == "pick_place" else load_robot_config(robot, task="packaging_showcase")
     )
     urdf = Path(resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir))
     arm_ctrl = build_arm_controller(config, urdf)
@@ -750,7 +748,7 @@ def test_workflow_servo_j_preposition_drift_blocks_preposition_and_updates_repor
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
     monkeypatch.setattr("ufactory.hardware.arm_driver.time.monotonic_ns", _FastStepClock().monotonic_ns)
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     urdf = Path(resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir))
     q_home = np.zeros(6, dtype=np.float64)
     q_samples = np.stack([q_home + (idx + 1) * 0.0005 for idx in range(3)])

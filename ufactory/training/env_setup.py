@@ -23,7 +23,7 @@ TRAINING_CACHE_ENV_VARS = (
 )
 
 
-def configure_runtime(
+def setup_training_env(
     cache_root: Path, *, project_root: Path, viewer: bool = False, viewer_platform: str | None = None
 ) -> None:
     """Keep generated caches in the checkout; configure GLX before its imports."""
@@ -51,7 +51,7 @@ SB3_VERSION_SPEC = ">=2.4,<3"
 GYMNASIUM_VERSION_SPEC = ">=1.0,<2"
 
 
-def require_rsl_runtime(policy: str) -> None:
+def check_rsl_rl_installed(policy: str) -> None:
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 
@@ -70,7 +70,7 @@ def require_rsl_runtime(policy: str) -> None:
     )
 
 
-def require_sb3_runtime(policy: str) -> None:
+def check_sb3_installed(policy: str) -> None:
     from packaging.specifiers import SpecifierSet
     from packaging.version import Version
 

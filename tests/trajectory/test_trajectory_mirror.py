@@ -15,8 +15,8 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-from ufactory.config import load_runtime_config
-from ufactory.robots.runtime import get_gripper_control_params
+from ufactory.config import load_robot_config
+from ufactory.robots.params import get_gripper_control_params
 from ufactory.simulation import GenesisRuntimeManager
 from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 from ufactory.trajectory.mirror_executor import (
@@ -111,7 +111,7 @@ _PRISTINE_OBJ_STATE: dict[str, object] = {}
 
 @pytest.fixture(scope="module")
 def shared_ctx():
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     with GenesisRuntimeManager(config.simulation):
         ctx = build_scene(rate=config.simulation.rate_hz, substeps=config.simulation.substeps, show_viewer=False)
         _PRISTINE_OBJ_STATE["pos"] = ctx.obj.get_pos().clone()
@@ -127,7 +127,7 @@ def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ct
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
     ctx = shared_ctx
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     arm_idx = list(ctx.arm_dof_idx)
     q_home = np.asarray(ctx.home_qpos, dtype=np.float64)[arm_idx]
     q_init = np.asarray(_PRISTINE_OBJ_STATE["robot_qpos"], dtype=np.float64)[arm_idx]

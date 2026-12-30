@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ufactory.config import load_runtime_config
+from ufactory.config import load_robot_config
 from ufactory.grippers.bio_g2 import (
     BIO_G2_CONTROLLER_VALIDATED,
     BIO_GRIPPER_G2_TCP_IN_FLANGE_M,
@@ -158,7 +158,7 @@ def test_bio_g2_servo_j_compile_and_dry_run_pass(tmp_path: Path) -> None:
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
 
     module = _pick_place_module()
-    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
+    cfg = load_robot_config("xarm6", gripper="bio_gripper_g2")
     with GenesisRuntimeManager(cfg.simulation):
         ctx = module._build_ik_scene(cfg, calibration=None)
         q_home = module._arm_q_from_scene(ctx)
@@ -192,7 +192,7 @@ def test_bio_g2_servo_j_compile_and_dry_run_pass(tmp_path: Path) -> None:
 
 def test_bio_g2_build_program_applies_flange_xy_offset_and_closed_gap() -> None:
     module = _pick_place_module()
-    cfg = load_runtime_config("xarm6", gripper="bio_gripper_g2")
+    cfg = load_robot_config("xarm6", gripper="bio_gripper_g2")
     urdf = Path(compose_robot_urdf("xarm6_1305", "bio_gripper_g2"))
     kinematics = build_arm_controller(cfg, urdf)
     program = module._build_program(cfg, kinematics)

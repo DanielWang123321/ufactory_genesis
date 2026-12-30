@@ -6,7 +6,7 @@ import math
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 
-from ufactory.config.loader import load_gripper_profile_defaults
+from ufactory.config.loader import load_gripper_defaults
 from ufactory.grippers.robotiq import RobotiqLinkageGeometry, RobotiqSpec, get_robotiq_spec
 from ufactory.robots.paths import robotiq_2f_85_movable_visual_urdf, robotiq_2f_140_movable_visual_urdf
 from ufactory.simulation.g2_model import checked
@@ -25,7 +25,7 @@ ROBOTIQ_CONSTRAINT_TIMECONST = 0.005
 
 def robotiq_default_pd_gains(variant: str = "robotiq_2f_85") -> tuple[float, float]:
     """Return calibrated Robotiq ``(kp, kv)`` from the single YAML source."""
-    cfg = load_gripper_profile_defaults(variant)
+    cfg = load_gripper_defaults(variant)
     return float(cfg.kp), float(cfg.kv)
 
 
@@ -112,11 +112,11 @@ class RobotiqModel:
         return float(drive_torque_nm) / peak_nm
 
 
-def _robotiq_profile_name(variant: str) -> str:
-    from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
+def _robotiq_physics_model_name(variant: str) -> str:
+    from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_MODEL, ROBOTIQ_2F_140_PHYSICS_MODEL
 
     spec = get_robotiq_spec(variant)
-    return ROBOTIQ_2F_85_PHYSICS_PROFILE if spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_PROFILE
+    return ROBOTIQ_2F_85_PHYSICS_MODEL if spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_MODEL
 
 
 def validate_robotiq_contact_substeps(*, dt: float, substeps: int, variant: str = "robotiq_2f_85") -> float:
@@ -124,7 +124,7 @@ def validate_robotiq_contact_substeps(*, dt: float, substeps: int, variant: str 
     return validate_linkage_contact_substeps(
         dt=dt,
         substeps=substeps,
-        profile_name=_robotiq_profile_name(variant),
+        model_name=_robotiq_physics_model_name(variant),
         label="Robotiq",
         max_substep_dt_s=ROBOTIQ_MAX_RIGID_SUBSTEP_DT_S,
     )
@@ -137,15 +137,13 @@ def robotiq_physics_summary(
     rate_hz: float = ROBOTIQ_RATE_HZ,
 ) -> dict:
     """Effective controller constants and calibrated Robotiq model parameters."""
-    from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_PROFILE, ROBOTIQ_2F_140_PHYSICS_PROFILE
+    from ufactory.config.models import ROBOTIQ_2F_85_PHYSICS_MODEL, ROBOTIQ_2F_140_PHYSICS_MODEL
 
     model = RobotiqModel.load(variant)
     kp, kv = robotiq_default_pd_gains(model.spec.adapter)
-    profile_name = (
-        ROBOTIQ_2F_85_PHYSICS_PROFILE if model.spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_PROFILE
-    )
+    model_name = ROBOTIQ_2F_85_PHYSICS_MODEL if model.spec.adapter == "robotiq_2f_85" else ROBOTIQ_2F_140_PHYSICS_MODEL
     summary = {
-        "physics_profile": profile_name,
+        "physics_model": model_name,
         "variant": model.spec.adapter,
         "kp": kp,
         "kv": kv,

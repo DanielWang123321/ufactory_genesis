@@ -9,11 +9,11 @@ import pytest
 import yaml
 
 from ufactory.config import (
-    CarrierProfile,
+    CarrierConfig,
     ConfigError,
-    load_gripper_profile_defaults,
-    load_runtime_config,
-    runtime_config_dict,
+    load_gripper_defaults,
+    load_robot_config,
+    robot_config_dict,
 )
 from ufactory.config.loader import _canonical_payload
 from ufactory.grippers.bio_g2 import bio_g2_controller_mode_error
@@ -37,9 +37,9 @@ from ufactory.robots.capabilities import (
     validate_carrier_combination,
     viewer_demo_grippers,
 )
+from ufactory.robots.params import get_gripper_control_params
 from ufactory.robots.paths import robot_visual_glb_urdf
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
-from ufactory.robots.runtime import get_gripper_control_params
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_model
 from ufactory.visualization.demo_settings import CALIBRATED_DEMO_GRIPPERS
 from ufactory.visualization.standalone_gripper import STANDALONE_TOOL_SPECS
 
@@ -69,7 +69,7 @@ def test_registry_syncs_with_yaml_configs_runtime_params_and_standalone_specs() 
     for name, cap in END_EFFECTOR_CAPABILITIES.items():
         config_path = PROJECT_ROOT / cap.config_yaml
         assert config_path.is_file()
-        yaml_profile = load_gripper_profile_defaults(name)
+        yaml_profile = load_gripper_defaults(name)
         params = get_gripper_control_params(name)
         expected_family = cap.adapter_key if cap.is_base_default_adapter else cap.name
         assert params.family == expected_family
@@ -104,7 +104,7 @@ def test_registry_syncs_with_yaml_configs_runtime_params_and_standalone_specs() 
     assert set(task_gripper_choices("packaging_showcase", include_default=False)) <= set(canonical_end_effectors())
 
     for robot in _ROBOTS:
-        cfg = load_runtime_config(robot, task="packaging_showcase")
+        cfg = load_robot_config(robot, task="packaging_showcase")
         assert cfg.gripper is not None
         assert cfg.gripper.real_command is (
             robot in get_end_effector_capability(cfg.gripper.adapter).real_packaging_robots
@@ -150,17 +150,17 @@ def test_reserved_carrier_slot_defaults_empty_and_preserves_hashes() -> None:
     assert not assembly.supports_carrier("xarm6", "linear_motor_al0700")
 
     with pytest.raises(ConfigError, match="unknown carrier"):
-        load_runtime_config("xarm6", carrier="linear_motor_al0700")
+        load_robot_config("xarm6", carrier="linear_motor_al0700")
     with pytest.raises(ValueError, match="unknown carrier"):
         robot_visual_glb_urdf("xarm6", carrier="linear_motor_al0700")
 
-    base = load_runtime_config("xarm6")
+    base = load_robot_config("xarm6")
     assert base.carrier is None
-    assert "carrier" not in runtime_config_dict(base, include_sources=False)
+    assert "carrier" not in robot_config_dict(base, include_sources=False)
     assert "carrier" not in _canonical_payload(base)
 
-    # CarrierProfile stays excluded from canonical payload while None, and participates once populated.
-    carrier_spec = CarrierProfile(
+    # CarrierConfig stays excluded from canonical payload while None, and participates once populated.
+    carrier_spec = CarrierConfig(
         name="linear_motor_al0700",
         joint_names=("al0700_joint",),
         joint_type="prismatic",
@@ -209,7 +209,7 @@ def test_carrier_slot_assembly_ref_validation_and_fake_catalog(tmp_path: Path) -
     carrier_urdf = tmp_path / "assets/urdf/linear_motor_al0700/al0700.urdf"
     carrier_urdf.parent.mkdir(parents=True)
     carrier_urdf.write_text("<robot name='al0700'/>", encoding="utf-8")
-    for profile in (get_robot_profile(r) for r in ("xarm5", "xarm6", "xarm7", "uf850", "lite6")):
+    for profile in (get_robot_model(r) for r in ("xarm5", "xarm6", "xarm7", "uf850", "lite6")):
         rel_arm = tmp_path / "assets/urdf/robots" / profile.assets_dir.name / profile.visual_glb_urdf
         rel_arm.parent.mkdir(parents=True, exist_ok=True)
         rel_arm.write_text("<robot name='arm'/>", encoding="utf-8")

@@ -30,7 +30,7 @@ from types import MappingProxyType
 import numpy as np
 import numpy.typing as npt
 
-from ufactory.robots.registry import get_robot_profile
+from ufactory.robots.registry import get_robot_model
 from ufactory.types import FloatArray
 
 ERROR_COLLISION = 31
@@ -195,7 +195,7 @@ def _validate_vector(values: Sequence[float] | FloatArray, dof: int, name: str) 
 def _resolve_robot_family(robot_key: str) -> str:
     cleaned = str(robot_key).strip()
     try:
-        return get_robot_profile(cleaned).robot_name
+        return get_robot_model(cleaned).robot_name
     except KeyError:
         lowered = cleaned.lower()
         if lowered in C31_ROBOT_COEFFICIENTS:

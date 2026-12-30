@@ -160,7 +160,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric contract helpers, and safe checkpoint artifacts (task examples and contracts live in `ufactory_genesis_examples`) |
 | `ufactory/visualization/` | GLB/PBR visualization helpers and deferred viewer management |
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
-| `assets/configs/runtime/` | Versioned robot/task/safety/motion YAML |
+| `assets/configs/` | Versioned robot/task/safety/motion YAML |
 | `examples/` | Task-oriented visualization, kinematics, and simulation (`pick_place`, `packaging`) entries (RL examples moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)) |
 | `tests/` | Contributor pytest suite (not required for library use) |
 

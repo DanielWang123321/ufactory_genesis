@@ -22,9 +22,9 @@ from ufactory.grippers.bio_g2 import BioGripperG2, bio_gripper_g2_defaults
 from ufactory.grippers.g2 import g2_gripper_defaults
 from ufactory.grippers.lite6 import lite6_gripper_defaults
 from ufactory.grippers.robotiq import get_robotiq_spec
+from ufactory.robots.params import get_robot_params
 from ufactory.robots.paths import robot_urdf
 from ufactory.robots.registry import RobotModelSpec, joint_names
-from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.simulation.collision import configure_lite6_collision_filters
 from ufactory.visualization.demo_settings import check_demo_settings, default_demo_position_mm
 from ufactory.visualization.glb import glb_pbr_surfaces, glb_view_surface
@@ -116,21 +116,21 @@ def setup_arm_pd(
     dof_idx: list[int],
     profile: RobotModelSpec,
     *,
-    dynamics_profile: str | None = None,
+    dynamics_mode: str | None = None,
 ):
     from ufactory.dynamics.calibration import apply_arm_joint_dynamics
 
-    runtime = get_robot_runtime_profile(profile.key)
+    runtime = get_robot_params(profile.key)
     if hasattr(torch, "Tensor"):
         from ufactory.simulation import JointServoDrive
 
         JointServoDrive.configure_entity(
             robot,
             dof_idx,
-            runtime_profile=runtime,
-            dynamics_profile=dynamics_profile,
+            robot_params=runtime,
+            dynamics_mode=dynamics_mode,
         )
-        return JointServoDrive.from_runtime_profile(
+        return JointServoDrive.from_robot_params(
             runtime,
             enable_delay=False,
             enable_integral=True,
@@ -145,7 +145,7 @@ def setup_arm_pd(
         np.array(runtime.arm.force_upper),
         dof_idx,
     )
-    apply_arm_joint_dynamics(robot, dof_idx, runtime, dynamics_profile=dynamics_profile)
+    apply_arm_joint_dynamics(robot, dof_idx, runtime, dynamics_mode=dynamics_mode)
     return None
 
 
@@ -236,7 +236,7 @@ def run_glb_diagnose(profile: RobotModelSpec, glb_path: str, *, backend: str = "
             max_delta_mm = max(max_delta_mm, delta)
         print(f"max link pose delta STL vs GLB: {max_delta_mm:.3f} mm")
 
-        runtime = get_robot_runtime_profile(profile.key)
+        runtime = get_robot_params(profile.key)
         joint_map = {j.name.split("/")[-1]: j for j in robot.joints}
         arm_dof_idx = [joint_map[n].dofs_idx_local[0] for n in runtime.arm.joint_names if n in joint_map]
         if arm_dof_idx:
@@ -544,7 +544,7 @@ def _run_glb_viewer_scene(
             resolve_robot_link(robot, profile.ee_link),
             (0.30, 0.0, home_z),
             arm_dof_idx=arm_dof_idx,
-            init_qpos=np.asarray(get_robot_runtime_profile(profile.key).arm.default_qpos),
+            init_qpos=np.asarray(get_robot_params(profile.key).arm.default_qpos),
         )
     gripper_dof_idx, all_gripper_dof_idx = gripper_dof_indices(robot)
     robotiq_variant, robotiq_dof_idx, all_robotiq_dof_idx = robotiq_dof_indices(robot)

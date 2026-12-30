@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from ufactory.config import RepositoryAssetLocator, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_robot_config
 from ufactory.kinematics.tcp_offset import rpy_matrix
 from ufactory.robots import assembly
 from ufactory.robots.assembly import (
@@ -26,7 +26,7 @@ from ufactory.robots.assembly import (
     validate_robot_urdf,
 )
 from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
-from ufactory.robots.registry import PROJECT_ROOT, ROBOT_PROFILES, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, ROBOT_MODELS, get_robot_model
 
 _VARIANTS = ("glb", "stl")
 
@@ -79,12 +79,12 @@ def test_compatibility_matrix() -> None:
         "robotiq_2f_140",
     )
     assert supported_end_effectors("lite6") == ("lite6_gripper", "lite6_vacuum_gripper")
-    assert get_robot_profile("uf850").supports_bio_gripper_g2
-    assert get_robot_profile("xarm6").supports_robotiq_2f_85
-    assert get_robot_profile("xarm6").supports_robotiq_2f_140
-    assert not get_robot_profile("lite6").supports_gripper_g2
-    assert not get_robot_profile("lite6").supports_robotiq_2f_85
-    assert not get_robot_profile("lite6").supports_robotiq_2f_140
+    assert get_robot_model("uf850").supports_bio_gripper_g2
+    assert get_robot_model("xarm6").supports_robotiq_2f_85
+    assert get_robot_model("xarm6").supports_robotiq_2f_140
+    assert not get_robot_model("lite6").supports_gripper_g2
+    assert not get_robot_model("lite6").supports_robotiq_2f_85
+    assert not get_robot_model("lite6").supports_robotiq_2f_140
     with pytest.raises(AssemblyError, match="not supported on lite6"):
         compose_robot_urdf("lite6", "gripper_g2")
     with pytest.raises(AssemblyError, match="not supported on lite6"):
@@ -176,7 +176,7 @@ def test_every_supported_assembly_mounts_on_the_flange(robot: str, end_effector:
     root = ET.parse(compose_robot_urdf(robot, end_effector, visual=visual)).getroot()
     mount = root.find(f"./joint[@name='{ee.mount_joint}']")
     assert mount is not None and mount.get("type") == "fixed"
-    assert mount.find("parent").get("link") == get_robot_profile(robot).ee_link
+    assert mount.find("parent").get("link") == get_robot_model(robot).ee_link
     assert mount.find("child").get("link") == ee.base_link
     names = [e.get("name") for e in root if e.tag in ("link", "joint")]
     assert len(names) == len(set(names))
@@ -188,7 +188,7 @@ def test_flanges_partition_registry_and_define_compatibility() -> None:
     data = yaml.safe_load((PROJECT_ROOT / assembly.ASSEMBLY_YAML).read_text(encoding="utf-8"))
     flanges = {name: tuple(spec["robots"]) for name, spec in data["flanges"].items()}
     assert flanges == {"xarm": ("xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850"), "lite6": ("lite6",)}
-    assert sorted(r for robots in flanges.values() for r in robots) == sorted(ROBOT_PROFILES)
+    assert sorted(r for robots in flanges.values() for r in robots) == sorted(ROBOT_MODELS)
     for ee in end_effectors().values():
         assert ee.robots == flanges[ee.flange]
     identity = {n for n, ee in end_effectors().items() if ee.mount == assembly.IDENTITY}
@@ -331,12 +331,12 @@ def test_runtime_configs_resolve_assembled_models() -> None:
         "lite6": "assembly:lite6_gripper:stl",
     }
     for key, ref in expected.items():
-        config = load_runtime_config(key)
+        config = load_robot_config(key)
         assert config.robot.urdf == ref
         path = resolve_robot_urdf(key, config.robot.urdf, assets_dir=config.robot.assets_dir, locator=locator)
         assert path == Path(robot_urdf(key, config.robot.urdf))
         assert path.is_file()
-    reach = load_runtime_config("xarm6", task="reach")
+    reach = load_robot_config("xarm6", task="reach")
     assert reach.robot.urdf == "xarm6_1305.urdf"
     assert resolve_robot_urdf("xarm6", reach.robot.urdf, assets_dir=reach.robot.assets_dir, locator=locator) == Path(
         robot_urdf("xarm6")

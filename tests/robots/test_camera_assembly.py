@@ -26,7 +26,7 @@ from ufactory.robots.assembly import (
     supported_accessories,
 )
 from ufactory.robots.paths import robot_urdf, robot_visual_glb_urdf
-from ufactory.robots.registry import PROJECT_ROOT, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, get_robot_model
 
 mujoco = pytest.importorskip("mujoco")
 
@@ -164,7 +164,7 @@ def test_assembly_ref_needs_a_part() -> None:
 def test_compatibility_matrix() -> None:
     for arm in ARMS:
         assert supported_accessories(arm) == ACCESSORIES
-        assert get_robot_profile(arm).supports_camera_stand
+        assert get_robot_model(arm).supports_camera_stand
         for ee in ARM_END_EFFECTORS[arm]:
             assert supported_accessories(arm, ee) == ACCESSORIES
     for arm in XARM_ARMS:
@@ -295,19 +295,19 @@ def _tcp(model, data, arm: str, ee: str | None) -> np.ndarray:
         "lite6_vacuum_gripper": "link_tcp",
     }.get(ee or "", "")
     if not name:
-        name = "link_eef" if _has_body(model, "link_eef") else get_robot_profile(arm).ee_link
+        name = "link_eef" if _has_body(model, "link_eef") else get_robot_model(arm).ee_link
     return np.asarray(_frame(model, data, name).translation, dtype=np.float64)
 
 
 @pytest.mark.parametrize("arm", ARMS)
 def test_tool_moves_3_mm_and_mass_adds_up(arm: str) -> None:
-    flange = get_robot_profile(arm).ee_link
+    flange = get_robot_model(arm).ee_link
     rng = np.random.default_rng(39)
     for ee in ARM_END_EFFECTORS[arm]:
         base_urdf = (
             compose_robot_urdf(arm, ee)
             if ee
-            else get_robot_profile(arm).assets_dir / get_robot_profile(arm).visual_glb_urdf
+            else get_robot_model(arm).assets_dir / get_robot_model(arm).visual_glb_urdf
         )
         bm, bd = _model(base_urdf)
         q = rng.uniform(-1.0, 1.0, bm.nq)
@@ -556,10 +556,10 @@ def test_stand_collision_is_15_prisms() -> None:
 @pytest.mark.parametrize("camera", ["d435"])
 def test_genesis_builds_and_g2_strokes_with_camera(camera: str) -> None:
     gs = pytest.importorskip("genesis")
-    from ufactory.config import load_runtime_config
+    from ufactory.config import load_robot_config
     from ufactory.simulation import GenesisRuntimeManager, make_rigid_options
 
-    config = load_runtime_config("xarm6")
+    config = load_robot_config("xarm6")
     with GenesisRuntimeManager(config.simulation):
         scene = gs.Scene(
             show_viewer=False,

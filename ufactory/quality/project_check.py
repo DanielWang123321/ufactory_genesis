@@ -23,7 +23,7 @@ from typing import Any
 
 import yaml
 
-from ufactory.config import RepositoryAssetLocator, load_runtime_config
+from ufactory.config import RepositoryAssetLocator, load_robot_config
 from ufactory.quality.packaging import (
     find_built_artifacts,
     inspect_sdist,
@@ -204,7 +204,7 @@ class ProjectCheck:
         locator = RepositoryAssetLocator.discover(self.root)
         asset_index = locator.validate_index()
         for key in ROBOT_KEYS:
-            load_runtime_config(key, asset_locator=locator)
+            load_robot_config(key, asset_locator=locator)
         return {"index_version": asset_index["index_version"], "robots": list(ROBOT_KEYS)}
 
     def fast(self) -> None:
@@ -233,7 +233,7 @@ class ProjectCheck:
                 "ufactory/training/asymmetric.py",
                 "ufactory/training/env_protocol.py",
                 "ufactory/training/recipe.py",
-                "ufactory/training/runtime.py",
+                "ufactory/training/env_setup.py",
                 "ufactory/training/train_config.py",
                 "ufactory/training/wrappers.py",
                 "ufactory/grippers/__init__.py",

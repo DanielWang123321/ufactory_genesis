@@ -51,8 +51,8 @@ from ufactory.kinematics.calibration import (
     prepare_robot_model_for_verification,
     validate_kinematics_calibration,
 )
+from ufactory.robots.params import get_robot_params
 from ufactory.robots.paths import robot_urdf
-from ufactory.robots.runtime import get_robot_runtime_profile
 from ufactory.types import FloatArray
 
 
@@ -160,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     assert ip is not None
 
-    runtime = get_robot_runtime_profile(args.robot)
+    runtime = get_robot_params(args.robot)
     speed_rad_s = (
         runtime.dynamics.default_move_speed_rad_s if args.joint_speed_rad_s is None else args.joint_speed_rad_s
     )

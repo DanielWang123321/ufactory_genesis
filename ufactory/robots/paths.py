@@ -14,7 +14,7 @@ from ufactory.robots.capabilities import (
     END_EFFECTOR_CAPABILITIES,
     validate_carrier_combination,
 )
-from ufactory.robots.registry import PROJECT_ROOT, URDF_ROOT, get_robot_profile
+from ufactory.robots.registry import PROJECT_ROOT, URDF_ROOT, get_robot_model
 
 DYNAMICS_VALIDATION_POSES_YAML = PROJECT_ROOT / "assets" / "configs" / "dynamics_validation_pose.yaml"
 
@@ -31,17 +31,17 @@ def _urdf_path(assets: Path, name: str) -> str:
 
 def xarm5_urdf(name: str = "xarm5_1305.urdf") -> str:
     """Return absolute path to an xArm 5 URDF file in project assets."""
-    return _urdf_path(get_robot_profile("xarm5_1305").assets_dir, name)
+    return _urdf_path(get_robot_model("xarm5_1305").assets_dir, name)
 
 
 def xarm6_urdf(name: str = "xarm6_1305.urdf") -> str:
     """Return absolute path to an xArm 6 URDF file in project assets."""
-    return _urdf_path(get_robot_profile("xarm6_1305").assets_dir, name)
+    return _urdf_path(get_robot_model("xarm6_1305").assets_dir, name)
 
 
 def xarm7_urdf(name: str = "xarm7_1305.urdf") -> str:
     """Return absolute path to an xArm 7 URDF file in project assets."""
-    return _urdf_path(get_robot_profile("xarm7_1305").assets_dir, name)
+    return _urdf_path(get_robot_model("xarm7_1305").assets_dir, name)
 
 
 def xarm6_1305_urdf() -> str:
@@ -50,11 +50,11 @@ def xarm6_1305_urdf() -> str:
 
 
 def robot_assets(robot_name: str) -> Path:
-    return get_robot_profile(robot_name).assets_dir
+    return get_robot_model(robot_name).assets_dir
 
 
 def kinematics_user_dir(robot_name: str) -> Path:
-    return get_robot_profile(robot_name).assets_dir / "kinematics" / "user"
+    return get_robot_model(robot_name).assets_dir / "kinematics" / "user"
 
 
 def robot_urdf(robot_key: str, name: str | None = None, *, ft_sensor: str | None = None) -> str:
@@ -64,7 +64,7 @@ def robot_urdf(robot_key: str, name: str | None = None, *, ft_sensor: str | None
     ``assembly:gripper_g2``, ``assembly:gripper_g2+d435``, or ``assembly:bare+mounting_plate`` (see
     :mod:`ufactory.robots.assembly`), which is composed on demand.
     """
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     urdf_name = name or profile.default_urdf
     return str(resolve_robot_urdf(profile.key, urdf_name, assets_dir=profile.assets_dir, ft_sensor=ft_sensor))
 
@@ -96,7 +96,7 @@ def robot_visual_glb_urdf(
     (``d405``, ``d435``, ``gemini_305``, ``zed_x_nano``). New code
     should call :func:`ufactory.robots.assembly.compose_robot_urdf` directly.
     """
-    profile = get_robot_profile(robot_key)
+    profile = get_robot_model(robot_key)
     flags = {
         "with_bio_gripper_g2": with_bio_gripper_g2,
         "with_gripper_g2": with_gripper_g2,

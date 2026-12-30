@@ -96,7 +96,7 @@ class SimReport:
     timeout_phase: str | None = None
     failure_reason: str | None = None
     collision_event: dict | None = None
-    physics_profile: str | None = None
+    physics_model: str | None = None
     physics_parameters: dict = field(default_factory=dict)
     confirmations: dict = field(default_factory=dict)
     timing_passed: bool = True

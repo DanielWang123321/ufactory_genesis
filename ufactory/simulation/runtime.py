@@ -15,7 +15,7 @@ from ufactory.config.models import SimulationConfig
 from ufactory.robots.asset_root import default_user_cache_root
 
 if TYPE_CHECKING:
-    from ufactory.config.models import ResolvedRuntimeConfig
+    from ufactory.config.models import RobotConfig
 
 BACKEND_INIT_HINT = (
     "Genesis backend init failed. If this machine has no Genesis-supported GPU "
@@ -61,15 +61,15 @@ class GenesisRuntimeError(RuntimeError):
     pass
 
 
-def override_simulation_backend(config: ResolvedRuntimeConfig, backend: str) -> ResolvedRuntimeConfig:
+def override_simulation_backend(config: RobotConfig, backend: str) -> RobotConfig:
     """Return config with simulation.backend replaced."""
     if backend not in {"cpu", "gpu"}:
         raise ValueError("simulation backend must be cpu or gpu")
     if config.simulation.backend == backend:
         return config
-    from ufactory.config.loader import replace_runtime_config
+    from ufactory.config.loader import replace_robot_config
 
-    return replace_runtime_config(config, simulation=replace(config.simulation, backend=backend))
+    return replace_robot_config(config, simulation=replace(config.simulation, backend=backend))
 
 
 def genesis_backend_constant(gs_module: object, backend: str) -> object:

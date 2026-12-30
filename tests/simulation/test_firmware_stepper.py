@@ -189,7 +189,7 @@ def test_single_arm_firmware_subticks_pre_step_stop_gate_and_substep_metadata() 
     from ufactory.control import ERROR_COLLISION, STATE_READY, STATE_STOP, ArmController
     from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     assert ctrl.dynamics is not None
     q_now = torch.zeros((1, 6), dtype=torch.float32)
     held_cmds: list[np.ndarray] = []
@@ -312,7 +312,7 @@ def test_single_arm_firmware_subticks_on_collision_trigger_fires_before_rebound(
     from ufactory.control import ArmController
     from ufactory.simulation import ArmCollisionMonitor, ArmCollisionMonitorConfig, CollisionMonitorError
 
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     assert ctrl.dynamics is not None
 
     q0 = np.array([0.04, -0.4, -0.4, 0.0, 0.5, 0.0], dtype=np.float64)
@@ -477,7 +477,7 @@ def test_single_arm_firmware_subticks_default_arm_step_and_mid_subtick_stop() ->
     assert applied == ["srv-out", "srv-out"]
 
     # 3. Mid-subtick stop in post_step halts before substep 3 executes
-    ctrl = ArmController.from_robot("xarm6_1305", dynamics_profile="raw", check_torque_limits=False)
+    ctrl = ArmController.from_robot("xarm6_1305", dynamics_mode="raw", check_torque_limits=False)
     held: list[np.ndarray] = []
     robot_halt = SimpleNamespace(
         n_envs=1,
