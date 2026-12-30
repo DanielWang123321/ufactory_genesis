@@ -69,7 +69,7 @@ def _run_and_verify_microplate(robot: str, executor: str, substeps: int, tmp_pat
     if executor == "servo_cartesian":
         assert report["preparation_ik_calls"] == 1
         assert report["runtime_ik_calls"] > 100
-    elif report.get("executed_program_sha256") is not None:
+    elif report.get("preparation_ik_calls") == 0:
         assert report["preparation_ik_calls"] == 0
         assert report["runtime_ik_calls"] == 0
     else:

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -320,17 +318,3 @@ def build_packaging_program(
         runtime_config=config,
     )
     return plan_mixed_waypoints(planner, waypoints, start_q=start_q, start_xyz=home.tolist())
-
-
-def packaging_scene_sha256(config: ResolvedRuntimeConfig) -> str:
-    layout = packaging_layout(config)
-    payload = {
-        "robot": asdict(config.robot),
-        "arm_control": asdict(config.arm),
-        "gripper": None if config.gripper is None else asdict(config.gripper),
-        "simulation": asdict(config.simulation),
-        "layout": asdict(layout),
-        "contacts": dict(config.task.allowed_contacts),
-        "obstacles": [obstacle.__dict__ for obstacle in packaging_obstacles(layout)],
-    }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=list).encode()).hexdigest()

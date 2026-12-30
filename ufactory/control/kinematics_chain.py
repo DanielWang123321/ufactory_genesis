@@ -119,7 +119,6 @@ class CalibratedKinematicsChain:
     upper: FloatArray  # (N,) rad
     ee_link: str
     is_calibrated: bool
-    calibration_sha256: str | None
     serial_number: str | None
     tcp_offset_mm_rpy: FloatArray  # (6,) [mm, mm, mm, rad, rad, rad]
     tcp_transform_m: FloatArray  # (4, 4) T_flange_to_tcp in metres
@@ -144,12 +143,10 @@ class CalibratedKinematicsChain:
                 dtype=np.float64,
             )
             is_calibrated = True
-            cal_sha = calibration.sha256
             serial = calibration.serial_number
         else:
             active_origins = nominal_origins.copy()
             is_calibrated = False
-            cal_sha = None
             serial = None
 
         origin_transforms = np.stack([_origin_matrix(row) for row in active_origins], axis=0)
@@ -166,7 +163,6 @@ class CalibratedKinematicsChain:
             upper=np.asarray(nominal.upper, dtype=np.float64).copy(),
             ee_link=nominal.ee_link,
             is_calibrated=is_calibrated,
-            calibration_sha256=cal_sha,
             serial_number=serial,
             tcp_offset_mm_rpy=tcp_arr,
             tcp_transform_m=tcp_mat,
@@ -229,7 +225,6 @@ class CalibratedKinematicsChain:
             upper=self.upper,
             ee_link=self.ee_link,
             is_calibrated=self.is_calibrated,
-            calibration_sha256=self.calibration_sha256,
             serial_number=self.serial_number,
             tcp_offset_mm_rpy=tcp_arr,
             tcp_transform_m=tcp_mat,

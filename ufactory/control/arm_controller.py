@@ -1980,7 +1980,7 @@ class ArmController:
         self._qd_rad = qd_step
         return ERROR_NONE
 
-    # ------------------------------------------------------------------ Domain / SafetyGate protocol methods (metres, flange)
+    # ------------------------------------------------------------------ Domain / SafetyChecker protocol methods (metres, flange)
 
     def forward(self, q_rad: FloatArray) -> FloatArray:
         """``KinematicsBackend.forward``: base-frame flange pose ``[x, y, z, qx, qy, qz, qw]`` (m)."""

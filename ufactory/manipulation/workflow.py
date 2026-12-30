@@ -19,7 +19,6 @@ from ufactory.manipulation.commands import (
     connect,
     ensure_cartesian_program_start,
     ensure_program_start,
-    model_and_hashes,
     plan_preposition_program,
     prepare_real_gripper_sender,
     prime_first_movej_sample,
@@ -30,7 +29,8 @@ from ufactory.manipulation.commands import (
     print_trajectory_check_complete,
     print_trajectory_check_start,
     read_q,
-    sdk_evidence_path,
+    resolve_model_urdf,
+    sdk_report_path,
     sdk_sim_feedback,
     shutdown_real_gripper,
     validate_robot_identity,
@@ -38,9 +38,8 @@ from ufactory.manipulation.commands import (
 )
 from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
 from ufactory.safety import validate_sdk_simulation
-from ufactory.safety.gate import program_sha256
 from ufactory.trajectory.execution import ExecutionBindings, execute_real, stop_with_fault_report
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 from ufactory.types import FloatArray
 
 _WORKFLOW_MODES = frozenset({"dry-run", "sdk-sim", "real"})
@@ -54,8 +53,8 @@ def real_gripper_error(config: Any, *, task_label: str) -> str | None:
     return None
 
 
-def _default_sdk_evidence_path(report: Path | None, default: Path) -> Path:
-    return Path(sdk_evidence_path(report, default=default))
+def _default_sdk_report_path(report: Path | None, default: Path) -> Path:
+    return Path(sdk_report_path(report, default=default))
 
 
 class RealMirrorSession(Protocol):
@@ -90,7 +89,7 @@ class ManipulationWorkflowRequest:
     ip: str | None
     calibration: Path | None
     report: Path | None
-    default_sdk_evidence_path: Path
+    default_sdk_report_path: Path
     confirm_real: bool = False
     visual: bool = False
     vacuum_hardware_version: int = 1
@@ -105,15 +104,14 @@ class ManipulationWorkflowHooks:
 
     build_backends: Callable[[Any, Path], tuple[Any, Any]]
     compile_program: Callable[[Any, Any, Path, str | None], CompiledManipulationProgram]
-    scene_sha256: Callable[[Any], str]
     home_xyz_m: Callable[[Any], FloatArray]
     start_mirror: Callable[[Any, Any, Path], RealMirrorSession] | None = None
     print_summary: Callable[[Any], None] = print_summary
     connect: Callable[[str], Any] = connect
     get_robot_sn: Callable[[Any], str] = get_robot_sn
     validate_robot_identity: Callable[[Any, Any, str], None] = validate_robot_identity
-    model_and_hashes: Callable[[Any, Path | None, str | None], tuple[Path, str, str]] = model_and_hashes
-    create_safety_gate: Callable[..., Any] = create_safety_gate
+    resolve_model_urdf: Callable[[Any, Path | None, str | None], Path] = resolve_model_urdf
+    create_safety_checker: Callable[..., Any] = create_safety_checker
     print_trajectory_check_start: Callable[[Any, Any], None] = print_trajectory_check_start
     print_trajectory_check_complete: Callable[[Any], None] = print_trajectory_check_complete
     print_failure_summary: Callable[[Any, Path | None], None] = print_failure_summary
@@ -127,8 +125,7 @@ class ManipulationWorkflowHooks:
     ensure_cartesian_program_start: Callable[..., None] = ensure_cartesian_program_start
     sdk_sim_feedback: Callable[..., FloatArray] = sdk_sim_feedback
     validate_sdk_simulation: Callable[..., Any] = validate_sdk_simulation
-    program_sha256: Callable[[Any], str] = program_sha256
-    resolve_sdk_evidence_path: Callable[[Path | None, Path], Path] = _default_sdk_evidence_path
+    resolve_sdk_report_path: Callable[[Path | None, Path], Path] = _default_sdk_report_path
     print_sdk_sim_failures: Callable[[Any, Path | None], None] = print_sdk_sim_failures
     read_q: Callable[[Any, int], FloatArray] = read_q
     prime_first_movej_sample: Callable[..., None] = prime_first_movej_sample
@@ -296,43 +293,36 @@ def _resolve_real_start_pose(
     return start_q
 
 
-def _approve_and_execute_real(
+def _prepare_and_execute_real(
     request: ManipulationWorkflowRequest,
     hooks: ManipulationWorkflowHooks,
     *,
     arm: Any,
     serial: str,
     transport: Any,
-    gate: Any,
+    checker: Any,
     program: Any,
     check_report: Any,
-    evidence: Any,
+    sdk_report: Any,
     kinematics: Any,
     urdf: Path,
-    urdf_hash: str,
-    calibration_hash: str,
-    scene_hash: str,
     q_home: FloatArray | None,
     expected_start_q: FloatArray,
     preposition_plan: PrepositionPlan | None,
-    preposition_check: Any,
     on_preposition_error: Callable[[str], None] | None = None,
 ) -> int:
-    # Defense in depth: verify explicit real confirmation immediately before approval.
+    # Defense in depth: verify explicit real confirmation immediately before preparing real execution.
     if not request.confirm_real:
         raise RuntimeError("real motion requires --confirm-real")
-    if preposition_plan is not None and preposition_plan.program is not None and preposition_check is not None:
-        if hooks.program_sha256(preposition_plan.program) != preposition_check.program_sha256:
-            raise RuntimeError("preposition program changed after trajectory check")
     config = request.config
-    approved = gate.approve(
+    checked = checker.prepare_real(
         program,
         check_report,
         expected_serial_number=serial,
-        sdk_evidence=evidence,
+        sdk_report=sdk_report,
     )
     print(
-        "[hardware] trajectory check and approval complete; --confirm-real permits start prepositioning",
+        "[hardware] trajectory check complete; --confirm-real permits start prepositioning",
         flush=True,
     )
     try:
@@ -359,7 +349,7 @@ def _approve_and_execute_real(
         if request.visual:
             if hooks.start_mirror is None:
                 raise RuntimeError("visual mirror requested without start_mirror factory")
-            mirror_session = hooks.start_mirror(approved, kinematics, urdf)
+            mirror_session = hooks.start_mirror(checked, kinematics, urdf)
 
         transport.authorize_motion(mode=1)
         servo_active = True
@@ -372,7 +362,7 @@ def _approve_and_execute_real(
         try:
             hooks.prime_first_movej_sample(
                 transport,
-                approved.program,
+                checked.program,
                 **prime_kwargs,
             )
         except Exception as exc:
@@ -389,7 +379,7 @@ def _approve_and_execute_real(
             hooks.print_real_execution_summary(execution)
             return 1
         if mirror_session is not None:
-            mirror_session.after_prime(approved.program)
+            mirror_session.after_prime(checked.program)
 
         current_drive, gripper_sender = hooks.prepare_real_gripper_sender(
             arm,
@@ -407,18 +397,14 @@ def _approve_and_execute_real(
         )
         with switch_ctx:
             execution = hooks.execute_real(
-                approved,
+                checked,
                 transport=transport,
                 bindings=ExecutionBindings(
                     robot_key=config.robot.key,
                     serial_number=serial,
-                    config_sha256=config.sha256,
-                    urdf_sha256=urdf_hash,
-                    calibration_sha256=calibration_hash,
-                    scene_sha256=scene_hash,
                 ),
                 confirm_real=True,
-                runtime_monitor=lambda q, stage: gate.runtime_monitor(
+                runtime_monitor=lambda q, stage: checker.runtime_monitor(
                     q,
                     stage,
                     gripper_drive=current_drive[0],
@@ -466,7 +452,7 @@ def run_manipulation_workflow(
     request: ManipulationWorkflowRequest,
     hooks: ManipulationWorkflowHooks,
 ) -> int:
-    """Execute the shared connect → trajectory check → TCP → SDK sim → approve → real pipeline."""
+    """Execute the shared connect → trajectory check → TCP → SDK sim → real pipeline."""
 
     _validate_request(request)
     config = request.config
@@ -500,23 +486,19 @@ def run_manipulation_workflow(
                 flush=True,
             )
 
-        urdf, urdf_hash, calibration_hash = hooks.model_and_hashes(config, request.calibration, serial)
+        urdf = hooks.resolve_model_urdf(config, request.calibration, serial)
         kinematics, collision = hooks.build_backends(config, urdf)
         compiled = hooks.compile_program(config, kinematics, urdf, serial)
         program = compiled.program
         q_home = compiled.q_home
-        scene_hash = hooks.scene_sha256(config)
-        gate = hooks.create_safety_gate(
+        checker = hooks.create_safety_checker(
             config,
             kinematics=kinematics,
             collision=collision,
-            calibration_sha256=calibration_hash,
-            scene_sha256=scene_hash,
             urdf_path=urdf,
         )
         hooks.print_trajectory_check_start(program, config)
-        check_report = gate.check_trajectory(program, executor=request.executor)
-        print(f"program_sha256={check_report.program_sha256}")
+        check_report = checker.check_trajectory(program, executor=request.executor)
         print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
         hooks.print_trajectory_check_complete(check_report)
         if not check_report.passed:
@@ -553,12 +535,12 @@ def run_manipulation_workflow(
         shadow_drives: Any = None
 
         def _extract_shadow(target_program: Any) -> tuple[FloatArray, tuple[str, ...], FloatArray | None]:
-            shadow_tl_fn = getattr(gate, "shadow_timeline", None)
+            shadow_tl_fn = getattr(checker, "shadow_timeline", None)
             if callable(shadow_tl_fn):
                 tl = shadow_tl_fn(target_program)
                 drives = tl.gripper_drive if bool(getattr(tl, "has_actuated_gripper", False)) else None
                 return tl.q_rad, tl.stages, drives
-            q_stream, stgs = gate.shadow_joint_stream(target_program)
+            q_stream, stgs = checker.shadow_joint_stream(target_program)
             return q_stream, stgs, None
 
         preposition_plan: PrepositionPlan | None = None
@@ -578,9 +560,9 @@ def run_manipulation_workflow(
                 home_xyz_m=home_xyz,
             )
             if preposition_plan.program is not None:
-                preposition_check = gate.check_trajectory(preposition_plan.program, executor=request.executor)
+                preposition_check = checker.check_trajectory(preposition_plan.program, executor=request.executor)
                 if preposition_check.passed and request.executor == "servo_cartesian":
-                    prep_shadow, _ = gate.shadow_joint_stream(preposition_plan.program)
+                    prep_shadow, _ = checker.shadow_joint_stream(preposition_plan.program)
                     start_q = prep_shadow[-1].copy()
                 else:
                     start_q = np.asarray(preposition_plan.expected_start_q, dtype=np.float64).copy()
@@ -608,20 +590,18 @@ def run_manipulation_workflow(
                 "joint_mvacc_rad_s2": preposition_plan.joint_mvacc_rad_s2,
                 "cartesian_speed_mm_s": preposition_plan.cartesian_speed_mm_s,
                 "cartesian_mvacc_mm_s2": preposition_plan.cartesian_mvacc_mm_s2,
-                "program_sha256": None if preposition_check is None else preposition_check.program_sha256,
                 "passed": preposition_passed,
                 "trajectory_check": None if preposition_check is None else preposition_check.to_dict(),
             }
             hooks.write_json(request.report, report_payload)
             report_written = True
             if preposition_check is not None:
-                print(f"preposition_program_sha256={preposition_check.program_sha256}")
                 print(f"preposition_check={'PASS' if preposition_check.passed else 'FAIL'}")
                 if not preposition_check.passed:
                     hooks.print_failure_summary(preposition_check, request.report)
                     return 1
 
-        evidence: Any = None
+        sdk_report: Any = None
         if request.executor == "servo_cartesian" or request.mode == "sdk-sim":
             if shadow is None or stages is None:
                 shadow, stages, shadow_drives = _extract_shadow(program)
@@ -636,30 +616,28 @@ def run_manipulation_workflow(
             sdk_val_kwargs: dict[str, Any] = {}
             if _accepts_kwarg(hooks.validate_sdk_simulation, "gripper_drives"):
                 sdk_val_kwargs["gripper_drives"] = shadow_drives
-            evidence = hooks.validate_sdk_simulation(
+            sdk_report = hooks.validate_sdk_simulation(
                 robot_key=config.robot.key,
                 serial_number=serial,
-                program_sha256=hooks.program_sha256(program),
-                config_sha256=config.sha256,
                 shadow_joint_stream_rad=shadow,
                 firmware_joint_stream_rad=firmware,
                 stages=stages,
                 limits=config.safety,
                 kinematics=kinematics,
                 collision=collision,
-                allowed_collision=gate.collision_allowed,
-                joint_lower_rad=gate.joint_lower_rad,
-                joint_upper_rad=gate.joint_upper_rad,
+                allowed_collision=checker.collision_allowed,
+                joint_lower_rad=checker.joint_lower_rad,
+                joint_upper_rad=checker.joint_upper_rad,
                 **sdk_val_kwargs,
             )
-            evidence_path = hooks.resolve_sdk_evidence_path(
+            sdk_path = hooks.resolve_sdk_report_path(
                 request.report,
-                request.default_sdk_evidence_path,
+                request.default_sdk_report_path,
             )
-            hooks.write_json(evidence_path, asdict(evidence))
-            print(f"sdk_sim={'PASS' if evidence.passed else 'FAIL'}")
-            if not evidence.passed:
-                hooks.print_sdk_sim_failures(evidence, evidence_path)
+            hooks.write_json(sdk_path, asdict(sdk_report))
+            print(f"sdk_sim={'PASS' if sdk_report.passed else 'FAIL'}")
+            if not sdk_report.passed:
+                hooks.print_sdk_sim_failures(sdk_report, sdk_path)
                 return 1
             if request.mode == "sdk-sim":
                 return 0
@@ -684,25 +662,21 @@ def run_manipulation_workflow(
                 _record_preposition_failure(msg)
                 raise RuntimeError(msg)
 
-        return _approve_and_execute_real(
+        return _prepare_and_execute_real(
             request,
             hooks,
             arm=arm,
             serial=serial,
             transport=transport,
-            gate=gate,
+            checker=checker,
             program=program,
             check_report=check_report,
-            evidence=evidence,
+            sdk_report=sdk_report,
             kinematics=kinematics,
             urdf=urdf,
-            urdf_hash=urdf_hash,
-            calibration_hash=calibration_hash,
-            scene_hash=scene_hash,
             q_home=q_home,
             expected_start_q=start_q,
             preposition_plan=preposition_plan,
-            preposition_check=preposition_check,
             on_preposition_error=_record_preposition_failure,
         )
     except BaseException:

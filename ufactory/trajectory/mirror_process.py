@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
 import queue
 import sys
@@ -30,13 +31,12 @@ def paced_start_hold(mirror: Any, hold_s: float) -> None:
             time.sleep(sleep_s)
 
 
-def effective_config_sha256(config: Any) -> str:
-    """Hash of the full resolved payload, including post-load overrides such as ``--backend``."""
+def effective_config_json(config: Any) -> str:
+    """Canonical JSON of the full resolved payload, including post-load overrides such as ``--backend``."""
 
     from ufactory.config import runtime_config_dict
-    from ufactory.config.loader import config_sha256
 
-    return config_sha256(runtime_config_dict(config, include_provenance=False))
+    return json.dumps(runtime_config_dict(config, include_provenance=False), sort_keys=True, separators=(",", ":"))
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ class MirrorConfigRequest:
     """Picklable inputs that re-resolve the executing process's runtime config in the mirror process.
 
     The resolved config itself holds read-only mappings that do not pickle, so the spawned mirror
-    resolves it again from the same inputs and refuses to start unless the hashes match.
+    resolves it again from the same inputs and refuses to start unless the resolved configs match.
     """
 
     robot_key: str
@@ -53,7 +53,7 @@ class MirrorConfigRequest:
     config_path: str | None
     overrides: tuple[tuple[str, Any], ...]
     backend: str | None
-    expected_sha256: str
+    expected_config_json: str
 
     @classmethod
     def for_config(
@@ -73,7 +73,7 @@ class MirrorConfigRequest:
             config_path=None if config_path is None else str(Path(config_path).expanduser().resolve()),
             overrides=tuple((str(key), value) for key, value in (overrides or {}).items()),
             backend=backend,
-            expected_sha256=effective_config_sha256(config),
+            expected_config_json=effective_config_json(config),
         )
 
     def resolve(self) -> Any:
@@ -89,11 +89,10 @@ class MirrorConfigRequest:
         )
         if self.backend is not None:
             config = override_simulation_backend(config, self.backend)
-        actual = effective_config_sha256(config)
-        if actual != self.expected_sha256:
+        actual = effective_config_json(config)
+        if actual != self.expected_config_json:
             raise RuntimeError(
-                f"mirror runtime config sha256 {actual} differs from the executing process "
-                f"({self.expected_sha256}); refusing to mirror a different configuration"
+                "mirror runtime config differs from the executing process; refusing to mirror a different configuration"
             )
         return config
 

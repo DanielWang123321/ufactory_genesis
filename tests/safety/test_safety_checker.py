@@ -11,14 +11,14 @@ import pytest
 
 from ufactory.config import load_runtime_config
 from ufactory.safety import CollisionResult, SafetyFailureKind
-from ufactory.safety.gate import SafetyGate, program_sha256
+from ufactory.safety.checker import SafetyChecker
 from ufactory.safety.sdk_sim import (
-    SDK_SIMULATION_EVIDENCE_MAX_AGE_S,
-    load_sdk_simulation_evidence,
+    SDK_SIM_REPORT_MAX_AGE_S,
+    load_sdk_sim_report,
     validate_sdk_simulation,
 )
 from ufactory.trajectory.segments import Program, Segment
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 
 
 class Kin:
@@ -98,15 +98,12 @@ _UNSET = object()
 
 def gate(*, kin=_UNSET, collision=_UNSET, config=None):
     cfg = config or load_runtime_config("xarm6")
-    return SafetyGate(
+    return SafetyChecker(
         cfg,
         joint_lower_rad=[-3.0] * 6,
         joint_upper_rad=[3.0] * 6,
         kinematics=Kin() if kin is _UNSET else kin,
         collision=Collision() if collision is _UNSET else collision,
-        urdf_sha256="u" * 64,
-        calibration_sha256="c" * 64,
-        scene_sha256="s" * 64,
     )
 
 
@@ -137,38 +134,28 @@ def test_trajectory_check_margin_query_failure_is_fail_closed_without_exact_fall
 
 def test_constructor_rejects_bad_bounds():
     with pytest.raises(ValueError, match="shape"):
-        SafetyGate(
+        SafetyChecker(
             load_runtime_config("xarm6"),
             joint_lower_rad=[0],
             joint_upper_rad=[1],
             kinematics=None,
             collision=None,
-            urdf_sha256="u",
-            calibration_sha256="c",
-            scene_sha256="s",
         )
     with pytest.raises(ValueError, match="finite"):
-        gate_with = load_runtime_config("xarm6")
-        SafetyGate(
-            gate_with,
+        SafetyChecker(
+            load_runtime_config("xarm6"),
             joint_lower_rad=[-3] * 5 + [np.nan],
             joint_upper_rad=[3] * 6,
             kinematics=None,
             collision=None,
-            urdf_sha256="u",
-            calibration_sha256="c",
-            scene_sha256="s",
         )
     with pytest.raises(ValueError, match="below"):
-        SafetyGate(
+        SafetyChecker(
             load_runtime_config("xarm6"),
             joint_lower_rad=[3] * 6,
             joint_upper_rad=[3] * 6,
             kinematics=None,
             collision=None,
-            urdf_sha256="u",
-            calibration_sha256="c",
-            scene_sha256="s",
         )
 
 
@@ -326,24 +313,22 @@ def test_allowed_task_contacts_and_optional_collision_backend():
     assert gate(config=optional, collision=None).check_trajectory(program(), executor="servo_j").passed
 
 
-def test_approval_rejects_empty_serial_and_cartesian_without_current_evidence():
-    approved_gate = gate()
+def test_prepare_real_rejects_empty_serial_and_cartesian_without_current_sdk_report():
+    checker = gate()
     joint_program = program()
-    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
+    report = checker.check_trajectory(joint_program, executor="servo_j")
     with pytest.raises(ValueError, match="complete robot serial"):
-        approved_gate.approve(joint_program, report, expected_serial_number=" ")
+        checker.prepare_real(joint_program, report, expected_serial_number=" ")
 
-    cart_report = approved_gate.check_trajectory(joint_program, executor="servo_cartesian")
-    with pytest.raises(ValueError, match="requires passing"):
-        approved_gate.approve(joint_program, cart_report, expected_serial_number="XI130506XXXXXX")
+    cart_report = checker.check_trajectory(joint_program, executor="servo_cartesian")
+    with pytest.raises(ValueError, match="requires a passing"):
+        checker.prepare_real(joint_program, cart_report, expected_serial_number="XI130506XXXXXX")
 
-    shadow, stages = approved_gate.shadow_joint_stream(joint_program)
+    shadow, stages = checker.shadow_joint_stream(joint_program)
     cfg = load_runtime_config("xarm6")
-    evidence = validate_sdk_simulation(
+    sdk_report = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256=cart_report.program_sha256,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=stages,
@@ -352,36 +337,41 @@ def test_approval_rejects_empty_serial_and_cartesian_without_current_evidence():
         collision=Collision(),
     )
     assert (
-        approved_gate.approve(
-            joint_program, cart_report, expected_serial_number="XI130506XXXXXX", sdk_evidence=evidence
+        checker.prepare_real(
+            joint_program, cart_report, expected_serial_number="XI130506XXXXXX", sdk_report=sdk_report
         ).expected_serial_number
         == "XI130506XXXXXX"
     )
     with pytest.raises(ValueError, match="stale"):
-        approved_gate.approve(
-            joint_program, cart_report, expected_serial_number="DIFFERENT-SERIAL", sdk_evidence=evidence
+        checker.prepare_real(
+            joint_program, cart_report, expected_serial_number="DIFFERENT-SERIAL", sdk_report=sdk_report
         )
-    expired = replace(
-        evidence,
-        created_at_unix_s=time.time() - SDK_SIMULATION_EVIDENCE_MAX_AGE_S - 1.0,
-    )
-    with pytest.raises(ValueError, match="expired"):
-        approved_gate.approve(
+    with pytest.raises(ValueError, match="stale"):
+        checker.prepare_real(
             joint_program,
             cart_report,
             expected_serial_number="XI130506XXXXXX",
-            sdk_evidence=expired,
+            sdk_report=replace(sdk_report, samples=sdk_report.samples + 1),
+        )
+    expired = replace(
+        sdk_report,
+        created_at_unix_s=time.time() - SDK_SIM_REPORT_MAX_AGE_S - 1.0,
+    )
+    with pytest.raises(ValueError, match="expired"):
+        checker.prepare_real(
+            joint_program,
+            cart_report,
+            expected_serial_number="XI130506XXXXXX",
+            sdk_report=expired,
         )
 
 
 def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
     cfg = load_runtime_config("xarm6")
     shadow = np.zeros((2, 6))
-    evidence = validate_sdk_simulation(
+    sdk_report = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
@@ -389,13 +379,11 @@ def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
         kinematics=Kin(),
         collision=Collision(),
     )
-    assert evidence.passed and evidence.samples == 2
+    assert sdk_report.passed and sdk_report.samples == 2
 
     bad = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI",
-        program_sha256="p",
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=np.ones((2, 6)),
         stages=("a", "b"),
@@ -406,11 +394,11 @@ def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
     assert not bad.passed and bad.max_joint_error_rad == 1.0
 
     path = tmp_path / "sdk.json"
-    path.write_text(json.dumps({**evidence.__dict__, "failures": []}), encoding="utf-8")
-    assert load_sdk_simulation_evidence(path) == evidence
+    path.write_text(json.dumps({**sdk_report.__dict__, "failures": []}), encoding="utf-8")
+    assert load_sdk_sim_report(path) == sdk_report
     path.write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="fields"):
-        load_sdk_simulation_evidence(path)
+        load_sdk_sim_report(path)
 
 
 def _stationary_seed_program(q0):
@@ -462,35 +450,19 @@ def test_stationary_seed_projection_is_bounded(offset_rad, projected):
     assert np.allclose(timeline.q_rad[:3], expected_start, atol=0.0)
 
 
-def test_approved_program_constructor_is_private_and_hash_tamper_is_rejected():
-    from ufactory.safety import ApprovedProgram
-    from ufactory.trajectory.execution import ExecutionRejected, execute_sim
-
-    approved_gate = gate()
-    joint_program = program()
-    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
-    assert report.passed
-    approved = approved_gate.approve(joint_program, report, expected_serial_number="XI130506XXXXXX")
-    with pytest.raises(TypeError, match="only be created"):
-        ApprovedProgram(joint_program, report, "XI130506XXXXXX", _issuer=object())
-    joint_program.metadata["tampered"] = True
-    with pytest.raises(ExecutionRejected, match="changed"):
-        execute_sim(approved, lambda _: None)
-
-
-def test_cartesian_simulation_approval_does_not_weaken_hardware_evidence_gate():
+def test_cartesian_prepare_sim_does_not_weaken_real_sdk_report_check():
     from ufactory.trajectory.execution import execute_sim
 
-    approved_gate = gate()
+    checker = gate()
     joint_program = program()
-    report = approved_gate.check_trajectory(joint_program, executor="servo_cartesian")
+    report = checker.check_trajectory(joint_program, executor="servo_cartesian")
 
-    simulated = approved_gate.approve_simulation(joint_program, report)
+    simulated = checker.prepare_sim(joint_program, report)
     assert simulated.expected_serial_number == "SIMULATED-xarm6_1305"
     execute_sim(simulated, lambda _: None)
 
-    with pytest.raises(ValueError, match="requires passing current SDK simulation evidence"):
-        approved_gate.approve(joint_program, report, expected_serial_number="XI130506XXXXXX")
+    with pytest.raises(ValueError, match="requires a passing current SDK simulation report"):
+        checker.prepare_real(joint_program, report, expected_serial_number="XI130506XXXXXX")
 
 
 def test_failed_movel_segment_does_not_shift_subsequent_timeline_sample_index():
@@ -557,21 +529,12 @@ def test_failed_movel_segment_does_not_shift_subsequent_timeline_sample_index():
     assert joint_limit.sample_index == 3
 
 
-def test_movel_pose_samples_6d_trajectory_check_hash_and_validation() -> None:
-    from ufactory.safety.gate import program_sha256
-
+def test_movel_pose_samples_6d_trajectory_check_validation() -> None:
     q0 = np.zeros(6, dtype=np.float64)
     poses_a = np.array(
         [
             [0.36, 0.0, 0.30, 1.0, 0.0, 0.0, 0.0],
             [0.36, 0.0, 0.29, 1.0, 0.0, 0.0, 0.0],
-        ],
-        dtype=np.float64,
-    )
-    poses_b = np.array(
-        [
-            [0.36, 0.0, 0.30, 0.0, 1.0, 0.0, 0.0],
-            [0.36, 0.0, 0.29, 0.0, 1.0, 0.0, 0.0],
         ],
         dtype=np.float64,
     )
@@ -609,9 +572,6 @@ def test_movel_pose_samples_6d_trajectory_check_hash_and_validation() -> None:
         return Program([start_seg, move_seg], rate=50.0, robot_key="xarm6_1305")
 
     prog_a = _prog(poses_a, with_pose_start=False)
-    prog_b = _prog(poses_b)
-    assert program_sha256(prog_a) != program_sha256(prog_b)
-
     report = gate(kin=CaptureKin()).check_trajectory(prog_a, executor="servo_cartesian")
     assert report.passed, report.failures
     np.testing.assert_allclose(seen_poses[0][3:7], [1.0, 0.0, 0.0, 0.0])
@@ -654,16 +614,22 @@ def test_movel_pose_samples_6d_trajectory_check_hash_and_validation() -> None:
     assert any(v.type is SafetyFailureKind.INVALID_INPUT and "xyz" in v.message for v in bad_cols_report.failures)
 
 
-def test_issue_approved_program_rejects_failed_report():
-    from ufactory.safety.approved import issue_approved_program
+def test_checked_program_rejects_failed_report_and_invalid_fields():
+    from ufactory.safety import CheckedProgram
 
     joint_program = program()
     failed = gate(collision=Collision(CollisionResult(True, -0.01, "link1", "link4"))).check_trajectory(
         joint_program, executor="servo_j"
     )
     assert not failed.passed
-    with pytest.raises(ValueError, match="cannot approve a failed trajectory check report"):
-        issue_approved_program(joint_program, failed, "XI130506XXXXXX")
+    with pytest.raises(ValueError, match="cannot execute a failed trajectory check report"):
+        CheckedProgram(joint_program, failed, "XI130506XXXXXX")
+
+    passed = gate().check_trajectory(joint_program, executor="servo_j")
+    with pytest.raises(TypeError, match="SafetyLimits"):
+        CheckedProgram(joint_program, passed, "XI130506XXXXXX", safety_limits="bad")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="expected_dof"):
+        CheckedProgram(joint_program, passed, "XI130506XXXXXX", expected_dof=0)
 
 
 def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
@@ -676,8 +642,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_1d = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=np.zeros(6),
         firmware_joint_stream_rad=np.zeros(6),
         stages=("a",),
@@ -691,8 +655,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_stage_mismatch = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a",),
@@ -709,8 +671,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_nan = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=bad_fw,
         stages=("a", "b"),
@@ -725,8 +685,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_lim = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
@@ -747,8 +705,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_short = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
@@ -767,8 +723,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_xyz = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=cfg.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=shadow.copy(),
         stages=("a", "b"),
@@ -784,8 +738,6 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         ev_ts = validate_sdk_simulation(
             robot_key=cfg.robot.key,
             serial_number="XI130506XXXXXX",
-            program_sha256="p" * 64,
-            config_sha256=cfg.sha256,
             shadow_joint_stream_rad=shadow,
             firmware_joint_stream_rad=shadow.copy(),
             stages=("a", "b"),
@@ -798,44 +750,22 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         assert any("creation time is invalid" in f for f in ev_ts.failures)
 
     # Loader errors: missing file, invalid JSON, unsupported format_version
-    with pytest.raises(ValueError, match="cannot read SDK simulation evidence"):
-        load_sdk_simulation_evidence(tmp_path / "missing.json")
+    with pytest.raises(ValueError, match="cannot read SDK simulation report"):
+        load_sdk_sim_report(tmp_path / "missing.json")
     bad_json = tmp_path / "bad.json"
     bad_json.write_text("{not-json", encoding="utf-8")
-    with pytest.raises(ValueError, match="cannot read SDK simulation evidence"):
-        load_sdk_simulation_evidence(bad_json)
+    with pytest.raises(ValueError, match="cannot read SDK simulation report"):
+        load_sdk_sim_report(bad_json)
     bad_version = tmp_path / "format.json"
     bad_version.write_text(json.dumps({**ev_xyz.__dict__, "format_version": 999, "failures": []}), encoding="utf-8")
-    with pytest.raises(ValueError, match="unsupported SDK simulation evidence format version"):
-        load_sdk_simulation_evidence(bad_version)
+    with pytest.raises(ValueError, match="unsupported SDK simulation report format version"):
+        load_sdk_sim_report(bad_version)
 
 
-@pytest.mark.parametrize(
-    ("field", "label"),
-    [
-        ("program_sha256", "program"),
-        ("config_sha256", "config"),
-        ("urdf_sha256", "urdf"),
-        ("calibration_sha256", "calibration"),
-        ("scene_sha256", "scene"),
-    ],
-)
-def test_approve_and_approve_simulation_reject_all_hash_mismatches(field, label):
-    approved_gate = gate()
+def test_prepare_real_and_prepare_sim_reject_failed_and_cross_robot_reports():
+    checker = gate()
     joint_program = program()
-    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
-    assert report.passed
-    tampered = replace(report, **{field: "f" * 64})
-    with pytest.raises(ValueError, match=f"changed bindings: {label}"):
-        approved_gate.approve(joint_program, tampered, expected_serial_number="XI130506XXXXXX")
-    with pytest.raises(ValueError, match=f"cannot approve simulation: changed bindings: {label}"):
-        approved_gate.approve_simulation(joint_program, tampered)
-
-
-def test_approve_and_approve_simulation_reject_failed_and_cross_robot_reports():
-    approved_gate = gate()
-    joint_program = program()
-    report = approved_gate.check_trajectory(joint_program, executor="servo_j")
+    report = checker.check_trajectory(joint_program, executor="servo_j")
     failed = gate(collision=Collision(CollisionResult(True, -0.01, "link1", "link4"))).check_trajectory(
         joint_program, executor="servo_j"
     )
@@ -843,9 +773,15 @@ def test_approve_and_approve_simulation_reject_failed_and_cross_robot_reports():
 
     for bad_report in (failed, cross_robot):
         with pytest.raises(ValueError, match="failed or cross-robot"):
-            approved_gate.approve(joint_program, bad_report, expected_serial_number="XI130506XXXXXX")
-        with pytest.raises(ValueError, match="failed or cross-robot simulation"):
-            approved_gate.approve_simulation(joint_program, bad_report)
+            checker.prepare_real(joint_program, bad_report, expected_serial_number="XI130506XXXXXX")
+        with pytest.raises(ValueError, match="failed or cross-robot"):
+            checker.prepare_sim(joint_program, bad_report)
+
+    wrong_prog = replace(joint_program, robot_key="lite6")
+    with pytest.raises(ValueError, match="does not match"):
+        checker.prepare_real(wrong_prog, report, expected_serial_number="XI130506XXXXXX")
+    with pytest.raises(ValueError, match="does not match"):
+        checker.prepare_sim(wrong_prog, report)
 
 
 def test_runtime_monitor_backend_unavailable_invalid_fk_and_include_collision_false():
@@ -912,7 +848,6 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     report = gate().check_trajectory(bad_samples_prog, executor="servo_j")
     assert not report.passed
     assert any("bad seg" in v.message for v in report.failures)
-    assert any("cannot hash program: bad seg" in v.message for v in report.failures)
     assert any("finite non-empty matrix" in v.message for v in report.failures)
     assert any("expected 6 joints, got 5" in v.message for v in report.failures)
 
@@ -981,8 +916,6 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
             assert any("rate must be finite and positive" in v.message for v in bad_rate_report.failures)
             with pytest.raises(ValueError, match="rate must be finite and positive"):
                 gate().shadow_joint_stream(bad_prog)
-            with pytest.raises(ValueError, match="program rate must be finite and positive"):
-                program_sha256(bad_prog)
 
     # MoveJ+MoveL with kin=None and require_kinematics=False fails closed (no valid FK -> current_q stays None)
     cfg_no_kin = load_runtime_config("xarm6")
@@ -1132,12 +1065,10 @@ def test_safety_gate_maps_robotiq_gap_segments_to_drive_rad(variant: str, open_m
     config = load_runtime_config("xarm6", gripper=variant)
     collision = _RecordingCollision()
     urdf_path = Path(compose_robot_urdf("xarm6", variant))
-    robotiq_gate = create_safety_gate(
+    robotiq_gate = create_safety_checker(
         config,
         kinematics=Kin(xyz=(0.30, 0.00, 0.25)),
         collision=collision,
-        calibration_sha256="b" * 64,
-        scene_sha256="c" * 64,
         urdf_path=urdf_path,
     )
     home = np.asarray(config.arm.default_qpos_rad, dtype=np.float64)
@@ -1206,8 +1137,6 @@ def test_safety_gate_isolates_inplace_ik_mutation_and_rejects_bad_q_start_or_rat
         rep = gate().check_trajectory(replace(base_prog, rate=bad_rate), executor="servo_j")  # type: ignore[arg-type]
         assert not rep.passed
         assert SafetyFailureKind.INVALID_INPUT in {v.type for v in rep.failures}
-        with pytest.raises(ValueError, match="program rate must be finite and positive"):
-            program_sha256(replace(base_prog, rate=bad_rate))  # type: ignore[arg-type]
 
 
 def test_safety_gate_rejects_movel_segments_under_servo_j_executor() -> None:

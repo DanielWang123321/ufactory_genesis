@@ -10,7 +10,6 @@ from ufactory.manipulation.packaging.core import (
     build_packaging_program,
     packaging_layout,
     packaging_obstacles,
-    packaging_scene_sha256,
     validate_payload_box_clearance,
 )
 
@@ -23,7 +22,6 @@ __all__ = [
     "measure_natural_drop",
     "packaging_layout",
     "packaging_obstacles",
-    "packaging_scene_sha256",
     "validate_payload_box_clearance",
 ]
 

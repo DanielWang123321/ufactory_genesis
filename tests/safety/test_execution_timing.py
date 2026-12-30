@@ -10,7 +10,7 @@ from ufactory.robots.paths import robot_urdf
 from ufactory.safety import ArmState, CollisionResult, FaultClass
 from ufactory.trajectory.execution import ExecutionBindings, execute_real
 from ufactory.trajectory.segments import Program, Segment
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 
 
 class FakeKinematics:
@@ -110,24 +110,18 @@ def _approved(samples: int = 4):
         robot_key="xarm6_1305",
     )
     urdf = robot_urdf(config.robot.key, config.robot.urdf)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=FakeKinematics(),
         collision=ClearCollision(),
-        calibration_sha256="a" * 64,
-        scene_sha256="b" * 64,
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_j")
     assert report.passed
-    approved = gate.approve(program, report, expected_serial_number="XI130506XXXXXX")
+    approved = gate.prepare_real(program, report, expected_serial_number="XI130506XXXXXX")
     bindings = ExecutionBindings(
         robot_key="xarm6_1305",
         serial_number="XI130506XXXXXX",
-        config_sha256=report.config_sha256,
-        urdf_sha256=report.urdf_sha256,
-        calibration_sha256=report.calibration_sha256,
-        scene_sha256=report.scene_sha256,
     )
     return approved, bindings
 
@@ -451,24 +445,18 @@ def test_execute_real_honors_custom_safety_limits_timing_thresholds():
         robot_key="xarm6_1305",
     )
     urdf = robot_urdf(config.robot.key, config.robot.urdf)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=FakeKinematics(),
         collision=ClearCollision(),
-        calibration_sha256="a" * 64,
-        scene_sha256="b" * 64,
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_j")
     assert report.passed
-    approved = gate.approve(program, report, expected_serial_number="XI130506XXXXXX")
+    approved = gate.prepare_real(program, report, expected_serial_number="XI130506XXXXXX")
     bindings = ExecutionBindings(
         robot_key="xarm6_1305",
         serial_number="XI130506XXXXXX",
-        config_sha256=report.config_sha256,
-        urdf_sha256=report.urdf_sha256,
-        calibration_sha256=report.calibration_sha256,
-        scene_sha256=report.scene_sha256,
     )
 
     # 3 ms > 10% of 20 ms (2 ms) with limit=1 must immediately PAUSE on the first minor miss.
@@ -565,14 +553,13 @@ def test_execute_real_rejects_invalid_initial_and_mismatched_shape_feedback(bad_
 
 
 def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
-    from ufactory.safety.approved import issue_approved_program
-    from ufactory.safety.gate import program_sha256
+    from ufactory.safety import CheckedProgram
     from ufactory.safety.models import TrajectoryCheckReport
     from ufactory.trajectory.execution import ExecutionRejected
 
     approved, bindings = _approved(1)
 
-    # 1. Even a forged servo_j approval containing MoveL must be rejected before any send.
+    # 1. Even a servo_j CheckedProgram containing MoveL must be rejected before any send.
     mixed = Program(
         [
             *approved.program.segments,
@@ -584,17 +571,12 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
     mixed_report = TrajectoryCheckReport(
         format_version=1,
         passed=True,
-        program_sha256=program_sha256(mixed),
         robot_key=bindings.robot_key,
         executor="servo_j",
-        config_sha256=bindings.config_sha256,
-        urdf_sha256=bindings.urdf_sha256,
-        calibration_sha256=bindings.calibration_sha256,
-        scene_sha256=bindings.scene_sha256,
         checks=(),
         failures=(),
     )
-    forged_mixed = issue_approved_program(
+    forged_mixed = CheckedProgram(
         mixed,
         mixed_report,
         bindings.serial_number,
@@ -602,7 +584,7 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
         expected_dof=6,
     )
     tr_mixed = FakeTransport(FakeClock())
-    with pytest.raises(ExecutionRejected, match="servo_j approval cannot execute Cartesian"):
+    with pytest.raises(ExecutionRejected, match="servo_j program cannot execute Cartesian"):
         execute_real(forged_mixed, transport=tr_mixed, bindings=bindings, confirm_real=True, clock=tr_mixed.clock)
     assert len(tr_mixed.targets) == 0
 
@@ -618,17 +600,12 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
     grip_report = TrajectoryCheckReport(
         format_version=1,
         passed=True,
-        program_sha256=program_sha256(with_gripper),
         robot_key=bindings.robot_key,
         executor="servo_j",
-        config_sha256=bindings.config_sha256,
-        urdf_sha256=bindings.urdf_sha256,
-        calibration_sha256=bindings.calibration_sha256,
-        scene_sha256=bindings.scene_sha256,
         checks=(),
         failures=(),
     )
-    approved_grip = issue_approved_program(
+    checked_grip = CheckedProgram(
         with_gripper,
         grip_report,
         bindings.serial_number,
@@ -638,7 +615,7 @@ def test_execute_real_rejects_mismatched_executor_and_missing_gripper_sender():
     tr_grip = FakeTransport(FakeClock())
     with pytest.raises(ExecutionRejected, match="gripper_sender"):
         execute_real(
-            approved_grip,
+            checked_grip,
             transport=tr_grip,
             bindings=bindings,
             confirm_real=True,

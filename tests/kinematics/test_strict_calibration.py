@@ -24,7 +24,7 @@ def _write(path: Path, data: dict) -> Path:
     return path
 
 
-def test_strict_calibration_binds_robot_serial_units_and_hash(tmp_path: Path):
+def test_strict_calibration_binds_robot_serial_and_units(tmp_path: Path):
     calibration = load_kinematics_calibration(
         str(_write(tmp_path / "xarm6_kinematics_XXXXXX.yaml", _data())),
         robot_key="xarm6",
@@ -32,7 +32,6 @@ def test_strict_calibration_binds_robot_serial_units_and_hash(tmp_path: Path):
     )
     assert calibration.robot_key == "xarm6_1305"
     assert len(calibration.joints) == 6
-    assert len(calibration.sha256) == 64
 
 
 @pytest.mark.parametrize("mutation", ["missing", "extra", "field", "serial", "unit", "nan"])

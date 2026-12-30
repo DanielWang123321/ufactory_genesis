@@ -105,21 +105,20 @@ class ShowcaseRobotCtx:
     left_contact_sensor: object | None = None
     right_contact_sensor: object | None = None
     kinematics_yaml_path: str | None = None
-    calibration_sha256: str | None = None
 
 
-def _resolve_sim_robot_model(config: Any, calibration: Path | None) -> tuple[Path, str, str | None]:
-    from ufactory.manipulation.commands import model_and_hashes
+def _resolve_sim_robot_model(config: Any, calibration: Path | None) -> tuple[Path, str | None]:
+    from ufactory.manipulation.commands import resolve_model_urdf
 
     base_urdf = Path(resolve_packaging_base_urdf(config))
-    urdf_path, _urdf_hash, calibration_hash = model_and_hashes(
+    urdf_path = resolve_model_urdf(
         config,
         calibration,
         None,
         base_urdf=base_urdf,
     )
     yaml_path = None if calibration is None else str(Path(calibration).expanduser().resolve())
-    return urdf_path, calibration_hash, yaml_path
+    return urdf_path, yaml_path
 
 
 def _scale_steps(steps: int, speed: float) -> int:
@@ -313,7 +312,6 @@ def init_showcase_robot(
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
     kinematics_yaml_path: str | None = None,
-    calibration_sha256: str | None = None,
 ) -> ShowcaseRobotCtx:
     """Apply PD gains, set home qpos via IK, and prime finger geometry."""
     if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
@@ -479,7 +477,6 @@ def init_showcase_robot(
         left_contact_sensor=left_contact_sensor,
         right_contact_sensor=right_contact_sensor,
         kinematics_yaml_path=kinematics_yaml_path,
-        calibration_sha256=calibration_sha256,
     )
 
 
@@ -857,10 +854,9 @@ def run_pick_place_cycle(
         program = _with_sim_release_timing(program, speed=speed, task_layout=task_layout)
 
     # Check the exact built model and executable trajectory program.
-    from ufactory.manipulation.commands import build_packaging_backends, nominal_calibration_sha256, write_json
-    from ufactory.manipulation.packaging.core import packaging_scene_sha256
+    from ufactory.manipulation.commands import build_packaging_backends, write_json
     from ufactory.trajectory.g2_replay import save_sim_report
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     urdf = Path(traj_ctx.robot_urdf_path)
     kinematics, collision = build_packaging_backends(
@@ -868,22 +864,19 @@ def run_pick_place_cycle(
         urdf,
         calibrated_g2=(ctx.g2_controller is not None or ctx.robotiq_controller is not None),
     )
-    calibration_hash = getattr(ctx, "calibration_sha256", None) or nominal_calibration_sha256(config.robot.key)
-    gate = create_safety_gate(
+    checker = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256=calibration_hash,
-        scene_sha256=packaging_scene_sha256(config),
         urdf_path=urdf,
     )
-    check_report = gate.check_trajectory(program, executor=executor)
+    check_report = checker.check_trajectory(program, executor=executor)
     write_json(check_report_path, check_report.to_dict())
     if not check_report.passed:
         report = SimReport(completed=False, failure_reason="trajectory check failed", timing_passed=False)
         save_sim_report(report, csv_path, sim_report_path)
         return report
-    approved = gate.approve_simulation(program, check_report)
+    checked_program = checker.prepare_sim(program, check_report)
 
     def _on_phase(status, segment) -> None:
         obj = tuple(value / 1000.0 for value in status.obj_pos_mm)
@@ -904,7 +897,7 @@ def run_pick_place_cycle(
     from ufactory.trajectory.execution import execute_sim
 
     report = execute_sim(
-        approved,
+        checked_program,
         lambda checked: replay_sim(
             checked,
             traj_ctx,
@@ -1009,14 +1002,13 @@ def run_packaging_simulation(options: PackagingSimulationOptions, runtime_config
         if getattr(runtime_config.simulation, sim_section).speed_percent <= 0:
             label = "Robotiq" if sim_section == "robotiq" else "G2"
             raise ValueError(f"automatic {label} manipulation requires speed_percent > 0")
-    urdf_path, calibration_sha256, kinematics_yaml_path = _resolve_sim_robot_model(runtime_config, options.calibration)
+    urdf_path, kinematics_yaml_path = _resolve_sim_robot_model(runtime_config, options.calibration)
     require_genesis_capabilities(_genesis(), pbr=True, deferred_viewer=True)
     with GenesisRuntimeManager(runtime_config.simulation):
         return _run_packaging_sim_body(
             options,
             runtime_config,
             robot_urdf_path=urdf_path,
-            calibration_sha256=calibration_sha256,
             kinematics_yaml_path=kinematics_yaml_path,
         )
 
@@ -1030,17 +1022,10 @@ def _run_packaging_sim_body(
     runtime_config,
     *,
     robot_urdf_path: Path | None = None,
-    calibration_sha256: str | None = None,
     kinematics_yaml_path: str | None = None,
 ) -> int:
     if robot_urdf_path is None:
-        robot_urdf_path, calibration_sha256, kinematics_yaml_path = _resolve_sim_robot_model(
-            runtime_config, args.calibration
-        )
-    elif calibration_sha256 is None:
-        from ufactory.manipulation.commands import nominal_calibration_sha256
-
-        calibration_sha256 = nominal_calibration_sha256(runtime_config.robot.key)
+        robot_urdf_path, kinematics_yaml_path = _resolve_sim_robot_model(runtime_config, args.calibration)
     table_top_z = (
         args.table_height if args.table_height is not None else make_layout(runtime_config=runtime_config).table_top_z
     )
@@ -1056,7 +1041,7 @@ def _run_packaging_sim_body(
     print(f"{runtime_config.robot.key} packaging showcase — Ctrl+C to exit")
     print(f"  simulation.backend={runtime_config.simulation.backend}")
     if kinematics_yaml_path is not None:
-        print(f"  calibration={kinematics_yaml_path} sha256={calibration_sha256[:12]}")
+        print(f"  calibration={kinematics_yaml_path}")
     cycle_limit = _cycle_limit(args.cycles)
     task_layout = packaging_layout(runtime_config)
     print(f"  table_top_z={layout.table_top_z:.2f}m  speed={args.speed}  cycles={cycle_limit}")
@@ -1071,7 +1056,6 @@ def _run_packaging_sim_body(
         collision_sensitivity=int(args.collision_sensitivity),
         collision_rebound=bool(args.collision_rebound),
         kinematics_yaml_path=kinematics_yaml_path,
-        calibration_sha256=calibration_sha256,
     )
     hold_robot_home(robot, scene, ctx, steps=_scale_steps(SETTLE_STEPS, args.speed))
 

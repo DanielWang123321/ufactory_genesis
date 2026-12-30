@@ -41,7 +41,7 @@ def _build_workstation_backend(frames: BioG2TaskFrames) -> MujocoCollisionBacken
 
 
 class BioG2WorkstationCollisionBackend:
-    """MuJoCo workstation collision backend for :class:`SafetyGate`."""
+    """MuJoCo workstation collision backend for :class:`SafetyChecker`."""
 
     def __init__(self, frames: BioG2TaskFrames) -> None:
         self.frames = frames

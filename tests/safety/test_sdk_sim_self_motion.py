@@ -53,8 +53,6 @@ def _validate(
     return validate_sdk_simulation(
         robot_key=config.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config.sha256,
         shadow_joint_stream_rad=shadow,
         firmware_joint_stream_rad=firmware,
         stages=("a", "b", "c"),
@@ -231,8 +229,6 @@ def test_validate_sdk_simulation_rejects_empty_streams():
     evidence = validate_sdk_simulation(
         robot_key=config.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config.sha256,
         shadow_joint_stream_rad=np.empty((0, 7)),
         firmware_joint_stream_rad=np.empty((0, 7)),
         stages=(),
@@ -363,8 +359,6 @@ def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_l
     ev_one_sided = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config6.sha256,
         shadow_joint_stream_rad=np.zeros((2, 6)),
         firmware_joint_stream_rad=np.zeros((2, 6)),
         stages=("a", "b"),
@@ -383,7 +377,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     from ufactory.manipulation.commands import build_manipulation_backends
     from ufactory.robots.assembly import resolve_robot_urdf
     from ufactory.safety.adapters import EnvironmentObstacle
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     recorded_drives: list[float | None] = []
 
@@ -398,8 +392,6 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config6.sha256,
         shadow_joint_stream_rad=np.zeros((3, 6)),
         firmware_joint_stream_rad=np.zeros((3, 6)),
         stages=("approach", "grip", "release"),
@@ -415,8 +407,6 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_bad_len = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config6.sha256,
         shadow_joint_stream_rad=np.zeros((3, 6)),
         firmware_joint_stream_rad=np.zeros((3, 6)),
         stages=("a", "b", "c"),
@@ -431,8 +421,6 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_nan_drive = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config6.sha256,
         shadow_joint_stream_rad=np.zeros((2, 6)),
         firmware_joint_stream_rad=np.zeros((2, 6)),
         stages=("a", "b"),
@@ -455,8 +443,6 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_zero_dof = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config6.sha256,
         shadow_joint_stream_rad=np.zeros((2, 6)),
         firmware_joint_stream_rad=np.zeros((2, 6)),
         stages=("a", "b"),
@@ -488,12 +474,10 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
         object_width_m=obj_size[1],
     )
     prog = _build_program(config6, kin)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config6,
         kinematics=kin,
         collision=collision,
-        calibration_sha256="a" * 64,
-        scene_sha256="b" * 64,
         urdf_path=urdf,
     )
     tl = gate.shadow_timeline(prog)
@@ -509,8 +493,6 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_mujoco = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XI130506XXXXXX",
-        program_sha256="p" * 64,
-        config_sha256=config6.sha256,
         shadow_joint_stream_rad=q_grip,
         firmware_joint_stream_rad=q_grip,
         stages=("grip",),

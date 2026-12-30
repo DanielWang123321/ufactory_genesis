@@ -13,8 +13,8 @@ from ufactory.config import load_runtime_config
 from ufactory.config.models import G2SimulationConfig, RobotiqSimulationConfig
 from ufactory.simulation.g2_model import G2Model
 from ufactory.trajectory.g2_confirmation import (
-    GripForceGate,
-    ReleaseGate,
+    GripForceConfirmer,
+    ReleaseConfirmer,
     force_at_target,
     grip_timeout_s,
     is_adjacent_control_tick,
@@ -184,7 +184,7 @@ def force_sample(tick, left=37.8, right=37.8, target=37.8):
 
 
 def test_force_confirmation_requires_two_frames():
-    gate = GripForceGate()
+    gate = GripForceConfirmer()
     assert not gate.observe(force_sample(1))
     assert gate.consecutive_frames == 1
     assert gate.observe(force_sample(2))
@@ -192,7 +192,7 @@ def test_force_confirmation_requires_two_frames():
 
 
 def test_single_frame_impact_does_not_trigger():
-    gate = GripForceGate()
+    gate = GripForceConfirmer()
     assert not gate.observe(force_sample(1))
     assert not gate.observe(force_sample(2, left=60, right=60))
     assert gate.consecutive_frames == 0
@@ -200,7 +200,7 @@ def test_single_frame_impact_does_not_trigger():
 
 
 def test_interruption_restarts_confirmation_count():
-    gate = GripForceGate()
+    gate = GripForceConfirmer()
     assert not gate.observe(force_sample(1))
     assert not gate.observe(force_sample(2, left=0, right=0))
     assert not gate.observe(force_sample(3))
@@ -210,7 +210,7 @@ def test_interruption_restarts_confirmation_count():
 
 
 def test_missing_control_sample_restarts_confirmation_count():
-    gate = GripForceGate()
+    gate = GripForceConfirmer()
     assert not gate.observe(force_sample(1))
     assert not gate.observe(force_sample(3))
     assert gate.observe(force_sample(4))
@@ -218,7 +218,7 @@ def test_missing_control_sample_restarts_confirmation_count():
 
 @pytest.mark.parametrize("left,right", [(0, 75.6), (75.6, 0), (0.2, 75.4), (75.4, 0.2)])
 def test_single_sided_contact_cannot_confirm_even_if_average_is_on_target(left, right):
-    gate = GripForceGate()
+    gate = GripForceConfirmer()
     for tick in range(1, 5):
         assert not gate.observe(force_sample(tick, left, right))
 
@@ -237,7 +237,7 @@ def test_confirmation_uses_speed_force_and_actual_gap_model(speed, force, gap):
     controller = G2Controller(model)
     controller.command(0, speed, force)
     target = model.static_force_n(controller.force_lookup(), gap)
-    gate = GripForceGate()
+    gate = GripForceConfirmer()
     assert not gate.observe(force_sample(1, target, target, target))
     assert gate.observe(force_sample(2, target, target, target))
     assert not force_at_target(force_sample(3, target * 1.06, target * 1.06, target))
@@ -286,7 +286,7 @@ def release_sample(tick, gap=84, left=0, right=0):
 
 
 def test_release_confirmation_requires_two_frames():
-    gate = ReleaseGate()
+    gate = ReleaseConfirmer()
     assert not gate.observe(release_sample(1))
     assert gate.consecutive_frames == 1
     assert gate.observe(release_sample(2))
@@ -316,7 +316,7 @@ def test_release_requires_opening_and_both_contacts_clear(gap, left, right, expe
 
 @pytest.mark.parametrize("gap,left,right", [(82, 0, 0), (84, 0.3, 0), (84, 0, 0.3)])
 def test_single_open_frame_and_interruption_do_not_confirm_release(gap, left, right):
-    gate = ReleaseGate()
+    gate = ReleaseConfirmer()
     assert not gate.observe(release_sample(1))
     assert not gate.observe(release_sample(2, gap, left, right))
     assert gate.consecutive_frames == 0
@@ -326,7 +326,7 @@ def test_single_open_frame_and_interruption_do_not_confirm_release(gap, left, ri
 
 
 def test_release_missing_sample_restarts_count():
-    gate = ReleaseGate()
+    gate = ReleaseConfirmer()
     assert not gate.observe(release_sample(1))
     assert not gate.observe(release_sample(3))
     assert gate.observe(release_sample(4))
@@ -477,7 +477,7 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
     assert is_adjacent_control_tick(0.024, 50.0, sim_rate_hz=250.0) is False
     assert is_adjacent_control_tick(0.008, 100.0, sim_rate_hz=None) is False
 
-    fgate = GripForceGate(100.0, sim_rate_hz=250.0)
+    fgate = GripForceConfirmer(100.0, sim_rate_hz=250.0)
     assert not fgate.observe(
         {"time_s": 0.008, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
     )
@@ -486,7 +486,7 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
     )
     assert fgate.confirmed_time_s == pytest.approx(0.020)
 
-    fgate_gap = GripForceGate(100.0, sim_rate_hz=250.0)
+    fgate_gap = GripForceConfirmer(100.0, sim_rate_hz=250.0)
     assert not fgate_gap.observe(
         {"time_s": 0.008, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
     )
@@ -498,7 +498,7 @@ def test_non_integer_100hz_250hz_alternating_intervals_confirm_and_reject_gaps(m
         {"time_s": 0.040, "left_normal_n": 35.0, "right_normal_n": 35.0, "expected_static_force_n": 35.0}
     )
 
-    rgate = ReleaseGate(100.0, sim_rate_hz=250.0, open_position_mm=84.0)
+    rgate = ReleaseConfirmer(100.0, sim_rate_hz=250.0, open_position_mm=84.0)
     assert not rgate.observe({"time_s": 0.040, "gap_mm": 84.0, "left_normal_n": 0.0, "right_normal_n": 0.0})
     assert rgate.observe({"time_s": 0.048, "gap_mm": 84.0, "left_normal_n": 0.0, "right_normal_n": 0.0})
     assert rgate.confirmed_time_s == pytest.approx(0.048)
@@ -625,11 +625,11 @@ def test_prepare_robotiq_program_and_deadlines(variant: str, open_mm: float) -> 
 @pytest.mark.parametrize(("variant", "open_mm"), [("robotiq_2f_85", 85.0), ("robotiq_2f_140", 140.0)])
 def test_release_gate_and_summarize_accepts_variant_open_gap(variant: str, open_mm: float) -> None:
     del variant
-    gate = ReleaseGate(50.0, open_position_mm=open_mm)
+    gate = ReleaseConfirmer(50.0, open_position_mm=open_mm)
     assert not gate.observe({"time_s": 0.02, "gap_mm": open_mm - 0.3, "left_normal_n": 0.0, "right_normal_n": 0.0})
     assert gate.observe({"time_s": 0.04, "gap_mm": open_mm, "left_normal_n": 0.0, "right_normal_n": 0.0})
 
-    force_gate = GripForceGate(50.0)
+    force_gate = GripForceConfirmer(50.0)
     assert not force_gate.observe(
         {"time_s": 0.02, "left_normal_n": 100.0, "right_normal_n": 100.0, "expected_static_force_n": 100.0}
     )

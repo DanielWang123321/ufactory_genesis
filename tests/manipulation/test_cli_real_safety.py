@@ -14,9 +14,9 @@ import yaml
 import ufactory.trajectory as trajectory_pkg
 from ufactory.cli import packaging, pick_place
 from ufactory.config import load_runtime_config
-from ufactory.manipulation.commands import sdk_evidence_path
+from ufactory.manipulation.commands import sdk_report_path
 from ufactory.simulation import override_simulation_backend
-from ufactory.trajectory.mirror_process import MirrorConfigRequest, effective_config_sha256
+from ufactory.trajectory.mirror_process import MirrorConfigRequest, effective_config_json
 
 
 def _forbid(name: str):
@@ -60,11 +60,11 @@ def test_real_mode_requires_confirm_before_config_or_connection(
     assert expected_err in capsys.readouterr().err
 
 
-def test_sdk_evidence_goes_beside_report_without_overwriting_it():
+def test_sdk_report_goes_beside_report_without_overwriting_it():
     default = Path("reports/sdk_sim_xarm6.json")
-    assert sdk_evidence_path(None, default=default) == default
-    assert sdk_evidence_path(Path("out/run.json"), default=default) == Path("out/run_sdk_sim.json")
-    assert sdk_evidence_path(Path("out/run"), default=default) == Path("out/run_sdk_sim")
+    assert sdk_report_path(None, default=default) == default
+    assert sdk_report_path(Path("out/run.json"), default=default) == Path("out/run_sdk_sim.json")
+    assert sdk_report_path(Path("out/run"), default=default) == Path("out/run_sdk_sim")
 
 
 BIO_SIM = ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]
@@ -83,8 +83,7 @@ def test_bio_sim_print_config_prints_resolved_config_without_running(monkeypatch
 def _fake_replay(monkeypatch) -> list[dict]:
     from types import SimpleNamespace
 
-    from ufactory.safety.approved import issue_approved_program
-    from ufactory.safety.gate import program_sha256
+    from ufactory.safety import CheckedProgram
     from ufactory.safety.models import TrajectoryCheckReport
     from ufactory.simulation import bio_g2_collision
     from ufactory.trajectory.segments import Program
@@ -133,19 +132,14 @@ def _fake_replay(monkeypatch) -> list[dict]:
             return TrajectoryCheckReport(
                 format_version=1,
                 passed=True,
-                program_sha256=program_sha256(program),
                 robot_key=self.config.robot.key,
                 executor=executor,
-                config_sha256=self.config.sha256,
-                urdf_sha256="",
-                calibration_sha256="",
-                scene_sha256="",
                 checks=(),
                 failures=(),
             )
 
-        def approve_simulation(self, program, report) -> object:
-            return issue_approved_program(
+        def prepare_sim(self, program, report) -> object:
+            return CheckedProgram(
                 program,
                 report,
                 expected_serial_number=f"SIMULATED-{self.config.robot.key}",
@@ -153,7 +147,7 @@ def _fake_replay(monkeypatch) -> list[dict]:
 
     monkeypatch.setattr(bio_g2_collision, "BioG2WorkstationCollisionBackend", lambda _frames: object())
     monkeypatch.setattr(pick_place, "build_arm_controller", lambda *_a, **_kw: object())
-    monkeypatch.setattr(pick_place, "create_safety_gate", lambda cfg, **_kw: _FakeGate(cfg))
+    monkeypatch.setattr(pick_place, "create_safety_checker", lambda cfg, **_kw: _FakeGate(cfg))
     monkeypatch.setitem(sys.modules, "ufactory.trajectory.sim_executor", fake_exec)
     monkeypatch.setitem(sys.modules, "ufactory.trajectory.bio_g2_replay", fake)
     monkeypatch.setattr(trajectory_pkg, "bio_g2_replay", fake, raising=False)
@@ -250,13 +244,12 @@ def test_mirror_config_request_reproduces_parent_config_across_pickle():
         gripper="g2",
         overrides={"motion.allow_approx_motion": True},
     )
-    assert effective_config_sha256(parent) == parent.sha256
     parent = override_simulation_backend(parent, "cpu")
 
     request = pickle.loads(pickle.dumps(_packaging_request(parent)))
     child = request.resolve()
 
-    assert effective_config_sha256(child) == effective_config_sha256(parent)
+    assert effective_config_json(child) == effective_config_json(parent)
     assert child.simulation.backend == "cpu"
     assert child.motion.allow_approx_motion is True
 

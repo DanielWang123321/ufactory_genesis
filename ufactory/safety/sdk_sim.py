@@ -1,8 +1,7 @@
-"""Firmware SDK-simulation evidence for Cartesian real execution."""
+"""Firmware SDK-simulation report for Cartesian real execution."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import time
@@ -18,33 +17,20 @@ from ufactory.safety.interfaces import CollisionBackend, CollisionResult, Kinema
 from ufactory.safety.models import SafetyLimits
 from ufactory.types import FloatArray
 
-SDK_SIMULATION_EVIDENCE_MAX_AGE_S = 300.0
-SDK_SIMULATION_EVIDENCE_VERSION = 2
+SDK_SIM_REPORT_MAX_AGE_S = 300.0
+SDK_SIM_REPORT_VERSION = 2
 # servo_cartesian commands a full pose (6 DoF). An arm with more joints is
 # redundant: its firmware may resolve the extra DoF (xArm7 elbow) differently
 # from the host IK while the end effector stays on the commanded pose.
 TASK_SPACE_DOF = 6
 
 
-def stream_sha256(stream: FloatArray) -> str:
-    values = np.asarray(stream, dtype="<f8")
-    digest = hashlib.sha256()
-    digest.update(str(tuple(values.shape)).encode())
-    digest.update(np.ascontiguousarray(values).tobytes())
-    return digest.hexdigest()
-
-
 @dataclass(frozen=True)
-class SdkSimulationEvidence:
+class SdkSimReport:
     format_version: int
     passed: bool
     robot_key: str
     serial_number: str
-    program_sha256: str
-    config_sha256: str
-    start_q_sha256: str
-    shadow_stream_sha256: str
-    firmware_stream_sha256: str
     created_at_unix_s: float
     samples: int
     max_joint_error_rad: float
@@ -59,8 +45,6 @@ def validate_sdk_simulation(
     *,
     robot_key: str,
     serial_number: str,
-    program_sha256: str,
-    config_sha256: str,
     shadow_joint_stream_rad: FloatArray,
     firmware_joint_stream_rad: FloatArray,
     stages: tuple[str, ...],
@@ -72,7 +56,7 @@ def validate_sdk_simulation(
     joint_upper_rad: FloatArray | None = None,
     gripper_drives: Sequence[float | None] | FloatArray | None = None,
     created_at_unix_s: float | None = None,
-) -> SdkSimulationEvidence:
+) -> SdkSimReport:
     """Compare host shadow and firmware feedback and recheck every sample.
 
     Both streams must reach the same end-effector pose: position within
@@ -240,20 +224,14 @@ def validate_sdk_simulation(
                 )
         if orientation_missing and self_motion_allowed:
             failures.append("FK must return xyz+quaternion to compare a redundant arm by end-effector pose")
-    start = shadow[:1] if shadow.ndim == 2 and len(shadow) else np.empty((0, 0))
     created_at = time.time() if created_at_unix_s is None else float(created_at_unix_s)
     if not math.isfinite(created_at) or created_at <= 0.0:
-        failures.append("SDK simulation evidence creation time is invalid")
-    return SdkSimulationEvidence(
-        format_version=SDK_SIMULATION_EVIDENCE_VERSION,
+        failures.append("SDK simulation report creation time is invalid")
+    return SdkSimReport(
+        format_version=SDK_SIM_REPORT_VERSION,
         passed=not failures,
         robot_key=robot_key,
         serial_number=serial_number.strip(),
-        program_sha256=program_sha256,
-        config_sha256=config_sha256,
-        start_q_sha256=stream_sha256(start),
-        shadow_stream_sha256=stream_sha256(shadow),
-        firmware_stream_sha256=stream_sha256(firmware),
         created_at_unix_s=created_at,
         samples=len(shadow) if shadow.ndim == 2 else 0,
         max_joint_error_rad=max_joint_error,
@@ -265,17 +243,17 @@ def validate_sdk_simulation(
     )
 
 
-def load_sdk_simulation_evidence(path: str | Path) -> SdkSimulationEvidence:
+def load_sdk_sim_report(path: str | Path) -> SdkSimReport:
     source = Path(path)
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"cannot read SDK simulation evidence: {exc}") from exc
-    expected = {item.name for item in fields(SdkSimulationEvidence)}
+        raise ValueError(f"cannot read SDK simulation report: {exc}") from exc
+    expected = {item.name for item in fields(SdkSimReport)}
     if not isinstance(data, dict) or set(data) != expected:
-        raise ValueError(f"SDK evidence fields must be exactly {sorted(expected)}")
+        raise ValueError(f"SDK simulation report fields must be exactly {sorted(expected)}")
     data["failures"] = tuple(data["failures"])
-    evidence = SdkSimulationEvidence(**data)
-    if evidence.format_version != SDK_SIMULATION_EVIDENCE_VERSION:
-        raise ValueError("unsupported SDK simulation evidence format version")
-    return evidence
+    report = SdkSimReport(**data)
+    if report.format_version != SDK_SIM_REPORT_VERSION:
+        raise ValueError("unsupported SDK simulation report format version")
+    return report

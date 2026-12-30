@@ -131,10 +131,10 @@ def test_mode0_and_mode1_singularity_c24_vs_approx_motion_with_calibrated_uf850(
 
     from ufactory.config import load_runtime_config
     from ufactory.kinematics.controller_fk import CALIBRATION_FIELDS, load_nominal_chain
-    from ufactory.manipulation.commands import model_and_hashes
+    from ufactory.manipulation.commands import resolve_model_urdf
 
     cfg = load_runtime_config("uf850")
-    nominal_urdf, _, _ = model_and_hashes(cfg, None, None)
+    nominal_urdf = resolve_model_urdf(cfg, None, None)
     chain = load_nominal_chain(nominal_urdf, cfg.robot.joint_names)
     deltas = {"joint4": {"y": 0.002, "roll": 0.004}}
     joints = {

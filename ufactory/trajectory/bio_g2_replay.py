@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 import math
 import time
@@ -21,7 +20,6 @@ from ufactory.config.models import ResolvedRuntimeConfig, resolve_firmware_contr
 from ufactory.control import ArmController
 from ufactory.robots.assembly import compose_robot_urdf
 from ufactory.robots.paths import bio_gripper_g2_urdf
-from ufactory.safety.gate import program_sha256
 from ufactory.simulation import add_contact_force_sensor, add_contact_sensor, step_single_arm_firmware_subticks
 from ufactory.simulation.bio_g2_adapter import (
     BIO_G2_CONTACT_SOL_PARAMS as CONTACT_SOL_PARAMS,
@@ -67,7 +65,6 @@ from ufactory.simulation.bio_g2_model import (
     MIN_SPEED_MM_S,
     bounded,
     finger_force_n,
-    sha256,
 )
 from ufactory.simulation.bio_g2_workstation import (
     HOME_POSITION_TOL_MM as HOME_POSITION_TOL_MM,
@@ -123,7 +120,6 @@ from ufactory.simulation.bio_g2_workstation import (
 from ufactory.simulation.bio_g2_workstation import (
     rotation_error_rad as rotation_error_rad,
 )
-from ufactory.trajectory.execution import ExecutionRejected
 from ufactory.trajectory.segments import Program, Segment
 
 GLB_FINGER_VISUAL_Y_OFFSET_M = {
@@ -242,8 +238,6 @@ def build_combo_model(robot: str = "xarm6", *, ft_sensor: str | None = None) -> 
     return {
         "robot": frames.runtime.model.key,
         "ft_sensor": frames.ft_sensor,
-        "gripper_dynamics_urdf_sha256": sha256(standalone_bio_g2_path()),
-        "combo_urdf_sha256": sha256(frames.urdf_path),
         "visual_format": "glb",
         "arm_mass_kg": sum(arm_masses.values()),
         "gripper_mass_kg": sum(gripper_masses.values()),
@@ -257,8 +251,7 @@ def build_combo_model(robot: str = "xarm6", *, ft_sensor: str | None = None) -> 
 
 def build_xarm6_combo_model() -> dict:
     """Compatibility entry for the original xArm6 model metadata."""
-    model_info = build_combo_model("xarm6")
-    return model_info | {"xarm6_bio_glb_urdf_sha256": model_info["combo_urdf_sha256"]}
+    return build_combo_model("xarm6")
 
 
 def smooth_step(alpha: float) -> float:
@@ -1603,7 +1596,7 @@ def compare_substeps(first: dict, second: dict) -> dict:
     for key in ("backend", "speed_mm_s", "transport_speed_mm_s", "force_percent"):
         if first[key] != second[key]:
             raise ValueError(f"Comparison settings differ: {key}")
-    if first["microplate"]["sha256"] != second["microplate"]["sha256"]:
+    if first["microplate"] != second["microplate"]:
         raise ValueError("Comparison microplate assets differ")
     a, b = first["metrics"], second["metrics"]
     position_difference = float(np.linalg.norm(np.asarray(a["final_kit_xyz_mm"]) - b["final_kit_xyz_mm"]))
@@ -1668,12 +1661,8 @@ def save_trajectory_artifacts(sim: BioG2PickPlaceSimulation, base_path: Path) ->
         samples.append(common | {"target_index": tick["target_index"], "flange": flange_report})
         if tick["phase"] not in {"enter_task", "return_flange", "home_settle"}:
             public.append(common)
-    public_hash = hashlib.sha256(json.dumps(public, sort_keys=True).encode()).hexdigest()
     target_path.write_text(
-        json.dumps(
-            {"robot": sim.runtime.model.key, "dt_s": DT, "public_tcp_sha256": public_hash, "samples": samples}, indent=2
-        )
-        + "\n"
+        json.dumps({"robot": sim.runtime.model.key, "dt_s": DT, "samples": samples}, indent=2) + "\n"
     )
     joint_path.write_text(
         json.dumps(
@@ -1692,7 +1681,7 @@ def save_trajectory_artifacts(sim: BioG2PickPlaceSimulation, base_path: Path) ->
         )
         + "\n"
     )
-    return {"cartesian_targets": str(target_path), "joint_targets": str(joint_path), "public_tcp_sha256": public_hash}
+    return {"cartesian_targets": str(target_path), "joint_targets": str(joint_path)}
 
 
 def _summarize_gripper_phases(rows: list[dict], ticks: list[dict]) -> dict[str, dict[str, Any]]:
@@ -1917,7 +1906,6 @@ def run_bio_g2_pick_place(
             "max_ik_position_error_mm": sim.max_ik_position_error_m * 1000.0,
             "max_ik_rotation_error_rad": sim.max_ik_rotation_error_rad,
             "servo_parameters": asdict(sim.parameters),
-            "executed_program_sha256": program_sha256(program) if program is not None else None,
             "gripper_phases": _summarize_gripper_phases(rows, ticks),
             "checks": evaluation["checks"],
             "metrics": evaluation["metrics"],
@@ -1941,7 +1929,6 @@ class BioG2SimContext:
 
     backend: str = "gpu"
     headless: bool = True
-    checked_program_sha256: str | None = None
     has_ft_sensor: bool = False
     ft_sensor: str | None = None
 
@@ -2347,10 +2334,6 @@ def replay_bio_g2(
     if ft_sensor == "":
         ft_sensor = None
     has_ft_sensor = bool(getattr(ctx, "has_ft_sensor", False) or ft_sensor is not None)
-    checked_sha256 = getattr(ctx, "checked_program_sha256", None)
-    actual_sha256 = program_sha256(program)
-    if checked_sha256 is not None and actual_sha256 != str(checked_sha256):
-        raise ExecutionRejected("Bio G2 program changed after trajectory check")
 
     resolved_csv = Path(csv_path) if csv_path is not None else None  # type: ignore[arg-type]
     resolved_report = Path(sim_report_path) if sim_report_path is not None else None  # type: ignore[arg-type]
@@ -2372,9 +2355,6 @@ def replay_bio_g2(
     if ft_sensor is not None:
         run_kwargs["ft_sensor"] = ft_sensor
     summary = run_bio_g2_pick_place(**run_kwargs)
-    summary["executed_program_sha256"] = actual_sha256
-    if checked_sha256 is not None:
-        summary["checked_program_sha256"] = str(checked_sha256)
     if resolved_report is not None:
         resolved_report.parent.mkdir(parents=True, exist_ok=True)
         resolved_report.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

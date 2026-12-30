@@ -1092,12 +1092,12 @@ def test_genesis_xarm7_stop_gate_cannot_be_bypassed_without_clean_error() -> Non
 
 @pytest.mark.gpu
 def test_genesis_xarm7_pick_place_kinematics_parity_with_collision_detection() -> None:
-    from ufactory.cli.pick_place import _arm_q_from_scene, _backends, _build_ik_scene, _model_and_hashes
+    from ufactory.cli.pick_place import _arm_q_from_scene, _backends, _build_ik_scene, _resolve_model_urdf
     from ufactory.config import load_runtime_config
     from ufactory.manipulation.commands import build_arm_controller
 
     cfg = load_runtime_config("xarm7", overrides={"motion.rate_hz": 100.0, "motion.allow_approx_motion": True})
-    urdf_init, _, _ = _model_and_hashes(cfg, None, None)
+    urdf_init = _resolve_model_urdf(cfg, None, None)
 
     with GenesisRuntimeManager(cfg.simulation, require_gpu_device=True):
         ctrl0 = build_arm_controller(cfg, urdf_init)

@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 import time
 from pathlib import Path
 from typing import Any, Sequence
@@ -39,7 +37,7 @@ from ufactory.manipulation.commands import (
     prime_first_movej_sample,
     print_real_execution_summary,
     print_sdk_sim_failures,
-    sdk_evidence_path,
+    sdk_report_path,
     shutdown_real_gripper,
 )
 from ufactory.manipulation.commands import (
@@ -50,9 +48,6 @@ from ufactory.manipulation.commands import (
 )
 from ufactory.manipulation.commands import (
     ensure_program_start as _ensure_program_start,
-)
-from ufactory.manipulation.commands import (
-    model_and_hashes as _model_and_hashes,
 )
 from ufactory.manipulation.commands import (
     paced_start_hold as _paced_start_hold,
@@ -74,6 +69,9 @@ from ufactory.manipulation.commands import (
 )
 from ufactory.manipulation.commands import (
     read_q as _read_q,
+)
+from ufactory.manipulation.commands import (
+    resolve_model_urdf as _resolve_model_urdf,
 )
 from ufactory.manipulation.commands import (
     sdk_sim_feedback as _sdk_sim_feedback,
@@ -103,7 +101,6 @@ from ufactory.robots.capabilities import (
 )
 from ufactory.safety import validate_sdk_simulation
 from ufactory.safety.adapters import EnvironmentObstacle
-from ufactory.safety.gate import program_sha256, sha256_file
 from ufactory.simulation import GenesisRuntimeManager, override_simulation_backend
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.execution import execute_real, execute_sim
@@ -118,7 +115,7 @@ from ufactory.trajectory.planner import (
     TrajectoryPlannerConfig,
     plan_mixed_waypoints,
 )
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 from ufactory.types import FloatArray
 
 G2_GRIP_SETTLE_S = 0.5
@@ -134,10 +131,6 @@ OBJECT_RELOCATED_STAGES = (
     "retreat",
     "return-home",
 )
-
-
-def _json_sha256(value: Any) -> str:
-    return hashlib.sha256(json.dumps(value, sort_keys=True, default=list).encode()).hexdigest()
 
 
 def _vec3(values: Sequence[float]) -> tuple[float, float, float]:
@@ -513,7 +506,7 @@ def _bio_sim_options(parser: argparse.ArgumentParser, args: argparse.Namespace) 
 
 
 def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any]) -> int:
-    """Run Bio G2 simulation through the SafetyGate trajectory check and approved sim pipeline."""
+    """Run Bio G2 simulation through SafetyChecker and execute_sim."""
 
     from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
     from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
@@ -543,47 +536,33 @@ def _run_bio_sim(args: argparse.Namespace, config: Any, options: dict[str, Any])
         kinematics=kinematics,
         substeps=substeps,
     )
-    scene_hash = _json_sha256(
-        {
-            "task": "bio_g2_microplate",
-            "ft_sensor": config.robot.ft_sensor,
-            "transport_speed_mm_s": transport_speed_mm_s,
-            "speed_mm_s": speed_mm_s,
-            "force_percent": force_percent,
-            "substeps": substeps,
-        }
-    )
-    gate = create_safety_gate(
+    checker = create_safety_checker(
         safety_config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256="",
-        scene_sha256=scene_hash,
         urdf_path=frames.urdf_path,
     )
     _print_summary(safety_config)
     _print_trajectory_check_start(program, safety_config)
-    check_report = gate.check_trajectory(program, executor=executor)
+    check_report = checker.check_trajectory(program, executor=executor)
     _write_json(args.report, check_report.to_dict())
-    print(f"program_sha256={check_report.program_sha256}")
     print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
     _print_trajectory_check_complete(check_report)
     if not check_report.passed:
         _print_failure_summary(check_report, args.report)
         return 1
 
-    approved = gate.approve_simulation(program, check_report)
+    checked_program = checker.prepare_sim(program, check_report)
     from ufactory.trajectory.sim_executor import replay_sim
 
     sim_ctx = replay.BioG2SimContext(
         backend=config.simulation.backend,
         headless=not (bool(args.visual) or bool(config.simulation.show_viewer)),
-        checked_program_sha256=check_report.program_sha256,
         has_ft_sensor=bool(getattr(config.robot, "has_ft_sensor", False)),
         ft_sensor=config.robot.ft_sensor,
     )
     sim_report = execute_sim(
-        approved,
+        checked_program,
         lambda checked: replay_sim(
             checked,
             sim_ctx,
@@ -705,7 +684,7 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
     from ufactory.trajectory.sim_executor import replay_sim
 
     _print_summary(config)
-    urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, args.calibration, None)
+    urdf = _resolve_model_urdf(config, args.calibration, None)
     collision_sensitivity = int(args.collision_sensitivity)
     arm_controller = build_arm_controller(config, urdf) if urdf.is_file() else None
     genesis_for_ik = GenesisRuntimeManager(config.simulation)
@@ -722,7 +701,6 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
             collision_rebound=False,
         )
         urdf = Path(ik_ctx.robot_urdf_path)
-        sha256_file(urdf)
         kinematics, collision = _backends(config, urdf, calibrated_g2=True)
         if callable(getattr(ik_ctx, "rebind_arm_controller", None)):
             ik_ctx.rebind_arm_controller(kinematics)
@@ -752,33 +730,27 @@ def _run_sim(args: argparse.Namespace, config: Any) -> int:
         if args.executor == "servo_j":
             program = compile_cartesian_program_to_joint_stream(program, ik_ctx)
 
-        scene_hash = _json_sha256(
-            {"task": dict(config.task.parameters), "contacts": dict(config.task.allowed_contacts)}
-        )
-        gate = create_safety_gate(
+        checker = create_safety_checker(
             config,
             kinematics=kinematics,
             collision=collision,
-            calibration_sha256=calibration_hash,
-            scene_sha256=scene_hash,
             urdf_path=urdf,
         )
         _print_trajectory_check_start(program, config)
-        check_report = gate.check_trajectory(program, executor=args.executor)
+        check_report = checker.check_trajectory(program, executor=args.executor)
         _write_json(args.report, check_report.to_dict())
-        print(f"program_sha256={check_report.program_sha256}")
         print(f"trajectory_check={'PASS' if check_report.passed else 'FAIL'}")
         _print_trajectory_check_complete(check_report)
         if not check_report.passed:
             _print_failure_summary(check_report, args.report)
             return 1
 
-        approved = gate.approve_simulation(program, check_report)
+        checked_program = checker.prepare_sim(program, check_report)
         show_viewer = bool(args.visual) or bool(config.simulation.show_viewer)
         if show_viewer:
             _open_sim_viewer(ik_ctx)
         sim_report = execute_sim(
-            approved,
+            checked_program,
             lambda checked: replay_sim(checked, ik_ctx, csv_path=args.csv, sim_report_path=args.sim_report),
         )
         if show_viewer:
@@ -835,10 +807,6 @@ def _compile_pick_place_program(
         _print_ik_compile_complete(program, elapsed_s=time.perf_counter() - ik_started)
         return CompiledManipulationProgram(program=program, q_home=q_home)
     return CompiledManipulationProgram(program=_build_program(config, kinematics))
-
-
-def _scene_hash(config: Any) -> str:
-    return _json_sha256({"task": dict(config.task.parameters), "contacts": dict(config.task.allowed_contacts)})
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1046,7 +1014,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ip=ip,
         calibration=args.calibration,
         report=args.report,
-        default_sdk_evidence_path=Path("reports") / f"sdk_sim_{config.robot.key}.json",
+        default_sdk_report_path=Path("reports") / f"sdk_sim_{config.robot.key}.json",
         confirm_real=bool(args.confirm_real),
         visual=bool(args.visual),
         vacuum_hardware_version=int(args.vacuum_hardware_version),
@@ -1061,20 +1029,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             urdf,
             serial,
         ),
-        scene_sha256=_scene_hash,
         home_xyz_m=_home_xyz_m,
-        start_mirror=lambda approved, kinematics, _urdf: _start_real_mirror(
+        start_mirror=lambda checked, kinematics, _urdf: _start_real_mirror(
             args,
             config,
-            approved,
+            checked,
             kinematics,
         ),
         print_summary=_print_summary,
         connect=_connect,
         get_robot_sn=get_robot_sn,
         validate_robot_identity=_validate_robot_identity,
-        model_and_hashes=_model_and_hashes,
-        create_safety_gate=create_safety_gate,
+        resolve_model_urdf=_resolve_model_urdf,
+        create_safety_checker=create_safety_checker,
         print_trajectory_check_start=_print_trajectory_check_start,
         print_trajectory_check_complete=_print_trajectory_check_complete,
         print_failure_summary=_print_failure_summary,
@@ -1087,8 +1054,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ensure_cartesian_program_start=_ensure_cartesian_program_start,
         sdk_sim_feedback=_sdk_sim_feedback,
         validate_sdk_simulation=validate_sdk_simulation,
-        program_sha256=program_sha256,
-        resolve_sdk_evidence_path=lambda report, default: sdk_evidence_path(report, default=default),
+        resolve_sdk_report_path=lambda report, default: sdk_report_path(report, default=default),
         print_sdk_sim_failures=print_sdk_sim_failures,
         read_q=_read_q,
         prime_first_movej_sample=prime_first_movej_sample,

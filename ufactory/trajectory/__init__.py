@@ -1,6 +1,6 @@
 """Trajectory planning, safety checking, and execution application API.
 
-Real execution requires an :class:`ufactory.safety.ApprovedProgram`.
+Real execution requires an :class:`ufactory.safety.CheckedProgram`.
 """
 
 from __future__ import annotations

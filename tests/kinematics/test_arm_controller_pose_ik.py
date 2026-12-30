@@ -80,18 +80,16 @@ def test_genesis_ik_quaternion_is_converted_from_shared_xyzw_contract():
 
 
 def test_uf850_gripper_down_shadow_stays_below_joint_acceleration_limit():
-    from ufactory.cli.pick_place import _build_program, _model_and_hashes
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.cli.pick_place import _build_program, _resolve_model_urdf
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config, kinematics = _kinematics("uf850")
-    urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
+    urdf = _resolve_model_urdf(config, None, None)
     program = _build_program(config, kinematics)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=None,
-        calibration_sha256=calibration_hash,
-        scene_sha256="s" * 64,
         urdf_path=urdf,
     )
     shadow, _stages = gate.shadow_joint_stream(program)

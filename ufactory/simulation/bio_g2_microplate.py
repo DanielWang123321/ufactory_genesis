@@ -10,7 +10,6 @@ import numpy as np
 
 from ufactory.robots.asset_root import default_urdf_cache_dir
 from ufactory.robots.registry import PROJECT_ROOT
-from ufactory.simulation.bio_g2_model import sha256
 
 ASSET_DIR = PROJECT_ROOT / "assets" / "urdf" / "objects" / "microplate"
 PLATE_JSON_PATH = ASSET_DIR / "SBS_96_well_plate.json"
@@ -174,13 +173,9 @@ def build_microplate(output_dir: str | Path | None = None, *, export_stl: bool =
             ET.SubElement(ET.SubElement(node, "geometry"), "mesh", filename=filename)
         ET.indent(robot)
         ET.ElementTree(robot).write(urdf_path, encoding="utf-8", xml_declaration=True)
-    tracked_names = ["sbs_96_well.glb", "sbs_96_well_convex.stl", urdf_path.name]
-    if export_stl and (target_dir / "sbs_96_well.stl").exists():
-        tracked_names.insert(1, "sbs_96_well.stl")
     return {
         "source": {
             "license": "BSD-3-Clause",
-            "definition_sha256": sha256(PLATE_JSON_PATH),
         },
         "size_m": size,
         "rows": rows,
@@ -199,5 +194,4 @@ def build_microplate(output_dir: str | Path | None = None, *, export_stl: bool =
         },
         "mass_kg": PLATE_MASS_KG,
         "inertia_diagonal_kg_m2": inertia.tolist(),
-        "sha256": {name: sha256(target_dir / name) for name in tracked_names},
     }

@@ -21,7 +21,6 @@ from ufactory.manipulation.workflow import (
 )
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.safety import SafetyFailure, SafetyFailureKind
-from ufactory.safety.gate import sha256_file
 from ufactory.safety.interfaces import CollisionResult
 
 from ._workflow_fakes import _FakeControllerArm, _FastStepClock, _MirrorProbe, _StubCollision
@@ -133,8 +132,8 @@ def _prepare_cli_env(
     monkeypatch.setattr(module, "read_tcp_offset", lambda arm: np.asarray(arm.get_tcp_offset()[1], dtype=np.float64))
     monkeypatch.setattr(
         module,
-        "_model_and_hashes",
-        lambda _cfg, _cal, _sn: events.append("cli.model_and_hashes") or (urdf, sha256_file(urdf), "fake-cal-sha"),
+        "_resolve_model_urdf",
+        lambda _cfg, _cal, _sn: events.append("cli.resolve_model_urdf") or urdf,
     )
     monkeypatch.setattr(
         module,
@@ -149,11 +148,11 @@ def _prepare_cli_env(
         lambda a, c, s: (events.append("cli.validate_robot_identity"), real_validate_id(a, c, s))[1],
     )
 
-    real_create_gate = module.create_safety_gate
+    real_create_checker = module.create_safety_checker
 
     def _wrapped_gate(*args: Any, **kwargs: Any) -> Any:
-        events.append("cli.create_safety_gate")
-        gate = real_create_gate(*args, **kwargs)
+        events.append("cli.create_safety_checker")
+        gate = real_create_checker(*args, **kwargs)
         if trajectory_check_override is not None:
             orig_check = gate.check_trajectory
 
@@ -170,16 +169,16 @@ def _prepare_cli_env(
                 )
 
             monkeypatch.setattr(gate, "check_trajectory", _check_trajectory)
-        orig_approve = gate.approve
+        orig_prepare = gate.prepare_real
 
-        def _approve(*a: Any, **kw: Any) -> Any:
-            events.append("cli.gate.approve")
-            return orig_approve(*a, **kw)
+        def _prepare_real(*a: Any, **kw: Any) -> Any:
+            events.append("cli.gate.prepare_real")
+            return orig_prepare(*a, **kw)
 
-        monkeypatch.setattr(gate, "approve", _approve)
+        monkeypatch.setattr(gate, "prepare_real", _prepare_real)
         return gate
 
-    monkeypatch.setattr(module, "create_safety_gate", _wrapped_gate)
+    monkeypatch.setattr(module, "create_safety_checker", _wrapped_gate)
 
     real_sdk_sim = module._sdk_sim_feedback
     monkeypatch.setattr(
@@ -213,10 +212,10 @@ def _prepare_cli_env(
     monkeypatch.setattr("ufactory.hardware.transport.time.monotonic_ns", clock.monotonic_ns)
     real_execute = module.execute_real
 
-    def _fast_execute(approved: Any, **kwargs: Any) -> Any:
+    def _fast_execute(checked: Any, **kwargs: Any) -> Any:
         events.append("cli.execute_real")
         kwargs.setdefault("clock", clock)
-        return real_execute(approved, **kwargs)
+        return real_execute(checked, **kwargs)
 
     monkeypatch.setattr(module, "execute_real", _fast_execute)
 
@@ -250,7 +249,7 @@ def test_cli_dry_run_never_connects_and_writes_report(
     assert rc == 0
     assert report.is_file()
     assert "cli.connect" not in events
-    assert "cli.gate.approve" not in events
+    assert "cli.gate.prepare_real" not in events
     assert fake_arm.connected is True
 
 
@@ -294,7 +293,7 @@ def test_cli_sdk_sim_call_order_and_side_by_side_evidence(
         "cli.connect",
         "arm.get_robot_sn",
         "cli.validate_robot_identity",
-        "cli.create_safety_gate",
+        "cli.create_safety_checker",
         "arm.get_tcp_offset",
         "cli.sdk_sim_feedback",
         "arm.set_simulation_robot(True)",
@@ -303,7 +302,7 @@ def test_cli_sdk_sim_call_order_and_side_by_side_evidence(
     ]
     indices = [events.index(step) for step in expected_order]
     assert indices == sorted(indices)
-    assert "cli.gate.approve" not in events
+    assert "cli.gate.prepare_real" not in events
     assert "cli.execute_real" not in events
 
 
@@ -347,10 +346,10 @@ def test_cli_real_mode_call_order_with_and_without_visual(
     expected_order = [
         "cli.connect",
         "cli.validate_robot_identity",
-        "cli.create_safety_gate",
+        "cli.create_safety_checker",
         "arm.get_tcp_offset",
         *(["cli.sdk_sim_feedback"] if executor == "servo_cartesian" else []),
-        "cli.gate.approve",
+        "cli.gate.prepare_real",
         *(["mirror.start"] if visual else []),
         "cli.prime_first_movej_sample",
         *(["mirror.after_prime"] if visual else []),
@@ -446,7 +445,7 @@ def test_cli_tcp_mismatch_in_real_disconnects_without_motion(
         )
 
     assert not fake_arm.connected
-    assert "cli.gate.approve" not in events
+    assert "cli.gate.prepare_real" not in events
     assert "cli.execute_real" not in events
     assert events[-1] == "arm.disconnect"
 
@@ -525,7 +524,7 @@ def test_cli_physical_start_drift_aborts_before_approve_and_disconnects(
         )
 
     assert not fake_arm.connected
-    assert "cli.gate.approve" not in events
+    assert "cli.gate.prepare_real" not in events
     assert "cli.execute_real" not in events
     assert events[-1] == "arm.disconnect"
 
@@ -651,14 +650,13 @@ def test_cli_preposition_trajectory_check_failure_records_zero_displacements(
     assert rc == 1
     assert physical_moves == []
     assert "cli.sdk_sim_feedback" not in events
-    assert "cli.gate.approve" not in events
+    assert "cli.gate.prepare_real" not in events
     assert "cli.execute_real" not in events
     assert not fake_arm.connected
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["passed"] is False
     assert report["preposition"]["required"] is True
     assert report["preposition"]["passed"] is False
-    assert report["preposition"]["program_sha256"]
 
 
 @pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
@@ -716,7 +714,7 @@ def test_cli_servo_cartesian_sdk_sim_failure_leaves_zero_physical_displacements(
     assert rc == 1
     assert physical_moves == []
     assert "cli.sdk_sim_feedback" in events
-    assert "cli.gate.approve" not in events
+    assert "cli.gate.prepare_real" not in events
     assert "cli.execute_real" not in events
     assert not fake_arm.connected
 
@@ -746,7 +744,7 @@ def test_workflow_servo_j_preposition_drift_blocks_preposition_and_updates_repor
     )
     from ufactory.trajectory.execution import execute_real
     from ufactory.trajectory.segments import Program, Segment
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     monkeypatch.setattr("ufactory.hardware.transport.time.monotonic_ns", _FastStepClock().monotonic_ns)
     config = load_runtime_config("xarm6")
@@ -810,20 +808,19 @@ def test_workflow_servo_j_preposition_drift_blocks_preposition_and_updates_repor
         ip="192.0.2.10",
         calibration=tmp_path / "calib.yaml",
         report=report_path,
-        default_sdk_evidence_path=tmp_path / "sdk_sim.json",
+        default_sdk_report_path=tmp_path / "sdk_sim.json",
         confirm_real=True,
         sdk_sim_post_sleep_s=0.0,
     )
     hooks = ManipulationWorkflowHooks(
         build_backends=lambda _cfg, _u: (_UnitKinematics(), _StubCollision()),
         compile_program=lambda _cfg, _kin, _u, _sn: CompiledManipulationProgram(program=program, q_home=q_home),
-        scene_sha256=lambda _cfg: "scene-sha",
         home_xyz_m=lambda _cfg: np.asarray([0.30, 0.00, 0.30], dtype=np.float64),
         connect=lambda _ip: fake_arm,
         get_robot_sn=lambda arm: arm.get_robot_sn()[1],
         validate_robot_identity=lambda _a, _c, _sn: None,
-        model_and_hashes=lambda _c, _cal, _sn: (urdf, sha256_file(urdf), "cal-sha"),
-        create_safety_gate=create_safety_gate,
+        resolve_model_urdf=lambda _c, _cal, _sn: urdf,
+        create_safety_checker=create_safety_checker,
         read_tcp_offset=lambda _arm: np.zeros(6, dtype=np.float64),
         check_controller_tcp_offset=lambda *_a, **_kw: None,
         plan_preposition_program=plan_preposition_program,

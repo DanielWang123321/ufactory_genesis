@@ -1,4 +1,4 @@
-"""Phase 2 SafetyGate integration tests for ArmController and allow_approx_motion."""
+"""Phase 2 SafetyChecker integration tests for ArmController and allow_approx_motion."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from ufactory.cli.pick_place import _build_program
 from ufactory.config import load_runtime_config
 from ufactory.control import ArmController
 from ufactory.kinematics.controller_fk import CALIBRATION_FIELDS, load_nominal_chain
-from ufactory.manipulation.commands import build_arm_controller, model_and_hashes
+from ufactory.manipulation.commands import build_arm_controller, resolve_model_urdf
 from ufactory.safety import (
     CartesianStepController,
     CollisionResult,
@@ -20,7 +20,7 @@ from ufactory.safety import (
     SafetyFailureKind,
 )
 from ufactory.trajectory.segments import JointLimits, Program, make_movej, make_movel
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 
 
 class _PassCollision:
@@ -47,7 +47,7 @@ def _write_synthetic_calibration(
 ) -> Path:
     """Write a deterministic synthetic format-v1 calibration YAML for CI-safe testing."""
     cfg = load_runtime_config(robot_type)
-    nominal_urdf, _, _ = model_and_hashes(cfg, None, None)
+    nominal_urdf = resolve_model_urdf(cfg, None, None)
     chain = load_nominal_chain(nominal_urdf, cfg.robot.joint_names)
     joints = {
         name: {
@@ -83,7 +83,7 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
         {"joint4": {"y": 0.002, "roll": 0.004}},
     )
     cfg_off = load_runtime_config("uf850")
-    urdf, _, cal_hash = model_and_hashes(cfg_off, cal, None)
+    urdf = resolve_model_urdf(cfg_off, cal, None)
     ctrl_off = build_arm_controller(cfg_off, urdf)
 
     # Start right above the UF850 wrist singularity and descend through z=208.6 mm
@@ -108,12 +108,10 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
         robot_key=cfg_off.robot.key,
     )
 
-    gate_off = create_safety_gate(
+    gate_off = create_safety_checker(
         cfg_off,
         kinematics=ctrl_off,
         collision=_PassCollision(),
-        calibration_sha256=cal_hash,
-        scene_sha256="0" * 64,
         urdf_path=urdf,
     )
     rep_off = gate_off.check_trajectory(prog, executor="servo_cartesian")
@@ -129,12 +127,10 @@ def test_safety_gate_uf850_wrist_singularity_fails_off_and_passes_on(tmp_path: P
     cfg_on = load_runtime_config("uf850", overrides={"motion.allow_approx_motion": True})
     assert cfg_on.sha256 != cfg_off.sha256
     ctrl_on = build_arm_controller(cfg_on, urdf)
-    gate_on = create_safety_gate(
+    gate_on = create_safety_checker(
         cfg_on,
         kinematics=ctrl_on,
         collision=_PassCollision(),
-        calibration_sha256=cal_hash,
-        scene_sha256="0" * 64,
         urdf_path=urdf,
     )
     rep_on = gate_on.check_trajectory(prog, executor="servo_cartesian")
@@ -157,12 +153,10 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
     )
 
     # 1. allow_approx_motion=True but kinematics is not a CartesianStepController
-    gate_plain = create_safety_gate(
+    gate_plain = create_safety_checker(
         cfg_on,
         kinematics=_PlainKinematics(),
         collision=_PassCollision(),
-        calibration_sha256="0" * 64,
-        scene_sha256="0" * 64,
     )
     rep_plain = gate_plain.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_plain.passed
@@ -170,12 +164,10 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
 
     # 2. config enables approx motion, controller disables it
     ctrl_off = ArmController.from_robot("uf850", allow_approx_motion=False)
-    gate_mismatch_1 = create_safety_gate(
+    gate_mismatch_1 = create_safety_checker(
         cfg_on,
         kinematics=ctrl_off,
         collision=_PassCollision(),
-        calibration_sha256="0" * 64,
-        scene_sha256="0" * 64,
     )
     rep_m1 = gate_mismatch_1.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_m1.passed
@@ -183,12 +175,10 @@ def test_safety_gate_fails_closed_on_approx_motion_mismatch() -> None:
 
     # 3. config disables approx motion, controller enables it
     ctrl_on = ArmController.from_robot("uf850", allow_approx_motion=True)
-    gate_mismatch_2 = create_safety_gate(
+    gate_mismatch_2 = create_safety_checker(
         cfg_off,
         kinematics=ctrl_on,
         collision=_PassCollision(),
-        calibration_sha256="0" * 64,
-        scene_sha256="0" * 64,
     )
     rep_m2 = gate_mismatch_2.check_trajectory(prog, executor="servo_cartesian")
     assert not rep_m2.passed
@@ -208,15 +198,13 @@ def test_safety_gate_calibrated_xarm5_pick_place_passes_with_position_priority_i
         },
     )
     cfg = load_runtime_config("xarm5")
-    urdf, _, cal_hash = model_and_hashes(cfg, cal, None)
+    urdf = resolve_model_urdf(cfg, cal, None)
     ctrl = build_arm_controller(cfg, urdf)
     prog = _build_program(cfg, kinematics=ctrl)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         cfg,
         kinematics=ctrl,
         collision=_PassCollision(),
-        calibration_sha256=cal_hash,
-        scene_sha256="0" * 64,
         urdf_path=urdf,
     )
     rep = gate.check_trajectory(prog, executor="servo_cartesian")

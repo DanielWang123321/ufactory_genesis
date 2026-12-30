@@ -174,7 +174,7 @@ def test_default_pick_place_program_trajectory_check_passes_servo_j():
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
     from ufactory.trajectory.ik import ArmIKContext, compile_cartesian_program_to_joint_stream, solve_arm_home_q
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config = load_runtime_config("xarm6")
     locator = RepositoryAssetLocator.discover()
@@ -214,12 +214,10 @@ def test_default_pick_place_program_trajectory_check_passes_servo_j():
     assert np.allclose(q_home, np.asarray(start_samples[0], dtype=np.float64), atol=1e-6)
     home_seg = next(seg for seg in program.segments if seg.label == "home->pregrasp")
     assert home_seg.kind == "movej"
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256="a" * 64,
-        scene_sha256="b" * 64,
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_j")
@@ -240,7 +238,7 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
     from ufactory.cli.pick_place import _backends
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.trajectory.ik import solve_arm_home_q
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config = load_runtime_config(robot, gripper=gripper)
     locator = RepositoryAssetLocator.discover()
@@ -250,13 +248,11 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
     offset_m = np.asarray(kinematics.forward(q_home), dtype=np.float64)[:3] - _home_xyz_m(config)
     assert np.linalg.norm(offset_m) <= 1e-5, offset_m
 
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
         urdf_path=urdf,
-        calibration_sha256="0" * 64,
-        scene_sha256="0" * 64,
     )
     program = _build_program(config, q_home=q_home)
     timeline, failures = gate._build_timeline(program)
@@ -271,20 +267,18 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
 @pytest.mark.integration
 def test_lite6_cartesian_trajectory_check_preserves_gripper_down_orientation():
     pytest.importorskip("mujoco")
-    from ufactory.cli.pick_place import _backends, _model_and_hashes
+    from ufactory.cli.pick_place import _backends, _resolve_model_urdf
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config = load_runtime_config("lite6")
-    urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
+    urdf = _resolve_model_urdf(config, None, None)
     kinematics, collision = _backends(config, urdf)
     program = _build_program(config, kinematics)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256=calibration_hash,
-        scene_sha256="b" * 64,
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_cartesian")
@@ -302,14 +296,14 @@ def test_lite6_cartesian_trajectory_check_preserves_gripper_down_orientation():
 
 def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit():
     pytest.importorskip("mujoco")
-    from ufactory.cli.pick_place import _backends, _model_and_hashes
+    from ufactory.cli.pick_place import _backends, _resolve_model_urdf
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config = load_runtime_config("xarm7")
-    urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
+    urdf = _resolve_model_urdf(config, None, None)
     kinematics, _collision = _backends(config, urdf)
     home = _home_xyz_m(config)
     quaternion = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
@@ -320,12 +314,10 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
     offset = home + np.array([-4.176e-6, -9.6e-8, -7.43e-7])
     q_home = np.asarray(kinematics.inverse(np.concatenate((offset, quaternion)), on_path), dtype=np.float64)
     program = prepare_g2_program(_build_program(config, q_home=q_home), config.simulation.g2)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=None,
-        calibration_sha256=calibration_hash,
-        scene_sha256="b" * 64,
         urdf_path=urdf,
     )
     timeline, failures = gate._build_timeline(program)
@@ -349,7 +341,7 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
     from ufactory.cli.pick_place import _backends, _build_ik_scene
     from ufactory.safety.statistics import compute_motion_statistics
     from ufactory.simulation import GenesisRuntimeManager
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config = load_runtime_config(robot, gripper=gripper)
     with GenesisRuntimeManager(config.simulation):
@@ -370,13 +362,11 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
         offset_m = np.asarray(kinematics.forward(q_home), dtype=np.float64)[:3] - _home_xyz_m(config)
         assert np.linalg.norm(offset_m) <= 1e-5, offset_m
 
-        gate = create_safety_gate(
+        gate = create_safety_checker(
             config,
             kinematics=kinematics,
             collision=collision,
             urdf_path=ctx.robot_urdf_path,
-            calibration_sha256="0" * 64,
-            scene_sha256="0" * 64,
         )
         program = _build_program(config, q_home=q_home)
         timeline, failures = gate._build_timeline(program)

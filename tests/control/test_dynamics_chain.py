@@ -410,7 +410,6 @@ def test_calibrated_dynamics_and_no_dynamics_fallback() -> None:
         serial_number="XF1305TEST0001",
         joint_names=chain.joint_names,
         joints={name: JointDynamicsOverride(armature=0.2, damping=1.5, frictionloss=0.8) for name in chain.joint_names},
-        sha256="test",
     )
     dyn_cal = load_dynamics_chain(
         robot_urdf("xarm6_1305"),

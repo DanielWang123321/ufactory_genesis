@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import inspect
 import json
 import math
@@ -45,7 +44,6 @@ from ufactory.kinematics.tcp_offset import flange_target_to_tcp_pose, read_tcp_o
 from ufactory.robots.assembly import resolve_robot_urdf
 from ufactory.robots.capabilities import find_end_effector_capability
 from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend, StageAwareObjectCollisionBackend
-from ufactory.safety.gate import sha256_file
 from ufactory.trajectory.mirror_process import paced_start_hold as paced_start_hold
 from ufactory.trajectory.segments import JointLimits, Program, Segment, make_movej
 from ufactory.types import FloatArray
@@ -238,34 +236,29 @@ def print_real_execution_summary(execution: Any) -> None:
     )
 
 
-def print_sdk_sim_failures(evidence: Any, evidence_path: Path | None) -> None:
+def print_sdk_sim_failures(report: Any, report_path: Path | None) -> None:
     """Print every SDK simulation failure reason so ``sdk_sim=FAIL`` is actionable."""
 
     print(
-        f"sdk_sim_failures={len(evidence.failures)} max_joint_error_rad={float(evidence.max_joint_error_rad):.6g} "
-        f"max_ee_error_m={float(evidence.max_ee_error_m):.6g} "
-        f"max_ee_rotation_error_rad={float(evidence.max_ee_rotation_error_rad):.6g} "
-        f"self_motion_allowed={bool(evidence.self_motion_allowed)}",
+        f"sdk_sim_failures={len(report.failures)} max_joint_error_rad={float(report.max_joint_error_rad):.6g} "
+        f"max_ee_error_m={float(report.max_ee_error_m):.6g} "
+        f"max_ee_rotation_error_rad={float(report.max_ee_rotation_error_rad):.6g} "
+        f"self_motion_allowed={bool(report.self_motion_allowed)}",
         file=sys.stderr,
     )
-    for failure in evidence.failures:
+    for failure in report.failures:
         print(f"  {failure}", file=sys.stderr)
-    if evidence_path is not None:
-        print(f"  evidence: {evidence_path}", file=sys.stderr)
+    if report_path is not None:
+        print(f"  sdk_sim_report: {report_path}", file=sys.stderr)
 
 
-def nominal_calibration_sha256(robot_key: str) -> str:
-    """Return the canonical calibration hash used for nominal (uncalibrated) runs."""
-    return hashlib.sha256(f"NOMINAL:{robot_key}".encode()).hexdigest()
-
-
-def model_and_hashes(
+def resolve_model_urdf(
     config: Any,
     calibration_path: Path | None,
     serial_number: str | None,
     *,
     base_urdf: Path | None = None,
-) -> tuple[Path, str, str]:
+) -> Path:
     if base_urdf is None:
         locator = discover_asset_locator()
         base = resolve_robot_urdf(
@@ -278,14 +271,14 @@ def model_and_hashes(
     else:
         base = Path(base_urdf)
     if calibration_path is None:
-        return base, sha256_file(base), nominal_calibration_sha256(config.robot.key)
+        return base
     calibration = load_kinematics_calibration(
         str(calibration_path),
         robot_key=config.robot.key,
         serial_number=serial_number,
         joint_names=config.robot.joint_names,
     )
-    output = Path(
+    return Path(
         build_calibrated_urdf(
             str(base),
             calibration,
@@ -293,7 +286,6 @@ def model_and_hashes(
             joint_count=config.robot.dof,
         )
     )
-    return output, sha256_file(output), calibration.sha256
 
 
 def write_json(path: Path | None, value: Any) -> None:
@@ -303,10 +295,10 @@ def write_json(path: Path | None, value: Any) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-def sdk_evidence_path(report: Path | None, *, default: Path) -> Path:
-    """Return where SDK-simulation evidence goes without overwriting the ``--report`` trajectory check file.
+def sdk_report_path(report: Path | None, *, default: Path) -> Path:
+    """Return where the SDK-simulation report goes without overwriting the ``--report`` trajectory check file.
 
-    With ``--report out/run.json`` the evidence is ``out/run_sdk_sim.json``; without it, ``default``.
+    With ``--report out/run.json`` the report is ``out/run_sdk_sim.json``; without it, ``default``.
     """
 
     if report is None:

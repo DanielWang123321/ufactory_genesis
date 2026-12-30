@@ -1,14 +1,11 @@
-"""Predictive, fail-closed trajectory safety checks and approval for mixed trajectory programs."""
+"""Predictive, fail-closed trajectory safety checks for mixed trajectory programs."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
@@ -16,7 +13,7 @@ from ufactory.config.models import ResolvedRuntimeConfig
 from ufactory.grippers.g2 import gripper_g2_gap_m_to_sim_drive
 from ufactory.grippers.robotiq import robotiq_gap_m_to_sim_drive
 from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
-from ufactory.safety.approved import ApprovedProgram, issue_approved_program
+from ufactory.safety.checked_program import CheckedProgram
 from ufactory.safety.interfaces import (
     CartesianStepController,
     CollisionBackend,
@@ -30,9 +27,8 @@ from ufactory.safety.models import (
     TrajectoryCheckReport,
 )
 from ufactory.safety.sdk_sim import (
-    SDK_SIMULATION_EVIDENCE_MAX_AGE_S,
-    SdkSimulationEvidence,
-    stream_sha256,
+    SDK_SIM_REPORT_MAX_AGE_S,
+    SdkSimReport,
 )
 from ufactory.safety.statistics import compute_motion_statistics
 from ufactory.trajectory.segments import Program, Segment
@@ -65,51 +61,6 @@ class _Timeline:
     max_approx_orientation_error_rad: float = 0.0
 
 
-def sha256_file(path: str | Path) -> str:
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-def program_sha256(program: Program) -> str:
-    """Hash exact samples and metadata, independent of NumPy formatting."""
-
-    try:
-        rate = float(program.rate)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("program rate must be finite and positive") from exc
-    if not math.isfinite(rate) or rate <= 0.0:
-        raise ValueError("program rate must be finite and positive")
-    digest = hashlib.sha256()
-    header = {
-        "format_version": 1,
-        "rate_hz": rate,
-        "robot_key": program.robot_key,
-        "metadata": program.metadata,
-    }
-    digest.update(json.dumps(header, sort_keys=True, separators=(",", ":"), default=str).encode())
-    for segment in program.segments:
-        samples, _ = segment.samples(program.rate)
-        descriptor = {
-            "kind": segment.kind,
-            "label": segment.label,
-            "duration_s": float(segment.duration),
-            "v_max": float(segment.v_max),
-            "a_max": float(segment.a_max),
-            "shape": list(samples.shape),
-        }
-        digest.update(json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode())
-        digest.update(np.ascontiguousarray(samples, dtype="<f8").tobytes())
-        for endpoint in (segment.q_start, segment.q_end, segment.pose_start, segment.pose_end):
-            if endpoint is not None:
-                digest.update(np.ascontiguousarray(endpoint, dtype="<f8").tobytes())
-        if segment.gap_start is not None:
-            digest.update(np.asarray((segment.gap_start, segment.gap_end), dtype="<f8").tobytes())
-    return digest.hexdigest()
-
-
 def _failure(
     kind: SafetyFailureKind,
     stage: str,
@@ -133,7 +84,7 @@ def _failure(
     )
 
 
-class SafetyGate:
+class SafetyChecker:
     """Run every safety rule against every command sample."""
 
     def __init__(
@@ -144,18 +95,12 @@ class SafetyGate:
         joint_upper_rad: Iterable[float],
         kinematics: KinematicsBackend | None,
         collision: CollisionBackend | None,
-        urdf_sha256: str,
-        calibration_sha256: str,
-        scene_sha256: str,
     ) -> None:
         self.config = config
         self.joint_lower_rad: FloatArray = np.asarray(tuple(joint_lower_rad), dtype=np.float64)
         self.joint_upper_rad: FloatArray = np.asarray(tuple(joint_upper_rad), dtype=np.float64)
         self.kinematics = kinematics
         self.collision = collision
-        self.urdf_sha256 = str(urdf_sha256)
-        self.calibration_sha256 = str(calibration_sha256)
-        self.scene_sha256 = str(scene_sha256)
         expected = (config.robot.dof,)
         if self.joint_lower_rad.shape != expected or self.joint_upper_rad.shape != expected:
             raise ValueError(f"joint bounds must have shape {expected}")
@@ -628,20 +573,12 @@ class SafetyGate:
                     },
                 )
             )
-            digest = hashlib.sha256(
-                f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:invalid rate".encode()
-            ).hexdigest()
             checks.append(SafetyCheckItem("total", False, 0, (time.perf_counter_ns() - started) / 1e6))
             return TrajectoryCheckReport(
                 format_version=1,
                 passed=False,
-                program_sha256=digest,
                 robot_key=self.config.robot.key,
                 executor=executor,
-                config_sha256=self.config.sha256,
-                urdf_sha256=self.urdf_sha256,
-                calibration_sha256=self.calibration_sha256,
-                scene_sha256=self.scene_sha256,
                 checks=tuple(checks),
                 failures=tuple(failures),
                 warnings=(),
@@ -931,13 +868,6 @@ class SafetyGate:
                     },
                 )
             )
-        try:
-            digest = program_sha256(program)
-        except (AssertionError, TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
-            failures.append(_failure(SafetyFailureKind.INVALID_INPUT, "program", f"cannot hash program: {exc}"))
-            digest = hashlib.sha256(
-                f"INVALID:{program.robot_key}:{program.rate}:{len(program.segments)}:{exc}".encode()
-            ).hexdigest()
         checks.append(
             SafetyCheckItem(
                 "total",
@@ -949,13 +879,8 @@ class SafetyGate:
         return TrajectoryCheckReport(
             format_version=1,
             passed=not failures and all(check.passed for check in checks),
-            program_sha256=digest,
             robot_key=self.config.robot.key,
             executor=executor,
-            config_sha256=self.config.sha256,
-            urdf_sha256=self.urdf_sha256,
-            calibration_sha256=self.calibration_sha256,
-            scene_sha256=self.scene_sha256,
             checks=tuple(checks),
             failures=tuple(failures),
             warnings=tuple(warnings),
@@ -976,7 +901,7 @@ class SafetyGate:
         )
 
     def shadow_joint_stream(self, program: Program) -> tuple[FloatArray, tuple[str, ...]]:
-        """Return the exact host IK joint stream used by this SafetyGate."""
+        """Return the exact host IK joint stream used by this SafetyChecker."""
 
         timeline = self.shadow_timeline(program)
         return timeline.q_rad, timeline.stages
@@ -1054,83 +979,60 @@ class SafetyGate:
                 )
         return None
 
-    def approve(
+    def prepare_real(
         self,
         program: Program,
         report: TrajectoryCheckReport,
         *,
         expected_serial_number: str,
-        sdk_evidence: SdkSimulationEvidence | None = None,
-    ) -> ApprovedProgram:
-        """Issue an opaque approval after rechecking all binding hashes."""
+        sdk_report: SdkSimReport | None = None,
+    ) -> CheckedProgram:
+        """Bind a passing trajectory report to a physical robot and SDK simulation check."""
 
-        expected = {
-            "program": (report.program_sha256, program_sha256(program)),
-            "config": (report.config_sha256, self.config.sha256),
-            "urdf": (report.urdf_sha256, self.urdf_sha256),
-            "calibration": (report.calibration_sha256, self.calibration_sha256),
-            "scene": (report.scene_sha256, self.scene_sha256),
-        }
-        mismatches = [name for name, (actual, current) in expected.items() if actual != current]
-        if mismatches:
-            raise ValueError(f"cannot approve: changed bindings: {', '.join(mismatches)}")
+        if program.robot_key and program.robot_key != self.config.robot.key:
+            raise ValueError(f"program robot {program.robot_key} does not match {self.config.robot.key}")
         if report.robot_key != self.config.robot.key or not report.passed:
-            raise ValueError("cannot approve a failed or cross-robot trajectory check")
-        if not expected_serial_number.strip():
-            raise ValueError("approval must bind a complete robot serial number")
+            raise ValueError("cannot prepare real execution from a failed or cross-robot trajectory check")
+        serial = expected_serial_number.strip()
+        if not serial:
+            raise ValueError("real execution must bind a complete robot serial number")
         if report.executor == "servo_cartesian":
-            if sdk_evidence is None or not sdk_evidence.passed:
-                raise ValueError("servo_cartesian approval requires passing current SDK simulation evidence")
-            evidence_age_s = time.time() - float(sdk_evidence.created_at_unix_s)
-            if (
-                not math.isfinite(evidence_age_s)
-                or evidence_age_s < -1.0
-                or evidence_age_s > SDK_SIMULATION_EVIDENCE_MAX_AGE_S
-            ):
-                raise ValueError("SDK simulation evidence is expired or has an invalid creation time")
+            if sdk_report is None or not sdk_report.passed:
+                raise ValueError("servo_cartesian real execution requires a passing current SDK simulation report")
+            age_s = time.time() - float(sdk_report.created_at_unix_s)
+            if not math.isfinite(age_s) or age_s < -1.0 or age_s > SDK_SIM_REPORT_MAX_AGE_S:
+                raise ValueError("SDK simulation report is expired or has an invalid creation time")
             shadow, _ = self.shadow_joint_stream(program)
-            evidence_expected = {
-                "robot": (sdk_evidence.robot_key, self.config.robot.key),
-                "serial": (sdk_evidence.serial_number, expected_serial_number.strip()),
-                "program": (sdk_evidence.program_sha256, report.program_sha256),
-                "config": (sdk_evidence.config_sha256, self.config.sha256),
-                "shadow": (sdk_evidence.shadow_stream_sha256, stream_sha256(shadow)),
+            expected = {
+                "robot": (sdk_report.robot_key, self.config.robot.key),
+                "serial": (sdk_report.serial_number, serial),
+                "samples": (sdk_report.samples, len(shadow)),
             }
-            stale = [name for name, (actual, current) in evidence_expected.items() if actual != current]
-            if stale:
-                raise ValueError(f"SDK simulation evidence is stale or mismatched: {', '.join(stale)}")
-        return issue_approved_program(
-            program,
-            report,
-            expected_serial_number.strip(),
+            mismatched = [name for name, (actual, target) in expected.items() if actual != target]
+            if mismatched:
+                raise ValueError(f"SDK simulation report is stale or mismatched: {', '.join(mismatched)}")
+        return CheckedProgram(
+            program=program,
+            report=report,
+            expected_serial_number=serial,
             safety_limits=self.config.safety,
             expected_dof=self.config.robot.dof,
         )
 
-    def approve_simulation(self, program: Program, report: TrajectoryCheckReport) -> ApprovedProgram:
-        """Issue a hash-bound approval for offline simulation only.
+    def prepare_sim(self, program: Program, report: TrajectoryCheckReport) -> CheckedProgram:
+        """Bind a passing trajectory report for offline simulation only.
 
-        Firmware evidence remains mandatory in :meth:`approve` for hardware
-        ``servo_cartesian`` execution. The synthetic serial prevents this
-        approval from matching a physical transport binding.
+        The synthetic serial prevents this bundle from matching a physical robot transport binding.
         """
 
-        expected = {
-            "program": (report.program_sha256, program_sha256(program)),
-            "config": (report.config_sha256, self.config.sha256),
-            "urdf": (report.urdf_sha256, self.urdf_sha256),
-            "calibration": (report.calibration_sha256, self.calibration_sha256),
-            "scene": (report.scene_sha256, self.scene_sha256),
-        }
-        mismatches = [name for name, (actual, current) in expected.items() if actual != current]
-        if mismatches:
-            raise ValueError(f"cannot approve simulation: changed bindings: {', '.join(mismatches)}")
+        if program.robot_key and program.robot_key != self.config.robot.key:
+            raise ValueError(f"program robot {program.robot_key} does not match {self.config.robot.key}")
         if report.robot_key != self.config.robot.key or not report.passed:
-            raise ValueError("cannot approve a failed or cross-robot simulation trajectory check")
-        return issue_approved_program(
-            program,
-            report,
-            f"SIMULATED-{self.config.robot.key}",
+            raise ValueError("cannot prepare simulation from a failed or cross-robot trajectory check")
+        return CheckedProgram(
+            program=program,
+            report=report,
+            expected_serial_number=f"SIMULATED-{self.config.robot.key}",
             safety_limits=self.config.safety,
             expected_dof=self.config.robot.dof,
         )

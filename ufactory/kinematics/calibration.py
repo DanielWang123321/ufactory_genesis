@@ -36,7 +36,6 @@ class KinematicsCalibration:
     angle_unit: str
     joints: dict[str, dict[str, float]]
     source_path: Path
-    sha256: str
 
 
 def _sha256(path: Path) -> str:
@@ -136,7 +135,6 @@ def load_kinematics_calibration(
         angle_unit="rad",
         joints=validated,
         source_path=yaml_path,
-        sha256=_sha256(yaml_path),
     )
 
 
@@ -232,15 +230,9 @@ def build_calibrated_urdf(
         if isinstance(kinematics, KinematicsCalibration)
         else _validate_joint_mapping(kinematics, joint_names=joint_names, source="kinematics argument")
     )
-    calibration_sha256 = (
-        kinematics.sha256
-        if isinstance(kinematics, KinematicsCalibration)
-        else hashlib.sha256(json.dumps(values, sort_keys=True).encode("utf-8")).hexdigest()
-    )
     digest_src = {
         "base": str(base),
         "base_sha256": _sha256(base),
-        "calibration_sha256": calibration_sha256,
         "kinematics": values,
         "joint_count": joint_count,
     }
@@ -292,18 +284,6 @@ def build_calibrated_urdf(
     except AttributeError:
         pass
     tree.write(str(output_path), encoding="utf-8", xml_declaration=False)
-    output_sha256 = _sha256(output_path)
-    meta = {
-        "format_version": 1,
-        "base_urdf": str(base),
-        "base_urdf_sha256": _sha256(base),
-        "calibration_sha256": calibration_sha256,
-        "output_urdf": str(output_path),
-        "output_urdf_sha256": output_sha256,
-    }
-    output_path.with_suffix(output_path.suffix + ".meta.json").write_text(
-        json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
     return str(output_path)
 
 

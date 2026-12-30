@@ -19,14 +19,14 @@ from ufactory.safety import (
 def test_domain_models_validate_and_serialize():
     failure = SafetyFailure(SafetyFailureKind.TIMING, "run", "late", fault_class=FaultClass.PAUSE, actual=1, limit=2)
     check = SafetyCheckItem("timing", False, 1, 0.1, {"late": True})
-    report = TrajectoryCheckReport(1, False, "p", "robot", "servo_j", "c", "u", "k", "s", (check,), (failure,))
+    report = TrajectoryCheckReport(1, False, "robot", "servo_j", (check,), (failure,))
     assert report.to_dict()["failures"][0]["fault_class"] == "pause"
     with pytest.raises(ValueError, match="finite"):
         SafetyFailure(SafetyFailureKind.TIMING, "run", "bad", actual=math.inf)
     with pytest.raises(ValueError, match="metrics"):
         SafetyCheckItem("bad", True, -1)
     with pytest.raises(ValueError, match="does not match"):
-        TrajectoryCheckReport(1, True, "p", "r", "e", "c", "u", "k", "s", (check,), ())
+        TrajectoryCheckReport(1, True, "r", "e", (check,), ())
 
 
 @pytest.mark.parametrize(

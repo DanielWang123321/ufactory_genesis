@@ -1,4 +1,4 @@
-"""Application service joining runtime config, assets, and trajectory checking/approval."""
+"""Application service joining runtime config, assets, and trajectory checking."""
 
 from __future__ import annotations
 
@@ -7,8 +7,7 @@ from pathlib import Path
 
 from ufactory.config import ResolvedRuntimeConfig, discover_asset_locator
 from ufactory.robots.assembly import resolve_robot_urdf
-from ufactory.safety import CollisionBackend, KinematicsBackend, SafetyGate, TrajectoryCheckReport
-from ufactory.safety.gate import sha256_file
+from ufactory.safety import CollisionBackend, KinematicsBackend, SafetyChecker, TrajectoryCheckReport
 from ufactory.trajectory.segments import Program
 
 
@@ -38,15 +37,13 @@ def load_joint_position_limits(
     return tuple(lower), tuple(upper)
 
 
-def create_safety_gate(
+def create_safety_checker(
     config: ResolvedRuntimeConfig,
     *,
     kinematics: KinematicsBackend | None,
     collision: CollisionBackend | None,
-    calibration_sha256: str,
-    scene_sha256: str,
     urdf_path: str | Path | None = None,
-) -> SafetyGate:
+) -> SafetyChecker:
     locator = discover_asset_locator()
     path = (
         Path(urdf_path)
@@ -60,15 +57,12 @@ def create_safety_gate(
         )
     )
     lower, upper = load_joint_position_limits(path, config.robot.joint_names)
-    return SafetyGate(
+    return SafetyChecker(
         config,
         joint_lower_rad=lower,
         joint_upper_rad=upper,
         kinematics=kinematics,
         collision=collision,
-        urdf_sha256=sha256_file(path),
-        calibration_sha256=calibration_sha256,
-        scene_sha256=scene_sha256,
     )
 
 
@@ -79,18 +73,14 @@ def check_trajectory(
     executor: str,
     kinematics: KinematicsBackend | None,
     collision: CollisionBackend | None,
-    calibration_sha256: str,
-    scene_sha256: str,
     urdf_path: str | Path | None = None,
 ) -> TrajectoryCheckReport:
-    """Return the full report; issue approval separately through the same SafetyGate."""
+    """Return the full trajectory check report for ``program``."""
 
-    gate = create_safety_gate(
+    checker = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256=calibration_sha256,
-        scene_sha256=scene_sha256,
         urdf_path=urdf_path,
     )
-    return gate.check_trajectory(program, executor=executor)
+    return checker.check_trajectory(program, executor=executor)

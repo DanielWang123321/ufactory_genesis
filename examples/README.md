@@ -32,7 +32,7 @@ pip install -e .
 
 The base installation includes `genesis-world>=1.5.1`, `mujoco>=4.0.0`, and `trimesh>=5.0.0`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
-Pick-place and packaging run the MuJoCo `SafetyGate` trajectory and collision check in every mode (including `sim` and Bio G2 `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
+Pick-place and packaging run the MuJoCo `SafetyChecker` trajectory and collision check in every mode (including `sim` and Bio G2 `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
 
 3. Cache directory rules differ between standard simulation and RL examples:
    - **Standard simulation & viewers (`ufactory.simulation`)**: automatically initialize the 6 unset cache variables (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) under `~/.cache/ufactory_genesis` (honoring `UFACTORY_CACHE_DIR`, `XDG_CACHE_HOME`, and Windows `LOCALAPPDATA`), preserving any pre-set non-empty environment variables.
@@ -234,8 +234,8 @@ Task-level RL and Sim2Real examples (`Reach`, `Pick & Place`, `Sim2Real Pick & P
 > **Safety Requirements**:
 > 1. Requires the real hardware extra: `pip install -e ".[real]"` (includes `xarm-python-sdk>=1.18.20` and `matplotlib`).
 > 2. Physical motion carries collision and equipment damage risks. Every physical motion command, as well as `dynamics-hardware-check` (including read-only `--hold-current-only`), requires `--confirm-real`.
-> 3. **Pick-place and packaging**: both `sdk-sim` and `real` modes require exact per-unit kinematics calibration (`--calibration`) and run MuJoCo `SafetyGate` trajectory and collision checks; omitting `--calibration`, or omitting `--confirm-real` in `real`, rejects before connection. Real pick-place and packaging commands are strictly capped at **1 cycle**.
-> 4. **Dynamics verification (`dynamics-hardware-check`)**: does not take `--calibration` (auto-resolves per-unit kinematics YAML from the controller serial number or accepts `--nominal-urdf`) and uses URDF/path/tool-z checks instead of `SafetyGate`; it supports multiple poses (`--poses`) and repetitions (`--repeats`).
+> 3. **Pick-place and packaging**: both `sdk-sim` and `real` modes require exact per-unit kinematics calibration (`--calibration`) and run MuJoCo `SafetyChecker` trajectory and collision checks; omitting `--calibration`, or omitting `--confirm-real` in `real`, rejects before connection. Real pick-place and packaging commands are strictly capped at **1 cycle**.
+> 4. **Dynamics verification (`dynamics-hardware-check`)**: does not take `--calibration` (auto-resolves per-unit kinematics YAML from the controller serial number or accepts `--nominal-urdf`) and uses URDF/path/tool-z checks instead of `SafetyChecker`; it supports multiple poses (`--poses`) and repetitions (`--repeats`).
 
 Per-unit calibration (`--calibration`): `ufactory-gen-kinematics-params --ip <ip>` identifies the unit's kinematics from the controller FK (read-only queries) and writes `assets/urdf/robots/<robot>/kinematics/user/<robot>_kinematics_<suffix>.yaml` by default (suffix: last 6 SN characters by default; git-ignored). From a wheel install or read-only tree, pass `--output-dir <writable-dir>` (and pass the exported file to `--calibration`). It writes nothing when held-out validation exceeds 1 mm / 0.5°. See [ROADMAP.md](../ROADMAP.md#current-entry-points).
 

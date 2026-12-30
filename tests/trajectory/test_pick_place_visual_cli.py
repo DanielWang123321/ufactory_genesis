@@ -247,23 +247,20 @@ def test_sim_visual_defers_viewer_and_checks_acceptance(monkeypatch, robot, tran
         "_print_summary",
         lambda _config: None,
     )
-    monkeypatch.setattr(pick_place, "_model_and_hashes", lambda *_args, **_kwargs: (Path("/tmp/urdf"), "u", "c"))
-    monkeypatch.setattr(pick_place, "sha256_file", lambda *_args: "u")
+    monkeypatch.setattr(pick_place, "_resolve_model_urdf", lambda *_args, **_kwargs: Path("/tmp/urdf"))
     monkeypatch.setattr(pick_place, "_backends", lambda *_args, **_kwargs: (object(), object()))
     monkeypatch.setattr(pick_place, "_build_program", lambda *_args, **_kwargs: SimpleNamespace(segments=()))
     monkeypatch.setattr("ufactory.trajectory.g2_confirmation.prepare_g2_program", lambda program, _settings: program)
-    monkeypatch.setattr(pick_place, "_json_sha256", lambda _value: "scene")
     monkeypatch.setattr(
         pick_place,
-        "create_safety_gate",
+        "create_safety_checker",
         lambda *_args, **_kwargs: SimpleNamespace(
             check_trajectory=lambda _program, executor: SimpleNamespace(
                 passed=True,
                 failures=(),
-                program_sha256="p",
                 to_dict=lambda: {},
             ),
-            approve_simulation=lambda program, check_report: program,
+            prepare_sim=lambda program, check_report: program,
         ),
     )
 
@@ -391,22 +388,19 @@ def test_run_sim_rebinds_arm_controller_on_ik_ctx(monkeypatch, has_rebind):
         ),
     )
     monkeypatch.setattr(pick_place, "_print_summary", lambda _config: None)
-    monkeypatch.setattr(pick_place, "_model_and_hashes", lambda *_args, **_kwargs: (Path("/tmp/urdf"), "u", "c"))
-    monkeypatch.setattr(pick_place, "sha256_file", lambda *_args: "u")
+    monkeypatch.setattr(pick_place, "_resolve_model_urdf", lambda *_args, **_kwargs: Path("/tmp/urdf"))
     monkeypatch.setattr(pick_place, "_backends", lambda *_args, **_kwargs: (sentinel_kinematics, object()))
     monkeypatch.setattr(pick_place, "_build_program", lambda *_args, **_kwargs: SimpleNamespace(segments=()))
-    monkeypatch.setattr(pick_place, "_json_sha256", lambda _value: "scene")
     monkeypatch.setattr(
         pick_place,
-        "create_safety_gate",
+        "create_safety_checker",
         lambda *_args, **_kwargs: SimpleNamespace(
             check_trajectory=lambda _program, executor: SimpleNamespace(
                 passed=True,
                 failures=(),
-                program_sha256="p",
                 to_dict=lambda: {},
             ),
-            approve_simulation=lambda program, check_report: program,
+            prepare_sim=lambda program, check_report: program,
         ),
     )
 

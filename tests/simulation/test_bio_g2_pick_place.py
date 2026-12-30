@@ -669,7 +669,7 @@ def test_substep_comparison_enforces_position_and_force_thresholds(position_delt
         "transport_speed_mm_s": 250,
         "force_percent": 50,
         "passed": True,
-        "microplate": {"sha256": {"model": "same"}},
+        "microplate": {"mass_kg": 0.1},
         "metrics": {
             "final_kit_xyz_mm": [380.0, 120.0, 437.175],
             "grip_steady_left_normal_n": 11.9,

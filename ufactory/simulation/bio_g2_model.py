@@ -5,7 +5,6 @@ This module has no Genesis or hardware connection. Simulations load the project 
 
 from __future__ import annotations
 
-import hashlib
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass
@@ -156,16 +155,11 @@ def bio_g2_speed_percent_from_mm_s(speed_mm_s: float) -> float:
     return min(100.0, max(1.0, (speed / MAX_SPEED_MM_S) * 100.0))
 
 
-def sha256(path: str | Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
 @dataclass(frozen=True)
 class BioGripperG2Model:
     """Loaded Bio Gripper G2 URDF metadata and calibrated physical parameters."""
 
     urdf_path: Path
-    urdf_sha256: str
     total_mass_kg: float
     link_masses_kg: dict[str, float]
     min_gap_mm: float = MIN_GAP_MM
@@ -200,7 +194,6 @@ class BioGripperG2Model:
                 masses[name] = float(mass_node.get("value", "0"))
         return cls(
             urdf_path=path,
-            urdf_sha256=sha256(path),
             total_mass_kg=sum(masses.values()),
             link_masses_kg=masses,
         )

@@ -100,7 +100,7 @@ def test_cli_passes_selected_executor(monkeypatch, executor, tmp_path):
     check_report = json.loads(report_path.read_text(encoding="utf-8"))
     assert check_report["passed"] is True
     sim_summary = json.loads(sim_report_path.read_text(encoding="utf-8"))
-    assert sim_summary["checked_program_sha256"] == check_report["program_sha256"]
+    assert sim_summary["passed"] is True
 
 
 def test_cli_bio_g2_sim_report_does_not_fall_back_to_trajectory_check_report(monkeypatch, tmp_path):
@@ -133,7 +133,6 @@ def test_cli_bio_g2_sim_report_does_not_fall_back_to_trajectory_check_report(mon
     assert calls[0]["summary_path"] is None
     check_report = json.loads(report_path.read_text(encoding="utf-8"))
     assert check_report["passed"] is True
-    assert "program_sha256" in check_report
     assert "metrics" not in check_report
 
 
@@ -170,7 +169,7 @@ def test_cli_safety_gate_rejects_unreachable_and_colliding_targets_fail_closed(m
     monkeypatch.setattr(
         replay,
         "run_bio_g2_pick_place",
-        lambda **_kw: pytest.fail("SafetyGate must reject unsafe Bio G2 trajectory before execution"),
+        lambda **_kw: pytest.fail("SafetyChecker must reject unsafe Bio G2 trajectory before execution"),
     )
     report_path = tmp_path / "rejected_trajectory_check.json"
     sim_report_path = tmp_path / "must_not_exist.json"
@@ -522,18 +521,16 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     from ufactory.trajectory.execution import execute_sim
     from ufactory.trajectory.segments import Program
     from ufactory.trajectory.sim_executor import replay_sim
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     frames = BioG2TaskFrames.load("xarm6")
     safety_config = replay.bio_g2_safety_config(load_runtime_config("xarm6", gripper="bio_gripper_g2"))
     kinematics = build_arm_controller(safety_config, frames.urdf_path)
     collision = BioG2WorkstationCollisionBackend(frames)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         safety_config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256="",
-        scene_sha256="bio-test-scene",
         urdf_path=frames.urdf_path,
     )
     base_program = replay.build_bio_g2_program(frames, replay.default_phases(), kinematics=kinematics)
@@ -694,7 +691,7 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
 
     monkeypatch.setattr(replay, "BioG2PickPlaceSimulation", _FastSimDouble)
     monkeypatch.setattr(replay, "build_combo_model", lambda _r: {})
-    monkeypatch.setattr(replay, "build_microplate", lambda: {"sha256": "plate"})
+    monkeypatch.setattr(replay, "build_microplate", lambda: {})
     monkeypatch.setattr(replay, "signed_plate_gaps_mm", lambda *_a: (10.0, 10.0))
     monkeypatch.setattr(
         replay,
@@ -715,13 +712,12 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
     ):
         check_report = gate.check_trajectory(prog, executor="servo_cartesian")
         assert check_report.passed
-        approved = gate.approve_simulation(prog, check_report)
+        approved = gate.prepare_sim(prog, check_report)
         csv_path = tmp_path / f"{label}.csv"
         sim_report_path = tmp_path / f"{label}.json"
         ctx = replay.BioG2SimContext(
             backend="cpu",
             headless=True,
-            checked_program_sha256=check_report.program_sha256,
         )
         rep = execute_sim(
             approved,
@@ -729,8 +725,6 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
                 p, _ctx, csv_path=_csv, sim_report_path=_rep
             ),
         )
-        assert rep.acceptance["checked_program_sha256"] == check_report.program_sha256
-        assert rep.acceptance["executed_program_sha256"] == check_report.program_sha256
         grip_info = rep.acceptance["gripper_phases"]["grip"]
         rel_info = rep.acceptance["gripper_phases"]["release"]
         assert grip_info["planned_first_mm"] == pytest.approx(expected_grip)
@@ -759,7 +753,7 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
     from ufactory.manipulation.commands import build_arm_controller
     from ufactory.simulation.bio_g2_collision import BioG2WorkstationCollisionBackend
     from ufactory.simulation.bio_g2_workstation import BioG2TaskFrames
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     base_frames = BioG2TaskFrames.load("xarm6")
     ft_frames = BioG2TaskFrames.load("xarm6", ft_sensor="ft_sensor_ai1500")
@@ -788,12 +782,10 @@ def test_bio_g2_ft_sensor_assembly_frames_trajectory_check_and_cli_passthrough(m
     col = BioG2WorkstationCollisionBackend(ft_frames)
     prog = replay.build_bio_g2_program(ft_frames, replay.default_phases(), executor="servo_cartesian", kinematics=kin)
     assert prog.metadata["ft_sensor"] == "ft_sensor_ai1500"
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         scfg,
         kinematics=kin,
         collision=col,
-        calibration_sha256="",
-        scene_sha256="bio_ft_test",
         urdf_path=ft_frames.urdf_path,
     )
     check_report = gate.check_trajectory(prog, executor="servo_cartesian")

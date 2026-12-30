@@ -2,7 +2,6 @@
 
 from typing import TYPE_CHECKING, Any
 
-from ufactory.safety.approved import ApprovedProgram
 from ufactory.safety.cartesian import (
     CartesianCheckResult,
     check_blended_corner_clearance,
@@ -11,6 +10,7 @@ from ufactory.safety.cartesian import (
     flange_down_target_matrix,
     solve_mujoco_pose_ik_dls,
 )
+from ufactory.safety.checked_program import CheckedProgram
 from ufactory.safety.clock import SystemClock
 from ufactory.safety.interfaces import (
     ArmState,
@@ -33,34 +33,34 @@ from ufactory.safety.models import (
     TrajectoryCheckReport,
 )
 from ufactory.safety.sdk_sim import (
-    SdkSimulationEvidence,
-    load_sdk_simulation_evidence,
+    SdkSimReport,
+    load_sdk_sim_report,
     validate_sdk_simulation,
 )
 
 if TYPE_CHECKING:
-    from ufactory.safety.gate import SafetyGate, ShadowTimeline
+    from ufactory.safety.checker import SafetyChecker, ShadowTimeline
 
 
 def __getattr__(name: str) -> Any:
-    if name == "SafetyGate":
-        from ufactory.safety.gate import SafetyGate
+    if name == "SafetyChecker":
+        from ufactory.safety.checker import SafetyChecker
 
-        return SafetyGate
+        return SafetyChecker
     if name == "ShadowTimeline":
-        from ufactory.safety.gate import ShadowTimeline
+        from ufactory.safety.checker import ShadowTimeline
 
         return ShadowTimeline
     raise AttributeError(name)
 
 
 __all__ = [
-    "ApprovedProgram",
     "ArmState",
     "ArmTransport",
     "CartesianCheckResult",
     "CartesianStepController",
     "CartesianStepOutcome",
+    "CheckedProgram",
     "Clock",
     "CollisionBackend",
     "CollisionResult",
@@ -69,11 +69,11 @@ __all__ = [
     "KinematicsBackend",
     "MarginCollisionBackend",
     "SafetyCheckItem",
+    "SafetyChecker",
     "SafetyFailure",
     "SafetyFailureKind",
-    "SafetyGate",
     "SafetyLimits",
-    "SdkSimulationEvidence",
+    "SdkSimReport",
     "ShadowTimeline",
     "SystemClock",
     "TrajectoryCheckReport",
@@ -83,5 +83,5 @@ __all__ = [
     "flange_down_target_matrix",
     "solve_mujoco_pose_ik_dls",
     "validate_sdk_simulation",
-    "load_sdk_simulation_evidence",
+    "load_sdk_sim_report",
 ]

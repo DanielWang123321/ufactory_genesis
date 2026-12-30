@@ -124,7 +124,7 @@ def shared_ctx():
 def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ctx):
     from ufactory.cli.pick_place import _backends, _build_program, _home_xyz_m
     from ufactory.safety.statistics import compute_motion_statistics
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     ctx = shared_ctx
     config = load_runtime_config("xarm6")
@@ -138,13 +138,11 @@ def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ct
     assert np.linalg.norm(offset_m) <= 1e-5, offset_m
 
     program = _build_program(config, q_home=q_home)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
         urdf_path=ctx.robot_urdf_path,
-        calibration_sha256="0" * 64,
-        scene_sha256="0" * 64,
     )
     timeline, failures = gate._build_timeline(program)
     assert timeline is not None and not failures, failures

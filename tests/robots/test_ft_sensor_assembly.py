@@ -449,8 +449,8 @@ def test_genesis_loads_ft_sensor_standalone_and_assembled() -> None:
 
 def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tmp_path: Path) -> None:
     from ufactory.config import ConfigError, discover_asset_locator, load_runtime_config
-    from ufactory.manipulation.commands import model_and_hashes
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.manipulation.commands import resolve_model_urdf
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     locator = discover_asset_locator()
     profile = get_robot_profile("xarm6_1305")
@@ -525,16 +525,11 @@ def test_static_urdf_with_ft_sensor_resolves_and_validates_across_entrypoints(tm
         link.attrib["name"] for link in ET.parse(resolved_ft_urdf).getroot().findall("link")
     }
     assert resolved_ft_urdf == str(stl_resolved)
-    from ufactory.safety.gate import sha256_file
-
-    cmd_urdf, urdf_sha, _cal_sha = model_and_hashes(cfg, None, None)
+    cmd_urdf = resolve_model_urdf(cfg, None, None)
     assert cmd_urdf == stl_resolved
-    gate = create_safety_gate(
+    checker = create_safety_checker(
         cfg,
         kinematics=None,
         collision=None,
-        calibration_sha256="0" * 64,
-        scene_sha256="0" * 64,
     )
-    assert gate is not None
-    assert urdf_sha == sha256_file(stl_resolved)
+    assert checker is not None

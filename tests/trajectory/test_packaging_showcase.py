@@ -800,32 +800,29 @@ def test_packaging_sim_rejects_invalid_calibration_before_genesis(
 
 @pytest.mark.parametrize("robot", ["xarm6", "lite6"])
 def test_packaging_sim_resolves_calibrated_glb_urdf(tmp_path: Path, robot: str) -> None:
-    import hashlib
     import xml.etree.ElementTree as ET
 
-    from ufactory.manipulation.commands import model_and_hashes
+    from ufactory.manipulation.commands import resolve_model_urdf
     from ufactory.manipulation.packaging.scene import resolve_packaging_base_urdf
     from ufactory.manipulation.packaging.simulation import _resolve_sim_robot_model
 
     config = load_runtime_config(robot, task="packaging_showcase")
     base_urdf = Path(resolve_packaging_base_urdf(config))
 
-    nom_urdf, nom_hash, nom_yaml = _resolve_sim_robot_model(config, None)
+    nom_urdf, nom_yaml = _resolve_sim_robot_model(config, None)
     assert nom_urdf == base_urdf
-    assert nom_hash == hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
     assert nom_yaml is None
 
-    cal_path, expected_sha, expected_j2_x = _write_synthetic_calibration(
+    cal_path, _expected_sha, expected_j2_x = _write_synthetic_calibration(
         tmp_path,
         base_urdf,
         robot_key=config.robot.key,
         joint_names=config.robot.joint_names,
         joint2_dx_m=0.0005,
     )
-    cal_urdf, cal_hash, cal_yaml = _resolve_sim_robot_model(config, cal_path)
-    shared_urdf, _shared_urdf_sha, shared_cal_hash = model_and_hashes(config, cal_path, None, base_urdf=base_urdf)
-    assert (cal_urdf, cal_hash) == (shared_urdf, shared_cal_hash)
-    assert cal_hash == expected_sha
+    cal_urdf, cal_yaml = _resolve_sim_robot_model(config, cal_path)
+    shared_urdf = resolve_model_urdf(config, cal_path, None, base_urdf=base_urdf)
+    assert cal_urdf == shared_urdf
     assert cal_yaml == str(cal_path.resolve())
     assert cal_urdf != base_urdf
 
@@ -849,11 +846,9 @@ def test_packaging_sim_resolves_calibrated_glb_urdf(tmp_path: Path, robot: str) 
     assert all(name.endswith(".glb") for name in arm_visual_meshes), arm_visual_meshes
 
 
-def test_packaging_sim_body_wires_calibration_to_gate_and_context(
+def test_packaging_sim_body_wires_calibration_to_checker_and_context(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    import hashlib
-
     from ufactory.manipulation import commands as manip_commands
     from ufactory.manipulation.packaging import simulation as pkg_sim
     from ufactory.manipulation.packaging.scene import make_layout, resolve_packaging_base_urdf
@@ -861,13 +856,13 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
 
     config = load_runtime_config("xarm6", task="packaging_showcase")
     base_urdf = Path(resolve_packaging_base_urdf(config))
-    cal_path, expected_sha, _ = _write_synthetic_calibration(
+    cal_path, _expected_sha, _ = _write_synthetic_calibration(
         tmp_path,
         base_urdf,
         robot_key=config.robot.key,
         joint_names=config.robot.joint_names,
     )
-    cal_urdf, _cal_hash, cal_yaml_path = pkg_sim._resolve_sim_robot_model(config, cal_path)
+    cal_urdf, cal_yaml_path = pkg_sim._resolve_sim_robot_model(config, cal_path)
     layout = make_layout(runtime_config=config)
 
     captured: dict[str, object] = {}
@@ -895,7 +890,7 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
         def get_pos(self) -> list[list[float]]:
             return [self._pos]
 
-    class _FakeGate:
+    class _FakeChecker:
         def __init__(self, **_kwargs) -> None:
             pass
 
@@ -908,9 +903,8 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
         fake_robot = SimpleNamespace(_ufactory_model_path=robot_urdf_path)
         return SimpleNamespace(), fake_robot, SimpleNamespace(), layout
 
-    def _fake_init_robot(robot, _layout, _scene, *, kinematics_yaml_path=None, calibration_sha256=None, **_kwargs):
+    def _fake_init_robot(robot, _layout, _scene, *, kinematics_yaml_path=None, **_kwargs):
         captured["init_yaml_path"] = kinematics_yaml_path
-        captured["init_cal_sha256"] = calibration_sha256
         return pkg_sim.ShowcaseRobotCtx(
             ik_link=_FakeLink([0.0, 0.0, 0.3]),
             left_finger=_FakeLink([0.0, 0.04, 0.1]),
@@ -922,12 +916,11 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
             home_pos=[0.0, 0.0, 0.3],
             home_qpos_saved=_FakeArray(np.zeros((1, 7), dtype=np.float64)),  # type: ignore[arg-type]
             kinematics_yaml_path=kinematics_yaml_path,
-            calibration_sha256=calibration_sha256,
         )
 
-    def _fake_create_gate(_cfg, **kwargs):
-        captured.setdefault("gate_cal_sha256", []).append(kwargs["calibration_sha256"])  # type: ignore[attr-defined]
-        return _FakeGate(**kwargs)
+    def _fake_create_checker(_cfg, **kwargs):
+        captured.setdefault("checker_urdf_paths", []).append(kwargs["urdf_path"])  # type: ignore[attr-defined]
+        return _FakeChecker(**kwargs)
 
     captured_traj_ctx: list[TrajSceneContext] = []
     orig_traj_ctx = pkg_sim.trajectory_context
@@ -944,42 +937,19 @@ def test_packaging_sim_body_wires_calibration_to_gate_and_context(
     monkeypatch.setattr(pkg_sim, "trajectory_context", _spy_traj_ctx)
     monkeypatch.setattr(pkg_sim, "compile_cartesian_program_to_joint_stream", lambda prog, _ctx: prog)
     monkeypatch.setattr(manip_commands, "build_packaging_backends", lambda *_a, **_kw: (object(), object()))
-    monkeypatch.setattr(check_mod, "create_safety_gate", _fake_create_gate)
+    monkeypatch.setattr(check_mod, "create_safety_checker", _fake_create_checker)
 
     options = pkg_sim.PackagingSimulationOptions(calibration=cal_path, executor="servo_cartesian")
     rc = pkg_sim._run_packaging_sim_body(
         options,
         config,
         robot_urdf_path=cal_urdf,
-        calibration_sha256=expected_sha,
         kinematics_yaml_path=cal_yaml_path,
     )
     out = capsys.readouterr().out
     assert rc == 1  # stubbed check_trajectory returns passed=False
-    assert f"calibration={cal_yaml_path} sha256={expected_sha[:12]}" in out
+    assert f"calibration={cal_yaml_path}" in out
     assert captured["scene_urdf_path"] == str(cal_urdf)
     assert captured["init_yaml_path"] == cal_yaml_path
-    assert captured["init_cal_sha256"] == expected_sha
     assert captured_traj_ctx[0].kinematics_yaml_path == cal_yaml_path
-    assert captured["gate_cal_sha256"] == [expected_sha]
-
-    # Direct callers leaving calibration_sha256=None fall back to the NOMINAL hash.
-    nominal_ctx = _fake_init_robot(
-        SimpleNamespace(_ufactory_model_path=str(base_urdf)),
-        layout,
-        SimpleNamespace(),
-        kinematics_yaml_path=None,
-        calibration_sha256=None,
-    )
-    pkg_sim.run_pick_place_cycle(
-        SimpleNamespace(),
-        SimpleNamespace(_ufactory_model_path=str(base_urdf)),
-        SimpleNamespace(),
-        layout,
-        ctx=nominal_ctx,
-        robot_key=config.robot.key,
-        executor="servo_cartesian",
-        runtime_config=config,
-    )
-    expected_nominal = hashlib.sha256(f"NOMINAL:{config.robot.key}".encode()).hexdigest()
-    assert captured["gate_cal_sha256"] == [expected_sha, expected_nominal]
+    assert captured["checker_urdf_paths"] == [cal_urdf]

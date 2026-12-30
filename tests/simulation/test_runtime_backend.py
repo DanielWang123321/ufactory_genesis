@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_override_simulation_backend_cpu(tmp_path: Path) -> None:
-    from ufactory.trajectory.mirror_process import effective_config_sha256
+    from ufactory.trajectory.mirror_process import effective_config_json
 
     config = load_runtime_config("xarm6")
     assert config.simulation.backend == "gpu"
@@ -35,7 +35,7 @@ def test_override_simulation_backend_cpu(tmp_path: Path) -> None:
     assert overridden.simulation.backend == "cpu"
     assert config.simulation.backend == "gpu"
     assert overridden.sha256 != config.sha256
-    assert overridden.sha256 == effective_config_sha256(overridden)
+    assert effective_config_json(overridden) != effective_config_json(config)
 
     via_override = load_runtime_config("xarm6", overrides={"simulation.backend": "cpu"})
     yaml_cfg = tmp_path / "cpu.yaml"

@@ -23,8 +23,8 @@ from ufactory.simulation.robotiq_adapter import RobotiqGenesisController
 from ufactory.simulation.robotiq_model import robotiq_physics_summary
 from ufactory.trajectory.g2_confirmation import (
     G2Telemetry,
-    GripForceGate,
-    ReleaseGate,
+    GripForceConfirmer,
+    ReleaseConfirmer,
     grip_timeout_s,
     release_timeout_s,
     robotiq_grip_timeout_s,
@@ -445,16 +445,16 @@ def _replay_calibrated(
             phase_phys_steps = 0
             pre_rebound_snapshot = None
             trigger_snapshot_attempted = False
-            gate = None
+            confirmer = None
             if segment.kind == "gripper" and segment.label in {"grip", "release"}:
                 reference = _scalar(adapter.controller.reference_gap_mm)
                 if segment.label == "grip":
                     deadline = grip_deadline_fn(reference, settings.position_mm, settings.speed_percent)
-                    gate = GripForceGate(rate, sim_rate_hz=sim_rate_hz)
+                    confirmer = GripForceConfirmer(rate, sim_rate_hz=sim_rate_hz)
                     target = settings.position_mm
                 else:
                     deadline = release_deadline_fn(reference, settings.speed_percent)
-                    gate = ReleaseGate(rate, sim_rate_hz=sim_rate_hz, open_position_mm=open_mm)
+                    confirmer = ReleaseConfirmer(rate, sim_rate_hz=sim_rate_hz, open_position_mm=open_mm)
                     target = open_mm
                 # The approved duration is the maximum reference stroke deadline.
                 # Reversal can only reduce the remaining reference travel.
@@ -484,7 +484,7 @@ def _replay_calibrated(
                 row = tick(segment, t)
                 status.ticks += 1
                 _raise_if_halted(segment.label or segment.kind, t, completed_substeps=None)
-                if gate is not None and gate.observe(row):
+                if confirmer is not None and confirmer.observe(row):
                     report.confirmations[segment.label] = {
                         "confirmed_time_s": row["time_s"],
                         "deadline_s": count / rate,
@@ -513,7 +513,7 @@ def _replay_calibrated(
             if on_phase is not None:
                 on_phase(status, segment)
             _raise_if_halted(segment.label or segment.kind, max(0, status.ticks - 1), completed_substeps=0)
-            if gate is not None and gate.confirmed_time_s is None:
+            if confirmer is not None and confirmer.confirmed_time_s is None:
                 report.completed = False
                 report.timeout_phase = segment.label
                 report.failure_reason = f"{segment.label} confirmation timeout after {status.duration:.2f} s"

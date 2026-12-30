@@ -508,5 +508,4 @@ def test_visual_has_96_open_wells_on_9mm_pitch(plate):
             assert not covered(center)
             assert covered(center + [0.004, 0])
     assert plate["source"]["license"] == "BSD-3-Clause"
-    assert len(plate["source"]["definition_sha256"]) == 64
     assert json.loads((microplate.ASSET_DIR / "SBS_96_well_plate.json").read_text())["number_of_wells"] == 96

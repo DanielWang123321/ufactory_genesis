@@ -38,14 +38,11 @@ from ufactory.manipulation.commands import (
     ensure_program_start as _ensure_program_start,
 )
 from ufactory.manipulation.commands import (
-    model_and_hashes as _model_and_hashes,
-)
-from ufactory.manipulation.commands import (
     prepare_real_gripper_sender,
     prime_first_movej_sample,
     print_real_execution_summary,
     print_sdk_sim_failures,
-    sdk_evidence_path,
+    sdk_report_path,
     shutdown_real_gripper,
 )
 from ufactory.manipulation.commands import (
@@ -67,6 +64,9 @@ from ufactory.manipulation.commands import (
     read_q as _read_q,
 )
 from ufactory.manipulation.commands import (
+    resolve_model_urdf as _resolve_model_urdf,
+)
+from ufactory.manipulation.commands import (
     sdk_sim_feedback as _sdk_sim_feedback,
 )
 from ufactory.manipulation.commands import (
@@ -78,7 +78,6 @@ from ufactory.manipulation.commands import (
 from ufactory.manipulation.packaging.core import (
     build_packaging_program,
     packaging_layout,
-    packaging_scene_sha256,
 )
 from ufactory.manipulation.tcp import check_controller_tcp_offset, resolve_tool_tcp_spec
 from ufactory.manipulation.workflow import (
@@ -94,11 +93,10 @@ from ufactory.robots.capabilities import (
     simulation_section_for_gripper,
 )
 from ufactory.safety import validate_sdk_simulation
-from ufactory.safety.gate import program_sha256
 from ufactory.simulation import override_simulation_backend
 from ufactory.simulation.compat import require_genesis_capabilities
 from ufactory.trajectory.execution import execute_real
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 from ufactory.types import FloatArray
 
 
@@ -224,10 +222,10 @@ def _packaging_home_xyz_m(config: Any) -> FloatArray:
     return np.asarray(packaging_layout(config).home_position_m, dtype=np.float64)
 
 
-def _sdk_evidence_path(report: Path | None, robot_key: str) -> Path:
-    """Resolve the SDK-simulation evidence path beside ``--report`` (never over it), without an xArm6 default."""
+def _sdk_report_path(report: Path | None, robot_key: str) -> Path:
+    """Resolve the SDK-simulation report path beside ``--report`` (never over it), without an xArm6 default."""
 
-    return sdk_evidence_path(report, default=Path("reports") / f"sdk_sim_{robot_key}_packaging.json")
+    return sdk_report_path(report, default=Path("reports") / f"sdk_sim_{robot_key}_packaging.json")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -372,7 +370,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ip=ip,
         calibration=args.calibration,
         report=args.report,
-        default_sdk_evidence_path=_sdk_evidence_path(None, config.robot.key),
+        default_sdk_report_path=_sdk_report_path(None, config.robot.key),
         confirm_real=bool(args.confirm_real),
         visual=bool(args.visual),
         missing_movej_message="approved servo_j packaging program has no MoveJ sample",
@@ -387,12 +385,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             urdf,
             serial,
         ),
-        scene_sha256=packaging_scene_sha256,
         home_xyz_m=_packaging_home_xyz_m,
-        start_mirror=lambda approved, _kinematics, urdf: _start_real_mirror(
+        start_mirror=lambda checked, _kinematics, urdf: _start_real_mirror(
             args,
             config,
-            approved,
+            checked,
             urdf,
             selected_gripper=selected_gripper,
             cli_overrides=cli_overrides,
@@ -401,8 +398,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         connect=_connect,
         get_robot_sn=get_robot_sn,
         validate_robot_identity=_validate_robot_identity,
-        model_and_hashes=_model_and_hashes,
-        create_safety_gate=create_safety_gate,
+        resolve_model_urdf=_resolve_model_urdf,
+        create_safety_checker=create_safety_checker,
         print_trajectory_check_start=_print_trajectory_check_start,
         print_trajectory_check_complete=_print_trajectory_check_complete,
         print_failure_summary=_print_failure_summary,
@@ -415,8 +412,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         ensure_cartesian_program_start=_ensure_cartesian_program_start,
         sdk_sim_feedback=_sdk_sim_feedback,
         validate_sdk_simulation=validate_sdk_simulation,
-        program_sha256=program_sha256,
-        resolve_sdk_evidence_path=lambda report, _default: _sdk_evidence_path(report, config.robot.key),
+        resolve_sdk_report_path=lambda report, _default: _sdk_report_path(report, config.robot.key),
         print_sdk_sim_failures=print_sdk_sim_failures,
         read_q=_read_q,
         prime_first_movej_sample=prime_first_movej_sample,

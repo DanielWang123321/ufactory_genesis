@@ -5,16 +5,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from ufactory.cli.packaging import _backends, _model_and_hashes, _sdk_evidence_path
+from ufactory.cli.packaging import _backends, _resolve_model_urdf, _sdk_report_path
 from ufactory.config import ConfigError, load_runtime_config
 from ufactory.manipulation.packaging import (
     build_packaging_program,
     packaging_layout,
     packaging_obstacles,
-    packaging_scene_sha256,
 )
 from ufactory.robots.runtime import get_robot_runtime_profile
-from ufactory.trajectory.trajectory_check import create_safety_gate
+from ufactory.trajectory.trajectory_check import create_safety_checker
 
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
 G2_ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850")
@@ -130,7 +129,7 @@ def test_box_floor_thickness_is_relative_to_nonzero_table_height() -> None:
     assert floor.center_m[2] == pytest.approx(0.2015)
 
 
-def test_packaging_scene_hash_covers_effective_gripper_configuration() -> None:
+def test_packaging_gripper_override_updates_effective_configuration() -> None:
     baseline = load_runtime_config("xarm6", task="packaging_showcase")
     assert baseline.gripper is not None
     tuned = load_runtime_config(
@@ -139,22 +138,20 @@ def test_packaging_scene_hash_covers_effective_gripper_configuration() -> None:
         overrides={"gripper.kp": baseline.gripper.kp + 1.0},
     )
 
-    assert packaging_scene_sha256(baseline) != packaging_scene_sha256(tuned)
+    assert tuned.gripper is not None and tuned.gripper.kp != baseline.gripper.kp
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("robot", ROBOTS)
 def test_servo_cartesian_packaging_trajectory_check_passes_for_all_robots(robot: str) -> None:
     config = load_runtime_config(robot, task="packaging_showcase")
-    urdf, _urdf_hash, calibration_hash = _model_and_hashes(config, None, None)
+    urdf = _resolve_model_urdf(config, None, None)
     kinematics, collision = _backends(config, urdf)
     program = build_packaging_program(config, kinematics=kinematics)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256=calibration_hash,
-        scene_sha256=packaging_scene_sha256(config),
         urdf_path=urdf,
     )
 
@@ -210,11 +207,11 @@ def test_real_packaging_rejects_profiles_without_enabled_real_gripper(
 
 
 def test_packaging_sdk_report_name_is_robot_specific() -> None:
-    assert _sdk_evidence_path(None, "xarm6") == Path("reports/sdk_sim_xarm6_packaging.json")
-    assert _sdk_evidence_path(None, "lite6") == Path("reports/sdk_sim_lite6_packaging.json")
+    assert _sdk_report_path(None, "xarm6") == Path("reports/sdk_sim_xarm6_packaging.json")
+    assert _sdk_report_path(None, "lite6") == Path("reports/sdk_sim_lite6_packaging.json")
     explicit = Path("reports/custom.json")
-    # The --report file keeps the trajectory check result; SDK evidence goes beside it.
-    assert _sdk_evidence_path(explicit, "lite6") == Path("reports/custom_sdk_sim.json")
+    # The --report file keeps the trajectory check result; SDK simulation report goes beside it.
+    assert _sdk_report_path(explicit, "lite6") == Path("reports/custom_sdk_sim.json")
 
 
 @pytest.mark.parametrize(
@@ -389,15 +386,13 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_trajectory_c
     )
     assert ft_layout.home_position_m[2] >= ft_layout.grasp_link6_z_m + ft_layout.pregrasp_clearance_m - 1e-12
 
-    urdf, _urdf_hash, calibration_hash = _model_and_hashes(ft_config, None, None)
+    urdf = _resolve_model_urdf(ft_config, None, None)
     kinematics, collision = _backends(ft_config, urdf)
     program = build_packaging_program(ft_config, kinematics=kinematics)
-    gate = create_safety_gate(
+    gate = create_safety_checker(
         ft_config,
         kinematics=kinematics,
         collision=collision,
-        calibration_sha256=calibration_hash,
-        scene_sha256=packaging_scene_sha256(ft_config),
         urdf_path=urdf,
     )
     report = gate.check_trajectory(program, executor="servo_cartesian")
@@ -422,7 +417,6 @@ def test_packaging_tcp_offset_and_clearance_overrides_update_layout_program_and_
     assert custom_layout.release_link6_z_m == pytest.approx(
         base_layout.release_link6_z_m + (custom_layout.grasp_link6_z_m - base_layout.grasp_link6_z_m)
     )
-    assert packaging_scene_sha256(custom_cfg) != packaging_scene_sha256(base_cfg)
 
     program = build_packaging_program(custom_cfg)
     descend = next(seg for seg in program.segments if seg.label == "descend")

@@ -38,7 +38,6 @@ class SafetyFailureKind(StrEnum):
     TIMING = "timing"
     FEEDBACK = "feedback"
     IDENTITY = "identity"
-    HASH_MISMATCH = "hash_mismatch"
     BACKEND_UNAVAILABLE = "backend_unavailable"
 
 
@@ -85,13 +84,8 @@ class TrajectoryCheckReport:
 
     format_version: int
     passed: bool
-    program_sha256: str
     robot_key: str
     executor: str
-    config_sha256: str
-    urdf_sha256: str
-    calibration_sha256: str
-    scene_sha256: str
     checks: tuple[SafetyCheckItem, ...]
     failures: tuple[SafetyFailure, ...]
     warnings: tuple[str, ...] = ()
@@ -105,13 +99,8 @@ class TrajectoryCheckReport:
         return {
             "format_version": self.format_version,
             "passed": self.passed,
-            "program_sha256": self.program_sha256,
             "robot_key": self.robot_key,
             "executor": self.executor,
-            "config_sha256": self.config_sha256,
-            "urdf_sha256": self.urdf_sha256,
-            "calibration_sha256": self.calibration_sha256,
-            "scene_sha256": self.scene_sha256,
             "checks": [
                 {
                     "name": check.name,

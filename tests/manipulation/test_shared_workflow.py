@@ -65,7 +65,7 @@ def _base_request(
         ip=ip,
         calibration=calibration,
         report=report,
-        default_sdk_evidence_path=Path("reports/sdk_sim_xarm6_1305.json"),
+        default_sdk_report_path=Path("reports/sdk_sim_xarm6_1305.json"),
         confirm_real=confirm_real,
         visual=visual,
         sdk_sim_post_sleep_s=0.0,
@@ -126,7 +126,6 @@ def _stub_hooks(
             events.append(f"gate.check_trajectory({executor})")
             return SimpleNamespace(
                 passed=trajectory_check_passed,
-                program_sha256="prog-sha",
                 to_dict=lambda: {"passed": trajectory_check_passed},
             )
 
@@ -135,22 +134,22 @@ def _stub_hooks(
             events.append("gate.shadow_joint_stream")
             return np.zeros((2, 6), dtype=np.float64), ("start", "move")
 
-        def approve(
+        def prepare_real(
             self,
             program: Any,
             check_report: Any,
             *,
             expected_serial_number: str,
-            sdk_evidence: Any = None,
+            sdk_report: Any = None,
         ) -> Any:
             del check_report, expected_serial_number
-            events.append(f"gate.approve(evidence={sdk_evidence is not None})")
+            events.append(f"gate.prepare_real(sdk_report={sdk_report is not None})")
             return SimpleNamespace(program=program)
 
         def runtime_monitor(self, *_a: Any, **_kw: Any) -> None:
             return None
 
-    def _start_mirror(_approved: Any, _kinematics: Any, _urdf: Path) -> Any:
+    def _start_mirror(_checked: Any, _kinematics: Any, _urdf: Path) -> Any:
         events.append("mirror.start")
 
         class _Session:
@@ -174,17 +173,14 @@ def _stub_hooks(
         compile_program=lambda _cfg, _kin, _urdf, _sn: (
             events.append("compile_program") or CompiledManipulationProgram(program=object(), q_home=q0.copy())
         ),
-        scene_sha256=lambda _cfg: "scene-sha",
         home_xyz_m=lambda _cfg: np.asarray([0.3, 0.0, 0.3], dtype=np.float64),
         start_mirror=_start_mirror if with_start_mirror else None,
         print_summary=lambda _cfg: events.append("print_summary"),
         connect=lambda _ip: events.append("connect") or fake_arm,
         get_robot_sn=lambda _arm: events.append("get_robot_sn") or "XI130606XXXXXX",
         validate_robot_identity=lambda _arm, _cfg, _sn: events.append("validate_robot_identity"),
-        model_and_hashes=lambda _cfg, _cal, _sn: (
-            events.append("model_and_hashes") or (Path("robot.urdf"), "urdf-sha", "cal-sha")
-        ),
-        create_safety_gate=lambda *_a, **_kw: events.append("create_safety_gate") or _Gate(),
+        resolve_model_urdf=lambda _cfg, _cal, _sn: events.append("resolve_model_urdf") or Path("robot.urdf"),
+        create_safety_checker=lambda *_a, **_kw: events.append("create_safety_checker") or _Gate(),
         print_trajectory_check_start=lambda *_a: events.append("print_trajectory_check_start"),
         print_trajectory_check_complete=lambda *_a: events.append("print_trajectory_check_complete"),
         print_failure_summary=lambda *_a: events.append("print_failure_summary"),
@@ -199,7 +195,6 @@ def _stub_hooks(
         ensure_cartesian_program_start=lambda *_a, **_kw: events.append("ensure_cartesian_program_start"),
         sdk_sim_feedback=lambda *_a, **_kw: events.append("sdk_sim_feedback") or np.zeros((2, 6), dtype=np.float64),
         validate_sdk_simulation=lambda **_kw: events.append("validate_sdk_simulation") or _Evidence(),
-        program_sha256=lambda _prog: "prog-sha",
         print_sdk_sim_failures=lambda *_a: events.append("print_sdk_sim_failures"),
         read_q=lambda _arm, _dof: events.append("read_q") or q0.copy(),
         prime_first_movej_sample=lambda *_a, **_kw: events.append("prime_first_movej_sample"),
@@ -243,7 +238,7 @@ def test_workflow_pre_connect_validation_rejects_before_connecting() -> None:
     assert events == []
 
 
-def test_workflow_second_confirm_real_guard_before_gate_approve(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_workflow_second_confirm_real_guard_before_prepare_real(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
     hooks, _ = _stub_hooks(events)
     monkeypatch.setattr("ufactory.manipulation.workflow._validate_request", lambda _req: None)
@@ -251,7 +246,7 @@ def test_workflow_second_confirm_real_guard_before_gate_approve(monkeypatch: pyt
     with pytest.raises(RuntimeError, match="real motion requires --confirm-real"):
         run_manipulation_workflow(_base_request(mode="real", confirm_real=False), hooks)
 
-    assert not any(ev.startswith("gate.approve") for ev in events)
+    assert not any(ev.startswith("gate.prepare_real") for ev in events)
     assert "execute_real" not in events
     assert events[-1] == "arm.disconnect"
 
@@ -267,7 +262,7 @@ def test_workflow_servo_j_real_missing_q_home_fails_and_disconnects() -> None:
     with pytest.raises(RuntimeError, match="requires q_home"):
         run_manipulation_workflow(_base_request(mode="real", executor="servo_j", confirm_real=True), hooks)
 
-    assert "gate.approve(evidence=False)" not in events
+    assert "gate.prepare_real(sdk_report=False)" not in events
     assert events[-1] == "arm.disconnect"
 
 
@@ -357,7 +352,7 @@ def test_workflow_trajectory_check_fail_and_sdk_sim_fail_return_1_without_motion
     )
     assert Path("reports/sdk_sim_xarm6_1305.json") in written_sdk
     assert "print_sdk_sim_failures" in events_sdk
-    assert not any(ev.startswith("gate.approve") for ev in events_sdk)
+    assert not any(ev.startswith("gate.prepare_real") for ev in events_sdk)
     assert "execute_real" not in events_sdk
     assert events_sdk[-1] == "arm.disconnect"
 
@@ -440,7 +435,7 @@ def test_workflow_nonzero_or_failing_gripper_shutdown_returns_1(capsys: pytest.C
 
 def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path: Path) -> None:
     from ufactory.manipulation.commands import PrepositionPlan
-    from ufactory.safety.gate import ShadowTimeline
+    from ufactory.safety.checker import ShadowTimeline
 
     events: list[str] = []
     captured_start_kwargs: dict[str, Any] = {}
@@ -456,7 +451,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
 
         def check_trajectory(self, program: Any, *, executor: str) -> Any:
             del program
-            return SimpleNamespace(passed=True, program_sha256="prog-sha", to_dict=lambda: {"passed": True})
+            return SimpleNamespace(passed=True, to_dict=lambda: {"passed": True})
 
         def shadow_timeline(self, program: Any) -> ShadowTimeline:
             del program
@@ -467,7 +462,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
                 has_actuated_gripper=True,
             )
 
-        def approve(self, program: Any, *_a: Any, **_kw: Any) -> Any:
+        def prepare_real(self, program: Any, *_a: Any, **_kw: Any) -> Any:
             return SimpleNamespace(program=program)
 
         def runtime_monitor(self, *_a: Any, **_kw: Any) -> None:
@@ -512,7 +507,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
     report_path = tmp_path / "trajectory_check.json"
     hooks_j = replace(
         hooks,
-        create_safety_gate=lambda *_a, **_kw: _TimelineGate(),
+        create_safety_checker=lambda *_a, **_kw: _TimelineGate(),
         plan_preposition_program=_plan_preposition,
         ensure_program_start=_capture_ensure_start,
     )
@@ -537,7 +532,7 @@ def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path
 
     hooks_c = replace(
         hooks,
-        create_safety_gate=lambda *_a, **_kw: _TimelineGate(),
+        create_safety_checker=lambda *_a, **_kw: _TimelineGate(),
         validate_sdk_simulation=_capture_validate_sdk,
     )
     rc_c = run_manipulation_workflow(_base_request(mode="sdk-sim", executor="servo_cartesian"), hooks_c)

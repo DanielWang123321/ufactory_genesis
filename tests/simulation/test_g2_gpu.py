@@ -1,8 +1,6 @@
 """Representative G2 GPU acceptance: manipulation, faults, RL and dynamic demos."""
 
-import hashlib
 import json
-from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +43,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
     from ufactory.trajectory.g2_confirmation import prepare_g2_program
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
     from ufactory.trajectory.sim_executor import replay_sim
-    from ufactory.trajectory.trajectory_check import create_safety_gate
+    from ufactory.trajectory.trajectory_check import create_safety_checker
 
     config = load_runtime_config(
         robot, overrides={"simulation.g2.speed_percent": speed, "simulation.g2.force_percent": force}
@@ -67,13 +65,11 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
         q_home_arm = np.asarray(ctx.home_qpos, dtype=np.float64)[list(ctx.arm_dof_idx)]
         offset_m = np.asarray(kinematics.forward(q_home_arm), dtype=np.float64)[:3] - _home_xyz_m(config)
         assert np.linalg.norm(offset_m) <= 1e-5, offset_m
-        gate = create_safety_gate(
+        gate = create_safety_checker(
             config,
             kinematics=kinematics,
             collision=collision,
             urdf_path=ctx.robot_urdf_path,
-            calibration_sha256="0" * 64,
-            scene_sha256=hashlib.sha256(json.dumps(asdict(config.simulation), sort_keys=True).encode()).hexdigest(),
         )
         cart_timeline, cart_failures = gate._build_timeline(cartesian_program)
         assert cart_timeline is not None and not cart_failures, cart_failures
@@ -82,7 +78,7 @@ def _pick_case(robot, speed, force, executor, *, tmp_path: Path, fault=None, mon
         check_report = gate.check_trajectory(program, executor=executor)
         check_path.write_text(json.dumps(check_report.to_dict(), indent=2) + "\n")
         assert check_report.passed, check_path
-        gate.approve_simulation(program, check_report)
+        gate.prepare_sim(program, check_report)
         if fault == "no-contact":
             ctx.obj.set_pos(ctx.obj.get_pos().new_tensor([[2, 2, 0.5]]), zero_velocity=True)
         elif fault == "blocked-release":

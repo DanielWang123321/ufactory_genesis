@@ -1,4 +1,4 @@
-"""Approved-only simulation and real execution application services."""
+"""Checked-program simulation and real execution application services."""
 
 from __future__ import annotations
 
@@ -8,22 +8,17 @@ from typing import Callable, Literal, TypeVar
 
 import numpy as np
 
-from ufactory.safety import ApprovedProgram, ArmState, ArmTransport, Clock, FaultClass, SafetyFailure, SystemClock
-from ufactory.safety.gate import program_sha256
+from ufactory.safety import ArmState, ArmTransport, CheckedProgram, Clock, FaultClass, SafetyFailure, SystemClock
 from ufactory.trajectory.segments import Program, Segment
 from ufactory.types import FloatArray
 
 
 @dataclass(frozen=True)
 class ExecutionBindings:
-    """Current runtime identities compared against the approval report."""
+    """Current runtime identities compared against the checked program."""
 
     robot_key: str
     serial_number: str
-    config_sha256: str
-    urdf_sha256: str
-    calibration_sha256: str
-    scene_sha256: str
 
 
 @dataclass(frozen=True)
@@ -62,10 +57,10 @@ class _Command:
     tick_idx: int
 
 
-def _commands(approved: ApprovedProgram) -> tuple[_Command, ...]:
+def _commands(checked: CheckedProgram) -> tuple[_Command, ...]:
     commands: list[_Command] = []
-    for segment in approved.program.segments:
-        samples, _ = segment.samples(approved.program.rate)
+    for segment in checked.program.segments:
+        samples, _ = segment.samples(checked.program.rate)
         stage = segment.label or segment.kind
         if segment.kind == "movej":
             kind: Literal["joint", "cartesian", "gripper"] = "joint"
@@ -78,29 +73,14 @@ def _commands(approved: ApprovedProgram) -> tuple[_Command, ...]:
     return tuple(commands)
 
 
-def _validate_bindings(approved: ApprovedProgram, bindings: ExecutionBindings) -> None:
-    report = approved.report
-    current = {
-        "program": program_sha256(approved.program),
-        "robot": bindings.robot_key,
-        "serial": bindings.serial_number,
-        "config": bindings.config_sha256,
-        "urdf": bindings.urdf_sha256,
-        "calibration": bindings.calibration_sha256,
-        "scene": bindings.scene_sha256,
-    }
-    expected = {
-        "program": report.program_sha256,
-        "robot": report.robot_key,
-        "serial": approved.expected_serial_number,
-        "config": report.config_sha256,
-        "urdf": report.urdf_sha256,
-        "calibration": report.calibration_sha256,
-        "scene": report.scene_sha256,
-    }
-    changed = [name for name in expected if current[name] != expected[name]]
+def _validate_bindings(checked: CheckedProgram, bindings: ExecutionBindings) -> None:
+    changed: list[str] = []
+    if bindings.robot_key != checked.report.robot_key:
+        changed.append("robot")
+    if bindings.serial_number != checked.expected_serial_number:
+        changed.append("serial")
     if changed:
-        raise ExecutionRejected(f"approval binding mismatch: {', '.join(changed)}")
+        raise ExecutionRejected(f"execution binding mismatch: {', '.join(changed)}")
 
 
 def _confirm_fault_state(
@@ -186,9 +166,9 @@ def stop_with_fault_report(
     )
 
 
-def _infer_expected_dof(approved: ApprovedProgram, commands: tuple[_Command, ...]) -> int | None:
-    if approved.expected_dof is not None:
-        return int(approved.expected_dof)
+def _infer_expected_dof(checked: CheckedProgram, commands: tuple[_Command, ...]) -> int | None:
+    if checked.expected_dof is not None:
+        return int(checked.expected_dof)
     for command in commands:
         if command.kind == "joint":
             return int(command.target.reshape(-1).size)
@@ -196,15 +176,15 @@ def _infer_expected_dof(approved: ApprovedProgram, commands: tuple[_Command, ...
 
 
 def _validate_command_contract(
-    approved: ApprovedProgram,
+    checked: CheckedProgram,
     commands: tuple[_Command, ...],
     *,
     gripper_sender: Callable[[float], int] | None,
 ) -> None:
-    if approved.report.executor == "servo_j" and any(command.kind == "cartesian" for command in commands):
-        raise ExecutionRejected("servo_j approval cannot execute Cartesian (MoveL) commands")
+    if checked.report.executor == "servo_j" and any(command.kind == "cartesian" for command in commands):
+        raise ExecutionRejected("servo_j program cannot execute Cartesian (MoveL) commands")
     if any(command.kind == "gripper" for command in commands) and gripper_sender is None:
-        raise ExecutionRejected("approved program contains gripper commands but no gripper_sender was provided")
+        raise ExecutionRejected("checked program contains gripper commands but no gripper_sender was provided")
     for command in commands:
         if command.kind != "cartesian":
             continue
@@ -238,7 +218,7 @@ def _validate_feedback_state(
 
 
 def execute_real(
-    approved: ApprovedProgram,
+    checked: CheckedProgram,
     *,
     transport: ArmTransport,
     bindings: ExecutionBindings,
@@ -250,7 +230,7 @@ def execute_real(
     not_ready_codes: frozenset[int] = frozenset((1,)),
     max_joint_feedback_error_rad: float = 0.05,
 ) -> ExecutionReport:
-    """Execute only an unchanged, identity-bound approved program.
+    """Execute only an unchanged, identity-bound checked program.
 
     The scheduler never catches up with a burst.  After a minor miss the next
     deadline is reset to ``now + dt``.  No path in this function clears errors,
@@ -261,16 +241,16 @@ def execute_real(
     exceptions become a STOP fault.
     """
 
-    if not isinstance(approved, ApprovedProgram):
-        raise TypeError("execute_real accepts ApprovedProgram only")
+    if not isinstance(checked, CheckedProgram):
+        raise TypeError("execute_real accepts CheckedProgram only")
     if not confirm_real:
         raise ExecutionRejected("real motion requires explicit --confirm-real")
-    _validate_bindings(approved, bindings)
-    commands = _commands(approved)
-    _validate_command_contract(approved, commands, gripper_sender=gripper_sender)
-    expected_dof = _infer_expected_dof(approved, commands)
-    limits = approved.safety_limits
-    dt_ns = int(round(1_000_000_000.0 / approved.program.rate))
+    _validate_bindings(checked, bindings)
+    commands = _commands(checked)
+    _validate_command_contract(checked, commands, gripper_sender=gripper_sender)
+    expected_dof = _infer_expected_dof(checked, commands)
+    limits = checked.safety_limits
+    dt_ns = int(round(1_000_000_000.0 / checked.program.rate))
     minor_threshold_ns = int(round(dt_ns * float(limits.minor_lateness_ratio)))
     minor_limit_per_s = int(limits.minor_lateness_limit_per_s)
     feedback_stale_ns = int(round(dt_ns * float(limits.feedback_stale_periods)))
@@ -552,11 +532,11 @@ def execute_real(
 T = TypeVar("T")
 
 
-def execute_sim(approved: ApprovedProgram, runner: Callable[[Program], T]) -> T:
-    """Run an unchanged approved program through an injected simulator."""
+def execute_sim(checked: CheckedProgram, runner: Callable[[Program], T]) -> T:
+    """Run a checked program through an injected simulator."""
 
-    if not isinstance(approved, ApprovedProgram):
-        raise TypeError("execute_sim accepts ApprovedProgram only")
-    if program_sha256(approved.program) != approved.report.program_sha256:
-        raise ExecutionRejected("program changed after trajectory check")
-    return runner(approved.program)
+    if not isinstance(checked, CheckedProgram):
+        raise TypeError("execute_sim accepts CheckedProgram only")
+    if not checked.report.passed:
+        raise ExecutionRejected("cannot execute a failed trajectory check report")
+    return runner(checked.program)

@@ -50,7 +50,7 @@ def is_adjacent_control_tick(
 
 
 @dataclass
-class ConsecutiveFrameGate(ABC):
+class ConsecutiveFrameConfirmer(ABC):
     rate_hz: float = 50.0
     sim_rate_hz: float | None = None
     consecutive_frames: int = 0
@@ -117,7 +117,7 @@ def force_at_target(row: dict[str, Any]) -> bool:
     )
 
 
-class GripForceGate(ConsecutiveFrameGate):
+class GripForceConfirmer(ConsecutiveFrameConfirmer):
     def matches(self, row: dict[str, Any]) -> bool:
         return force_at_target(row)
 
@@ -159,7 +159,7 @@ def release_at_target(row: dict[str, Any], *, open_position_mm: float | None = N
 
 
 @dataclass
-class ReleaseGate(ConsecutiveFrameGate):
+class ReleaseConfirmer(ConsecutiveFrameConfirmer):
     open_position_mm: float | None = None
 
     def matches(self, row: dict[str, Any]) -> bool:
@@ -297,7 +297,7 @@ def summarize(
         resolved_sim_rate_hz = getattr(sim_cfg, "rate_hz", None)
     if resolved_sim_rate_hz is None:
         resolved_sim_rate_hz = getattr(config.motion, "sim_rate_hz", None)
-    gate = GripForceGate(rate, sim_rate_hz=resolved_sim_rate_hz)
+    gate = GripForceConfirmer(rate, sim_rate_hz=resolved_sim_rate_hz)
     confirmation_index: int | None = None
     confirmation: list[dict[str, Any]] = []
     grip_indices = [i for i, row in enumerate(rows) if row["phase"] == "grip"]
@@ -315,7 +315,7 @@ def summarize(
         if lift_index is not None and gate.confirmed_time_s is not None and confirmed_before_lift
         else None
     )
-    release_gate = ReleaseGate(rate, sim_rate_hz=resolved_sim_rate_hz, open_position_mm=target_open_mm)
+    release_gate = ReleaseConfirmer(rate, sim_rate_hz=resolved_sim_rate_hz, open_position_mm=target_open_mm)
     release_index: int | None = None
     release_confirmation: list[dict[str, Any]] = []
     release_indices = [i for i, row in enumerate(rows) if row["phase"] == "release"]
