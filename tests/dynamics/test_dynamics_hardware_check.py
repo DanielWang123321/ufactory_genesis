@@ -641,7 +641,7 @@ def test_dynamics_hold_current_only_is_strictly_read_only(monkeypatch, capsys):
     assert "joint_states effort" in out
 
 
-def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeypatch, tmp_path: Path):
+def test_dynamics_hardware_check_preposition_fail_and_abort_zero_return_home(monkeypatch, tmp_path: Path):
     import json
 
     from ufactory.hardware.session import RealRobotSample, RobotMotionError
@@ -660,16 +660,16 @@ def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeyp
         fake.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
         return fake
 
-    # 1. Ingress path failure -> 0 displacement calls, 0 return_home calls.
-    ingress_session = _make_fake_session()
-    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: ingress_session)
+    # 1. Preposition path failure -> 0 displacement calls, 0 return_home calls.
+    preposition_session = _make_fake_session()
+    monkeypatch.setattr("ufactory.hardware.session.RealRobotSession", lambda *_a, **_kw: preposition_session)
     monkeypatch.setattr(dyn_cli, "_check_controller_tcp_offset_z", lambda *_a: [])
     monkeypatch.setattr(
         dyn_cli,
         "_hardware_path_reasons_by_waypoint",
         lambda **_kw: ["waypoint 1/1 [direct]: EE z -10.00 mm < z_min 50.00 mm"],
     )
-    rc_ingress_fail = dyn_cli.main_hardware_check(
+    rc_preposition_fail = dyn_cli.main_hardware_check(
         [
             "--robot",
             "xarm6",
@@ -679,15 +679,15 @@ def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeyp
             "--poses",
             "0",
             "--report",
-            str(tmp_path / "ing_fail.csv"),
+            str(tmp_path / "prep_fail.csv"),
             "--jsonl-report",
-            str(tmp_path / "ing_fail.jsonl"),
+            str(tmp_path / "prep_fail.jsonl"),
         ]
     )
-    assert rc_ingress_fail == 1
-    ingress_session.sample_at_hold.assert_not_called()
-    ingress_session.return_home.assert_not_called()
-    ingress_session.disconnect.assert_called_once()
+    assert rc_preposition_fail == 1
+    preposition_session.sample_at_hold.assert_not_called()
+    preposition_session.return_home.assert_not_called()
+    preposition_session.disconnect.assert_called_once()
 
     # 2. RobotMotionError & KeyboardInterrupt mid-sampling -> 0 return_home calls.
     monkeypatch.setattr(dyn_cli, "_hardware_path_reasons_by_waypoint", lambda **_kw: [])
@@ -758,7 +758,7 @@ def test_dynamics_hardware_check_ingress_fail_and_abort_zero_return_home(monkeyp
     ok_session.return_home.assert_called_once()
     first_record = json.loads(ok_jsonl.read_text(encoding="utf-8").splitlines()[0])
     phases = [entry["phase"] for entry in first_record["data"]["path_checks"]]
-    assert phases == ["ingress", "return_home"]
+    assert phases == ["preposition", "return_home"]
 
 
 def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[RealRobotSession, MagicMock]:
@@ -811,7 +811,7 @@ def _make_stub_dynamics_session(monkeypatch, joint_states_side_effect) -> tuple[
     return session, arm
 
 
-def test_dynamics_hardware_check_aborts_immediately_on_ingress_failure(monkeypatch, tmp_path: Path):
+def test_dynamics_hardware_check_aborts_immediately_on_preposition_failure(monkeypatch, tmp_path: Path):
     import json
 
     from ufactory.dynamics.report import GenesisDynamicsSample
@@ -845,12 +845,12 @@ def test_dynamics_hardware_check_aborts_immediately_on_ingress_failure(monkeypat
     monkeypatch.setattr(dyn_cli, "_check_controller_tcp_offset_z", lambda *_a: [])
     checked_poses: list[np.ndarray] = []
 
-    def _fail_ingress(**kw):
+    def _fail_preposition(**kw):
         checked_poses.append(np.asarray(kw["target_q"], dtype=np.float64))
         return ["waypoint 1/1 [direct]: EE z -10.00 mm < z_min 50.00 mm"]
 
-    monkeypatch.setattr(dyn_cli, "_hardware_path_reasons_by_waypoint", _fail_ingress)
-    jsonl_path = tmp_path / "ingress_abort.jsonl"
+    monkeypatch.setattr(dyn_cli, "_hardware_path_reasons_by_waypoint", _fail_preposition)
+    jsonl_path = tmp_path / "preposition_abort.jsonl"
 
     rc = dyn_cli.main_hardware_check(
         [
@@ -862,7 +862,7 @@ def test_dynamics_hardware_check_aborts_immediately_on_ingress_failure(monkeypat
             "--poses",
             "0,1",
             "--report",
-            str(tmp_path / "ingress_abort.csv"),
+            str(tmp_path / "preposition_abort.csv"),
             "--jsonl-report",
             str(jsonl_path),
         ]
@@ -875,7 +875,7 @@ def test_dynamics_hardware_check_aborts_immediately_on_ingress_failure(monkeypat
     session.disconnect.assert_called_once()
     header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
     assert [(entry["phase"], entry["to_pose"], entry["passed"]) for entry in header["path_checks"]] == [
-        ("ingress", "0", False)
+        ("preposition", "0", False)
     ]
 
 
@@ -923,7 +923,7 @@ def test_dynamics_hardware_check_blocks_secondary_read_faults_before_motion(
     arm.disconnect.assert_called_once()
     header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
     assert len(header["path_checks"]) == 1
-    assert header["path_checks"][0]["phase"] == "ingress"
+    assert header["path_checks"][0]["phase"] == "preposition"
     assert header["path_checks"][0]["passed"] is False
 
 
@@ -971,12 +971,12 @@ def test_dynamics_hardware_check_blocks_return_home_secondary_drift_and_fails(mo
     assert csv_path.is_file() and len(read_report_records(csv_path)) == 1
     header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
     assert [(entry["phase"], entry["passed"]) for entry in header["path_checks"]] == [
-        ("ingress", True),
+        ("preposition", True),
         ("return_home", False),
     ]
 
 
-def test_dynamics_hardware_check_blocks_nonfinite_first_read_at_ingress(monkeypatch, tmp_path: Path):
+def test_dynamics_hardware_check_blocks_nonfinite_first_read_at_preposition(monkeypatch, tmp_path: Path):
     import json
 
     dyn_cli = _patch_dynamics_offline_env(monkeypatch, tmp_path)
@@ -1007,7 +1007,7 @@ def test_dynamics_hardware_check_blocks_nonfinite_first_read_at_ingress(monkeypa
     arm.set_servo_angle.assert_not_called()
     arm.disconnect.assert_called_once()
     header = json.loads(jsonl_path.read_text(encoding="utf-8").splitlines()[0])["data"]
-    assert header["path_checks"][0]["phase"] == "ingress"
+    assert header["path_checks"][0]["phase"] == "preposition"
     assert header["path_checks"][0]["passed"] is False
     assert header["path_checks"][0]["start_q"] is None
 

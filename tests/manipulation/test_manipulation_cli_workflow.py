@@ -575,7 +575,7 @@ def test_cli_execute_real_exception_shuts_down_gripper_closes_mirror_and_disconn
 
 @pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
 @pytest.mark.parametrize("executor", ["servo_j", "servo_cartesian"])
-def test_cli_ingress_preflight_failure_records_zero_displacements(
+def test_cli_preposition_preflight_failure_records_zero_displacements(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     cli_name: str,
@@ -604,7 +604,7 @@ def test_cli_ingress_preflight_failure_records_zero_displacements(
 
         monkeypatch.setattr(fake_arm, method, _track())
 
-    class _IngressCollision(_StubCollision):
+    class _PrepositionCollision(_StubCollision):
         def check(self, q_rad: np.ndarray, *, stage: str, gripper_drive: float | None = None) -> CollisionResult:
             if stage == "preposition":
                 return CollisionResult(
@@ -624,10 +624,10 @@ def test_cli_ingress_preflight_failure_records_zero_displacements(
     monkeypatch.setattr(
         module,
         "_backends",
-        lambda cfg, path, **_kw: (build_arm_controller(cfg, path), _IngressCollision()),
+        lambda cfg, path, **_kw: (build_arm_controller(cfg, path), _PrepositionCollision()),
     )
 
-    report_path = tmp_path / f"{cli_name}_{executor}_ingress_fail.json"
+    report_path = tmp_path / f"{cli_name}_{executor}_preposition_fail.json"
     rc = module.main(
         [
             "--robot",
@@ -654,9 +654,9 @@ def test_cli_ingress_preflight_failure_records_zero_displacements(
     assert not fake_arm.connected
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["passed"] is False
-    assert report["ingress"]["required"] is True
-    assert report["ingress"]["passed"] is False
-    assert report["ingress"]["program_sha256"]
+    assert report["preposition"]["required"] is True
+    assert report["preposition"]["passed"] is False
+    assert report["preposition"]["program_sha256"]
 
 
 @pytest.mark.parametrize("cli_name", ["pick_place", "packaging"])
@@ -727,7 +727,7 @@ def test_cli_servo_cartesian_sdk_sim_failure_leaves_zero_physical_displacements(
         ("before_ensure_start", 0.05),
     ],
 )
-def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
+def test_workflow_servo_j_preposition_drift_blocks_preposition_and_updates_report(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     drift_stage: str,
@@ -738,7 +738,7 @@ def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
     from ufactory.manipulation.commands import (
         ensure_cartesian_program_start,
         ensure_program_start,
-        plan_ingress_program,
+        plan_preposition_program,
         prime_first_movej_sample,
         read_q,
     )
@@ -824,7 +824,7 @@ def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
         create_safety_gate=create_safety_gate,
         read_tcp_offset=lambda _arm: np.zeros(6, dtype=np.float64),
         check_controller_tcp_offset=lambda *_a, **_kw: None,
-        plan_ingress_program=plan_ingress_program,
+        plan_preposition_program=plan_preposition_program,
         ensure_program_start=ensure_program_start,
         ensure_cartesian_program_start=ensure_cartesian_program_start,
         read_q=read_q,
@@ -834,7 +834,7 @@ def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
         shutdown_real_gripper=lambda *_a, **_kw: 0,
     )
 
-    expected_match = "moved after ingress" if drift_stage == "before_approve" else "drifted"
+    expected_match = "moved after preposition" if drift_stage == "before_approve" else "drifted"
     with pytest.raises(RuntimeError, match=expected_match):
         run_manipulation_workflow(request, hooks)
 
@@ -844,8 +844,8 @@ def test_workflow_servo_j_ingress_drift_blocks_preposition_and_updates_report(
     assert "arm.disconnect" in events
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["passed"] is False
-    assert report["ingress"]["passed"] is False
-    assert report["ingress"]["required"] is (start_offset > 0.0)
+    assert report["preposition"]["passed"] is False
+    assert report["preposition"]["required"] is (start_offset > 0.0)
 
 
 @pytest.mark.parametrize("stop_confirmed", [True, False])

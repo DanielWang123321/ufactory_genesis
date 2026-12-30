@@ -255,7 +255,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 planned_steps = [(pose_name, target_q)] if context == "direct" else list(chain)
                 q_cursor, q_err = _read_session_q_for_path(session, runtime.model.dof)
                 if q_cursor is None:
-                    phase = "ingress" if not motion_started else "transition"
+                    phase = "preposition" if not motion_started else "transition"
                     reason_text = q_err or "invalid joint feedback"
                     path_checks.append(
                         {
@@ -282,7 +282,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                         session,
                         q_cursor,
                         step_q,
-                        phase="ingress" if (not motion_started and step_idx == 0) else "transition",
+                        phase="preposition" if (not motion_started and step_idx == 0) else "transition",
                         from_pose=from_name,
                         to_pose=step_name,
                         joint_lower=joint_lower,

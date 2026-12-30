@@ -158,7 +158,7 @@ def test_observe_hold_current_defaults_to_xarm6_uses_xarm_ip_and_joint_speed(mon
     assert csv_out.is_file()
 
 
-def test_observe_hold_current_blocks_unsafe_ingress_and_skips_return_home_on_interrupt(monkeypatch, tmp_path):
+def test_observe_hold_current_blocks_unsafe_preposition_and_skips_return_home_on_interrupt(monkeypatch, tmp_path):
     import json
 
     monkeypatch.setattr(observe_cli, "prepare_robot_model_for_verification", lambda *_a, **_kw: ("robot.urdf", None))
@@ -168,7 +168,7 @@ def test_observe_hold_current_blocks_unsafe_ingress_and_skips_return_home_on_int
     monkeypatch.setattr(observe_cli, "validate_kinematics_calibration_request", lambda *_a, **_kw: None)
     monkeypatch.setattr(observe_cli, "log_kinematics_sn_status", lambda *_a, **_kw: None)
 
-    # 1. Unsafe ingress path -> 0 moves, 0 return_home calls, path_checks written to summary JSON.
+    # 1. Unsafe preposition path -> 0 moves, 0 return_home calls, path_checks written to summary JSON.
     unsafe_session = MagicMock()
     unsafe_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     unsafe_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 10.0, 3.14, 0.0, 0.0])
@@ -199,7 +199,7 @@ def test_observe_hold_current_blocks_unsafe_ingress_and_skips_return_home_on_int
     unsafe_session.disconnect.assert_called_once()
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
-    assert payload["path_checks"][0]["phase"] == "ingress"
+    assert payload["path_checks"][0]["phase"] == "preposition"
     assert payload["path_checks"][0]["passed"] is False
 
     # 2. KeyboardInterrupt during observation -> 0 return_home calls, 1 disconnect.
@@ -229,7 +229,7 @@ def test_observe_hold_current_blocks_unsafe_ingress_and_skips_return_home_on_int
     interrupt_session.return_home.assert_not_called()
     interrupt_session.disconnect.assert_called_once()
 
-    # 3. Normal completion -> checked ingress and return_home recorded in summary JSON.
+    # 3. Normal completion -> checked preposition and return_home recorded in summary JSON.
     ok_session = MagicMock()
     ok_session.get_joint_states.return_value = (np.zeros(6), np.zeros(6), np.zeros(6))
     ok_session.arm.get_forward_kinematics.return_value = (0, [200.0, 0.0, 200.0, 3.14, 0.0, 0.0])
@@ -258,10 +258,10 @@ def test_observe_hold_current_blocks_unsafe_ingress_and_skips_return_home_on_int
     ok_session.return_home.assert_called_once()
     ok_payload = json.loads(ok_summary.read_text(encoding="utf-8"))
     assert ok_payload["passed"] is True
-    assert [entry["phase"] for entry in ok_payload["path_checks"]] == ["ingress", "return_home"]
+    assert [entry["phase"] for entry in ok_payload["path_checks"]] == ["preposition", "return_home"]
 
 
-def test_observe_hold_current_blocks_nonfinite_joint_feedback_at_ingress(monkeypatch, tmp_path):
+def test_observe_hold_current_blocks_nonfinite_joint_feedback_at_preposition(monkeypatch, tmp_path):
     import json
 
     monkeypatch.setattr(observe_cli, "prepare_robot_model_for_verification", lambda *_a, **_kw: ("robot.urdf", None))
@@ -277,7 +277,7 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_at_ingress(monkeyp
     monkeypatch.setattr(observe_cli, "RealRobotSession", lambda *_a, **_kw: nan_session)
     move_calls: list[object] = []
     monkeypatch.setattr(observe_cli, "run_hold_context", lambda *_a, **_kw: move_calls.append(_kw) or [])
-    summary_json = tmp_path / "nan_ingress.summary.json"
+    summary_json = tmp_path / "nan_preposition.summary.json"
     rc = observe_cli.main(
         [
             "--robot",
@@ -290,7 +290,7 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_at_ingress(monkeyp
             "--pose",
             "0",
             "--output",
-            str(tmp_path / "nan_ingress.csv"),
+            str(tmp_path / "nan_preposition.csv"),
             "--summary-json",
             str(summary_json),
         ]
@@ -302,7 +302,7 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_at_ingress(monkeyp
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
     assert len(payload["path_checks"]) == 1
-    assert payload["path_checks"][0]["phase"] == "ingress"
+    assert payload["path_checks"][0]["phase"] == "preposition"
     assert payload["path_checks"][0]["passed"] is False
     assert payload["path_checks"][0]["start_q"] is None
 
@@ -355,7 +355,7 @@ def test_observe_hold_current_blocks_nonfinite_joint_feedback_before_return_home
     session.disconnect.assert_called_once()
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
-    assert [entry["phase"] for entry in payload["path_checks"]] == ["ingress", "return_home"]
+    assert [entry["phase"] for entry in payload["path_checks"]] == ["preposition", "return_home"]
     assert payload["path_checks"][0]["passed"] is True
     assert payload["path_checks"][1]["passed"] is False
     assert payload["path_checks"][1]["start_q"] is None
@@ -408,7 +408,7 @@ def test_observe_hold_current_blocks_malformed_or_nonfinite_fk(monkeypatch, tmp_
     session.disconnect.assert_called_once()
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
-    assert payload["path_checks"][0]["phase"] == "ingress"
+    assert payload["path_checks"][0]["phase"] == "preposition"
     assert payload["path_checks"][0]["passed"] is False
 
 
@@ -504,7 +504,7 @@ def test_observe_hold_current_direct_blocks_secondary_drift_with_real_session(mo
     arm.disconnect.assert_called_once()
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
-    assert payload["path_checks"][0]["phase"] == "ingress"
+    assert payload["path_checks"][0]["phase"] == "preposition"
     assert payload["path_checks"][0]["passed"] is False
 
 
@@ -558,7 +558,7 @@ def test_observe_hold_current_chain_blocks_interstep_drift_with_real_session(mon
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
     assert [(entry["phase"], entry["passed"]) for entry in payload["path_checks"]] == [
-        ("ingress", True),
+        ("preposition", True),
         ("transition", False),
     ]
 
@@ -610,6 +610,6 @@ def test_observe_hold_current_blocks_return_home_secondary_drift_and_fails(monke
     payload = json.loads(summary_json.read_text(encoding="utf-8"))
     assert payload["passed"] is False
     assert [(entry["phase"], entry["passed"]) for entry in payload["path_checks"]] == [
-        ("ingress", True),
+        ("preposition", True),
         ("return_home", False),
     ]

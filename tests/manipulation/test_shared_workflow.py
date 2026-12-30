@@ -438,8 +438,8 @@ def test_workflow_nonzero_or_failing_gripper_shutdown_returns_1(capsys: pytest.C
     assert "unconfirmed" in out_exc.lower()
 
 
-def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Path) -> None:
-    from ufactory.manipulation.commands import IngressPlan
+def test_workflow_forwards_preposition_limits_and_shadow_gripper_drives(tmp_path: Path) -> None:
+    from ufactory.manipulation.commands import PrepositionPlan
     from ufactory.safety.gate import ShadowTimeline
 
     events: list[str] = []
@@ -473,8 +473,8 @@ def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Pa
         def runtime_monitor(self, *_a: Any, **_kw: Any) -> None:
             return None
 
-    def _plan_ingress(*_a: Any, **_kw: Any) -> IngressPlan:
-        return IngressPlan(
+    def _plan_preposition(*_a: Any, **_kw: Any) -> PrepositionPlan:
+        return PrepositionPlan(
             required=True,
             measured_q=q0.copy(),
             expected_start_q=q1.copy(),
@@ -496,7 +496,7 @@ def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Pa
         tolerance_rad: float | None = None,
         expected_current_q: Any = None,
         max_drift_rad: float = 0.01,
-        ingress_plan: Any = None,
+        preposition_plan: Any = None,
     ) -> np.ndarray:
         captured_start_kwargs.update(
             allow_preposition=allow_preposition,
@@ -505,7 +505,7 @@ def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Pa
             tolerance_rad=tolerance_rad,
             expected_current_q=expected_current_q,
             max_drift_rad=max_drift_rad,
-            ingress_plan=ingress_plan,
+            preposition_plan=preposition_plan,
         )
         return q1.copy()
 
@@ -513,7 +513,7 @@ def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Pa
     hooks_j = replace(
         hooks,
         create_safety_gate=lambda *_a, **_kw: _TimelineGate(),
-        plan_ingress_program=_plan_ingress,
+        plan_preposition_program=_plan_preposition,
         ensure_program_start=_capture_ensure_start,
     )
     rc_j = run_manipulation_workflow(
@@ -524,8 +524,8 @@ def test_workflow_forwards_ingress_limits_and_shadow_gripper_drives(tmp_path: Pa
     assert captured_start_kwargs["speed_rad_s"] == pytest.approx(0.10)
     assert captured_start_kwargs["mvacc_rad_s2"] == pytest.approx(0.40)
     assert captured_start_kwargs["tolerance_rad"] == pytest.approx(0.015)
-    assert written[report_path]["ingress"]["joint_speed_rad_s"] == pytest.approx(0.10)
-    assert written[report_path]["ingress"]["joint_mvacc_rad_s2"] == pytest.approx(0.40)
+    assert written[report_path]["preposition"]["joint_speed_rad_s"] == pytest.approx(0.10)
+    assert written[report_path]["preposition"]["joint_mvacc_rad_s2"] == pytest.approx(0.40)
 
     @dataclass
     class _PassEvidence:

@@ -741,7 +741,7 @@ def main_hardware_check(argv: Sequence[str] | None = None) -> int:
                     if hardware_abort:
                         break
                     for repeat_i in range(args.repeats):
-                        phase = "ingress" if not motion_started else "transition"
+                        phase = "preposition" if not motion_started else "transition"
                         genesis_sample = genesis_data[pose.name]
                         q_now, q_err = _read_session_q_for_path(session, runtime.model.dof)
                         if q_now is None:

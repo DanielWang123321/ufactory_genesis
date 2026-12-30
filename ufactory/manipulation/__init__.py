@@ -2,9 +2,9 @@
 
 from ufactory.manipulation.workflow import (
     CompiledManipulationProgram,
-    IngressPlan,
     ManipulationWorkflowHooks,
     ManipulationWorkflowRequest,
+    PrepositionPlan,
     RealMirrorSession,
     real_gripper_error,
     run_manipulation_workflow,
@@ -12,9 +12,9 @@ from ufactory.manipulation.workflow import (
 
 __all__ = [
     "CompiledManipulationProgram",
-    "IngressPlan",
     "ManipulationWorkflowHooks",
     "ManipulationWorkflowRequest",
+    "PrepositionPlan",
     "RealMirrorSession",
     "real_gripper_error",
     "run_manipulation_workflow",

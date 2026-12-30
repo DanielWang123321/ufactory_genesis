@@ -16,7 +16,7 @@ from ufactory.manipulation.commands import (
     ensure_program_start as _ensure_program_start,
 )
 from ufactory.manipulation.commands import (
-    plan_ingress_program as _plan_ingress_program,
+    plan_preposition_program as _plan_preposition_program,
 )
 from ufactory.manipulation.commands import (
     prepare_real_gripper_sender as _prepare_real_gripper_sender,
@@ -332,12 +332,12 @@ def test_ensure_cartesian_program_start_checks_orientation_error_too():
     assert np.allclose(arm.rpy_rad, [np.pi, 0.0, 0.0])
 
 
-def test_ensure_program_start_and_cartesian_reject_drift_after_ingress():
+def test_ensure_program_start_and_cartesian_reject_drift_after_preposition():
     measured_q = np.zeros(6, dtype=np.float64)
     drifted_q = measured_q + 0.05
     arm_j = _FakeArm(drifted_q)
     transport_j = XArmTransport(arm_j, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
-    with pytest.raises(RuntimeError, match="arm drifted .* after ingress preflight"):
+    with pytest.raises(RuntimeError, match="arm drifted .* after preposition preflight"):
         _ensure_program_start(
             transport_j,
             measured_q,
@@ -349,7 +349,7 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_ingress():
 
     arm_c = _FakeArm(drifted_q, xyz_mm=np.asarray([100.0, 0.0, 100.0]))
     transport_c = XArmTransport(arm_c, robot_key="xarm6_1305", serial_number="XI130506XXXXXX")
-    with pytest.raises(RuntimeError, match="arm drifted .* after ingress preflight"):
+    with pytest.raises(RuntimeError, match="arm drifted .* after preposition preflight"):
         _ensure_cartesian_program_start(
             transport_c,
             np.asarray([0.30, 0.00, 0.30]),
@@ -360,7 +360,7 @@ def test_ensure_program_start_and_cartesian_reject_drift_after_ingress():
     assert not any(call[0] == "set_position" for call in arm_c.calls)
 
 
-def test_plan_ingress_program_servo_j_and_cartesian():
+def test_plan_preposition_program_servo_j_and_cartesian():
     from ufactory.kinematics.orientation import GRIPPER_DOWN_QUAT_XYZW
 
     cfg = load_runtime_config("xarm6")
@@ -370,7 +370,7 @@ def test_plan_ingress_program_servo_j_and_cartesian():
 
     # servo_j within tolerance
     t_at_home = XArmTransport(_FakeArm(q_home + 0.005), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
-    plan_ok = _plan_ingress_program(
+    plan_ok = _plan_preposition_program(
         t_at_home,
         config=cfg,
         kinematics=None,
@@ -385,7 +385,7 @@ def test_plan_ingress_program_servo_j_and_cartesian():
 
     # servo_j missing q_home
     with pytest.raises(RuntimeError, match="requires q_home"):
-        _plan_ingress_program(
+        _plan_preposition_program(
             t_at_home,
             config=cfg,
             kinematics=None,
@@ -398,7 +398,7 @@ def test_plan_ingress_program_servo_j_and_cartesian():
     # servo_j far from q_home
     q_far = q_home + np.asarray([0.2, -0.1, 0.05, 0.0, 0.0, 0.0], dtype=np.float64)
     t_far = XArmTransport(_FakeArm(q_far), robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
-    plan_j = _plan_ingress_program(
+    plan_j = _plan_preposition_program(
         t_far,
         config=cfg,
         kinematics=None,
@@ -416,7 +416,7 @@ def test_plan_ingress_program_servo_j_and_cartesian():
     # servo_cartesian already at home
     arm_cart_home = _FakeArm(q_home, xyz_mm=home_xyz * 1000.0)
     t_cart_home = XArmTransport(arm_cart_home, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
-    plan_c_ok = _plan_ingress_program(
+    plan_c_ok = _plan_preposition_program(
         t_cart_home,
         config=cfg,
         kinematics=SimpleNamespace(forward=lambda _q: np.asarray([*home_xyz, *GRIPPER_DOWN_QUAT_XYZW])),
@@ -433,7 +433,7 @@ def test_plan_ingress_program_servo_j_and_cartesian():
     tilted_quat = np.asarray([np.cos(angle / 2), np.sin(angle / 2), 0.0, 0.0], dtype=np.float64)
     arm_cart_far = _FakeArm(q_far, xyz_mm=np.asarray([100.0, 50.0, 120.0]))
     t_cart_far = XArmTransport(arm_cart_far, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
-    plan_c = _plan_ingress_program(
+    plan_c = _plan_preposition_program(
         t_cart_far,
         config=cfg,
         kinematics=SimpleNamespace(forward=lambda _q: np.asarray([0.10, 0.05, 0.12, *tilted_quat])),
@@ -608,7 +608,7 @@ def test_sdk_sim_feedback_restores_approx_motion_and_reports_cleanup_failures(mo
         (1.20, 6.00, 0.35, 2.00, 0.25, 1.50, 100.0, 500.0),
     ],
 )
-def test_ingress_plan_propagates_effective_limits_to_preposition(
+def test_preposition_plan_propagates_effective_limits_to_preposition(
     joint_speed: float,
     joint_acc: float,
     expected_j_speed: float,
@@ -636,7 +636,7 @@ def test_ingress_plan_propagates_effective_limits_to_preposition(
 
     arm_j = _FakeArm(q_start)
     transport_j = XArmTransport(arm_j, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
-    plan_j = _plan_ingress_program(
+    plan_j = _plan_preposition_program(
         transport_j,
         config=cfg,
         kinematics=None,
@@ -651,7 +651,7 @@ def test_ingress_plan_propagates_effective_limits_to_preposition(
     assert plan_j.joint_mvacc_rad_s2 == pytest.approx(expected_j_acc)
     assert plan_j.program.segments[0].v_max == pytest.approx(expected_j_speed)
     assert plan_j.program.segments[0].a_max == pytest.approx(expected_j_acc)
-    _ensure_program_start(transport_j, q_goal, allow_preposition=True, ingress_plan=plan_j)
+    _ensure_program_start(transport_j, q_goal, allow_preposition=True, preposition_plan=plan_j)
     servo_call = next(call for call in arm_j.calls if call[0] == "set_servo_angle")
     assert servo_call[2] == pytest.approx(expected_j_speed)
     assert servo_call[3] == pytest.approx(expected_j_acc)
@@ -659,7 +659,7 @@ def test_ingress_plan_propagates_effective_limits_to_preposition(
     arm_c = _FakeArm(q_start, xyz_mm=np.asarray([200.0, 0.0, 200.0]))
     transport_c = XArmTransport(arm_c, robot_key=cfg.robot.key, serial_number="XI130506XXXXXX")
     kin = SimpleNamespace(forward=lambda _q: np.asarray([0.20, 0.0, 0.20, *GRIPPER_DOWN_QUAT_XYZW]))
-    plan_c = _plan_ingress_program(
+    plan_c = _plan_preposition_program(
         transport_c,
         config=cfg,
         kinematics=kin,
@@ -674,7 +674,7 @@ def test_ingress_plan_propagates_effective_limits_to_preposition(
     assert plan_c.cartesian_mvacc_mm_s2 == pytest.approx(expected_c_acc)
     assert plan_c.program.segments[-1].v_max * 1000.0 == pytest.approx(expected_c_speed)
     assert plan_c.program.segments[-1].a_max * 1000.0 == pytest.approx(expected_c_acc)
-    _ensure_cartesian_program_start(transport_c, home_xyz, allow_preposition=True, ingress_plan=plan_c)
+    _ensure_cartesian_program_start(transport_c, home_xyz, allow_preposition=True, preposition_plan=plan_c)
     pos_call = next(call for call in arm_c.calls if call[0] == "set_position")
     assert pos_call[2] == pytest.approx(expected_c_speed)
     assert pos_call[3] == pytest.approx(expected_c_acc)

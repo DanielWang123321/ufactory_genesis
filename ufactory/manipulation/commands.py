@@ -342,7 +342,7 @@ def _check_expected_joint_drift(
     expected_dof: int | None = None,
     max_drift_rad: float,
 ) -> FloatArray:
-    """Verify the physical arm has not drifted since ingress preflight."""
+    """Verify the physical arm has not drifted since preposition preflight."""
 
     current = np.asarray(current_q, dtype=np.float64).reshape(-1)
     expected = np.asarray(expected_q, dtype=np.float64).reshape(-1)
@@ -357,7 +357,7 @@ def _check_expected_joint_drift(
     drift = float(np.max(np.abs(current[: expected.size] - expected)))
     if drift > float(max_drift_rad):
         raise RuntimeError(
-            f"arm drifted {drift:.4f} rad after ingress preflight (limit {float(max_drift_rad):.4f} rad); "
+            f"arm drifted {drift:.4f} rad after preposition preflight (limit {float(max_drift_rad):.4f} rad); "
             "refusing unpreflighted preposition"
         )
     return current[: expected.size].copy()
@@ -373,7 +373,7 @@ def ensure_program_start(
     tolerance_rad: float | None = None,
     expected_current_q: FloatArray | None = None,
     max_drift_rad: float = 0.01,
-    ingress_plan: IngressPlan | None = None,
+    preposition_plan: PrepositionPlan | None = None,
 ) -> FloatArray:
     """Require the arm at the planned joint start; optionally preposition with set_servo_angle."""
 
@@ -381,8 +381,8 @@ def ensure_program_start(
         float(speed_rad_s)
         if speed_rad_s is not None
         else (
-            float(ingress_plan.joint_speed_rad_s)
-            if ingress_plan is not None and ingress_plan.joint_speed_rad_s is not None
+            float(preposition_plan.joint_speed_rad_s)
+            if preposition_plan is not None and preposition_plan.joint_speed_rad_s is not None
             else 0.35
         )
     )
@@ -390,8 +390,8 @@ def ensure_program_start(
         float(mvacc_rad_s2)
         if mvacc_rad_s2 is not None
         else (
-            float(ingress_plan.joint_mvacc_rad_s2)
-            if ingress_plan is not None and ingress_plan.joint_mvacc_rad_s2 is not None
+            float(preposition_plan.joint_mvacc_rad_s2)
+            if preposition_plan is not None and preposition_plan.joint_mvacc_rad_s2 is not None
             else 2.0
         )
     )
@@ -399,13 +399,13 @@ def ensure_program_start(
         float(tolerance_rad)
         if tolerance_rad is not None
         else (
-            float(ingress_plan.joint_tolerance_rad)
-            if ingress_plan is not None and ingress_plan.joint_tolerance_rad is not None
+            float(preposition_plan.joint_tolerance_rad)
+            if preposition_plan is not None and preposition_plan.joint_tolerance_rad is not None
             else 0.02
         )
     )
-    if expected_current_q is None and ingress_plan is not None:
-        expected_current_q = ingress_plan.measured_q
+    if expected_current_q is None and preposition_plan is not None:
+        expected_current_q = preposition_plan.measured_q
     if not (math.isfinite(eff_speed) and eff_speed > 0.0 and math.isfinite(eff_mvacc) and eff_mvacc > 0.0):
         raise ValueError("preposition joint speed_rad_s and mvacc_rad_s2 must be finite and positive")
     if not (math.isfinite(eff_tol) and eff_tol >= 0.0):
@@ -452,7 +452,7 @@ def ensure_cartesian_program_start(
     orient_tolerance_rad: float | None = None,
     expected_current_q: FloatArray | None = None,
     max_drift_rad: float = 0.01,
-    ingress_plan: IngressPlan | None = None,
+    preposition_plan: PrepositionPlan | None = None,
 ) -> None:
     """Require the arm at Cartesian home (gripper-down); optionally preposition with set_position.
 
@@ -464,8 +464,8 @@ def ensure_cartesian_program_start(
         float(speed_mm_s)
         if speed_mm_s is not None
         else (
-            float(ingress_plan.cartesian_speed_mm_s)
-            if ingress_plan is not None and ingress_plan.cartesian_speed_mm_s is not None
+            float(preposition_plan.cartesian_speed_mm_s)
+            if preposition_plan is not None and preposition_plan.cartesian_speed_mm_s is not None
             else 100.0
         )
     )
@@ -473,8 +473,8 @@ def ensure_cartesian_program_start(
         float(mvacc_mm_s2)
         if mvacc_mm_s2 is not None
         else (
-            float(ingress_plan.cartesian_mvacc_mm_s2)
-            if ingress_plan is not None and ingress_plan.cartesian_mvacc_mm_s2 is not None
+            float(preposition_plan.cartesian_mvacc_mm_s2)
+            if preposition_plan is not None and preposition_plan.cartesian_mvacc_mm_s2 is not None
             else 500.0
         )
     )
@@ -482,8 +482,8 @@ def ensure_cartesian_program_start(
         float(tolerance_mm)
         if tolerance_mm is not None
         else (
-            float(ingress_plan.cartesian_tolerance_mm)
-            if ingress_plan is not None and ingress_plan.cartesian_tolerance_mm is not None
+            float(preposition_plan.cartesian_tolerance_mm)
+            if preposition_plan is not None and preposition_plan.cartesian_tolerance_mm is not None
             else 2.0
         )
     )
@@ -491,13 +491,13 @@ def ensure_cartesian_program_start(
         float(orient_tolerance_rad)
         if orient_tolerance_rad is not None
         else (
-            float(ingress_plan.orient_tolerance_rad)
-            if ingress_plan is not None and ingress_plan.orient_tolerance_rad is not None
+            float(preposition_plan.orient_tolerance_rad)
+            if preposition_plan is not None and preposition_plan.orient_tolerance_rad is not None
             else 0.05
         )
     )
-    if expected_current_q is None and ingress_plan is not None:
-        expected_current_q = ingress_plan.measured_q
+    if expected_current_q is None and preposition_plan is not None:
+        expected_current_q = preposition_plan.measured_q
     if not (math.isfinite(eff_speed) and eff_speed > 0.0 and math.isfinite(eff_mvacc) and eff_mvacc > 0.0):
         raise ValueError("preposition Cartesian speed_mm_s and mvacc_mm_s2 must be finite and positive")
     if not (math.isfinite(eff_tol) and eff_tol >= 0.0 and math.isfinite(eff_orient_tol) and eff_orient_tol >= 0.0):
@@ -539,11 +539,11 @@ def ensure_cartesian_program_start(
 
 
 @dataclass(frozen=True)
-class IngressPlan:
-    """Checked ingress motion plan constructed from the arm's measured start pose.
+class PrepositionPlan:
+    """Checked preposition motion plan constructed from the arm's measured start pose.
 
     Binds the exact effective speed, acceleration, tolerance, and target values
-    used by ingress preflight so hardware prepositioning never falls back to
+    used by preposition preflight so hardware prepositioning never falls back to
     wider defaults. Note that controller ``MODE_POSITION`` moves re-interpolate
     between endpoints; callers requiring guaranteed per-sample clearance along
     large joint/Cartesian sweeps should verify the physical envelope separately.
@@ -565,7 +565,7 @@ class IngressPlan:
     orient_tolerance_rad: float | None = None
 
 
-def plan_ingress_program(
+def plan_preposition_program(
     transport: XArmTransport,
     *,
     config: Any,
@@ -581,8 +581,8 @@ def plan_ingress_program(
     cartesian_mvacc_mm_s2: float = 500.0,
     cartesian_tolerance_mm: float = 2.0,
     orient_tolerance_rad: float = 0.05,
-) -> IngressPlan:
-    """Build a preflightable ingress Program from the arm's measured pose without moving hardware."""
+) -> PrepositionPlan:
+    """Build a preflightable preposition Program from the arm's measured pose without moving hardware."""
 
     dof = int(config.robot.dof)
     raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
@@ -604,7 +604,7 @@ def plan_ingress_program(
         )
         eff_joint_tol = float(joint_tolerance_rad)
         if float(np.max(np.abs(measured_q - target_q))) <= eff_joint_tol:
-            return IngressPlan(
+            return PrepositionPlan(
                 required=False,
                 measured_q=measured_q,
                 expected_start_q=measured_q.copy(),
@@ -625,9 +625,9 @@ def plan_ingress_program(
             segments=[seg],
             rate=rate_hz,
             robot_key=config.robot.key,
-            metadata={"task": "ingress_preposition", "executor": "servo_j"},
+            metadata={"task": "preposition", "executor": "servo_j"},
         )
-        return IngressPlan(
+        return PrepositionPlan(
             required=True,
             measured_q=measured_q,
             expected_start_q=target_q.copy(),
@@ -653,7 +653,7 @@ def plan_ingress_program(
     eff_cart_tol_mm = float(cartesian_tolerance_mm)
     eff_orient_tol_rad = float(orient_tolerance_rad)
     if not hasattr(transport, "arm") or not callable(getattr(kinematics, "forward", None)):
-        return IngressPlan(
+        return PrepositionPlan(
             required=False,
             measured_q=measured_q,
             expected_start_q=measured_q.copy(),
@@ -675,7 +675,7 @@ def plan_ingress_program(
     xyz_err = float(np.linalg.norm(reported_arr[:3] - expected_tcp[:3]))
     rpy_err = float(np.linalg.norm(wrap_rpy_diff_rad(reported_arr[3:6] - expected_tcp[3:6])))
     if xyz_err <= eff_cart_tol_mm and rpy_err <= eff_orient_tol_rad:
-        return IngressPlan(
+        return PrepositionPlan(
             required=False,
             measured_q=measured_q,
             expected_start_q=measured_q.copy(),
@@ -689,11 +689,11 @@ def plan_ingress_program(
 
     fk = np.asarray(kinematics.forward(measured_q), dtype=np.float64).reshape(-1)
     if fk.size < 7 or not np.all(np.isfinite(fk[:7])):
-        raise RuntimeError("invalid kinematics forward pose for measured ingress start")
+        raise RuntimeError("invalid kinematics forward pose for measured preposition start")
     start_xyz: FloatArray = fk[:3].copy()
     q_norm = float(np.linalg.norm(fk[3:7]))
     if q_norm < 1e-12:
-        raise RuntimeError("invalid quaternion norm for measured ingress start")
+        raise RuntimeError("invalid quaternion norm for measured preposition start")
     start_quat: FloatArray = (fk[3:7] / q_norm).astype(np.float64)
     end_quat: FloatArray = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
 
@@ -756,9 +756,9 @@ def plan_ingress_program(
         segments=[seed_seg, movel_seg],
         rate=rate_hz,
         robot_key=config.robot.key,
-        metadata={"task": "ingress_preposition", "executor": "servo_cartesian"},
+        metadata={"task": "preposition", "executor": "servo_cartesian"},
     )
-    return IngressPlan(
+    return PrepositionPlan(
         required=True,
         measured_q=measured_q,
         expected_start_q=measured_q.copy(),

@@ -15,12 +15,12 @@ import numpy as np
 from ufactory.hardware import XArmTransport
 from ufactory.kinematics import get_robot_sn, read_tcp_offset
 from ufactory.manipulation.commands import (
-    IngressPlan,
+    PrepositionPlan,
     connect,
     ensure_cartesian_program_start,
     ensure_program_start,
     model_and_hashes,
-    plan_ingress_program,
+    plan_preposition_program,
     prepare_real_gripper_sender,
     prime_first_movej_sample,
     print_preflight_complete,
@@ -122,7 +122,7 @@ class ManipulationWorkflowHooks:
     check_controller_tcp_offset: Callable[..., Any] = check_controller_tcp_offset
     resolve_tool_tcp_spec: Callable[[Any], Any] = resolve_tool_tcp_spec
     transport_factory: Callable[..., Any] = XArmTransport
-    plan_ingress_program: Callable[..., IngressPlan] = plan_ingress_program
+    plan_preposition_program: Callable[..., PrepositionPlan] = plan_preposition_program
     ensure_program_start: Callable[..., FloatArray] = ensure_program_start
     ensure_cartesian_program_start: Callable[..., None] = ensure_cartesian_program_start
     sdk_sim_feedback: Callable[..., FloatArray] = sdk_sim_feedback
@@ -229,30 +229,34 @@ def _resolve_real_start_pose(
     *,
     transport: Any,
     q_home: FloatArray | None,
-    ingress_plan: IngressPlan | None = None,
+    preposition_plan: PrepositionPlan | None = None,
 ) -> FloatArray:
     config = request.config
-    allow_preposition = bool(request.confirm_real) and (True if ingress_plan is None else bool(ingress_plan.required))
+    allow_preposition = bool(request.confirm_real) and (
+        True if preposition_plan is None else bool(preposition_plan.required)
+    )
     if request.executor == "servo_j":
         if q_home is None:
             raise RuntimeError("servo_j real workflow requires q_home from compiled program")
         extra_kwargs: dict[str, Any] = {}
-        if ingress_plan is not None:
+        if preposition_plan is not None:
             if _accepts_kwarg(hooks.ensure_program_start, "expected_current_q"):
-                extra_kwargs["expected_current_q"] = ingress_plan.measured_q
+                extra_kwargs["expected_current_q"] = preposition_plan.measured_q
                 extra_kwargs["max_drift_rad"] = request.max_start_drift_rad
-            if ingress_plan.joint_speed_rad_s is not None and _accepts_kwarg(hooks.ensure_program_start, "speed_rad_s"):
-                extra_kwargs["speed_rad_s"] = ingress_plan.joint_speed_rad_s
-            if ingress_plan.joint_mvacc_rad_s2 is not None and _accepts_kwarg(
+            if preposition_plan.joint_speed_rad_s is not None and _accepts_kwarg(
+                hooks.ensure_program_start, "speed_rad_s"
+            ):
+                extra_kwargs["speed_rad_s"] = preposition_plan.joint_speed_rad_s
+            if preposition_plan.joint_mvacc_rad_s2 is not None and _accepts_kwarg(
                 hooks.ensure_program_start, "mvacc_rad_s2"
             ):
-                extra_kwargs["mvacc_rad_s2"] = ingress_plan.joint_mvacc_rad_s2
-            if ingress_plan.joint_tolerance_rad is not None and _accepts_kwarg(
+                extra_kwargs["mvacc_rad_s2"] = preposition_plan.joint_mvacc_rad_s2
+            if preposition_plan.joint_tolerance_rad is not None and _accepts_kwarg(
                 hooks.ensure_program_start, "tolerance_rad"
             ):
-                extra_kwargs["tolerance_rad"] = ingress_plan.joint_tolerance_rad
-            if _accepts_kwarg(hooks.ensure_program_start, "ingress_plan"):
-                extra_kwargs["ingress_plan"] = ingress_plan
+                extra_kwargs["tolerance_rad"] = preposition_plan.joint_tolerance_rad
+            if _accepts_kwarg(hooks.ensure_program_start, "preposition_plan"):
+                extra_kwargs["preposition_plan"] = preposition_plan
         return hooks.ensure_program_start(
             transport,
             q_home,
@@ -260,28 +264,28 @@ def _resolve_real_start_pose(
             **extra_kwargs,
         )
     extra_kwargs = {}
-    if ingress_plan is not None:
+    if preposition_plan is not None:
         if _accepts_kwarg(hooks.ensure_cartesian_program_start, "expected_current_q"):
-            extra_kwargs["expected_current_q"] = ingress_plan.measured_q
+            extra_kwargs["expected_current_q"] = preposition_plan.measured_q
             extra_kwargs["max_drift_rad"] = request.max_start_drift_rad
-        if ingress_plan.cartesian_speed_mm_s is not None and _accepts_kwarg(
+        if preposition_plan.cartesian_speed_mm_s is not None and _accepts_kwarg(
             hooks.ensure_cartesian_program_start, "speed_mm_s"
         ):
-            extra_kwargs["speed_mm_s"] = ingress_plan.cartesian_speed_mm_s
-        if ingress_plan.cartesian_mvacc_mm_s2 is not None and _accepts_kwarg(
+            extra_kwargs["speed_mm_s"] = preposition_plan.cartesian_speed_mm_s
+        if preposition_plan.cartesian_mvacc_mm_s2 is not None and _accepts_kwarg(
             hooks.ensure_cartesian_program_start, "mvacc_mm_s2"
         ):
-            extra_kwargs["mvacc_mm_s2"] = ingress_plan.cartesian_mvacc_mm_s2
-        if ingress_plan.cartesian_tolerance_mm is not None and _accepts_kwarg(
+            extra_kwargs["mvacc_mm_s2"] = preposition_plan.cartesian_mvacc_mm_s2
+        if preposition_plan.cartesian_tolerance_mm is not None and _accepts_kwarg(
             hooks.ensure_cartesian_program_start, "tolerance_mm"
         ):
-            extra_kwargs["tolerance_mm"] = ingress_plan.cartesian_tolerance_mm
-        if ingress_plan.orient_tolerance_rad is not None and _accepts_kwarg(
+            extra_kwargs["tolerance_mm"] = preposition_plan.cartesian_tolerance_mm
+        if preposition_plan.orient_tolerance_rad is not None and _accepts_kwarg(
             hooks.ensure_cartesian_program_start, "orient_tolerance_rad"
         ):
-            extra_kwargs["orient_tolerance_rad"] = ingress_plan.orient_tolerance_rad
-        if _accepts_kwarg(hooks.ensure_cartesian_program_start, "ingress_plan"):
-            extra_kwargs["ingress_plan"] = ingress_plan
+            extra_kwargs["orient_tolerance_rad"] = preposition_plan.orient_tolerance_rad
+        if _accepts_kwarg(hooks.ensure_cartesian_program_start, "preposition_plan"):
+            extra_kwargs["preposition_plan"] = preposition_plan
     hooks.ensure_cartesian_program_start(
         transport,
         np.asarray(hooks.home_xyz_m(config), dtype=np.float64),
@@ -310,16 +314,16 @@ def _approve_and_execute_real(
     scene_hash: str,
     q_home: FloatArray | None,
     expected_start_q: FloatArray,
-    ingress_plan: IngressPlan | None,
-    ingress_preflight: Any,
-    on_ingress_error: Callable[[str], None] | None = None,
+    preposition_plan: PrepositionPlan | None,
+    preposition_preflight: Any,
+    on_preposition_error: Callable[[str], None] | None = None,
 ) -> int:
     # Defense in depth: verify explicit real confirmation immediately before approval.
     if not request.confirm_real:
         raise RuntimeError("real motion requires --confirm-real")
-    if ingress_plan is not None and ingress_plan.program is not None and ingress_preflight is not None:
-        if hooks.program_sha256(ingress_plan.program) != ingress_preflight.program_sha256:
-            raise RuntimeError("ingress program changed after preflight")
+    if preposition_plan is not None and preposition_plan.program is not None and preposition_preflight is not None:
+        if hooks.program_sha256(preposition_plan.program) != preposition_preflight.program_sha256:
+            raise RuntimeError("preposition program changed after preflight")
     config = request.config
     approved = gate.approve(
         program,
@@ -337,15 +341,15 @@ def _approve_and_execute_real(
             hooks,
             transport=transport,
             q_home=q_home,
-            ingress_plan=ingress_plan,
+            preposition_plan=preposition_plan,
         )
-        if request.executor == "servo_cartesian" and ingress_plan is not None and ingress_plan.required:
+        if request.executor == "servo_cartesian" and preposition_plan is not None and preposition_plan.required:
             arrived_q = hooks.read_q(arm, config.robot.dof)
             if float(np.max(np.abs(arrived_q - expected_start_q))) > max(float(request.max_start_drift_rad), 0.02):
                 raise RuntimeError("cannot prove SDK simulation and real run share the same physical start")
     except Exception as exc:
-        if on_ingress_error is not None:
-            on_ingress_error(str(exc))
+        if on_preposition_error is not None:
+            on_preposition_error(str(exc))
         raise
 
     mirror_session: RealMirrorSession | None = None
@@ -474,15 +478,15 @@ def run_manipulation_workflow(
     report_payload: dict[str, Any] | None = None
     report_written = False
 
-    def _record_ingress_failure(reason: str) -> None:
+    def _record_preposition_failure(reason: str) -> None:
         if report_payload is not None:
             report_payload["passed"] = False
-            ingress_info = report_payload.get("ingress")
-            if isinstance(ingress_info, dict):
-                ingress_info["passed"] = False
-                ingress_info["error"] = reason
+            preposition_info = report_payload.get("preposition")
+            if isinstance(preposition_info, dict):
+                preposition_info["passed"] = False
+                preposition_info["error"] = reason
             else:
-                report_payload["ingress"] = {"passed": False, "error": reason}
+                report_payload["preposition"] = {"passed": False, "error": reason}
             hooks.write_json(request.report, report_payload)
 
     try:
@@ -557,14 +561,14 @@ def run_manipulation_workflow(
             q_stream, stgs = gate.shadow_joint_stream(target_program)
             return q_stream, stgs, None
 
-        ingress_plan: IngressPlan | None = None
-        ingress_preflight: Any = None
+        preposition_plan: PrepositionPlan | None = None
+        preposition_preflight: Any = None
         if request.mode == "sdk-sim":
             shadow, stages, shadow_drives = _extract_shadow(program)
             start_q: FloatArray = shadow[0].copy()
         else:
             home_xyz = np.asarray(hooks.home_xyz_m(config), dtype=np.float64)
-            ingress_plan = hooks.plan_ingress_program(
+            preposition_plan = hooks.plan_preposition_program(
                 transport,
                 config=config,
                 kinematics=kinematics,
@@ -573,48 +577,48 @@ def run_manipulation_workflow(
                 q_home=q_home,
                 home_xyz_m=home_xyz,
             )
-            if ingress_plan.program is not None:
-                ingress_preflight = gate.preflight(ingress_plan.program, executor=request.executor)
-                if ingress_preflight.passed and request.executor == "servo_cartesian":
-                    ing_shadow, _ = gate.shadow_joint_stream(ingress_plan.program)
-                    start_q = ing_shadow[-1].copy()
+            if preposition_plan.program is not None:
+                preposition_preflight = gate.preflight(preposition_plan.program, executor=request.executor)
+                if preposition_preflight.passed and request.executor == "servo_cartesian":
+                    prep_shadow, _ = gate.shadow_joint_stream(preposition_plan.program)
+                    start_q = prep_shadow[-1].copy()
                 else:
-                    start_q = np.asarray(ingress_plan.expected_start_q, dtype=np.float64).copy()
+                    start_q = np.asarray(preposition_plan.expected_start_q, dtype=np.float64).copy()
             else:
-                start_q = np.asarray(ingress_plan.expected_start_q, dtype=np.float64).copy()
+                start_q = np.asarray(preposition_plan.expected_start_q, dtype=np.float64).copy()
 
-            ingress_passed = True if ingress_preflight is None else bool(ingress_preflight.passed)
+            preposition_passed = True if preposition_preflight is None else bool(preposition_preflight.passed)
             report_payload = dict(preflight.to_dict())
-            report_payload["passed"] = bool(preflight.passed and ingress_passed)
-            report_payload["ingress"] = {
-                "required": bool(ingress_plan.required),
+            report_payload["passed"] = bool(preflight.passed and preposition_passed)
+            report_payload["preposition"] = {
+                "required": bool(preposition_plan.required),
                 "executor": request.executor,
-                "measured_q_rad": np.asarray(ingress_plan.measured_q, dtype=np.float64).tolist(),
+                "measured_q_rad": np.asarray(preposition_plan.measured_q, dtype=np.float64).tolist(),
                 "target_q_rad": (
                     None
-                    if ingress_plan.target_q is None
-                    else np.asarray(ingress_plan.target_q, dtype=np.float64).tolist()
+                    if preposition_plan.target_q is None
+                    else np.asarray(preposition_plan.target_q, dtype=np.float64).tolist()
                 ),
                 "target_flange_xyz_m": (
                     None
-                    if ingress_plan.target_flange_xyz_m is None
-                    else np.asarray(ingress_plan.target_flange_xyz_m, dtype=np.float64).tolist()
+                    if preposition_plan.target_flange_xyz_m is None
+                    else np.asarray(preposition_plan.target_flange_xyz_m, dtype=np.float64).tolist()
                 ),
-                "joint_speed_rad_s": ingress_plan.joint_speed_rad_s,
-                "joint_mvacc_rad_s2": ingress_plan.joint_mvacc_rad_s2,
-                "cartesian_speed_mm_s": ingress_plan.cartesian_speed_mm_s,
-                "cartesian_mvacc_mm_s2": ingress_plan.cartesian_mvacc_mm_s2,
-                "program_sha256": None if ingress_preflight is None else ingress_preflight.program_sha256,
-                "passed": ingress_passed,
-                "preflight": None if ingress_preflight is None else ingress_preflight.to_dict(),
+                "joint_speed_rad_s": preposition_plan.joint_speed_rad_s,
+                "joint_mvacc_rad_s2": preposition_plan.joint_mvacc_rad_s2,
+                "cartesian_speed_mm_s": preposition_plan.cartesian_speed_mm_s,
+                "cartesian_mvacc_mm_s2": preposition_plan.cartesian_mvacc_mm_s2,
+                "program_sha256": None if preposition_preflight is None else preposition_preflight.program_sha256,
+                "passed": preposition_passed,
+                "preflight": None if preposition_preflight is None else preposition_preflight.to_dict(),
             }
             hooks.write_json(request.report, report_payload)
             report_written = True
-            if ingress_preflight is not None:
-                print(f"ingress_program_sha256={ingress_preflight.program_sha256}")
-                print(f"ingress_preflight={'PASS' if ingress_preflight.passed else 'FAIL'}")
-                if not ingress_preflight.passed:
-                    hooks.print_preflight_violation_summary(ingress_preflight, request.report)
+            if preposition_preflight is not None:
+                print(f"preposition_program_sha256={preposition_preflight.program_sha256}")
+                print(f"preposition_preflight={'PASS' if preposition_preflight.passed else 'FAIL'}")
+                if not preposition_preflight.passed:
+                    hooks.print_preflight_violation_summary(preposition_preflight, request.report)
                     return 1
 
         evidence: Any = None
@@ -661,23 +665,23 @@ def run_manipulation_workflow(
                 return 0
             hooks.sleep(request.sdk_sim_post_sleep_s)
             physical_q = hooks.read_q(arm, config.robot.dof)
-            assert ingress_plan is not None
-            if float(np.max(np.abs(physical_q - ingress_plan.measured_q))) > request.max_start_drift_rad:
+            assert preposition_plan is not None
+            if float(np.max(np.abs(physical_q - preposition_plan.measured_q))) > request.max_start_drift_rad:
                 msg = "cannot prove SDK simulation and real run share the same physical start"
-                _record_ingress_failure(msg)
+                _record_preposition_failure(msg)
                 raise RuntimeError(msg)
 
         if request.mode == "real" and request.executor == "servo_j":
-            assert ingress_plan is not None
+            assert preposition_plan is not None
             raw_q = np.asarray(transport.read_state().q_rad, dtype=np.float64).reshape(-1)
             if raw_q.size < config.robot.dof or not np.all(np.isfinite(raw_q[: config.robot.dof])):
                 msg = "invalid joint feedback before program start"
-                _record_ingress_failure(msg)
+                _record_preposition_failure(msg)
                 raise RuntimeError(msg)
-            drift = float(np.max(np.abs(raw_q[: config.robot.dof] - ingress_plan.measured_q)))
+            drift = float(np.max(np.abs(raw_q[: config.robot.dof] - preposition_plan.measured_q)))
             if drift > float(request.max_start_drift_rad):
-                msg = "robot moved after ingress preflight; cannot prove preflighted start matches real run"
-                _record_ingress_failure(msg)
+                msg = "robot moved after preposition preflight; cannot prove preflighted start matches real run"
+                _record_preposition_failure(msg)
                 raise RuntimeError(msg)
 
         return _approve_and_execute_real(
@@ -697,9 +701,9 @@ def run_manipulation_workflow(
             scene_hash=scene_hash,
             q_home=q_home,
             expected_start_q=start_q,
-            ingress_plan=ingress_plan,
-            ingress_preflight=ingress_preflight,
-            on_ingress_error=_record_ingress_failure,
+            preposition_plan=preposition_plan,
+            preposition_preflight=preposition_preflight,
+            on_preposition_error=_record_preposition_failure,
         )
     except BaseException:
         if preflight is not None and not report_written:
@@ -712,9 +716,9 @@ def run_manipulation_workflow(
 
 __all__ = [
     "CompiledManipulationProgram",
-    "IngressPlan",
     "ManipulationWorkflowHooks",
     "ManipulationWorkflowRequest",
+    "PrepositionPlan",
     "RealMirrorSession",
     "real_gripper_error",
     "run_manipulation_workflow",
