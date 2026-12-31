@@ -1,4 +1,4 @@
-"""Thin Stable-Baselines3 ``VecEnv``, artifact, and inference adapters over ``BatchedEnvProtocol``."""
+"""Thin Stable-Baselines3 ``VecEnv``, checkpoint, and inference adapters over ``BatchedEnvProtocol``."""
 
 from __future__ import annotations
 
@@ -19,10 +19,10 @@ from stable_baselines3.common.running_mean_std import RunningMeanStd
 from stable_baselines3.common.vec_env import VecEnv, VecNormalize
 from stable_baselines3.common.vec_env.base_vec_env import VecEnvIndices, VecEnvObs, VecEnvStepReturn
 
-from ufactory.training.artifacts import (
-    ArtifactError,
+from ufactory.training.checkpoint import (
+    CheckpointError,
     CheckpointMeta,
-    validate_checkpoint_artifacts,
+    validate_checkpoint,
     write_checkpoint_meta,
 )
 from ufactory.training.env_protocol import (
@@ -326,7 +326,7 @@ def _rms_to_dict(rms: RunningMeanStd) -> dict[str, Any]:
     var = np.asarray(rms.var, dtype=np.float64)
     count = float(rms.count)
     if not (np.isfinite(mean).all() and np.isfinite(var).all() and math.isfinite(count) and count > 0.0):
-        raise ArtifactError("VecNormalize RunningMeanStd contains non-finite values or non-positive count")
+        raise CheckpointError("VecNormalize RunningMeanStd contains non-finite values or non-positive count")
     return {
         "mean": mean.tolist(),
         "var": var.tolist(),
@@ -336,12 +336,12 @@ def _rms_to_dict(rms: RunningMeanStd) -> dict[str, Any]:
 
 def _dict_to_rms(raw: Any, *, label: str) -> RunningMeanStd:
     if not isinstance(raw, Mapping) or set(raw) != {"mean", "var", "count"}:
-        raise ArtifactError(f"VecNormalize {label} must contain exactly mean, var, and count")
+        raise CheckpointError(f"VecNormalize {label} must contain exactly mean, var, and count")
     mean = np.asarray(raw["mean"], dtype=np.float64)
     var = np.asarray(raw["var"], dtype=np.float64)
     count = float(raw["count"])
     if mean.shape != var.shape:
-        raise ArtifactError(f"VecNormalize {label} mean and var shapes do not match")
+        raise CheckpointError(f"VecNormalize {label} mean and var shapes do not match")
     if (
         not np.isfinite(mean).all()
         or not np.isfinite(var).all()
@@ -349,7 +349,7 @@ def _dict_to_rms(raw: Any, *, label: str) -> RunningMeanStd:
         or not math.isfinite(count)
         or count <= 0.0
     ):
-        raise ArtifactError(f"VecNormalize {label} has non-finite or invalid statistics")
+        raise CheckpointError(f"VecNormalize {label} has non-finite or invalid statistics")
     rms = RunningMeanStd(shape=mean.shape)
     rms.mean = mean
     rms.var = var
@@ -383,7 +383,7 @@ def save_vec_normalize_stats(vec_normalize: VecNormalize, path: str | Path) -> P
     }
     for key in ("clip_obs", "clip_reward", "gamma", "epsilon"):
         if not math.isfinite(float(payload[key])):
-            raise ArtifactError(f"VecNormalize {key} must be finite")
+            raise CheckpointError(f"VecNormalize {key} must be finite")
     target = Path(path)
     target.write_text(json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
     return target
@@ -396,7 +396,7 @@ def load_vec_normalize_stats(path: str | Path) -> dict[str, Any]:
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ArtifactError(f"cannot read VecNormalize statistics {source}: {exc}") from exc
+        raise CheckpointError(f"cannot read VecNormalize statistics {source}: {exc}") from exc
     required = {
         "format_version",
         "norm_obs",
@@ -410,13 +410,13 @@ def load_vec_normalize_stats(path: str | Path) -> dict[str, Any]:
         "ret_rms",
     }
     if not isinstance(data, dict) or set(data) != required or data.get("format_version") != 1:
-        raise ArtifactError(f"invalid VecNormalize statistics format in {source}")
+        raise CheckpointError(f"invalid VecNormalize statistics format in {source}")
     for key in ("clip_obs", "clip_reward", "gamma", "epsilon"):
         val = data[key]
         if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
-            raise ArtifactError(f"VecNormalize {key} must be finite")
+            raise CheckpointError(f"VecNormalize {key} must be finite")
     if float(data["epsilon"]) <= 0.0:
-        raise ArtifactError("VecNormalize epsilon must be positive")
+        raise CheckpointError("VecNormalize epsilon must be positive")
     obs_rms_data = data["obs_rms"]
     if isinstance(obs_rms_data, Mapping) and set(obs_rms_data) == {"mean", "var", "count"}:
         _dict_to_rms(obs_rms_data, label="obs_rms")
@@ -424,7 +424,7 @@ def load_vec_normalize_stats(path: str | Path) -> dict[str, Any]:
         for key, item in obs_rms_data.items():
             _dict_to_rms(item, label=f"obs_rms[{key}]")
     else:
-        raise ArtifactError("invalid obs_rms structure in VecNormalize statistics")
+        raise CheckpointError("invalid obs_rms structure in VecNormalize statistics")
     if data["ret_rms"] is not None:
         _dict_to_rms(data["ret_rms"], label="ret_rms")
     return data
@@ -444,18 +444,18 @@ def apply_vec_normalize_stats(vec_normalize: VecNormalize, stats: Mapping[str, A
     obs_rms_raw = stats["obs_rms"]
     if isinstance(vec_normalize.obs_rms, dict):
         if not isinstance(obs_rms_raw, Mapping) or set(obs_rms_raw) == {"mean", "var", "count"}:
-            raise ArtifactError("VecNormalize expected dict obs_rms statistics")
+            raise CheckpointError("VecNormalize expected dict obs_rms statistics")
         for key, target_rms in vec_normalize.obs_rms.items():
             if key not in obs_rms_raw:
-                raise ArtifactError(f"VecNormalize statistics missing key {key!r}")
+                raise CheckpointError(f"VecNormalize statistics missing key {key!r}")
             restored = _dict_to_rms(obs_rms_raw[key], label=f"obs_rms[{key}]")
             if restored.mean.shape != target_rms.mean.shape:
-                raise ArtifactError(f"VecNormalize shape mismatch for key {key!r}")
+                raise CheckpointError(f"VecNormalize shape mismatch for key {key!r}")
             vec_normalize.obs_rms[key] = restored
     else:
         restored = _dict_to_rms(obs_rms_raw, label="obs_rms")
         if restored.mean.shape != vec_normalize.obs_rms.mean.shape:
-            raise ArtifactError(
+            raise CheckpointError(
                 f"VecNormalize obs_rms shape mismatch: expected {vec_normalize.obs_rms.mean.shape}, got {restored.mean.shape}"
             )
         vec_normalize.obs_rms = restored
@@ -509,7 +509,7 @@ def normalize_obs_with_stats(
 
     if isinstance(obs, Mapping):
         if not isinstance(obs_rms, Mapping):
-            raise ArtifactError("VecNormalize dict observation requires dict obs_rms")
+            raise CheckpointError("VecNormalize dict observation requires dict obs_rms")
         out: dict[str, np.ndarray] = {}
         for key, value in obs.items():
             key_s = str(key)
@@ -590,7 +590,7 @@ def validate_and_load_sb3_checkpoint(
     """Validate metadata, config, and compatibility rules strictly BEFORE loading SB3 weights."""
 
     checkpoint = Path(checkpoint_path)
-    config, meta = validate_checkpoint_artifacts(
+    config, meta = validate_checkpoint(
         checkpoint,
         config_path,
         meta_path,
@@ -606,7 +606,7 @@ def validate_and_load_sb3_checkpoint(
     raw_cfg_algo = config["train"].get("algorithm")
     cfg_algo = raw_cfg_algo.strip().upper() if isinstance(raw_cfg_algo, str) and raw_cfg_algo.strip() else None
     if meta_algo is not None and cfg_algo is not None and meta_algo != cfg_algo:
-        raise ArtifactError(
+        raise CheckpointError(
             f"SB3 checkpoint algorithm mismatch between metadata ({meta_algo!r}) and config ({cfg_algo!r})"
         )
     algo_name = meta_algo or cfg_algo or "PPO"
@@ -825,7 +825,7 @@ def _scalar_metric(value: Any) -> float | None:
     return None
 
 
-class ArtifactCheckpointCallback(BaseCallback):
+class Sb3CheckpointCallback(BaseCallback):
     """Write ``training_metrics.jsonl`` and metadata-verified ``model_<it>.zip`` per training iteration."""
 
     def __init__(
@@ -872,7 +872,7 @@ class ArtifactCheckpointCallback(BaseCallback):
         actual_algo = _sb3_model_algorithm_name(self.model)
         if self.algorithm is not None and self.algorithm != actual_algo:
             raise ValueError(
-                f"ArtifactCheckpointCallback algorithm {self.algorithm!r} does not match "
+                f"Sb3CheckpointCallback algorithm {self.algorithm!r} does not match "
                 f"model algorithm {actual_algo!r} ({type(self.model).__name__})"
             )
         self.algorithm = actual_algo
@@ -984,7 +984,7 @@ def sb3_inference_policy(
 
 
 __all__ = [
-    "ArtifactCheckpointCallback",
+    "Sb3CheckpointCallback",
     "SB3_ALGORITHMS",
     "SB3_TRAINABLE_ALGORITHMS",
     "Sb3VecEnvWrapper",

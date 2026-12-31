@@ -1,4 +1,4 @@
-"""Runtime setup and artifact directories shared by RL examples."""
+"""Environment setup and output directories shared by RL examples."""
 
 from __future__ import annotations
 

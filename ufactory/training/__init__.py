@@ -1,23 +1,23 @@
-"""Safe training artifact formats."""
+"""Safe training checkpoint and run-config formats."""
 
-from ufactory.training.artifacts import (
-    ArtifactError,
-    CheckpointMeta,
-    detect_checkpoint_framework,
-    extract_env_params,
-    load_checkpoint_meta,
-    load_training_config,
-    validate_and_load_rsl_checkpoint,
-    validate_checkpoint_artifacts,
-    write_checkpoint_index,
-    write_checkpoint_meta,
-    write_run_metadata,
-    write_training_config,
-)
 from ufactory.training.asymmetric import (
     assert_actor_only_obs_group,
     assert_zero_privileged_leakage,
     find_forbidden_imports_in_tree,
+)
+from ufactory.training.checkpoint import (
+    CheckpointError,
+    CheckpointMeta,
+    detect_checkpoint_framework,
+    extract_env_params,
+    load_checkpoint_meta,
+    load_run_config,
+    validate_and_load_rsl_checkpoint,
+    validate_checkpoint,
+    write_checkpoint_index,
+    write_checkpoint_meta,
+    write_run_config,
+    write_run_metadata,
 )
 from ufactory.training.env_protocol import (
     SB3_ALGORITHMS,
@@ -30,13 +30,16 @@ from ufactory.training.env_protocol import (
     normalize_framework_name,
     validate_batched_env,
 )
-from ufactory.training.recipe import load_training_recipe
-from ufactory.training.train_config import build_sb3_train_config, build_train_config
+from ufactory.training.train_config import (
+    build_sb3_train_config,
+    build_train_config,
+    load_train_config,
+)
 from ufactory.training.wrappers import wrap_vec_env
 
 __all__ = [
-    "ArtifactError",
     "BatchedEnvProtocol",
+    "CheckpointError",
     "CheckpointMeta",
     "SB3_ALGORITHMS",
     "SB3_TRAINABLE_ALGORITHMS",
@@ -45,22 +48,22 @@ __all__ = [
     "TERMINAL_OBS_ENV_IDS_KEY",
     "assert_actor_only_obs_group",
     "assert_zero_privileged_leakage",
-    "detect_checkpoint_framework",
-    "env_action_bounds",
-    "find_forbidden_imports_in_tree",
-    "load_checkpoint_meta",
-    "load_training_config",
-    "load_training_recipe",
-    "normalize_framework_name",
-    "extract_env_params",
     "build_sb3_train_config",
     "build_train_config",
+    "detect_checkpoint_framework",
+    "env_action_bounds",
+    "extract_env_params",
+    "find_forbidden_imports_in_tree",
+    "load_checkpoint_meta",
+    "load_run_config",
+    "load_train_config",
+    "normalize_framework_name",
     "validate_and_load_rsl_checkpoint",
     "validate_batched_env",
-    "validate_checkpoint_artifacts",
+    "validate_checkpoint",
     "wrap_vec_env",
     "write_checkpoint_index",
     "write_checkpoint_meta",
+    "write_run_config",
     "write_run_metadata",
-    "write_training_config",
 ]

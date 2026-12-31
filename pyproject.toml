@@ -180,7 +180,7 @@ ignore_missing_imports = true
 # - Built wheels/sdists bundle redistributable assets under `ufactory/_bundled/assets/`
 #   via `setup.py` / `MANIFEST.in`, excluding vendor CAD camera meshes (`gemini_305`,
 #   `zed_x_nano`) that lack open-source redistribution terms.
-# - Runtime-generated URDFs and artifacts write to the per-user cache directory.
+# - Runtime-generated URDFs and cache files write to the per-user cache directory.
 
 [tool.setuptools.packages.find]
 where = ["."]

@@ -1,4 +1,4 @@
-"""Strict generic RL recipe and train-config builder tests."""
+"""Strict generic RL training config and train-config builder tests."""
 
 from __future__ import annotations
 
@@ -10,16 +10,15 @@ import pytest
 import yaml
 
 from ufactory.training import (
-    ArtifactError,
     build_sb3_train_config,
     build_train_config,
-    load_training_recipe,
+    load_train_config,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _minimal_recipe(
+def _minimal_train_config(
     *,
     num_envs: int = 8,
     gamma: float = 0.99,
@@ -67,44 +66,44 @@ def _write_yaml(path: Path, value: object) -> Path:
     return path
 
 
-def test_command_line_train_settings_override_recipe(tmp_path: Path) -> None:
-    recipe_path = _write_yaml(tmp_path / "recipe.yaml", _minimal_recipe(gamma=0.995))
-    train = build_train_config(recipe_path, experiment_name="override", max_iterations=3)
+def test_command_line_train_settings_override_train_config(tmp_path: Path) -> None:
+    config_path = _write_yaml(tmp_path / "train_config.yaml", _minimal_train_config(gamma=0.995))
+    train = build_train_config(config_path, experiment_name="override", max_iterations=3)
     assert train["runner"]["experiment_name"] == "override"
     assert train["runner"]["max_iterations"] == 3
     assert train["algorithm"]["gamma"] == pytest.approx(0.995)
 
 
-def test_recipe_rejects_unknown_top_level_and_runtime_owned_fields(tmp_path: Path) -> None:
-    recipe = _minimal_recipe()
-    recipe["unknown"] = {}
-    unknown = _write_yaml(tmp_path / "unknown.yaml", recipe)
-    with pytest.raises(ArtifactError, match="fields must be exactly"):
-        load_training_recipe(unknown)
+def test_train_config_rejects_unknown_top_level_and_robot_config_owned_fields(tmp_path: Path) -> None:
+    config = _minimal_train_config()
+    config["unknown"] = {}
+    unknown = _write_yaml(tmp_path / "unknown.yaml", config)
+    with pytest.raises(ValueError, match="fields must be exactly"):
+        load_train_config(unknown)
 
-    recipe.pop("unknown")
-    env = recipe["environment"]
+    config.pop("unknown")
+    env = config["environment"]
     assert isinstance(env, dict)
     env["object_mass_kg"] = 0.1
-    physical = _write_yaml(tmp_path / "physical.yaml", recipe)
-    with pytest.raises(ArtifactError, match="RobotConfig"):
-        load_training_recipe(physical)
+    physical = _write_yaml(tmp_path / "physical.yaml", config)
+    with pytest.raises(ValueError, match="RobotConfig"):
+        load_train_config(physical)
 
 
-def test_recipe_rejects_non_finite_values(tmp_path: Path) -> None:
+def test_train_config_rejects_non_finite_values(tmp_path: Path) -> None:
     invalid = tmp_path / "invalid.yaml"
     invalid.write_text(
         "format_version: 1\nenvironment: {num_envs: 1}\nreward: {keypoints: .nan}\ntrain: {}\n",
         encoding="utf-8",
     )
-    with pytest.raises(ArtifactError, match="must be finite"):
-        load_training_recipe(invalid)
+    with pytest.raises(ValueError, match="must be finite"):
+        load_train_config(invalid)
 
 
 def test_build_sb3_train_config_honors_seed_and_overrides(tmp_path: Path) -> None:
-    recipe_path = _write_yaml(tmp_path / "recipe.yaml", _minimal_recipe(num_steps_per_env=24))
+    config_path = _write_yaml(tmp_path / "train_config.yaml", _minimal_train_config(num_steps_per_env=24))
     cfg = build_sb3_train_config(
-        recipe_path,
+        config_path,
         experiment_name="sb3-demo",
         max_iterations=2,
         num_envs=4,
@@ -118,7 +117,7 @@ def test_build_sb3_train_config_honors_seed_and_overrides(tmp_path: Path) -> Non
 
 
 def test_train_config_resolves_without_torch(tmp_path: Path) -> None:
-    recipe_path = _write_yaml(tmp_path / "recipe.yaml", _minimal_recipe())
+    config_path = _write_yaml(tmp_path / "train_config.yaml", _minimal_train_config())
     code = f"""
 import importlib.abc, sys
 class BlockTorch(importlib.abc.MetaPathFinder):
@@ -128,8 +127,8 @@ class BlockTorch(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, BlockTorch())
 from ufactory.training import build_sb3_train_config, build_train_config
 import ufactory.training.train_config
-build_train_config({str(recipe_path)!r}, experiment_name="test", max_iterations=1)
-build_sb3_train_config({str(recipe_path)!r}, experiment_name="test", max_iterations=1, num_envs=4)
+build_train_config({str(config_path)!r}, experiment_name="test", max_iterations=1)
+build_sb3_train_config({str(config_path)!r}, experiment_name="test", max_iterations=1, num_envs=4)
 """
     result = subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr

@@ -10,10 +10,10 @@ from typing import Any
 import torch
 from rsl_rl.runners import OnPolicyRunner
 
-from ufactory.training.artifacts import write_checkpoint_meta
+from ufactory.training.checkpoint import write_checkpoint_meta
 
 
-class ArtifactOnPolicyRunner(OnPolicyRunner):
+class CheckpointOnPolicyRunner(OnPolicyRunner):
     """Write the integrity metadata immediately after every RSL-RL checkpoint."""
 
     checkpoint_training_config: dict[str, Any] | None = None

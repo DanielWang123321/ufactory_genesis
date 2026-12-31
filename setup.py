@@ -14,7 +14,7 @@ _REPO_ROOT = Path(__file__).resolve().parent
 _ASSETS_DIR = _REPO_ROOT / "assets"
 
 # Exclude third-party vendor CAD meshes without an open-source redistribution license,
-# plus transient user calibration / raw GLB authoring artifacts.
+# plus transient user calibration / raw GLB authoring files.
 _EXCLUDED_DIR_PARTS = frozenset(
     {
         "gemini_305",

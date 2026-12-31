@@ -108,11 +108,11 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
 | `tests/safety/` | `ufactory.safety` | `test_safety_checker.py`, `test_models.py`, `test_mujoco_mimic_joints.py` |
 | `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_executors.py` |
-| `tests/training/` | `ufactory.training` | `test_artifacts.py`, `test_recipe.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_obs.py` |
+| `tests/training/` | `ufactory.training` | `test_checkpoint.py`, `test_train_config.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_obs.py` |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
 | `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |
 
-- Unmarked files — unit / mock tests (fast tier). Artifact integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
+- Unmarked files — unit / mock tests (fast tier). Checkpoint integrity and command-helper tests run without Torch; serializer and simulation tests require their owning optional dependencies.
 - `tests/robots/test_representative_example_smoke.py` — xArm6 representative integration smoke (examples CLI)
 - `tests/cli/test_example_wrapper_scripts.py` — runs the pick-place / packaging wrappers as scripts for every robot × gripper (`--print-config`) without the optional extras (fast tier)
 - `tests/quality/test_docs_consistency.py` — relative links and anchors, `NOTICE` asset paths, English/Chinese command parity, capability tables, privacy scan, dynamics report version
@@ -127,7 +127,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 
 ## Asset Policy
 
-Do not commit RL policy weights or checkpoints to Git. Pretrained checkpoints are hosted on Hugging Face (`UFACTORY-Developer/ufactory_genesis_rl`); keep local and downloaded training artifacts under the Git-ignored `outputs/rl/` directory.
+Do not commit RL policy weights or checkpoints to Git. Pretrained checkpoints are hosted on Hugging Face (`UFACTORY-Developer/ufactory_genesis_rl`); keep local and downloaded training outputs under the Git-ignored `outputs/rl/` directory.
 
 The public release contains final URDF, STL meshes, and GLB visual meshes needed by users and tests. Registered arm URDFs use selective convex-hull STL meshes under `meshes/<variant>/collision/<robot>_<link>_col_<nn>.stl` for link collision (not OBJ; public `collision/**/*.obj` is forbidden). Unused per-arm collision shells and Lite6 finger GLBs have been removed; historical assets remain available in Git. Raw/source GLBs, relocalize metrics, and vendor generation scripts are internal maintenance material and are ignored from the public source tree.
 
@@ -157,7 +157,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
 | `ufactory/safety/` | `SafetyChecker`, `CheckedProgram`, Cartesian clearance checks, MuJoCo collision backend, and `sdk-sim` validation |
 | `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |
-| `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic recipe/train-config builders, runner, asymmetric observation helpers, and safe checkpoint artifacts (task examples and task checks live in `ufactory_genesis_examples`) |
+| `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic train-config builders, runner, asymmetric observation helpers, and safe checkpoints (task examples and task checks live in `ufactory_genesis_examples`) |
 | `ufactory/visualization/` | GLB/PBR visualization helpers and deferred viewer management |
 | `assets/urdf/` | Robot and gripper URDFs + mesh files |
 | `assets/configs/` | Versioned robot/task/safety/motion YAML |

@@ -71,7 +71,7 @@ class BioG2WorkstationCollisionBackend:
 
 
 def audit_collisions(
-    frames: BioG2TaskFrames, joint_artifact: dict[str, Any], *, exhaustive: bool = False
+    frames: BioG2TaskFrames, joint_trajectory: dict[str, Any], *, exhaustive: bool = False
 ) -> dict[str, Any]:
     """Check initial, commanded, and measured states with both finger joints expanded.
 
@@ -99,16 +99,16 @@ def audit_collisions(
     )
 
     samples = []
-    if joint_artifact["initial_arm_q_rad"] is not None:
-        samples.append(("initial", -1, "initial", joint_artifact["initial_arm_q_rad"], gap_to_q(150), -gap_to_q(150)))
-    for row in joint_artifact["executed"]:
+    if joint_trajectory["initial_arm_q_rad"] is not None:
+        samples.append(("initial", -1, "initial", joint_trajectory["initial_arm_q_rad"], gap_to_q(150), -gap_to_q(150)))
+    for row in joint_trajectory["executed"]:
         right, left = row["right_finger_m"], row["left_finger_m"]
         for kind in ("target", "actual"):
             arm = [row[f"{kind}_{name}_rad"] for name in frames.robot_params.arm.joint_names]
             samples.append((kind, row["target_index"], row["phase"], arm, right, -right if kind == "target" else left))
 
     if not samples:
-        raise ValueError("joint_artifact contains no auditable samples")
+        raise ValueError("joint_trajectory contains no auditable samples")
 
     minima = {"self": float("inf"), "table": float("inf"), "nest": float("inf")}
     collisions = []

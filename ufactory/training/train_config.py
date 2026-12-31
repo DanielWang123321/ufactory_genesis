@@ -6,10 +6,63 @@ import math
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
+
+import yaml
 
 from ufactory.training.env_protocol import SB3_ALGORITHMS, SB3_TRAINABLE_ALGORITHMS
-from ufactory.training.recipe import load_training_recipe
+
+_ROBOT_CONFIG_OWNED_KEYS = {
+    "ctrl_dt",
+    "episode_length_s",
+    "object_size_m",
+    "object_mass_kg",
+    "obj_size",
+    "obj_mass_kg",
+    "table_height",
+    "workspace_lower",
+    "workspace_upper",
+    "urdf_path",
+    "joint_names",
+    "default_qpos",
+    "kp",
+    "kv",
+    "force_lower",
+    "force_upper",
+}
+
+
+def _validate_finite(value: Any, path: str) -> None:
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if str(key) in _ROBOT_CONFIG_OWNED_KEYS:
+                raise ValueError(f"{path}.{key} is owned by RobotConfig, not the RL training config")
+            _validate_finite(item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _validate_finite(item, f"{path}[{index}]")
+    elif isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"{path} must be finite")
+
+
+def load_train_config(path: str | Path) -> dict[str, Any]:
+    """Load a strict training config containing only environment, reward, and train settings."""
+
+    source = Path(path)
+    try:
+        raw = yaml.safe_load(source.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ValueError(f"cannot read training config {source}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError("training config root must be a mapping")
+    required = {"format_version", "environment", "reward", "train"}
+    if set(raw) != required or raw.get("format_version") != 1:
+        raise ValueError(f"training config fields must be exactly {sorted(required)} with format_version 1")
+    for section in ("environment", "reward", "train"):
+        if not isinstance(raw[section], dict):
+            raise ValueError(f"training config {section} must be a mapping")
+    _validate_finite(raw, "train_config")
+    return cast(dict[str, Any], raw)
 
 
 def _resolve_sb3_batch_size(total_rollout_steps: int, target_mini_batches: int) -> int:
@@ -225,7 +278,7 @@ def _validate_sb3_sac_target_entropy(value: Any) -> str | float:
     return _require_float(value, label="SB3 SAC target_entropy")
 
 
-def _normalize_sb3_algorithm_for_recipe(raw: Any) -> str:
+def _normalize_sb3_algorithm(raw: Any) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ValueError(f"unsupported SB3 algorithm {raw!r}; expected one of {SB3_TRAINABLE_ALGORITHMS}")
     algorithm = raw.strip().upper()
@@ -240,14 +293,14 @@ def _normalize_sb3_algorithm_for_recipe(raw: Any) -> str:
 
 
 def build_train_config(
-    recipe_path: str | Path,
+    config_path: str | Path,
     *,
     experiment_name: str,
     max_iterations: int,
 ) -> dict[str, Any]:
     """Resolve RSL-RL PPO settings with command-line run settings taking precedence."""
 
-    train_cfg: dict[str, Any] = deepcopy(load_training_recipe(recipe_path)["train"])
+    train_cfg: dict[str, Any] = deepcopy(load_train_config(config_path)["train"])
     train_cfg.pop("sb3", None)
     train_cfg["runner"]["experiment_name"] = experiment_name
     train_cfg["runner"]["max_iterations"] = int(max_iterations)
@@ -255,36 +308,38 @@ def build_train_config(
 
 
 def build_sb3_train_config(
-    recipe_path: str | Path,
+    config_path: str | Path,
     *,
     experiment_name: str,
     max_iterations: int,
     num_envs: int,
     seed: int | None = None,
 ) -> dict[str, Any]:
-    """Resolve Stable-Baselines3 PPO or SAC settings from a strict training recipe."""
+    """Resolve Stable-Baselines3 PPO or SAC settings from a strict training config."""
 
     _require_int(num_envs, label="num_envs", minimum=1)
     _require_int(max_iterations, label="max_iterations", minimum=1)
-    raw_train: dict[str, Any] = deepcopy(load_training_recipe(recipe_path)["train"])
+    raw_train: dict[str, Any] = deepcopy(load_train_config(config_path)["train"])
     raw_sb3 = raw_train.pop("sb3", None)
     if raw_sb3 is None:
         sb3_override: dict[str, Any] = {}
     elif isinstance(raw_sb3, dict):
         sb3_override = deepcopy(raw_sb3)
     else:
-        raise ValueError("recipe train.sb3 must be a mapping when present")
+        raise ValueError("train_config train.sb3 must be a mapping when present")
 
     alg = raw_train.get("algorithm", {})
     actor = raw_train.get("actor", {})
     critic = raw_train.get("critic", {})
     runner = raw_train.get("runner", {})
 
-    algorithm = _normalize_sb3_algorithm_for_recipe(sb3_override.get("algorithm", "PPO"))
+    algorithm = _normalize_sb3_algorithm(sb3_override.get("algorithm", "PPO"))
     allowed_sb3_keys = _SB3_COMMON_KEYS | (_SB3_PPO_ONLY_KEYS if algorithm == "PPO" else _SB3_SAC_ONLY_KEYS)
     unsupported_sb3_keys = sorted(set(sb3_override) - allowed_sb3_keys)
     if unsupported_sb3_keys:
-        raise ValueError(f"unsupported recipe train.sb3 fields for {algorithm}: {', '.join(unsupported_sb3_keys)}")
+        raise ValueError(
+            f"unsupported train_config train.sb3 fields for {algorithm}: {', '.join(unsupported_sb3_keys)}"
+        )
 
     n_steps = _require_int(
         sb3_override.get("n_steps", raw_train.get("num_steps_per_env", 24)),
@@ -307,10 +362,10 @@ def build_sb3_train_config(
     elif isinstance(raw_vec_norm, dict):
         vec_norm_override = raw_vec_norm
     else:
-        raise ValueError("recipe train.sb3.vec_normalize must be a mapping when present")
+        raise ValueError("train_config train.sb3.vec_normalize must be a mapping when present")
     unsupported_vec_keys = sorted(set(vec_norm_override) - _SB3_VEC_NORM_KEYS)
     if unsupported_vec_keys:
-        raise ValueError(f"unsupported recipe train.sb3.vec_normalize fields: {', '.join(unsupported_vec_keys)}")
+        raise ValueError(f"unsupported train_config train.sb3.vec_normalize fields: {', '.join(unsupported_vec_keys)}")
     vec_normalize = {
         "norm_obs": _require_bool(
             vec_norm_override.get("norm_obs", actor.get("obs_normalization", False)),
@@ -356,10 +411,10 @@ def build_sb3_train_config(
         elif isinstance(raw_ppo, dict):
             ppo_override = deepcopy(raw_ppo)
         else:
-            raise ValueError("recipe train.sb3.ppo must be a mapping when present")
+            raise ValueError("train_config train.sb3.ppo must be a mapping when present")
         unsupported_ppo = sorted(set(ppo_override) - _SB3_PPO_SUBKEYS)
         if unsupported_ppo:
-            raise ValueError(f"unsupported recipe train.sb3.ppo fields: {', '.join(unsupported_ppo)}")
+            raise ValueError(f"unsupported train_config train.sb3.ppo fields: {', '.join(unsupported_ppo)}")
 
         num_mini_batches = _require_int(
             sb3_override.get("num_mini_batches", alg.get("num_mini_batches", 4)),
@@ -469,10 +524,10 @@ def build_sb3_train_config(
     elif isinstance(raw_sac, dict):
         sac_override = deepcopy(raw_sac)
     else:
-        raise ValueError("recipe train.sb3.sac must be a mapping when present")
+        raise ValueError("train_config train.sb3.sac must be a mapping when present")
     unsupported_sac = sorted(set(sac_override) - _SB3_SAC_SUBKEYS)
     if unsupported_sac:
-        raise ValueError(f"unsupported recipe train.sb3.sac fields: {', '.join(unsupported_sac)}")
+        raise ValueError(f"unsupported train_config train.sb3.sac fields: {', '.join(unsupported_sac)}")
 
     def _sac_pick(key: str, default: Any) -> Any:
         if key in sac_override:
@@ -576,4 +631,5 @@ def build_sb3_train_config(
 __all__ = [
     "build_sb3_train_config",
     "build_train_config",
+    "load_train_config",
 ]

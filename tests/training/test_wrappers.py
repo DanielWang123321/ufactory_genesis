@@ -13,12 +13,12 @@ torch = pytest.importorskip("torch")
 from ufactory.training import (
     TERMINAL_OBS_ENV_IDS_KEY,
     TERMINAL_OBSERVATIONS_KEY,
-    ArtifactError,
     BatchedEnvProtocol,
-    load_training_config,
+    CheckpointError,
+    load_run_config,
     validate_and_load_rsl_checkpoint,
     wrap_vec_env,
-    write_training_config,
+    write_run_config,
 )
 
 
@@ -125,7 +125,7 @@ def _training_config(
     tmp_path: Path, *, obs_dim: int = 6, action_dim: int = 3, algorithm: str = "PPO"
 ) -> dict[str, Any]:
     cfg_path = tmp_path / f"config_{algorithm.lower()}.yaml"
-    write_training_config(
+    write_run_config(
         cfg_path,
         task="reach",
         robot_key="xarm6_1305",
@@ -140,7 +140,7 @@ def _training_config(
         robot={"joint_names": [f"joint{i}" for i in range(1, action_dim + 1)]},
         train={"framework": "sb3", "algorithm": algorithm, "seed": 1},
     )
-    return load_training_config(cfg_path)
+    return load_run_config(cfg_path)
 
 
 def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
@@ -150,7 +150,7 @@ def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
     from rsl_rl.env import VecEnv as RslVecEnv
 
     from ufactory.training.rsl_rl import RslRlVecEnvWrapper, rsl_rl_inference_policy
-    from ufactory.training.runner import ArtifactOnPolicyRunner
+    from ufactory.training.runner import CheckpointOnPolicyRunner
 
     env = _SyntheticBatchedEnv(num_envs=4, obs_dim=6, action_dim=3, max_steps=2, privileged_obs=True)
     assert isinstance(env, BatchedEnvProtocol)
@@ -223,7 +223,7 @@ def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
     }
     rsl_dir = tmp_path / "rsl_run"
     rsl_cfg_path = tmp_path / "config_rsl.yaml"
-    write_training_config(
+    write_run_config(
         rsl_cfg_path,
         task="reach",
         robot_key="xarm6_1305",
@@ -238,8 +238,8 @@ def test_rsl_rl_wrapper_semantics_and_on_policy_runner(tmp_path: Path) -> None:
         robot={"joint_names": ["joint1", "joint2", "joint3"]},
         train={"framework": "rsl_rl", "algorithm": {"class_name": "PPO"}, "seed": 1},
     )
-    rsl_training_cfg = load_training_config(rsl_cfg_path)
-    runner = ArtifactOnPolicyRunner(
+    rsl_training_cfg = load_run_config(rsl_cfg_path)
+    runner = CheckpointOnPolicyRunner(
         wrapped,
         train_cfg,
         log_dir=str(rsl_dir),
@@ -270,7 +270,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     from stable_baselines3.common.vec_env import VecEnv, VecMonitor, VecNormalize
 
     from ufactory.training.sb3 import (
-        ArtifactCheckpointCallback,
+        Sb3CheckpointCallback,
         Sb3VecEnvWrapper,
         apply_vec_normalize_stats,
         build_sb3_model,
@@ -315,7 +315,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     keyed_sb3 = Sb3VecEnvWrapper(dict_env, obs_key="policy")
     assert isinstance(keyed_sb3.observation_space, spaces.Box)
 
-    # Real SB3 PPO (via build_sb3_model) + VecNormalize + VecMonitor + ArtifactCheckpointCallback + JSON stats
+    # Real SB3 PPO (via build_sb3_model) + VecNormalize + VecMonitor + Sb3CheckpointCallback + JSON stats
     training_cfg = _training_config(tmp_path)
     ppo_train_cfg = {
         "framework": "sb3",
@@ -344,7 +344,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     model = build_sb3_model(ppo_train_cfg, env=vec_norm, num_envs=4, device="cpu")
     assert isinstance(model, PPO)
     run_dir = tmp_path / "sb3_ppo"
-    cb = ArtifactCheckpointCallback(
+    cb = Sb3CheckpointCallback(
         log_dir=run_dir,
         training_config=training_cfg,
         action_mode="normalized_joint_position_delta",
@@ -401,7 +401,7 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
     mismatch_norm = VecNormalize(
         Sb3VecEnvWrapper(_SyntheticBatchedEnv(num_envs=4, obs_dim=4, action_dim=3)), norm_obs=True, norm_reward=False
     )
-    with pytest.raises(ArtifactError, match="shape mismatch"):
+    with pytest.raises(CheckpointError, match="shape mismatch"):
         apply_vec_normalize_stats(mismatch_norm, restored_stats)
 
     # sb3_inference_policy with dict vec_stats matches live VecNormalize output
@@ -411,19 +411,19 @@ def test_sb3_wrapper_spaces_terminal_obs_ppo_sac_and_security(tmp_path: Path, mo
 
     # Metadata checks: PPO.load must never be called on mismatched framework, action mode, or missing vec_normalize.
     def _forbidden_load(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("PPO.load called before artifact metadata verification")
+        raise AssertionError("PPO.load called before checkpoint metadata verification")
 
     monkeypatch.setattr(PPO, "load", _forbidden_load)
-    with pytest.raises(ArtifactError, match="framework"):
+    with pytest.raises(CheckpointError, match="framework"):
         validate_and_load_rsl_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
 
-    with pytest.raises(ArtifactError, match="action mode"):
+    with pytest.raises(CheckpointError, match="action mode"):
         validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml", expected_action_mode="other_mode")
 
     vec_backup = vec_json.read_text(encoding="utf-8")
     vec_json.unlink()
     try:
-        with pytest.raises(ArtifactError, match="vec_normalize file"):
+        with pytest.raises(CheckpointError, match="vec_normalize file"):
             validate_and_load_sb3_checkpoint(ckpt_zip, tmp_path / "config_ppo.yaml")
     finally:
         vec_json.write_text(vec_backup, encoding="utf-8")
@@ -468,7 +468,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     from stable_baselines3.common.vec_env import VecNormalize
 
     from ufactory.training.sb3 import (
-        ArtifactCheckpointCallback,
+        Sb3CheckpointCallback,
         Sb3VecEnvWrapper,
         build_sb3_model,
         build_sb3_sac_kwargs,
@@ -559,7 +559,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
 
     # End-to-end SAC learn with iteration_timesteps = num_envs * n_steps = 8 over 2 iterations (16 timesteps).
     run_dir = tmp_path / "sac_iter_run"
-    cb = ArtifactCheckpointCallback(
+    cb = Sb3CheckpointCallback(
         log_dir=run_dir,
         training_config=sac_cfg,
         action_mode="normalized_joint_position_delta",
@@ -598,7 +598,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
         raise AssertionError("SAC.load called despite metadata/config algorithm mismatch")
 
     monkeypatch.setattr(SAC, "load", _forbidden_sac_load)
-    with pytest.raises(ArtifactError, match="algorithm mismatch between metadata"):
+    with pytest.raises(CheckpointError, match="algorithm mismatch between metadata"):
         validate_and_load_sb3_checkpoint(mismatch_zip, tmp_path / "config_ppo.yaml")
     monkeypatch.undo()
 
@@ -627,7 +627,7 @@ def test_sb3_sac_model_builder_iteration_callback_and_algorithm_mismatch_guards(
     assert isinstance(reloaded, SAC)
     assert loaded_meta.algorithm == "SAC"
     assert restored_stats is not None
-    resume_cb = ArtifactCheckpointCallback(
+    resume_cb = Sb3CheckpointCallback(
         log_dir=run_dir / "resumed",
         training_config=sac_cfg,
         action_mode="normalized_joint_position_delta",

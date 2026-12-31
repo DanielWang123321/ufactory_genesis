@@ -1628,7 +1628,7 @@ def finite_values(values) -> list[float | None]:
     return [float(value) if np.isfinite(value) else None for value in np.asarray(values).flat]
 
 
-def save_trajectory_artifacts(sim: BioG2PickPlaceSimulation, base_path: Path) -> dict:
+def save_trajectory_files(sim: BioG2PickPlaceSimulation, base_path: Path) -> dict:
     """Save Cartesian targets independently from executor-specific joint targets and observations."""
     base_path.parent.mkdir(parents=True, exist_ok=True)
     target_path = base_path.with_suffix(".targets.json")
@@ -1909,9 +1909,9 @@ def run_bio_g2_pick_place(
             "checks": evaluation["checks"],
             "metrics": evaluation["metrics"],
         }
-        artifact_base = summary_path or csv_path
-        if artifact_base is not None:
-            summary["trajectory_files"] = save_trajectory_artifacts(sim, artifact_base)
+        output_base = summary_path or csv_path
+        if output_base is not None:
+            summary["trajectory_files"] = save_trajectory_files(sim, output_base)
         if summary_path is not None:
             summary_path.parent.mkdir(parents=True, exist_ok=True)
             summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

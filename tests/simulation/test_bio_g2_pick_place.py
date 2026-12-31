@@ -937,7 +937,7 @@ def test_initial_pose_check_prevents_viewer_opening(position, rotation):
 
 
 @pytest.mark.parametrize("field", ["target_grasp_xyz", "target_grasp_quat_wxyz"])
-def test_invalid_pose_still_saves_finite_json_and_separate_joint_artifact(tmp_path, field):
+def test_invalid_pose_still_saves_finite_json_and_separate_joint_file(tmp_path, field):
     import json
     from pathlib import Path
 
@@ -955,7 +955,7 @@ def test_invalid_pose_still_saves_finite_json_and_separate_joint_artifact(tmp_pa
         joint_targets=[],
         joint_rows=[],
     )
-    files = pick_place.save_trajectory_artifacts(sim, tmp_path / "failure.json")
+    files = pick_place.save_trajectory_files(sim, tmp_path / "failure.json")
 
     def read(path):
         return json.loads(path.read_text(), parse_constant=lambda value: pytest.fail(f"Invalid JSON: {value}"))

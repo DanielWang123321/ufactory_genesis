@@ -698,7 +698,7 @@ def test_bio_g2_replay_consumes_approved_program_with_identical_metadata(monkeyp
         "evaluate_run",
         lambda rows, **_kw: {"passed": True, "checks": {"ok": True}, "metrics": {"sample_count": len(rows)}},
     )
-    monkeypatch.setattr(replay, "save_trajectory_artifacts", lambda *_a: {})
+    monkeypatch.setattr(replay, "save_trajectory_files", lambda *_a: {})
     monkeypatch.setattr(
         replay,
         "default_phases",

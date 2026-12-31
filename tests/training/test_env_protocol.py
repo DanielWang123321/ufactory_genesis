@@ -11,26 +11,26 @@ import pytest
 import yaml
 
 from ufactory.training import (
-    ArtifactError,
     BatchedEnvProtocol,
+    CheckpointError,
     build_sb3_train_config,
     build_train_config,
     detect_checkpoint_framework,
     env_action_bounds,
     load_checkpoint_meta,
-    load_training_config,
-    load_training_recipe,
+    load_run_config,
+    load_train_config,
     normalize_framework_name,
     validate_batched_env,
-    validate_checkpoint_artifacts,
+    validate_checkpoint,
     wrap_vec_env,
     write_checkpoint_meta,
-    write_training_config,
+    write_run_config,
 )
 from ufactory.training.env_protocol import resolve_action_bounds
 
 
-def _write_synthetic_recipe(
+def _write_synthetic_train_config(
     path: Path,
     *,
     num_steps_per_env: int = 24,
@@ -162,7 +162,7 @@ def test_wrap_vec_env_rejects_unknown_framework_and_missing_optional_package(mon
 
 def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_path: Path) -> None:
     cfg_path = tmp_path / "config.yaml"
-    write_training_config(
+    write_run_config(
         cfg_path,
         task="reach",
         robot_key="xarm6_1305",
@@ -171,7 +171,7 @@ def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_pa
         robot={"joint_names": [f"joint{i}" for i in range(1, 7)]},
         train={"seed": 7},
     )
-    training_cfg = load_training_config(cfg_path)
+    training_cfg = load_run_config(cfg_path)
 
     rsl_ckpt = tmp_path / "model_0.pt"
     rsl_ckpt.write_bytes(b"rsl weights")
@@ -203,27 +203,27 @@ def test_checkpoint_meta_legacy_compat_and_sb3_vec_normalize_verification(tmp_pa
     assert sb3_meta.vec_normalize_file == vec_norm.name
     assert detect_checkpoint_framework(sb3_ckpt, cfg_path) == "sb3"
 
-    validated_cfg, _ = validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")
+    validated_cfg, _ = validate_checkpoint(sb3_ckpt, cfg_path, expected_framework="sb3")
     assert validated_cfg["task"] == training_cfg["task"]
 
-    with pytest.raises(ArtifactError, match="framework"):
-        validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="rsl_rl")
+    with pytest.raises(CheckpointError, match="framework"):
+        validate_checkpoint(sb3_ckpt, cfg_path, expected_framework="rsl_rl")
 
     vec_norm.unlink()
-    with pytest.raises(ArtifactError, match="vec_normalize file"):
-        validate_checkpoint_artifacts(sb3_ckpt, cfg_path, expected_framework="sb3")
+    with pytest.raises(CheckpointError, match="vec_normalize file"):
+        validate_checkpoint(sb3_ckpt, cfg_path, expected_framework="sb3")
 
 
 def test_build_sb3_train_config_ppo_and_rsl_strip(tmp_path: Path) -> None:
-    ppo_recipe = _write_synthetic_recipe(
-        tmp_path / "ppo_recipe.yaml",
+    ppo_config = _write_synthetic_train_config(
+        tmp_path / "ppo_config.yaml",
         num_steps_per_env=24,
         gamma=0.99,
         hidden_dims=[256, 256, 128],
         obs_normalization=True,
     )
     resolved_ppo = build_sb3_train_config(
-        ppo_recipe,
+        ppo_config,
         experiment_name="demo-sb3",
         max_iterations=3,
         num_envs=7,
@@ -238,7 +238,7 @@ def test_build_sb3_train_config_ppo_and_rsl_strip(tmp_path: Path) -> None:
     assert resolved_ppo["vec_normalize"]["norm_obs"] is True
     assert resolved_ppo["ppo"]["target_kl"] is None
 
-    pp_like = _write_synthetic_recipe(
+    pp_like = _write_synthetic_train_config(
         tmp_path / "pp_like.yaml",
         num_steps_per_env=32,
         gamma=0.995,
@@ -263,10 +263,10 @@ def test_build_sb3_train_config_ppo_and_rsl_strip(tmp_path: Path) -> None:
 
 
 def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_path: Path) -> None:
-    base_path = _write_synthetic_recipe(tmp_path / "base.yaml")
-    base = load_training_recipe(base_path)
+    base_path = _write_synthetic_train_config(tmp_path / "base.yaml")
+    base = load_train_config(base_path)
 
-    def write_recipe(name: str, sb3_cfg: object) -> Path:
+    def write_config(name: str, sb3_cfg: object) -> Path:
         copy = json.loads(json.dumps(base))
         copy["train"]["sb3"] = sb3_cfg
         path = tmp_path / f"{name}.yaml"
@@ -274,7 +274,7 @@ def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_pa
         return path
 
     # SAC defaults + case/whitespace normalization; batch_size is independent of num_envs * n_steps (7 * 24 = 168).
-    sac_default_path = write_recipe("sac_default", {"algorithm": " sac "})
+    sac_default_path = write_config("sac_default", {"algorithm": " sac "})
     sac_cfg = build_sb3_train_config(
         sac_default_path,
         experiment_name="reach-sac",
@@ -313,7 +313,7 @@ def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_pa
     }
 
     # Custom SAC overrides
-    sac_custom_path = write_recipe(
+    sac_custom_path = write_config(
         "sac_custom",
         {
             "algorithm": "SAC",
@@ -342,7 +342,7 @@ def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_pa
     assert custom_cfg["policy_kwargs"]["net_arch"] == [128, 128]
 
     # Episodic train_freq allowed for num_envs=1, rejected for num_envs>1.
-    ep_freq_path = write_recipe("sac_ep", {"algorithm": "SAC", "sac": {"train_freq": [1, "episode"]}})
+    ep_freq_path = write_config("sac_ep", {"algorithm": "SAC", "sac": {"train_freq": [1, "episode"]}})
     ep_cfg = build_sb3_train_config(ep_freq_path, experiment_name="ep", max_iterations=1, num_envs=1)
     assert ep_cfg["sac"]["train_freq"] == [1, "episode"]
     with pytest.raises(ValueError, match="num_envs == 1"):
@@ -350,18 +350,18 @@ def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_pa
 
     # Unsupported / unimplemented algorithms fail closed.
     for bad_algo in ("TD3", "A2C", "DDPG", "DQN", " "):
-        bad_path = write_recipe(f"algo_{bad_algo.strip() or 'blank'}", {"algorithm": bad_algo})
+        bad_path = write_config(f"algo_{bad_algo.strip() or 'blank'}", {"algorithm": bad_algo})
         with pytest.raises(ValueError, match="SB3 algorithm"):
             build_sb3_train_config(bad_path, experiment_name="x", max_iterations=1, num_envs=2)
 
     # Cross-algorithm, unknown, and invalid SAC fields fail closed.
     invalid_cases: list[tuple[dict[str, Any], str]] = [
-        ({"unknown_field": 1}, "unsupported recipe train.sb3 fields"),
-        ({"sac": {"buffer_size": 1000}}, "unsupported recipe train.sb3 fields for PPO"),
-        ({"algorithm": "SAC", "ppo": {"clip_range": 0.2}}, "unsupported recipe train.sb3 fields for SAC"),
-        ({"algorithm": "SAC", "sac": {"unknown_sac_key": 1}}, "unsupported recipe train.sb3.sac fields"),
-        ({"ppo": {"unknown_ppo_key": 1}}, "unsupported recipe train.sb3.ppo fields"),
-        ({"vec_normalize": {"unknown_norm": True}}, "unsupported recipe train.sb3.vec_normalize fields"),
+        ({"unknown_field": 1}, "unsupported train_config train.sb3 fields"),
+        ({"sac": {"buffer_size": 1000}}, "unsupported train_config train.sb3 fields for PPO"),
+        ({"algorithm": "SAC", "ppo": {"clip_range": 0.2}}, "unsupported train_config train.sb3 fields for SAC"),
+        ({"algorithm": "SAC", "sac": {"unknown_sac_key": 1}}, "unsupported train_config train.sb3.sac fields"),
+        ({"ppo": {"unknown_ppo_key": 1}}, "unsupported train_config train.sb3.ppo fields"),
+        ({"vec_normalize": {"unknown_norm": True}}, "unsupported train_config train.sb3.vec_normalize fields"),
         ({"algorithm": "SAC", "sac": {"net_arch": {"pi": [64], "vf": [64]}}}, "pi.*qf"),
         ({"algorithm": "SAC", "sac": {"ent_coef": "auto_bad"}}, "ent_coef"),
         ({"algorithm": "SAC", "sac": {"ent_coef": "auto_0"}}, "ent_coef"),
@@ -371,6 +371,6 @@ def test_build_sb3_train_config_sac_resolution_and_fail_closed_validation(tmp_pa
         ({"algorithm": "SAC", "sac": {"sde_sample_freq": 0}}, "sde_sample_freq"),
     ]
     for idx, (sb3_cfg, pattern) in enumerate(invalid_cases):
-        bad_path = write_recipe(f"invalid_{idx}", sb3_cfg)
+        bad_path = write_config(f"invalid_{idx}", sb3_cfg)
         with pytest.raises(ValueError, match=pattern):
             build_sb3_train_config(bad_path, experiment_name="x", max_iterations=1, num_envs=2)

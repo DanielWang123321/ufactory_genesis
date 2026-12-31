@@ -1,4 +1,4 @@
-"""Shared runner metrics and saved artifact behavior for both RL tasks."""
+"""Shared runner metrics and saved checkpoint behavior for both RL tasks."""
 
 import json
 from types import SimpleNamespace
@@ -8,8 +8,8 @@ import pytest
 torch = pytest.importorskip("torch")
 pytest.importorskip("rsl_rl")
 
-from ufactory.training import load_training_config, validate_checkpoint_artifacts, write_training_config
-from ufactory.training.runner import ArtifactOnPolicyRunner, OnPolicyRunner
+from ufactory.training import load_run_config, validate_checkpoint, write_run_config
+from ufactory.training.runner import CheckpointOnPolicyRunner, OnPolicyRunner
 
 
 @pytest.mark.parametrize(
@@ -33,10 +33,10 @@ def test_shared_runner_logs_completed_episodes_and_saves_action_mode(
     )
     monkeypatch.setattr(OnPolicyRunner, "__init__", lambda self: setattr(self, "logger", logger))
     monkeypatch.setattr(OnPolicyRunner, "save", lambda self, path, infos: torch.save({"infos": infos}, path))
-    runner = ArtifactOnPolicyRunner(action_mode=action_mode)
+    runner = CheckpointOnPolicyRunner(action_mode=action_mode)
     runner.checkpoint_env = SimpleNamespace(training_state_dict=lambda: {"counter": torch.tensor([7])})
     config_path = tmp_path / "config.yaml"
-    write_training_config(
+    write_run_config(
         config_path,
         task=task,
         robot_key="xarm6_1305",
@@ -50,7 +50,7 @@ def test_shared_runner_logs_completed_episodes_and_saves_action_mode(
         robot={},
         train={},
     )
-    runner.checkpoint_training_config = load_training_config(config_path)
+    runner.checkpoint_training_config = load_run_config(config_path)
     metrics = dict(
         it=4,
         collect_time=0.1,
@@ -87,7 +87,7 @@ def test_shared_runner_logs_completed_episodes_and_saves_action_mode(
     saved = torch.load(checkpoint, weights_only=True)
     assert saved["infos"]["validation"] == "passed"
     assert saved["infos"]["ufactory_env_state"]["counter"].tolist() == [7]
-    _, meta = validate_checkpoint_artifacts(checkpoint, config_path)
+    _, meta = validate_checkpoint(checkpoint, config_path)
     assert meta.action_mode == action_mode
 
 
@@ -116,7 +116,7 @@ def test_runner_iteration_alignment_for_resume_chunks_and_initial_none(tmp_path,
     monkeypatch.setattr(OnPolicyRunner, "learn", fake_learn)
 
     # 1) Segmented training (2 + 1) -> [0, 1, 2]
-    runner = ArtifactOnPolicyRunner(action_mode="test_mode")
+    runner = CheckpointOnPolicyRunner(action_mode="test_mode")
     assert runner.last_completed_iteration == 0
     runner.learn_segment(2)
     runner.learn_segment(1)
@@ -127,7 +127,7 @@ def test_runner_iteration_alignment_for_resume_chunks_and_initial_none(tmp_path,
     ran_iters.clear()
     env_restored: list[dict] = []
     fake_env = SimpleNamespace(load_training_state_dict=lambda s: env_restored.append(s))
-    resumed = ArtifactOnPolicyRunner(action_mode="test_mode")
+    resumed = CheckpointOnPolicyRunner(action_mode="test_mode")
     resumed.restore_training_state({"iter": 1, "infos": {"ufactory_env_state": {"step": 5}}}, env=fake_env)
     resumed.learn_segment(1)
     assert ran_iters == [2]
@@ -135,7 +135,7 @@ def test_runner_iteration_alignment_for_resume_chunks_and_initial_none(tmp_path,
 
     # 3) Resume from initial-eval checkpoint with iter=None -> starts cleanly at [0, 1]
     ran_iters.clear()
-    from_init = ArtifactOnPolicyRunner(action_mode="test_mode")
+    from_init = CheckpointOnPolicyRunner(action_mode="test_mode")
     from_init.restore_training_state({"iter": None, "infos": {}})
     from_init.learn_segment(2)
     assert ran_iters == [0, 1]
@@ -174,27 +174,27 @@ def test_runner_initial_eval_save_preserves_completed_iteration_on_reload(tmp_pa
     monkeypatch.setattr(OnPolicyRunner, "learn", fake_learn)
 
     # Case A: fresh runner -> save before training -> reload -> first trained iteration must be 0.
-    fresh = ArtifactOnPolicyRunner(action_mode="test_mode")
+    fresh = CheckpointOnPolicyRunner(action_mode="test_mode")
     p_fresh = tmp_path / "fresh_init.pt"
     fresh.save(str(p_fresh))
     saved_fresh = torch.load(p_fresh, weights_only=True)
     assert saved_fresh["iter"] is None
 
-    reloaded_fresh = ArtifactOnPolicyRunner(action_mode="test_mode")
+    reloaded_fresh = CheckpointOnPolicyRunner(action_mode="test_mode")
     reloaded_fresh.restore_training_state(saved_fresh)
     reloaded_fresh.learn_segment(2)
     assert ran_iters == [0, 1]
 
     # Case B: resume from completed iter 12 -> initial-eval save before training -> reload -> next iter must be 13.
     ran_iters.clear()
-    resumed = ArtifactOnPolicyRunner(action_mode="test_mode")
+    resumed = CheckpointOnPolicyRunner(action_mode="test_mode")
     resumed.restore_training_state({"iter": 12, "infos": {}})
     p_resumed = tmp_path / "resumed_init.pt"
     resumed.save(str(p_resumed))
     saved_resumed = torch.load(p_resumed, weights_only=True)
     assert saved_resumed["iter"] == 12
 
-    reloaded = ArtifactOnPolicyRunner(action_mode="test_mode")
+    reloaded = CheckpointOnPolicyRunner(action_mode="test_mode")
     reloaded.restore_training_state(saved_resumed)
     reloaded.learn_segment(2)
     assert ran_iters == [13, 14]

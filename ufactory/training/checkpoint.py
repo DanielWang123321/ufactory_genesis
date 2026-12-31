@@ -20,7 +20,7 @@ from ufactory.robots.registry import get_robot_model
 from ufactory.training.env_protocol import SUPPORTED_FRAMEWORKS, normalize_framework_name
 
 
-class ArtifactError(ValueError):
+class CheckpointError(ValueError):
     pass
 
 
@@ -36,7 +36,7 @@ def _plain(value: Any) -> Any:
             pass
     if value is None or isinstance(value, str | int | float | bool):
         return value
-    raise ArtifactError(f"training configuration contains unsupported type: {type(value).__name__}")
+    raise CheckpointError(f"training configuration contains unsupported type: {type(value).__name__}")
 
 
 def _finite(value: Any, path: str = "config") -> None:
@@ -47,7 +47,7 @@ def _finite(value: Any, path: str = "config") -> None:
         for index, item in enumerate(value):
             _finite(item, f"{path}[{index}]")
     elif isinstance(value, float) and not math.isfinite(value):
-        raise ArtifactError(f"{path} must be finite")
+        raise CheckpointError(f"{path} must be finite")
 
 
 def extract_env_params(
@@ -96,7 +96,7 @@ def write_run_metadata(
     for source_path in source_paths:
         source = Path(source_path).resolve()
         if not source.is_file():
-            raise ArtifactError(f"run metadata source does not exist: {source}")
+            raise CheckpointError(f"run metadata source does not exist: {source}")
         resolved_sources.append(str(source))
 
     package_versions: dict[str, str | None] = {}
@@ -153,7 +153,7 @@ def write_run_metadata(
     return target
 
 
-def write_training_config(
+def write_run_config(
     path: str | Path,
     *,
     task: str,
@@ -178,25 +178,25 @@ def write_training_config(
     return target
 
 
-def load_training_config(path: str | Path) -> dict[str, Any]:
+def load_run_config(path: str | Path) -> dict[str, Any]:
     source = Path(path)
     try:
         data = yaml.safe_load(source.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
-        raise ArtifactError(f"cannot read training config {source}: {exc}") from exc
+        raise CheckpointError(f"cannot read training config {source}: {exc}") from exc
     required = {"format_version", "task", "robot_key", "env", "reward", "robot", "train"}
     if isinstance(data, dict):
         data.pop("config_sha256", None)
         if "schema_version" in data and "format_version" not in data:
             data["format_version"] = data.pop("schema_version")
     if not isinstance(data, dict) or set(data) != required:
-        raise ArtifactError(f"training config fields must be exactly {sorted(required)}")
+        raise CheckpointError(f"training config fields must be exactly {sorted(required)}")
     if data["format_version"] != 1:
-        raise ArtifactError("unsupported training config format version")
+        raise CheckpointError("unsupported training config format version")
     _finite(data)
     for section in ("env", "reward", "robot", "train"):
         if not isinstance(data[section], dict):
-            raise ArtifactError(f"training config {section} must be a mapping")
+            raise CheckpointError(f"training config {section} must be a mapping")
     return data
 
 
@@ -266,18 +266,18 @@ def _resolve_robot_dof(training_config: Mapping[str, Any]) -> int:
     explicit_dof: int | None = None
     if raw_dof is not None:
         if isinstance(raw_dof, bool) or not isinstance(raw_dof, int) or raw_dof < 1:
-            raise ArtifactError(f"training config robot.dof must be a positive integer, got {raw_dof!r}")
+            raise CheckpointError(f"training config robot.dof must be a positive integer, got {raw_dof!r}")
         explicit_dof = int(raw_dof)
     joints_dof: int | None = None
     if raw_joints is not None:
         if not isinstance(raw_joints, list | tuple) or not all(
             isinstance(name, str) and name.strip() for name in raw_joints
         ):
-            raise ArtifactError("training config robot.joint_names must be a sequence of non-empty strings")
+            raise CheckpointError("training config robot.joint_names must be a sequence of non-empty strings")
         if len(raw_joints) > 0:
             joints_dof = len(raw_joints)
     if explicit_dof is not None and joints_dof is not None and explicit_dof != joints_dof:
-        raise ArtifactError(
+        raise CheckpointError(
             f"training config robot.dof ({explicit_dof}) does not match len(robot.joint_names) ({joints_dof})"
         )
     if explicit_dof is not None:
@@ -290,7 +290,7 @@ def _resolve_robot_dof(training_config: Mapping[str, Any]) -> int:
             return int(get_robot_model(robot_key).dof)
         except KeyError:
             pass
-    raise ArtifactError(
+    raise CheckpointError(
         "cannot determine robot physical dof: provide robot.dof, non-empty robot.joint_names, or a known robot_key"
     )
 
@@ -307,15 +307,15 @@ def write_checkpoint_meta(
 ) -> Path:
     checkpoint = Path(checkpoint_path)
     if not checkpoint.is_file():
-        raise ArtifactError(f"checkpoint does not exist: {checkpoint}")
+        raise CheckpointError(f"checkpoint does not exist: {checkpoint}")
     selected_framework = normalize_framework_name(framework)
     vec_norm_file: str | None = None
     if vec_normalize_path is not None:
         vec_norm = Path(vec_normalize_path)
         if not vec_norm.is_file():
-            raise ArtifactError(f"VecNormalize statistics file does not exist: {vec_norm}")
+            raise CheckpointError(f"VecNormalize statistics file does not exist: {vec_norm}")
         if vec_norm.parent.resolve() != checkpoint.parent.resolve():
-            raise ArtifactError("VecNormalize statistics file must reside beside the checkpoint")
+            raise CheckpointError("VecNormalize statistics file must reside beside the checkpoint")
         vec_norm_file = vec_norm.name
 
     env = training_config["env"]
@@ -378,7 +378,7 @@ def load_checkpoint_meta(path: str | Path) -> CheckpointMeta:
     try:
         data = json.loads(source.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ArtifactError(f"cannot read checkpoint metadata {source}: {exc}") from exc
+        raise CheckpointError(f"cannot read checkpoint metadata {source}: {exc}") from exc
     allowed = _REQUIRED_META_FIELDS | _OPTIONAL_META_FIELDS
     if isinstance(data, dict):
         data = {key: value for key, value in data.items() if key not in _LEGACY_META_HASH_FIELDS}
@@ -387,16 +387,16 @@ def load_checkpoint_meta(path: str | Path) -> CheckpointMeta:
         if "executor_action_contract" in data and "action_mode" not in data:
             data["action_mode"] = data.pop("executor_action_contract")
     if not isinstance(data, dict) or not _REQUIRED_META_FIELDS.issubset(data) or not set(data).issubset(allowed):
-        raise ArtifactError(
+        raise CheckpointError(
             f"checkpoint metadata missing required or containing unknown fields: {sorted(data) if isinstance(data, dict) else type(data).__name__}"
         )
     meta = CheckpointMeta(**data)
     if meta.format_version != 1:
-        raise ArtifactError("invalid checkpoint metadata format version")
+        raise CheckpointError("invalid checkpoint metadata format version")
     if meta.framework not in SUPPORTED_FRAMEWORKS:
-        raise ArtifactError(f"unsupported framework in checkpoint metadata: {meta.framework!r}")
+        raise CheckpointError(f"unsupported framework in checkpoint metadata: {meta.framework!r}")
     if meta.vec_normalize_file is not None and Path(meta.vec_normalize_file).name != meta.vec_normalize_file:
-        raise ArtifactError("invalid VecNormalize metadata reference")
+        raise CheckpointError("invalid VecNormalize metadata reference")
     return meta
 
 
@@ -426,10 +426,10 @@ def detect_checkpoint_framework(
         return "sb3"
     if suffix == ".pt":
         return "rsl_rl"
-    raise ArtifactError(f"cannot determine RL framework for checkpoint {checkpoint}")
+    raise CheckpointError(f"cannot determine RL framework for checkpoint {checkpoint}")
 
 
-def validate_checkpoint_artifacts(
+def validate_checkpoint(
     checkpoint_path: str | Path,
     config_path: str | Path,
     meta_path: str | Path | None = None,
@@ -444,8 +444,8 @@ def validate_checkpoint_artifacts(
 ) -> tuple[dict[str, Any], CheckpointMeta]:
     checkpoint = Path(checkpoint_path)
     if not checkpoint.is_file():
-        raise ArtifactError(f"checkpoint does not exist: {checkpoint}")
-    config = load_training_config(config_path)
+        raise CheckpointError(f"checkpoint does not exist: {checkpoint}")
+    config = load_run_config(config_path)
     path = Path(meta_path) if meta_path else checkpoint.with_suffix(".checkpoint_meta.json")
     meta = load_checkpoint_meta(path)
     failures: list[str] = []
@@ -465,7 +465,7 @@ def validate_checkpoint_artifacts(
         failures.append("robot")
     env = config["env"]
     if failures:
-        raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
+        raise CheckpointError(f"checkpoint mismatch: {', '.join(failures)}")
     if task_validator is not None:
         task_validator(config, meta)
     if expected_env is not None:
@@ -481,7 +481,7 @@ def validate_checkpoint_artifacts(
     if meta.dof != expected_dof:
         failures.append("robot dof")
     if failures:
-        raise ArtifactError(f"checkpoint artifact mismatch: {', '.join(failures)}")
+        raise CheckpointError(f"checkpoint mismatch: {', '.join(failures)}")
     return config, meta
 
 
@@ -505,7 +505,7 @@ def validate_and_load_rsl_checkpoint(
     PyTorch to deserialize a mismatched checkpoint.
     """
 
-    config, meta = validate_checkpoint_artifacts(
+    config, meta = validate_checkpoint(
         checkpoint_path,
         config_path,
         meta_path,
@@ -528,9 +528,9 @@ def validate_and_load_rsl_checkpoint(
         weights_only=True,
     )
     if not isinstance(checkpoint, dict):
-        raise ArtifactError("RSL-RL checkpoint payload must be a mapping")
+        raise CheckpointError("RSL-RL checkpoint data must be a mapping")
     required = {"actor_state_dict", "critic_state_dict"}
     missing = sorted(required - set(checkpoint))
     if missing:
-        raise ArtifactError(f"RSL-RL checkpoint is missing fields: {missing}")
+        raise CheckpointError(f"RSL-RL checkpoint is missing fields: {missing}")
     return checkpoint, config, meta
