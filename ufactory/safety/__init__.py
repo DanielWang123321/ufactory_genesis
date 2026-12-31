@@ -39,7 +39,7 @@ from ufactory.safety.sdk_sim import (
 )
 
 if TYPE_CHECKING:
-    from ufactory.safety.checker import SafetyChecker, ShadowTimeline
+    from ufactory.safety.checker import PlannedTrajectory, SafetyChecker
 
 
 def __getattr__(name: str) -> Any:
@@ -47,10 +47,10 @@ def __getattr__(name: str) -> Any:
         from ufactory.safety.checker import SafetyChecker
 
         return SafetyChecker
-    if name == "ShadowTimeline":
-        from ufactory.safety.checker import ShadowTimeline
+    if name == "PlannedTrajectory":
+        from ufactory.safety.checker import PlannedTrajectory
 
-        return ShadowTimeline
+        return PlannedTrajectory
     raise AttributeError(name)
 
 
@@ -68,13 +68,13 @@ __all__ = [
     "JacobianKinematicsBackend",
     "KinematicsBackend",
     "MarginCollisionBackend",
+    "PlannedTrajectory",
     "SafetyCheckItem",
     "SafetyChecker",
     "SafetyFailure",
     "SafetyFailureKind",
     "SafetyLimits",
     "SdkSimReport",
-    "ShadowTimeline",
     "SystemClock",
     "TrajectoryCheckReport",
     "check_blended_corner_clearance",

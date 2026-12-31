@@ -144,7 +144,7 @@ def test_scene_home_pose_matches_program_start_and_first_segment_accel(shared_ct
         collision=collision,
         urdf_path=ctx.robot_urdf_path,
     )
-    timeline, failures = gate._build_timeline(program)
+    timeline, failures = gate._sample_trajectory(program)
     assert timeline is not None and not failures, failures
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2

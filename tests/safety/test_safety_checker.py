@@ -283,7 +283,7 @@ def test_g2_trajectory_check_timeline_uses_geometric_joint_angles():
     path.segments.extend(
         Segment("gripper", 0.02, 1.0, 1.0, "grip", gap_start=gap, gap_end=gap, samples_count=1) for gap in gaps
     )
-    timeline, failures = gate()._build_timeline(path)
+    timeline, failures = gate()._sample_trajectory(path)
     assert not failures
     assert timeline is not None
     assert timeline.gripper_drive[-len(gaps) :].tolist() == pytest.approx(
@@ -329,13 +329,14 @@ def test_prepare_real_rejects_empty_serial_and_cartesian_without_current_sdk_rep
     with pytest.raises(ValueError, match="requires a passing"):
         checker.prepare_real(joint_program, cart_report, expected_serial_number="XI130506XXXXXX")
 
-    shadow, stages = checker.shadow_joint_stream(joint_program)
+    traj = checker.planned_trajectory(joint_program)
+    planned, stages = traj.q_rad, traj.stages
     cfg = load_robot_config("xarm6")
     sdk_report = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
-        firmware_joint_stream_rad=shadow.copy(),
+        planned_joint_stream_rad=planned,
+        firmware_joint_stream_rad=planned.copy(),
         stages=stages,
         limits=cfg.safety,
         kinematics=Kin(),
@@ -373,12 +374,12 @@ def test_prepare_real_rejects_empty_serial_and_cartesian_without_current_sdk_rep
 
 def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
     cfg = load_robot_config("xarm6")
-    shadow = np.zeros((2, 6))
+    planned = np.zeros((2, 6))
     sdk_report = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
-        firmware_joint_stream_rad=shadow.copy(),
+        planned_joint_stream_rad=planned,
+        firmware_joint_stream_rad=planned.copy(),
         stages=("a", "b"),
         limits=cfg.safety,
         kinematics=Kin(),
@@ -389,7 +390,7 @@ def test_sdk_simulation_success_failures_and_strict_loader(tmp_path):
     bad = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI",
-        shadow_joint_stream_rad=shadow,
+        planned_joint_stream_rad=planned,
         firmware_joint_stream_rad=np.ones((2, 6)),
         stages=("a", "b"),
         limits=cfg.safety,
@@ -447,7 +448,7 @@ def _stationary_seed_program(q0):
 def test_stationary_seed_projection_is_bounded(offset_rad, projected):
     q0 = np.full(6, 0.1)
     solved = q0 + offset_rad
-    timeline, failures = gate(kin=Kin(inverse=solved))._build_timeline(_stationary_seed_program(q0))
+    timeline, failures = gate(kin=Kin(inverse=solved))._sample_trajectory(_stationary_seed_program(q0))
 
     assert not failures
     expected_start = solved if projected else q0
@@ -641,13 +642,13 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     import math
 
     cfg = load_robot_config("xarm6")
-    shadow = np.zeros((2, 6))
+    planned = np.zeros((2, 6))
 
-    # Mismatched dimensions (1D shadow, mismatched firmware shape, mismatched stage length)
+    # Mismatched dimensions (1D planned, mismatched firmware shape, mismatched stage length)
     ev_1d = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=np.zeros(6),
+        planned_joint_stream_rad=np.zeros(6),
         firmware_joint_stream_rad=np.zeros(6),
         stages=("a",),
         limits=cfg.safety,
@@ -660,8 +661,8 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_stage_mismatch = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
-        firmware_joint_stream_rad=shadow.copy(),
+        planned_joint_stream_rad=planned,
+        firmware_joint_stream_rad=planned.copy(),
         stages=("a",),
         limits=cfg.safety,
         kinematics=Kin(),
@@ -670,13 +671,13 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     assert not ev_stage_mismatch.passed
     assert any("identical dimensions" in f for f in ev_stage_mismatch.failures)
 
-    # Non-finite shadow/firmware
-    bad_fw = shadow.copy()
+    # Non-finite planned/firmware
+    bad_fw = planned.copy()
     bad_fw[0, 0] = np.nan
     ev_nan = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
+        planned_joint_stream_rad=planned,
         firmware_joint_stream_rad=bad_fw,
         stages=("a", "b"),
         limits=cfg.safety,
@@ -690,8 +691,8 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_lim = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
-        firmware_joint_stream_rad=shadow.copy(),
+        planned_joint_stream_rad=planned,
+        firmware_joint_stream_rad=planned.copy(),
         stages=("a", "b"),
         limits=cfg.safety,
         kinematics=Kin(),
@@ -710,8 +711,8 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_short = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
-        firmware_joint_stream_rad=shadow.copy(),
+        planned_joint_stream_rad=planned,
+        firmware_joint_stream_rad=planned.copy(),
         stages=("a", "b"),
         limits=cfg.safety,
         kinematics=ShortFk(),
@@ -728,8 +729,8 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
     ev_xyz = validate_sdk_simulation(
         robot_key=cfg.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=shadow,
-        firmware_joint_stream_rad=shadow.copy(),
+        planned_joint_stream_rad=planned,
+        firmware_joint_stream_rad=planned.copy(),
         stages=("a", "b"),
         limits=cfg.safety,
         kinematics=XyzOnlyFk(),
@@ -743,8 +744,8 @@ def test_sdk_simulation_validation_edge_cases_and_loader_errors(tmp_path):
         ev_ts = validate_sdk_simulation(
             robot_key=cfg.robot.key,
             serial_number="XI130506XXXXXX",
-            shadow_joint_stream_rad=shadow,
-            firmware_joint_stream_rad=shadow.copy(),
+            planned_joint_stream_rad=planned,
+            firmware_joint_stream_rad=planned.copy(),
             stages=("a", "b"),
             limits=cfg.safety,
             kinematics=Kin(),
@@ -812,7 +813,7 @@ def test_check_tracking_step_backend_unavailable_invalid_fk_and_include_collisio
     )
 
 
-def test_trajectory_check_segment_validation_fallback_collision_and_shadow_stream_errors():
+def test_trajectory_check_segment_validation_fallback_collision_and_planned_trajectory_errors():
     import math
 
     class RaisingSeg:
@@ -878,8 +879,8 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
     assert not empty_q_report.passed
     assert SafetyFailureKind.INVALID_INPUT in kinds(empty_q_report)
 
-    with pytest.raises(ValueError, match="cannot build shadow joint stream"):
-        gate().shadow_joint_stream(bad_samples_prog)
+    with pytest.raises(ValueError, match="cannot build planned trajectory"):
+        gate().planned_trajectory(bad_samples_prog)
 
     # Non-positive / infinite / NaN rate fails closed with INVALID_INPUT without crashing,
     # including un-sampled MoveJ/MoveL segments with displacement that resample on demand.
@@ -922,7 +923,7 @@ def test_trajectory_check_segment_validation_fallback_collision_and_shadow_strea
             assert SafetyFailureKind.INVALID_INPUT in kinds(bad_rate_report)
             assert any("rate must be finite and positive" in v.message for v in bad_rate_report.failures)
             with pytest.raises(ValueError, match="rate must be finite and positive"):
-                gate().shadow_joint_stream(bad_prog)
+                gate().planned_trajectory(bad_prog)
 
     # MoveJ+MoveL with kin=None and require_kinematics=False fails closed (no valid FK -> current_q stays None)
     cfg_no_kin = load_robot_config("xarm6")
@@ -1000,7 +1001,7 @@ def test_stationary_seed_projection_early_returns():
     # Non-stationary seed (q_end != q_start) must not project
     moving_seed = _stationary_seed_program(q0)
     moving_seed.segments[0] = replace(moving_seed.segments[0], q_end=q0 + 0.01)
-    timeline_moving, violations_moving = gate(kin=Kin(inverse=solved))._build_timeline(moving_seed)
+    timeline_moving, violations_moving = gate(kin=Kin(inverse=solved))._sample_trajectory(moving_seed)
     assert not violations_moving and timeline_moving is not None
     assert np.allclose(timeline_moving.q_rad[:3], q0, atol=0.0)
 
@@ -1033,7 +1034,7 @@ def test_stationary_seed_projection_early_returns():
         rate=50.0,
         robot_key="xarm6_1305",
     )
-    timeline_jj, violations_jj = gate(kin=Kin(inverse=solved))._build_timeline(two_movej)
+    timeline_jj, violations_jj = gate(kin=Kin(inverse=solved))._sample_trajectory(two_movej)
     assert not violations_jj and timeline_jj is not None
     assert np.allclose(timeline_jj.q_rad[:3], q0, atol=0.0)
 
@@ -1047,7 +1048,7 @@ def test_stationary_seed_projection_early_returns():
                 raise RuntimeError("projection failed")
             return np.asarray(seed, dtype=np.float64)
 
-    timeline_fail, violations_fail = gate(kin=FailFirstInverseKin())._build_timeline(_stationary_seed_program(q0))
+    timeline_fail, violations_fail = gate(kin=FailFirstInverseKin())._sample_trajectory(_stationary_seed_program(q0))
     assert not violations_fail and timeline_fail is not None
     assert np.allclose(timeline_fail.q_rad[:3], q0, atol=0.0)
 

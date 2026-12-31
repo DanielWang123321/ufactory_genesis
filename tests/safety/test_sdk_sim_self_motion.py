@@ -48,12 +48,12 @@ def _validate(
     allowed_collision=None,
 ):
     config = load_robot_config("xarm7" if dof == 7 else "xarm6")
-    shadow = np.zeros((3, dof))
-    firmware = shadow + np.asarray(firmware_offset, dtype=np.float64)
+    planned = np.zeros((3, dof))
+    firmware = planned + np.asarray(firmware_offset, dtype=np.float64)
     return validate_sdk_simulation(
         robot_key=config.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=shadow,
+        planned_joint_stream_rad=planned,
         firmware_joint_stream_rad=firmware,
         stages=("a", "b", "c"),
         limits=config.safety,
@@ -229,7 +229,7 @@ def test_validate_sdk_simulation_rejects_empty_streams():
     report = validate_sdk_simulation(
         robot_key=config.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=np.empty((0, 7)),
+        planned_joint_stream_rad=np.empty((0, 7)),
         firmware_joint_stream_rad=np.empty((0, 7)),
         stages=(),
         limits=config.safety,
@@ -359,7 +359,7 @@ def test_validate_sdk_simulation_isolates_reused_fk_buffer_and_rejects_invalid_l
     ev_one_sided = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=np.zeros((2, 6)),
+        planned_joint_stream_rad=np.zeros((2, 6)),
         firmware_joint_stream_rad=np.zeros((2, 6)),
         stages=("a", "b"),
         limits=config6.safety,
@@ -392,7 +392,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=np.zeros((3, 6)),
+        planned_joint_stream_rad=np.zeros((3, 6)),
         firmware_joint_stream_rad=np.zeros((3, 6)),
         stages=("approach", "grip", "release"),
         limits=config6.safety,
@@ -407,7 +407,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_bad_len = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=np.zeros((3, 6)),
+        planned_joint_stream_rad=np.zeros((3, 6)),
         firmware_joint_stream_rad=np.zeros((3, 6)),
         stages=("a", "b", "c"),
         limits=config6.safety,
@@ -416,12 +416,12 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
         gripper_drives=[0.05, 0.66],
     )
     assert not ev_bad_len.passed
-    assert any("gripper_drives timeline" in f for f in ev_bad_len.failures)
+    assert any("gripper_drives must match planned stream length" in f for f in ev_bad_len.failures)
 
     ev_nan_drive = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=np.zeros((2, 6)),
+        planned_joint_stream_rad=np.zeros((2, 6)),
         firmware_joint_stream_rad=np.zeros((2, 6)),
         stages=("a", "b"),
         limits=config6.safety,
@@ -443,7 +443,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_zero_dof = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XS130502XXXXXX",
-        shadow_joint_stream_rad=np.zeros((2, 6)),
+        planned_joint_stream_rad=np.zeros((2, 6)),
         firmware_joint_stream_rad=np.zeros((2, 6)),
         stages=("a", "b"),
         limits=config6.safety,
@@ -480,7 +480,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
         collision=collision,
         urdf_path=urdf,
     )
-    tl = gate.shadow_timeline(prog)
+    tl = gate.planned_trajectory(prog)
     assert tl.has_actuated_gripper is True
     grip_idx = max(i for i, stage in enumerate(tl.stages) if stage == "grip")
     q_grip = tl.q_rad[grip_idx : grip_idx + 1]
@@ -493,7 +493,7 @@ def test_validate_sdk_simulation_forwards_gripper_drives_and_matches_trajectory_
     ev_mujoco = validate_sdk_simulation(
         robot_key=config6.robot.key,
         serial_number="XI130506XXXXXX",
-        shadow_joint_stream_rad=q_grip,
+        planned_joint_stream_rad=q_grip,
         firmware_joint_stream_rad=q_grip,
         stages=("grip",),
         limits=config6.safety,

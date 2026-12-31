@@ -18,8 +18,8 @@ class SafetyLimits:
     min_collision_distance_m: float = 0.005
     max_ik_jump_rad: float = 0.35
     max_orientation_step_rad: float = 0.20
-    max_shadow_joint_error_rad: float = 0.05
-    max_shadow_ee_error_m: float = 0.005
+    max_tracking_joint_error_rad: float = 0.05
+    max_tracking_ee_error_m: float = 0.005
     minor_lateness_ratio: float = 0.25
     minor_lateness_limit_per_s: int = 3
     feedback_stale_periods: float = 2.0
@@ -35,8 +35,8 @@ class SafetyLimits:
             "min_collision_distance_m": self.min_collision_distance_m,
             "max_ik_jump_rad": self.max_ik_jump_rad,
             "max_orientation_step_rad": self.max_orientation_step_rad,
-            "max_shadow_joint_error_rad": self.max_shadow_joint_error_rad,
-            "max_shadow_ee_error_m": self.max_shadow_ee_error_m,
+            "max_tracking_joint_error_rad": self.max_tracking_joint_error_rad,
+            "max_tracking_ee_error_m": self.max_tracking_ee_error_m,
             "minor_lateness_ratio": self.minor_lateness_ratio,
             "feedback_stale_periods": self.feedback_stale_periods,
             **{f"workspace_lower_m[{i}]": value for i, value in enumerate(self.workspace_lower_m)},

@@ -79,7 +79,7 @@ def test_genesis_ik_quaternion_is_converted_from_shared_xyzw():
     np.testing.assert_allclose(quaternion_wxyz.numpy(), [[0.0, 1.0, 0.0, 0.0]], atol=1e-12)
 
 
-def test_uf850_gripper_down_shadow_stays_below_joint_acceleration_limit():
+def test_uf850_gripper_down_planned_trajectory_stays_below_joint_acceleration_limit():
     from ufactory.cli.pick_place import _build_program, _resolve_model_urdf
     from ufactory.trajectory.trajectory_check import create_safety_checker
 
@@ -92,8 +92,8 @@ def test_uf850_gripper_down_shadow_stays_below_joint_acceleration_limit():
         collision=None,
         urdf_path=urdf,
     )
-    shadow, _stages = gate.shadow_joint_stream(program)
-    velocity = np.diff(shadow, axis=0) * program.rate
+    planned = gate.planned_trajectory(program).q_rad
+    velocity = np.diff(planned, axis=0) * program.rate
     acceleration = np.diff(velocity, axis=0) * program.rate
     assert float(np.max(np.abs(acceleration), initial=0.0)) <= config.motion.joint_acceleration_rad_s2
 

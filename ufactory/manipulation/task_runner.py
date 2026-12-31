@@ -460,24 +460,13 @@ def run_manipulation_task(
             tcp_offset=tcp_offset,
         )
 
-        shadow: Any = None
-        stages: Any = None
-        shadow_drives: Any = None
-
-        def _extract_shadow(target_program: Any) -> tuple[FloatArray, tuple[str, ...], FloatArray | None]:
-            shadow_tl_fn = getattr(checker, "shadow_timeline", None)
-            if callable(shadow_tl_fn):
-                tl = shadow_tl_fn(target_program)
-                drives = tl.gripper_drive if bool(getattr(tl, "has_actuated_gripper", False)) else None
-                return tl.q_rad, tl.stages, drives
-            q_stream, stgs = checker.shadow_joint_stream(target_program)
-            return q_stream, stgs, None
+        planned_traj: Any = None
 
         preposition_plan: PrepositionPlan | None = None
         preposition_check: Any = None
         if options.mode == "sdk-sim":
-            shadow, stages, shadow_drives = _extract_shadow(program)
-            start_q: FloatArray = shadow[0].copy()
+            planned_traj = checker.planned_trajectory(program)
+            start_q: FloatArray = planned_traj.q_rad[0].copy()
         else:
             home_xyz = np.asarray(callbacks.home_xyz_m(config), dtype=np.float64)
             preposition_plan = plan_preposition_program(
@@ -492,8 +481,8 @@ def run_manipulation_task(
             if preposition_plan.program is not None:
                 preposition_check = checker.check_trajectory(preposition_plan.program, executor=options.executor)
                 if preposition_check.passed and options.executor == "servo_cartesian":
-                    prep_shadow, _ = checker.shadow_joint_stream(preposition_plan.program)
-                    start_q = prep_shadow[-1].copy()
+                    prep_traj = checker.planned_trajectory(preposition_plan.program)
+                    start_q = prep_traj.q_rad[-1].copy()
                 else:
                     start_q = np.asarray(preposition_plan.expected_start_q, dtype=np.float64).copy()
             else:
@@ -533,8 +522,9 @@ def run_manipulation_task(
 
         sdk_report: Any = None
         if options.executor == "servo_cartesian" or options.mode == "sdk-sim":
-            if shadow is None or stages is None:
-                shadow, stages, shadow_drives = _extract_shadow(program)
+            if planned_traj is None:
+                planned_traj = checker.planned_trajectory(program)
+            planned_drives = planned_traj.gripper_drive if planned_traj.has_actuated_gripper else None
             firmware = sdk_sim_feedback(
                 arm,
                 program,
@@ -546,16 +536,16 @@ def run_manipulation_task(
             sdk_report = validate_sdk_simulation(
                 robot_key=config.robot.key,
                 serial_number=serial,
-                shadow_joint_stream_rad=shadow,
+                planned_joint_stream_rad=planned_traj.q_rad,
                 firmware_joint_stream_rad=firmware,
-                stages=stages,
+                stages=planned_traj.stages,
                 limits=config.safety,
                 kinematics=kinematics,
                 collision=collision,
                 allowed_collision=checker.collision_allowed,
                 joint_lower_rad=checker.joint_lower_rad,
                 joint_upper_rad=checker.joint_upper_rad,
-                gripper_drives=shadow_drives,
+                gripper_drives=planned_drives,
             )
             sdk_path = Path(
                 sdk_report_path(

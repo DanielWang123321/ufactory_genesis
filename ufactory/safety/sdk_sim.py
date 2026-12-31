@@ -45,7 +45,7 @@ def validate_sdk_simulation(
     *,
     robot_key: str,
     serial_number: str,
-    shadow_joint_stream_rad: FloatArray,
+    planned_joint_stream_rad: FloatArray,
     firmware_joint_stream_rad: FloatArray,
     stages: tuple[str, ...],
     limits: SafetyLimits,
@@ -57,10 +57,10 @@ def validate_sdk_simulation(
     gripper_drives: Sequence[float | None] | FloatArray | None = None,
     created_at_unix_s: float | None = None,
 ) -> SdkSimReport:
-    """Compare host shadow and firmware feedback and recheck every sample.
+    """Compare host planned trajectory and firmware feedback and recheck every sample.
 
     Both streams must reach the same end-effector pose: position within
-    ``max_shadow_ee_error_m``, rotation within ``max_shadow_joint_error_rad``.
+    ``max_tracking_ee_error_m``, rotation within ``max_tracking_joint_error_rad``.
     A non-redundant arm must also match joint by joint. A redundant arm (more
     joints than the 6-DoF pose) may differ by self-motion, e.g. the xArm7
     elbow angle, so its joints are not compared; the firmware stream is then
@@ -68,18 +68,18 @@ def validate_sdk_simulation(
     required, as well as by the collision checks every sample gets.
     """
 
-    shadow = np.asarray(shadow_joint_stream_rad, dtype=np.float64)
+    planned = np.asarray(planned_joint_stream_rad, dtype=np.float64)
     firmware = np.asarray(firmware_joint_stream_rad, dtype=np.float64)
     failures: list[str] = []
-    if shadow.ndim != 2 or shadow.shape[0] < 1 or firmware.shape != shadow.shape or len(stages) != len(shadow):
-        failures.append("shadow, firmware, and stage timelines must have identical dimensions")
-    if not np.all(np.isfinite(shadow)) or not np.all(np.isfinite(firmware)):
+    if planned.ndim != 2 or planned.shape[0] < 1 or firmware.shape != planned.shape or len(stages) != len(planned):
+        failures.append("planned, firmware, and stage trajectories must have identical dimensions")
+    if not np.all(np.isfinite(planned)) or not np.all(np.isfinite(firmware)):
         failures.append("SDK simulation streams contain NaN or infinity")
     resolved_drives: list[float | None] | None = None
     if gripper_drives is not None:
         raw_drives = list(gripper_drives)
-        if shadow.ndim != 2 or len(raw_drives) != len(shadow):
-            failures.append("gripper_drives timeline must match shadow stream length")
+        if planned.ndim != 2 or len(raw_drives) != len(planned):
+            failures.append("gripper_drives must match planned stream length")
         else:
             parsed_drives: list[float | None] = []
             for idx, item in enumerate(raw_drives):
@@ -93,24 +93,24 @@ def validate_sdk_simulation(
                     parsed_drives.append(val)
             else:
                 resolved_drives = parsed_drives
-    self_motion_allowed = shadow.ndim == 2 and shadow.shape[1] > TASK_SPACE_DOF
+    self_motion_allowed = planned.ndim == 2 and planned.shape[1] > TASK_SPACE_DOF
     max_joint_error = math.inf
     max_ee_error = math.inf
     max_ee_rotation_error = math.inf
     min_distance = math.inf
     if not failures:
-        max_joint_error = float(np.max(np.abs(firmware - shadow), initial=0.0))
-        if not self_motion_allowed and max_joint_error > limits.max_shadow_joint_error_rad:
+        max_joint_error = float(np.max(np.abs(firmware - planned), initial=0.0))
+        if not self_motion_allowed and max_joint_error > limits.max_tracking_joint_error_rad:
             failures.append(
-                f"firmware/shadow joint error {max_joint_error:.6g} rad exceeds "
-                f"{limits.max_shadow_joint_error_rad:.6g} rad"
+                f"firmware/planned joint error {max_joint_error:.6g} rad exceeds "
+                f"{limits.max_tracking_joint_error_rad:.6g} rad"
             )
         if (joint_lower_rad is None) != (joint_upper_rad is None):
             failures.append("joint_lower_rad and joint_upper_rad must both be provided")
         elif joint_lower_rad is not None and joint_upper_rad is not None:
             lower = np.asarray(joint_lower_rad, dtype=np.float64).reshape(-1) + limits.joint_limit_margin_rad
             upper = np.asarray(joint_upper_rad, dtype=np.float64).reshape(-1) - limits.joint_limit_margin_rad
-            if lower.shape != (shadow.shape[1],) or upper.shape != (shadow.shape[1],):
+            if lower.shape != (planned.shape[1],) or upper.shape != (planned.shape[1],):
                 failures.append("joint limits must have one value per joint")
             elif not np.all(np.isfinite(lower)) or not np.all(np.isfinite(upper)) or np.any(lower > upper):
                 failures.append("joint limits must be finite and satisfy lower <= upper after applying margin")
@@ -130,7 +130,7 @@ def validate_sdk_simulation(
         orientation_missing = False
         expected_pose_size: int | None = None
         distances: list[float] = []
-        for index, (host_q, firmware_q, stage) in enumerate(zip(shadow, firmware, stages, strict=True)):
+        for index, (host_q, firmware_q, stage) in enumerate(zip(planned, firmware, stages, strict=True)):
             fk_ok = True
             try:
                 host_pose = np.array(kinematics.forward(host_q), dtype=np.float64, copy=True).reshape(-1)
@@ -211,16 +211,16 @@ def validate_sdk_simulation(
                     )
         max_ee_error = max(ee_errors, default=math.inf)
         min_distance = min(distances, default=math.inf)
-        if ee_errors and (not math.isfinite(max_ee_error) or max_ee_error > limits.max_shadow_ee_error_m):
+        if ee_errors and (not math.isfinite(max_ee_error) or max_ee_error > limits.max_tracking_ee_error_m):
             failures.append(
-                f"firmware/shadow FK error {max_ee_error:.6g} m exceeds {limits.max_shadow_ee_error_m:.6g} m"
+                f"firmware/planned FK error {max_ee_error:.6g} m exceeds {limits.max_tracking_ee_error_m:.6g} m"
             )
         if rotation_errors:
             max_ee_rotation_error = max(rotation_errors)
-            if not math.isfinite(max_ee_rotation_error) or max_ee_rotation_error > limits.max_shadow_joint_error_rad:
+            if not math.isfinite(max_ee_rotation_error) or max_ee_rotation_error > limits.max_tracking_joint_error_rad:
                 failures.append(
-                    f"firmware/shadow FK rotation error {max_ee_rotation_error:.6g} rad exceeds "
-                    f"{limits.max_shadow_joint_error_rad:.6g} rad"
+                    f"firmware/planned FK rotation error {max_ee_rotation_error:.6g} rad exceeds "
+                    f"{limits.max_tracking_joint_error_rad:.6g} rad"
                 )
         if orientation_missing and self_motion_allowed:
             failures.append("FK must return xyz+quaternion to compare a redundant arm by end-effector pose")
@@ -233,7 +233,7 @@ def validate_sdk_simulation(
         robot_key=robot_key,
         serial_number=serial_number.strip(),
         created_at_unix_s=created_at,
-        samples=len(shadow) if shadow.ndim == 2 else 0,
+        samples=len(planned) if planned.ndim == 2 else 0,
         max_joint_error_rad=max_joint_error,
         max_ee_error_m=max_ee_error,
         max_ee_rotation_error_rad=max_ee_rotation_error,

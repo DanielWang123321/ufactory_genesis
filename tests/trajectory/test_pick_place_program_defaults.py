@@ -255,7 +255,7 @@ def test_home_pose_is_program_start_point_and_passes_trajectory_check(robot: str
         urdf_path=urdf,
     )
     program = _build_program(config, q_home=q_home)
-    timeline, failures = gate._build_timeline(program)
+    timeline, failures = gate._sample_trajectory(program)
     assert timeline is not None and not failures, failures
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
@@ -284,10 +284,10 @@ def test_lite6_cartesian_trajectory_check_preserves_gripper_down_orientation():
     report = gate.check_trajectory(program, executor="servo_cartesian")
     assert report.passed, [f"{v.type.value}:{v.stage}:{v.message}" for v in report.failures]
 
-    shadow, _stages = gate.shadow_joint_stream(program)
+    planned = gate.planned_trajectory(program).q_rad
     desired = np.asarray(GRIPPER_DOWN_QUAT_XYZW, dtype=np.float64)
     errors = []
-    for q_rad in shadow:
+    for q_rad in planned:
         quaternion = np.asarray(kinematics.forward(q_rad)[3:7], dtype=np.float64)
         quaternion /= np.linalg.norm(quaternion)
         errors.append(2.0 * np.arccos(np.clip(abs(float(np.dot(quaternion, desired))), 0.0, 1.0)))
@@ -320,7 +320,7 @@ def test_xarm7_stationary_seed_offset_stays_inside_cartesian_acceleration_limit(
         collision=None,
         urdf_path=urdf,
     )
-    timeline, failures = gate._build_timeline(program)
+    timeline, failures = gate._sample_trajectory(program)
     assert not failures
     stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
     limit = config.motion.cartesian_acceleration_m_s2
@@ -369,7 +369,7 @@ def test_genesis_scene_home_pose_matches_program_start_and_accel(robot: str, gri
             urdf_path=ctx.robot_urdf_path,
         )
         program = _build_program(config, q_home=q_home)
-        timeline, failures = gate._build_timeline(program)
+        timeline, failures = gate._sample_trajectory(program)
         assert timeline is not None and not failures, failures
         stats = compute_motion_statistics(timeline.q_rad, timeline.xyz_m, rate_hz=program.rate)
         limit = config.motion.cartesian_acceleration_m_s2

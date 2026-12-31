@@ -40,7 +40,7 @@ _STATIONARY_SEED_MAX_PROJECTION_RAD = 1e-3
 
 
 @dataclass(frozen=True)
-class ShadowTimeline:
+class PlannedTrajectory:
     """Host IK joint stream, stage labels, and planned gripper drive per sample."""
 
     q_rad: FloatArray
@@ -50,7 +50,7 @@ class ShadowTimeline:
 
 
 @dataclass(frozen=True)
-class _Timeline:
+class _SampledTrajectory:
     q_rad: FloatArray
     xyz_m: FloatArray
     stages: tuple[str, ...]
@@ -184,7 +184,7 @@ class SafetyChecker:
             return None
         return projected
 
-    def _build_timeline(self, program: Program) -> tuple[_Timeline | None, list[SafetyFailure]]:
+    def _sample_trajectory(self, program: Program) -> tuple[_SampledTrajectory | None, list[SafetyFailure]]:
         failures: list[SafetyFailure] = []
         try:
             rate = float(program.rate)
@@ -304,7 +304,7 @@ class SafetyChecker:
                         _failure(SafetyFailureKind.BACKEND_UNAVAILABLE, stage, "MoveL requires inverse kinematics")
                     )
                     continue
-                shadow: list[FloatArray] = []
+                planned_q: list[FloatArray] = []
                 seed = current_q.copy()
                 step_dt = 1.0 / float(program.rate)
                 for offset, row in enumerate(samples):
@@ -370,11 +370,11 @@ class SafetyChecker:
                                 limit=self.config.safety.max_ik_jump_rad,
                             )
                         )
-                    shadow.append(q.copy())
+                    planned_q.append(q.copy())
                     seed = q.copy()
-                if len(shadow) != len(samples):
+                if len(planned_q) != len(samples):
                     continue
-                q_segment = np.stack(shadow)
+                q_segment = np.stack(planned_q)
                 drive_segment = np.full(len(q_segment), current_drive, dtype=np.float64)
             else:
                 if current_q is None:
@@ -473,7 +473,7 @@ class SafetyChecker:
                 _failure(SafetyFailureKind.INVALID_INPUT, "program", "program has no valid command samples")
             )
             return None, failures
-        return _Timeline(
+        return _SampledTrajectory(
             np.stack(q_rows),
             np.stack(xyz_rows),
             tuple(stages),
@@ -594,7 +594,7 @@ class SafetyChecker:
                 )
             )
         build_started = time.perf_counter_ns()
-        timeline, build_failures = self._build_timeline(program)
+        timeline, build_failures = self._sample_trajectory(program)
         failures.extend(build_failures)
         if executor == "servo_j" and any(segment.kind == "movel" for segment in program.segments):
             failures.append(
@@ -886,25 +886,19 @@ class SafetyChecker:
             warnings=tuple(warnings),
         )
 
-    def shadow_timeline(self, program: Program) -> ShadowTimeline:
-        """Return the exact host IK joint stream, stages, and planned gripper drives."""
+    def planned_trajectory(self, program: Program) -> PlannedTrajectory:
+        """Return the sampled host IK joint stream, stages, and planned gripper drives."""
 
-        timeline, failures = self._build_timeline(program)
+        timeline, failures = self._sample_trajectory(program)
         if timeline is None or failures:
             messages = "; ".join(item.message for item in failures)
-            raise ValueError(f"cannot build shadow joint stream: {messages}")
-        return ShadowTimeline(
+            raise ValueError(f"cannot build planned trajectory: {messages}")
+        return PlannedTrajectory(
             q_rad=timeline.q_rad.copy(),
             stages=timeline.stages,
             gripper_drive=timeline.gripper_drive.copy(),
             has_actuated_gripper=bool(self.config.gripper is not None and self.config.gripper.has_actuated_joints),
         )
-
-    def shadow_joint_stream(self, program: Program) -> tuple[FloatArray, tuple[str, ...]]:
-        """Return the exact host IK joint stream used by this SafetyChecker."""
-
-        timeline = self.shadow_timeline(program)
-        return timeline.q_rad, timeline.stages
 
     def check_tracking_step(
         self,
@@ -1002,11 +996,11 @@ class SafetyChecker:
             age_s = time.time() - float(sdk_report.created_at_unix_s)
             if not math.isfinite(age_s) or age_s < -1.0 or age_s > SDK_SIM_REPORT_MAX_AGE_S:
                 raise ValueError("SDK simulation report is expired or has an invalid creation time")
-            shadow, _ = self.shadow_joint_stream(program)
+            planned = self.planned_trajectory(program)
             expected = {
                 "robot": (sdk_report.robot_key, self.config.robot.key),
                 "serial": (sdk_report.serial_number, serial),
-                "samples": (sdk_report.samples, len(shadow)),
+                "samples": (sdk_report.samples, len(planned.q_rad)),
             }
             mismatched = [name for name, (actual, target) in expected.items() if actual != target]
             if mismatched:

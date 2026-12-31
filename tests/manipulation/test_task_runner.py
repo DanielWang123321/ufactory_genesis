@@ -130,10 +130,17 @@ def _stub_callbacks(
                 to_dict=lambda: {"passed": trajectory_check_passed},
             )
 
-        def shadow_joint_stream(self, program: Any) -> tuple[np.ndarray, tuple[str, ...]]:
+        def planned_trajectory(self, program: Any) -> Any:
+            from ufactory.safety.checker import PlannedTrajectory
+
             del program
-            events.append("gate.shadow_joint_stream")
-            return np.zeros((2, 6), dtype=np.float64), ("start", "move")
+            events.append("gate.planned_trajectory")
+            return PlannedTrajectory(
+                q_rad=np.zeros((2, 6), dtype=np.float64),
+                stages=("start", "move"),
+                gripper_drive=np.zeros(2, dtype=np.float64),
+                has_actuated_gripper=False,
+            )
 
         def prepare_real(
             self,
@@ -491,12 +498,12 @@ def test_task_runner_nonzero_or_failing_gripper_shutdown_returns_1(
     assert "unconfirmed" in out_exc.lower()
 
 
-def test_task_runner_forwards_preposition_limits_and_shadow_gripper_drives(
+def test_task_runner_forwards_preposition_limits_and_planned_gripper_drives(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     from ufactory.manipulation.commands import PrepositionPlan
-    from ufactory.safety.checker import ShadowTimeline
+    from ufactory.safety.checker import PlannedTrajectory
 
     events: list[str] = []
     captured_start_kwargs: dict[str, Any] = {}
@@ -505,7 +512,7 @@ def test_task_runner_forwards_preposition_limits_and_shadow_gripper_drives(
     q0 = np.zeros(6, dtype=np.float64)
     q1 = np.full(6, 0.08, dtype=np.float64)
 
-    class _TimelineGate:
+    class _TrajectoryChecker:
         collision_allowed = frozenset()
         joint_lower_rad = (-1.0,) * 6
         joint_upper_rad = (1.0,) * 6
@@ -514,9 +521,9 @@ def test_task_runner_forwards_preposition_limits_and_shadow_gripper_drives(
             del program
             return SimpleNamespace(passed=True, to_dict=lambda: {"passed": True})
 
-        def shadow_timeline(self, program: Any) -> ShadowTimeline:
+        def planned_trajectory(self, program: Any) -> PlannedTrajectory:
             del program
-            return ShadowTimeline(
+            return PlannedTrajectory(
                 q_rad=np.zeros((2, 6), dtype=np.float64),
                 stages=("start", "grip"),
                 gripper_drive=np.asarray([0.05, 0.66], dtype=np.float64),
@@ -566,7 +573,7 @@ def test_task_runner_forwards_preposition_limits_and_shadow_gripper_drives(
         return q1.copy()
 
     report_path = tmp_path / "trajectory_check.json"
-    monkeypatch.setattr(task_runner, "create_safety_checker", lambda *_a, **_kw: _TimelineGate())
+    monkeypatch.setattr(task_runner, "create_safety_checker", lambda *_a, **_kw: _TrajectoryChecker())
     monkeypatch.setattr(task_runner, "plan_preposition_program", _plan_preposition)
     monkeypatch.setattr(task_runner, "ensure_program_start", _capture_ensure_start)
     rc_j = run_manipulation_task(
