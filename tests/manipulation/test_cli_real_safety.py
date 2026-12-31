@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import pickle
-import sys
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import MagicMock
 
 import pytest
-import yaml
 
-import ufactory.trajectory as trajectory_pkg
 from ufactory.cli import packaging, pick_place
 from ufactory.config import load_robot_config
 from ufactory.manipulation import task_runner
@@ -68,158 +64,27 @@ def test_sdk_report_goes_beside_report_without_overwriting_it():
     assert sdk_report_path(Path("out/run"), default=default) == Path("out/run_sdk_sim")
 
 
-BIO_SIM = ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"]
-
-
-@pytest.mark.parametrize("backend", ["cpu", "gpu"])
-def test_bio_sim_print_config_prints_resolved_config_without_running(monkeypatch, capsys, backend):
-    monkeypatch.setattr(pick_place, "_run_bio_sim", _forbid("Bio G2 simulation"))
-    assert pick_place.main([*BIO_SIM, "--backend", backend, "--print-config"]) == 0
-    out = capsys.readouterr().out
-    printed = yaml.safe_load(out)
-    assert printed["gripper"]["adapter"] == "bio_g2"
-    assert printed["simulation"]["backend"] == backend
-
-
-def _fake_replay(monkeypatch) -> list[dict]:
-    from types import SimpleNamespace
-
-    from ufactory.safety import CheckedProgram
-    from ufactory.safety.models import TrajectoryCheckReport
-    from ufactory.simulation import bio_g2_collision
-    from ufactory.trajectory.segments import Program
-
-    calls: list[dict] = []
-    fake = ModuleType("ufactory.trajectory.bio_g2_replay")
-    fake.DEFAULT_PICK_PLACE_SPEED_MM_S = 200.0  # type: ignore[attr-defined]
-    fake.DEFAULT_TRANSPORT_SPEED_MM_S = 250.0  # type: ignore[attr-defined]
-    fake.DEFAULT_SUBSTEPS = 2  # type: ignore[attr-defined]
-    fake.BioG2SimContext = lambda **kw: SimpleNamespace(**kw)  # type: ignore[attr-defined]
-    fake.default_phases = lambda *_args, **_kw: ()  # type: ignore[attr-defined]
-    fake.bio_g2_safety_config = lambda cfg, **_kw: cfg  # type: ignore[attr-defined]
-    fake.build_bio_g2_program = (  # type: ignore[attr-defined]
-        lambda frames, *_a, **kw: Program(
-            rate=50.0,
-            robot_key=frames.robot_params.model.key,
-            metadata={"task": "bio_g2_microplate", "robot_name": frames.robot_params.model.robot_name, **kw},
-        )
-    )
-    fake.run_bio_g2_pick_place = lambda **kw: calls.append(kw) or {"passed": True, "metrics": {}}  # type: ignore[attr-defined]
-
-    def _replay_bio_g2(program, ctx, *, csv_path=None, sim_report_path=None):
-        summary = fake.run_bio_g2_pick_place(
-            backend=ctx.backend,
-            robot=program.metadata["robot_name"],
-            headless=ctx.headless,
-            executor=program.metadata["executor"],
-            speed_mm_s=program.metadata["speed_mm_s"],
-            transport_speed_mm_s=program.metadata["transport_speed_mm_s"],
-            substeps=program.metadata["substeps"],
-            force_percent=program.metadata["force_percent"],
-            csv_path=csv_path,
-            summary_path=sim_report_path,
-        )
-        return SimpleNamespace(completed=bool(summary.get("passed")), acceptance=summary)
-
-    fake.replay_bio_g2 = _replay_bio_g2  # type: ignore[attr-defined]
-    fake_exec = ModuleType("ufactory.trajectory.sim_executor")
-    fake_exec.replay_sim = _replay_bio_g2  # type: ignore[attr-defined]
-
-    class _FakeGate:
-        def __init__(self, config, **_kw) -> None:
-            self.config = config
-
-        def check_trajectory(self, program, *, executor: str) -> TrajectoryCheckReport:
-            return TrajectoryCheckReport(
-                format_version=1,
-                passed=True,
-                robot_key=self.config.robot.key,
-                executor=executor,
-                checks=(),
-                failures=(),
-            )
-
-        def prepare_sim(self, program, report) -> object:
-            return CheckedProgram(
-                program,
-                report,
-                expected_serial_number=f"SIMULATED-{self.config.robot.key}",
-            )
-
-    monkeypatch.setattr(bio_g2_collision, "BioG2WorkstationCollisionBackend", lambda _frames: object())
-    monkeypatch.setattr(pick_place, "build_arm_controller", lambda *_a, **_kw: object())
-    monkeypatch.setattr(pick_place, "create_safety_checker", lambda cfg, **_kw: _FakeGate(cfg))
-    monkeypatch.setitem(sys.modules, "ufactory.trajectory.sim_executor", fake_exec)
-    monkeypatch.setitem(sys.modules, "ufactory.trajectory.bio_g2_replay", fake)
-    monkeypatch.setattr(trajectory_pkg, "bio_g2_replay", fake, raising=False)
-    monkeypatch.setattr(trajectory_pkg, "sim_executor", fake_exec, raising=False)
-    return calls
-
-
-def test_bio_sim_takes_backend_from_config_override_and_cli(monkeypatch, tmp_path):
-    calls = _fake_replay(monkeypatch)
-    override_yaml = tmp_path / "cpu.yaml"
-    override_yaml.write_text("format_version: 1\nsimulation:\n  backend: cpu\n", encoding="utf-8")
-
-    assert pick_place.main(BIO_SIM) == 0
-    assert pick_place.main([*BIO_SIM, "--config", str(override_yaml)]) == 0
-    assert pick_place.main([*BIO_SIM, "--config", str(override_yaml), "--backend", "gpu"]) == 0
-
-    assert [call["backend"] for call in calls] == ["gpu", "cpu", "gpu"]
-    assert calls[0]["executor"] == "servo_cartesian"
-    assert (calls[0]["speed_mm_s"], calls[0]["transport_speed_mm_s"], calls[0]["substeps"]) == (200.0, 250.0, 2)
-    assert all(call["headless"] is True for call in calls)
-
-
-def test_bio_sim_honors_config_show_viewer(monkeypatch, tmp_path):
-    calls = _fake_replay(monkeypatch)
-    override_yaml = tmp_path / "viewer.yaml"
-    override_yaml.write_text("format_version: 1\nsimulation:\n  show_viewer: true\n", encoding="utf-8")
-
-    assert pick_place.main([*BIO_SIM, "--config", str(override_yaml)]) == 0
-    assert calls[0]["headless"] is False
-
-
-@pytest.mark.parametrize(
-    "flag",
-    [
-        ["--calibration", "x.yaml"],
-        ["--position-mm", "40"],
-        ["--allow-approx-motion"],
-        ["--arm-servo-delay"],
-        ["--arm-feedforward"],
-        ["--collision-sensitivity", "3"],
-        ["--collision-rebound"],
-    ],
-)
-def test_bio_sim_rejects_flags_the_replay_cannot_honor(monkeypatch, capsys, flag):
-    monkeypatch.setattr(pick_place, "_run_bio_sim", _forbid("Bio G2 simulation"))
-    with pytest.raises(SystemExit) as exc:
-        pick_place.main([*BIO_SIM, *flag])
-    assert exc.value.code == 2
-    assert f"Bio Gripper G2 simulation does not support {flag[0]}" in capsys.readouterr().err
-
-
-@pytest.mark.parametrize("gripper", ["default", "gripper_g2", "robotiq_2f_85", "vacuum_gripper"])
-@pytest.mark.parametrize("flag", [["--speed-mm-s", "100"], ["--transport-speed-mm-s", "100"]])
-def test_bio_only_flags_are_rejected_for_other_grippers(monkeypatch, capsys, gripper, flag):
+def test_bio_g2_sim_mode_is_rejected_with_examples_repo_hint(monkeypatch, capsys):
     monkeypatch.setattr(pick_place, "load_robot_config", _forbid("load_robot_config"))
-    argv = ["--robot", "xarm6", "--gripper", gripper, "--mode", "dry-run", "--executor", "servo_j", *flag]
     with pytest.raises(SystemExit) as exc:
-        pick_place.main(argv)
+        pick_place.main(["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim"])
     assert exc.value.code == 2
-    assert f"{flag[0]}: only supported with --gripper bio_gripper_g2" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "ufactory_genesis_examples" in err
+    assert "examples/simulation/bio_g2_microplate" in err
 
 
 @pytest.mark.parametrize(
     ("fn", "argv"),
     [
         (pick_place.main, ["--robot", "xarm6", "--mode", "dry-run", "--sim-rate-hz", "250"]),
-        (pick_place.main, ["--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim", "--substeps", "32"]),
+        (pick_place.main, ["--robot", "xarm6", "--mode", "dry-run", "--substeps", "32"]),
+        (pick_place.main, ["--robot", "xarm6", "--mode", "dry-run", "--speed-mm-s", "100"]),
+        (pick_place.main, ["--robot", "xarm6", "--mode", "dry-run", "--transport-speed-mm-s", "250"]),
         (packaging.main, ["--robot", "xarm6", "--mode", "dry-run", "--sim-rate-hz", "250"]),
     ],
 )
-def test_removed_sim_rate_and_substeps_cli_flags_are_rejected(capsys, fn, argv):
+def test_removed_sim_rate_substeps_and_bio_sim_cli_flags_are_rejected(capsys, fn, argv):
     with pytest.raises(SystemExit) as exc:
         fn(argv)
     assert exc.value.code == 2

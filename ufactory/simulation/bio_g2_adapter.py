@@ -1,17 +1,11 @@
-"""Genesis integration, symmetric split-drive servo adapter, and grasp geometry for Bio Gripper G2."""
+"""Genesis integration and symmetric split-drive servo adapter for Bio Gripper G2."""
 
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
-from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from ufactory.kinematics.orientation import axis_angle_matrix, quat_wxyz_to_rotation, rpy_matrix
-
-axis_rotation = axis_angle_matrix
-quaternion_rotation = quat_wxyz_to_rotation
 from ufactory.simulation.bio_g2_controller import (
     DEFAULT_SERVO_PARAMETERS,
     BioG2ControlOutput,
@@ -21,7 +15,6 @@ from ufactory.simulation.bio_g2_controller import (
 )
 from ufactory.simulation.bio_g2_model import (
     BIO_G2_DT,
-    GRASP_OFFSET_IN_BASE_LINK,
     LEFT_JOINT,
     RIGHT_JOINT,
     BioGripperG2Model,
@@ -39,19 +32,15 @@ DT = BIO_G2_DT
 # Genesis solver tuple: (timeconst, dampratio, dmin, dmax, width, mid, power)
 BIO_G2_CONTACT_SOL_PARAMS: tuple[float, ...] = (0.005, 1.0, 0.99, 0.99, 0.001, 0.5, 2.0)
 BIO_G2_MIMIC_SOL_PARAMS: tuple[float, ...] = (0.005, 1.0, 0.95, 0.98, 0.001, 0.5, 2.0)
-BIO_G2_PICK_PLACE_MIMIC_SOL_PARAMS: tuple[float, ...] = (0.005, 1.0, 0.95, 0.98, 0.001, 0.5, 2.0)
 
 CONTACT_SOL_PARAMS = list(BIO_G2_CONTACT_SOL_PARAMS)
 MIMIC_SOL_PARAMS = list(BIO_G2_MIMIC_SOL_PARAMS)
-PICK_PLACE_MIMIC_SOL_PARAMS = list(BIO_G2_PICK_PLACE_MIMIC_SOL_PARAMS)
 
 BIO_G2_MIMIC_EQUALITY_NAMES = frozenset(
     {
         "mimic_bio_gripper_g2_left_finger_joint_to_bio_gripper_g2_right_finger_joint",
     }
 )
-
-DOWN_QUAT_WXYZ = np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float64)
 
 
 def to_numpy(value: Any) -> np.ndarray:
@@ -266,70 +255,3 @@ class BioG2GenesisController:
             gap_mm=float(telemetry["gap_mm"]),
             extra=telemetry,
         )
-
-
-def origin_transform(node: ET.Element | None) -> np.ndarray:
-    result = np.eye(4, dtype=np.float64)
-    if node is not None:
-        result[:3, 3] = np.fromstring(node.get("xyz", "0 0 0"), sep=" ")
-        roll, pitch, yaw = np.fromstring(node.get("rpy", "0 0 0"), sep=" ")
-        result[:3, :3] = rpy_matrix(float(roll), float(pitch), float(yaw))
-    return result
-
-
-def collision_gripping_planes(path: str | Path) -> tuple[tuple[np.ndarray, np.ndarray], ...]:
-    """Read the retained planar rod faces in each finger link frame."""
-    import trimesh
-
-    urdf_path = Path(path)
-    root = ET.parse(urdf_path).getroot()
-    planes = []
-    for side, direction in (("left", 1.0), ("right", -1.0)):
-        collision = root.find(f"link[@name='bio_gripper_g2_{side}_finger']/collision")
-        mesh = collision.find("geometry/mesh")
-        vertices = trimesh.load((urdf_path.parent / mesh.get("filename")).resolve(), force="mesh").vertices.copy()
-        vertices *= np.fromstring(mesh.get("scale", "1 1 1"), sep=" ")
-        transform = origin_transform(collision.find("origin"))
-        vertices = vertices @ transform[:3, :3].T + transform[:3, 3]
-        extreme = vertices[:, 1].max() if direction > 0 else vertices[:, 1].min()
-        face = vertices[np.abs(vertices[:, 1] - extreme) < 1e-8]
-        if len(face) < 3:
-            raise ValueError(f"Missing planar collision gripping face: {side}")
-        planes.append((face.mean(axis=0), np.array([0.0, direction, 0.0])))
-    return tuple(planes)
-
-
-def signed_plate_gaps_mm(
-    planes: tuple[tuple[np.ndarray, np.ndarray], ...],
-    finger_poses: list[tuple[np.ndarray, np.ndarray]] | tuple[tuple[np.ndarray, np.ndarray], ...],
-    plate_pos: np.ndarray,
-    plate_quat: np.ndarray,
-    size: np.ndarray,
-) -> np.ndarray:
-    """Minimum signed distances from oriented box corners to inward finger planes."""
-    corners = np.array([(x, y, z) for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.5, 0.5)]) * np.asarray(
-        size, dtype=np.float64
-    )
-    corners = corners @ quaternion_rotation(plate_quat).T + np.asarray(plate_pos, dtype=np.float64)
-    gaps = []
-    for (point, normal), (position, quat) in zip(planes, finger_poses, strict=True):
-        rotation = quaternion_rotation(quat)
-        world_point = rotation @ point + position
-        gaps.append(float(np.min((corners - world_point) @ (rotation @ normal))) * 1000.0)
-    return np.asarray(gaps, dtype=np.float64)
-
-
-def grasp_xyz_to_base_link_xyz(grasp_xyz: tuple[float, float, float] | np.ndarray) -> np.ndarray:
-    """Convert desired world grasp-center XYZ to bio_gripper_g2_base_link origin XYZ under DOWN_QUAT_WXYZ."""
-    g = np.asarray(grasp_xyz, dtype=np.float64)
-    offset = np.asarray(GRASP_OFFSET_IN_BASE_LINK, dtype=np.float64)
-    world_offset = np.array([offset[0], -offset[1], -offset[2]], dtype=np.float64)
-    return g - world_offset
-
-
-def base_link_xyz_to_grasp_xyz(base_xyz: np.ndarray, base_quat_wxyz: np.ndarray) -> np.ndarray:
-    """Compute actual world grasp-center XYZ from bio_gripper_g2_base_link pose."""
-    rot = quaternion_rotation(base_quat_wxyz)
-    return np.asarray(base_xyz, dtype=np.float64).reshape(3) + rot @ np.asarray(
-        GRASP_OFFSET_IN_BASE_LINK, dtype=np.float64
-    )

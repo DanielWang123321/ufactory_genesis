@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -25,9 +27,8 @@ from ufactory.control import (
 from ufactory.control.kinematics_chain import CalibratedKinematicsChain
 from ufactory.control.solvers import solve_exact_ik
 from ufactory.dynamics.calibration import DynamicsCalibration, JointDynamicsOverride
-from ufactory.robots import robot_urdf
+from ufactory.robots import compose_robot_urdf, robot_urdf
 from ufactory.robots.params import get_robot_params
-from ufactory.trajectory import bio_g2_replay as pick_place
 from ufactory.trajectory.profile import joint_lspb_trajectory
 
 ROBOT_KEYS = ("lite6", "xarm5_1305", "xarm6_1305", "xarm7_1305", "uf850")
@@ -251,8 +252,8 @@ def test_mujoco_bio_g2_subtree_gravity_parity() -> None:
     mujoco = pytest.importorskip("mujoco")
     from ufactory.dynamics.reference import MujocoReference
 
-    arm_joints = pick_place.ARM_JOINT_NAMES
-    combo_urdf = pick_place.COMBO_MODEL_PATH
+    arm_joints = get_robot_params("xarm6").arm.joint_names
+    combo_urdf = Path(compose_robot_urdf("xarm6_1305", "bio_gripper_g2"))
     dyn = ArmDynamicsChain.from_urdf(combo_urdf, arm_joints, robot_key="xarm6")
 
     ref = MujocoReference(combo_urdf)

@@ -53,7 +53,7 @@ Built from the visual GLBs, in the link frames (every `<collision><origin>` is z
 | `*_finger_convex_3` | knuckle plate | −25 ≤ x ≤ −3, u ≥ 39.6 |
 | `*_finger_convex_4` | knuckle block | −25 ≤ x ≤ −3, z ≤ 6.8 |
 
-- The inner face of `convex_0` is the gripping plane: u = 35.5 mm at joint zero (71 mm gap), normal to the joint axis, covering x 33–76 mm and z 11–29 mm. It must stay the first `<collision>` of each finger, because `collision_gripping_planes()` (`ufactory/simulation/bio_g2_adapter.py`) reads it there. The visual gripping face has a 0.36° yaw residual and lies within 0.3 mm of this plane.
+- The inner face of `convex_0` is the gripping plane: u = 35.5 mm at joint zero (71 mm gap), normal to the joint axis, covering x 33–76 mm and z 11–29 mm. It must stay the first `<collision>` of each finger so downstream simulation tools can read it reliably. The visual gripping face has a 0.36° yaw residual and lies within 0.3 mm of this plane.
 - The slider (x < −25 mm) stays inside the base hull over the full stroke, so it has no hull.
 - Hull tips match the visual tips. The hulls fill the cavities of the ribbed pads; elsewhere they lie at most 3.9 mm outside the visual, at the knuckle-block neck inside the housing.
 - The per-link GLB fingers carry Y offsets (`GLB_FINGER_VISUAL_Y_OFFSET_M`), so the visual and collision gripping planes align over 71–150 mm.

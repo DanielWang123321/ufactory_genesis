@@ -99,7 +99,6 @@ omit = [
     "ufactory/manipulation/packaging/drop.py",
     "ufactory/manipulation/packaging/scene.py",
     "ufactory/manipulation/packaging/simulation.py",
-    "ufactory/trajectory/bio_g2_replay.py",
     "ufactory/trajectory/g2_replay.py",
     "ufactory/trajectory/ik.py",
     "ufactory/trajectory/mirror_executor.py",

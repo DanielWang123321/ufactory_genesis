@@ -10,7 +10,6 @@ import pytest
 
 from ufactory.cli.view_tool import parse_args as parse_standalone_tool_args
 from ufactory.kinematics.tcp_offset import rpy_matrix
-from ufactory.trajectory.bio_g2_frames import HOME_GRASP_RPY_DEG
 from ufactory.visualization import standalone_gripper
 from ufactory.visualization.standalone_gripper import (
     MOUNTED_QUAT_WXYZ,
@@ -61,7 +60,7 @@ def test_bio_g2_standalone_view_uses_the_mounted_home_orientation():
     base = _pose(spec.base_pos, _quat_wxyz_matrix(spec.base_quat)) @ _joint_origin(root, "world_joint")
     tcp = base @ _joint_origin(root, "bio_gripper_g2_tcp_joint")
     # Same TCP orientation as on the arm at home (grasp rpy 180, 0, 0): TCP down, adapter flange up.
-    np.testing.assert_allclose(tcp[:3, :3], rpy_matrix(*np.radians(HOME_GRASP_RPY_DEG)), atol=1e-12)
+    np.testing.assert_allclose(tcp[:3, :3], rpy_matrix(*np.radians((180.0, 0.0, 0.0))), atol=1e-12)
     np.testing.assert_allclose(base[:3, 3], [0.0, 0.0, 0.17], atol=1e-12)
 
 

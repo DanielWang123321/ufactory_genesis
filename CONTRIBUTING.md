@@ -107,7 +107,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 | `tests/quality/` | `ufactory.quality`, docs, layering | `test_docs_consistency.py`, `test_layering_rules.py`, `test_packaging_readiness.py` |
 | `tests/robots/` | `ufactory.robots`, assets | `test_robot_registry.py`, `test_asset_integrity.py` |
 | `tests/safety/` | `ufactory.safety` | `test_safety_checker.py`, `test_models.py`, `test_mujoco_mimic_joints.py` |
-| `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_executors.py` |
+| `tests/simulation/` | `ufactory.simulation` | `test_joint_torque.py`, `test_collision_monitor.py`, `test_bio_g2_model_controller.py` |
 | `tests/training/` | `ufactory.training` | `test_checkpoint.py`, `test_train_config.py`, `test_runner.py`, `test_wrappers.py`, `test_asymmetric_obs.py` |
 | `tests/trajectory/` | `ufactory.trajectory` | `test_trajectory_profile.py` |
 | `tests/visualization/` | `ufactory.visualization` | `test_pbr_scope.py`, `test_robot_viewer_controls.py` |

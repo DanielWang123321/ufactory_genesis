@@ -21,7 +21,6 @@ from ufactory.config import dump_robot_config, load_robot_config
 
 ROOT = Path(__file__).resolve().parents[2]
 ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850", "lite6")
-XARM_FAMILY = ("xarm5", "xarm6", "xarm7", "uf850")
 # Heavy simulation / hardware / RL runtime modules blocked when checking lazy CLI config printing.
 NOT_IN_DEV = (
     "torch",
@@ -148,15 +147,12 @@ def _cases() -> list[tuple[str, str, str, str, tuple[str, ...]]]:
             cases.append((PICK_PLACE, "pick_place", robot, gripper, args))
         for gripper in PACKAGING_GRIPPERS:
             cases.append((PACKAGING, "packaging", robot, gripper, ("--robot", robot, "--gripper", gripper)))
-    for robot in XARM_FAMILY:  # Bio G2 sim resolves its configuration without Genesis (P0 #3)
-        args = ("--robot", robot, "--gripper", "bio_gripper_g2", "--mode", "sim")
-        cases.append((PICK_PLACE, "pick_place", robot, "bio_gripper_g2", args))
     return cases
 
 
 def test_wrappers_print_the_resolved_config_for_every_robot_and_gripper():
     cases = _cases()
-    assert len(cases) == 64
+    assert len(cases) == 60
     failures: list[str] = []
     for script in (PICK_PLACE, PACKAGING):
         group = [case for case in cases if case[0] == script]
@@ -192,6 +188,7 @@ def test_non_rl_example_scripts_help_and_invalid_args_without_optional_extras():
         ("examples/kinematics/verify_robot.py", ("--robot", "unknown")),
         ("examples/kinematics/verify_fk.py", ()),
         ("examples/kinematics/verify_ik.py", ()),
+        (PICK_PLACE, ("--robot", "xarm6", "--gripper", "bio_gripper_g2", "--mode", "sim")),
     ]
     help_results = _run_scripts_batch([(s, a) for s, a, _ in help_cases])
     for (script, _args, expected_flag), res in zip(help_cases, help_results, strict=True):

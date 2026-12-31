@@ -206,8 +206,3 @@ def uf850_mounting_plate_urdf() -> str:
 def lite6_mounting_plate_urdf() -> str:
     """Standalone Lite 6 mounting plate URDF with GLB visual resolved from assembly.yaml."""
     return compose_standalone_mounting_plate_urdf("lite6_mounting_plate", visual="glb")
-
-
-def microplate_sbs_96_well_urdf() -> str:
-    """SBS 96-well microplate URDF for Bio Gripper G2 pick-and-place."""
-    return _existing_path(URDF_ROOT / "objects" / "microplate" / "sbs_96_well.urdf")

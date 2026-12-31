@@ -32,7 +32,7 @@ END_EFFECTORS = (
     "lite6_gripper",
     "lite6_vacuum_gripper",
 )
-# Bio Gripper G2 uses BioG2WorkstationCollisionBackend (ufactory/simulation/bio_g2_collision.py).
+# Bio Gripper G2 microplate simulation (with its workstation collision backend) lives in ufactory_genesis_examples.
 SAMPLES = 11
 MOUNT_OVERLAP_TOL_M = -2e-6
 TOUCH_TOL_M = 1e-6

@@ -23,7 +23,7 @@ from ufactory.quality.packaging import (
     inspect_sdist,
     inspect_wheel,
 )
-from ufactory.robots.asset_root import WHEEL_EXCLUDED_CAMERAS, default_urdf_cache_dir
+from ufactory.robots.asset_root import WHEEL_EXCLUDED_CAMERAS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -86,11 +86,9 @@ import ufactory.dynamics.poses
 import ufactory.grippers.g2
 import ufactory.kinematics.calibration
 import ufactory.robots
-import ufactory.simulation.bio_g2_microplate
 import ufactory.training
 import ufactory.training.env_protocol
 import ufactory.training.wrappers
-import ufactory.trajectory.bio_g2_replay
 import ufactory.visualization.demo_settings
 
 assert ufactory.dynamics.poses.JOINT_NAMES == ("joint1", "joint2", "joint3", "joint4", "joint5", "joint6")
@@ -108,47 +106,14 @@ assert not (TMP / "cache").exists()
     assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
 
 
-def test_lazy_exports_in_poses_and_bio_g2_replay() -> None:
+def test_lazy_exports_in_poses_and_grippers() -> None:
     import ufactory.dynamics.poses as poses
     import ufactory.grippers as grippers
-    import ufactory.trajectory.bio_g2_replay as bio_replay
 
     assert "xarm6" in grippers.VACUUM_GRIPPER_SUPPORTED_ROBOTS
     assert poses.XARM6_RUNTIME.arm.joint_names == poses.JOINT_NAMES
     with pytest.raises(AttributeError):
         _ = poses.DOES_NOT_EXIST
-    assert bio_replay.ARM_JOINT_NAMES == poses.JOINT_NAMES
-    assert Path(bio_replay.COMBO_MODEL_PATH).is_file()
-    assert Path(bio_replay.STANDALONE_BIO_G2_PATH).is_file()
-    assert len(bio_replay.XARM6_KP) == 6
-    assert len(bio_replay.REAGENT_KIT_SIZE_M) == 3
-    assert bio_replay.REAGENT_KIT_REST_Z > bio_replay.NEST_TOP_Z
-    with pytest.raises(AttributeError):
-        _ = bio_replay.DOES_NOT_EXIST
-
-
-def test_microplate_routes_missing_prebuilt_to_user_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import ufactory.simulation.bio_g2_microplate as microplate
-
-    monkeypatch.setenv("UFACTORY_CACHE_DIR", str(tmp_path / "ucache"))
-    # Prebuilt ASSET_DIR is read-only when complete.
-    plate_info = microplate.build_microplate()
-    assert plate_info["mass_kg"] == pytest.approx(microplate.PLATE_MASS_KG)
-
-    # When ASSET_DIR lacks prebuilt URDF/meshes, output falls back to user cache instead of ASSET_DIR.
-    orig_exists = microplate._has_complete_assets
-    monkeypatch.setattr(
-        microplate,
-        "_has_complete_assets",
-        lambda d, *, export_stl=False: False if d == microplate.ASSET_DIR else orig_exists(d, export_stl=export_stl),
-    )
-    trimesh = pytest.importorskip("trimesh")
-    assert trimesh is not None
-    expected_dir = default_urdf_cache_dir("microplate")
-    assert not expected_dir.exists()
-    out_urdf = microplate.microplate_urdf_path()
-    assert out_urdf == expected_dir / "sbs_96_well.urdf"
-    assert out_urdf.is_file()
 
 
 @dataclass

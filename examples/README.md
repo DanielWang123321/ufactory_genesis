@@ -32,7 +32,7 @@ pip install -e .
 
 The base installation includes `genesis-world>=1.5.1`, `mujoco>=4.0.0`, and `trimesh>=5.0.0`, and does not declare `torch` (matching `genesis-world` upstream); pre-install a compatible `torch>=2.8` build in the target environment before running `pip install -e .`. `torch==2.10.0` (cu128) is the CUDA 12 build validated here but has known advisories (PYSEC-2025-194, PYSEC-2026-139; fixed in 2.13.0), and 2.15.0 has no CUDA 12 build; `torch==2.13.0` from the `cu129` index has no known advisories but is not validated here.
 
-Pick-place and packaging run the MuJoCo `SafetyChecker` trajectory and collision check in every mode (including `sim` and Bio G2 `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
+Pick-place and packaging run the MuJoCo `SafetyChecker` trajectory and collision check in every mode (including `sim`), and `mujoco` is installed by default with native wheels across Linux, macOS, and Windows.
 
 3. Cache directory rules differ between standard simulation and RL examples:
    - **Standard simulation & viewers (`ufactory.simulation`)**: automatically initialize the 6 unset cache variables (`NUMBA_CACHE_DIR`, `GS_CACHE_FILE_PATH`, `QD_OFFLINE_CACHE_FILE_PATH`, `CUDA_CACHE_PATH`, `__GL_SHADER_DISK_CACHE_PATH`, `MPLCONFIGDIR`) under `~/.cache/ufactory_genesis` (honoring `UFACTORY_CACHE_DIR`, `XDG_CACHE_HOME`, and Windows `LOCALAPPDATA`), preserving any pre-set non-empty environment variables.
@@ -69,7 +69,7 @@ Public directories in this release:
 | `kinematics/` | FK/IK / robot verification wrappers; see [Kinematics & Dynamics Simulation](#kinematics--dynamics-simulation) |
 | `simulation/` | Trajectory-controlled task simulations ([pick-place](simulation/pick_place/README.md), [packaging](simulation/packaging/README.md)); see [simulation index](simulation/README.md) |
 
-RL and Sim2Real examples moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples).
+RL, Sim2Real, and the Bio Gripper G2 microplate workstation simulation moved to [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples).
 
 ## Supported robots and end effectors
 

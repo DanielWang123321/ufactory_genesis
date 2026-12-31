@@ -34,7 +34,6 @@ from ufactory.trajectory.segments import Program, Segment
 if TYPE_CHECKING:
     import torch
 
-    from ufactory.trajectory.bio_g2_replay import BioG2SimContext
     from ufactory.trajectory.scene import TrajSceneContext
 
 
@@ -246,7 +245,7 @@ def _populate_phase_snapshot(status: PhaseStatus, seg: Segment | None, ctx: Any)
 
 def replay_sim(
     program: Program,
-    ctx: TrajSceneContext | BioG2SimContext | Any,
+    ctx: TrajSceneContext | Any,
     *,
     gripper_holds_after_grasp: bool = True,
     gripper_hold_bias_gap_m: float | None = None,
@@ -274,15 +273,6 @@ def replay_sim(
     ``on_tick`` runs after each commanded physics step and is intended for
     diagnostics that need to observe intra-segment ordering.
     """
-    if program.metadata.get("task") == "bio_g2_microplate":
-        from ufactory.trajectory.bio_g2_replay import replay_bio_g2
-
-        return replay_bio_g2(
-            program,
-            ctx,
-            csv_path=csv_path,
-            sim_report_path=sim_report_path,
-        )
     sim_gripper = getattr(ctx, "sim_gripper", None)
     caps = getattr(sim_gripper, "capabilities", None)
     actuation_kind = None if caps is None else caps.actuation_kind

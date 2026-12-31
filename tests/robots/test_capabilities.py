@@ -129,6 +129,8 @@ def test_mode_gate_registry_matches_family_wrappers() -> None:
                 assert gripper_mode_error(task, robot, None, mode) is None
 
     # Explicit ground-truth policy matrix (avoids wrapper == helper tautology).
+    assert gripper_mode_error("pick_place", "xarm6", "bio_gripper_g2", "sim") is not None
+    assert gripper_mode_error("pick_place", "xarm6", "bio_gripper_g2", "dry-run") is None
     assert gripper_mode_error("pick_place", "xarm6", "bio_gripper_g2", "real") is None
     assert gripper_mode_error("pick_place", "xarm6", "bio_gripper_g2", "sdk-sim") is None
     assert gripper_mode_error("pick_place", "xarm7", "bio_gripper_g2", "real") is not None

@@ -136,7 +136,6 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
     config_yaml="assets/configs/grippers/bio_gripper_g2.yaml",
     tool_tip_link="bio_gripper_g2_tcp_link",
     actuation_kind=GripperActuationKind.LEAD_SCREW_PARALLEL,
-    default_sim_executor="servo_cartesian",
     mirror_disable_carry=True,
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(
@@ -145,7 +144,7 @@ _BIO_G2_CAPABILITY = EndEffectorCapability(
         max_speed_mm_s=BIO_G2_MAX_SPEED_MM_S,
     ),
     tasks=frozenset({"pick_place"}),
-    supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
+    supported_modes=frozenset({"dry-run", "sdk-sim", "real"}),
     blocked_controller_modes=frozenset({"sdk-sim", "real"}),
     hardware_validated_tasks=frozenset({("pick_place", "xarm6")}),
     hardware_gate_family="bio_g2",
@@ -392,16 +391,22 @@ def gripper_mode_error(task: str, robot: str, gripper: str | None, mode: str) ->
     from ufactory.robots.registry import get_robot_model
 
     robot_name = str(get_robot_model(robot).robot_name)
-    if cap.zero_dof and "sim" not in cap.supported_modes:
+    if "sim" not in cap.supported_modes:
         supported_robots = supported_robot_names_for_end_effector(cap.name)
         if robot_name not in supported_robots:
             return f"--gripper {cap.name} requires --robot {_format_or_list(supported_robots)}"
         if mode not in cap.supported_modes:
+            if cap.zero_dof:
+                return (
+                    f"{cap.name} {task} does not model suction physics for --mode {mode}; "
+                    "use --mode dry-run, --mode sdk-sim, or --mode real (optionally with --visual)"
+                )
             return (
-                f"{cap.name} {task} does not model suction physics for --mode {mode}; "
+                f"{cap.name} {task} does not support --mode {mode} in ufactory-pick-place "
+                "(the Bio Gripper G2 microplate physics simulation moved to ufactory_genesis_examples: "
+                "examples/simulation/bio_g2_microplate); "
                 "use --mode dry-run, --mode sdk-sim, or --mode real (optionally with --visual)"
             )
-        return None
     if mode in cap.blocked_controller_modes and (task, robot_name) not in cap.hardware_validated_tasks:
         if cap.hardware_gate_family == "robotiq":
             validated_items = sorted(hardware_validated_combinations("robotiq"))
@@ -409,8 +414,9 @@ def gripper_mode_error(task: str, robot: str, gripper: str | None, mode: str) ->
         else:
             validated = ", ".join(f"{t} on {r}" for t, r in sorted(cap.hardware_validated_tasks))
         note = f" {cap.hardware_gate_note}" if cap.hardware_gate_note else ""
+        allowed_modes = "--mode sim or dry-run" if "sim" in cap.supported_modes else "--mode dry-run"
         return (
-            f"--gripper {gripper} currently requires --mode sim or dry-run for {task} on {robot}: "
+            f"--gripper {gripper} currently requires {allowed_modes} for {task} on {robot}: "
             f"{cap.hardware_gate_label} on a real controller has only been validated on hardware for {validated}{note}"
         )
     return None

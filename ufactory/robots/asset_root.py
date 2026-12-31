@@ -83,5 +83,5 @@ def default_user_cache_root() -> Path:
 
 
 def default_urdf_cache_dir(subdir: str = "composed") -> Path:
-    """Return the per-user URDF cache subdirectory (e.g. ``composed``, ``calibrated``, ``microplate``)."""
+    """Return the per-user URDF cache subdirectory (e.g. ``composed``, ``calibrated``)."""
     return default_user_cache_root() / "urdf" / subdir

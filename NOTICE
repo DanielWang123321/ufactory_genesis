@@ -53,12 +53,6 @@ movable visual variants, and compressed GLBs are maintained in this repository.
 - **Upstream:** Derived from publicly published UFACTORY mechanical STEP files.
 - **This repository's modifications:** Draco-compressed GLB visuals, prefixed convex collision prism STLs, uniform-density aluminium inertials, and runtime URDF packaging.
 
-### SBS 96-well microplate (`assets/urdf/objects/microplate/`)
-
-- **Upstream:** [ramonaoptics/labware](https://github.com/ramonaoptics/labware/tree/b2de87e717584b2e27f436ee03c17b827085e87b) (`b2de87e`).
-- **License:** BSD-3-Clause (`Copyright (c) 2026, Ramona Optics Inc.`; full text in `assets/urdf/objects/microplate/LICENSE.txt`).
-- **This repository's modifications:** Generated `sbs_96_well.glb`, `sbs_96_well_convex.stl`, and `sbs_96_well.urdf` from `SBS_96_well_plate.json` for Genesis contact simulation.
-
 ## Trademarks
 
 xArm, UF850, Lite6, UFACTORY, and related names are trademarks of their

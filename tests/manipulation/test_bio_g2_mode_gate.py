@@ -23,8 +23,9 @@ def _pick_place_module():
 
 def test_bio_g2_controller_validation_matrix() -> None:
     assert BIO_G2_CONTROLLER_VALIDATED == frozenset({("pick_place", "xarm6")})
-    for mode in ("sim", "dry-run"):
-        assert bio_g2_controller_mode_error("pick_place", "xarm5", "bio_gripper_g2", mode) is None
+    assert bio_g2_controller_mode_error("pick_place", "xarm5", "bio_gripper_g2", "dry-run") is None
+    sim_err = bio_g2_controller_mode_error("pick_place", "xarm6", "bio_gripper_g2", "sim")
+    assert sim_err is not None and "ufactory_genesis_examples" in sim_err
     assert bio_g2_controller_mode_error("pick_place", "xarm6", "bio_gripper_g2", "sdk-sim") is None
     assert bio_g2_controller_mode_error("pick_place", "xarm6", "bio_gripper_g2", "real") is None
     assert bio_g2_controller_mode_error("pick_place", "xarm6", "g2", "real") is None
@@ -32,6 +33,7 @@ def test_bio_g2_controller_validation_matrix() -> None:
         for mode in ("sdk-sim", "real"):
             err = bio_g2_controller_mode_error("pick_place", robot, "bio_gripper_g2", mode)
             assert err is not None and "pick_place on xarm6" in err
+            assert "--mode dry-run" in err and "--mode sim or dry-run" not in err
 
 
 @pytest.mark.parametrize(
@@ -92,7 +94,7 @@ def test_bio_g2_non_sim_gates_reject_unsupported_combinations(
     assert expected_err in capsys.readouterr().err
 
 
-def test_pick_place_defaults_mode_sim_and_executor_by_gripper(
+def test_pick_place_defaults_mode_sim_and_executor_servo_j(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -101,16 +103,12 @@ def test_pick_place_defaults_mode_sim_and_executor_by_gripper(
     args_bio = module.build_parser().parse_args(["--gripper", "bio_gripper_g2"])
     assert args_bio.robot == "xarm6"
     assert args_bio.mode == "sim"
-    assert args_bio.executor is None
+    assert args_bio.executor == "servo_j"
 
-    seen: list[str] = []
-    monkeypatch.setattr(
-        module,
-        "_run_bio_sim",
-        lambda args, _cfg, _opts: seen.append(args.executor) or 0,
-    )
-    assert module.main(["--gripper", "bio_gripper_g2"]) == 0
-    assert seen == ["servo_cartesian"]
+    with pytest.raises(SystemExit) as sim_exc:
+        module.main(["--gripper", "bio_gripper_g2"])
+    assert sim_exc.value.code == 2
+    assert "ufactory_genesis_examples" in capsys.readouterr().err
 
     with pytest.raises(SystemExit) as exc:
         module.main(["--robot", "xarm6_1305", "--gripper", "bio_gripper_g2", "--mode", "real", "--confirm-real"])
