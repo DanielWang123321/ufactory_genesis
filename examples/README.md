@@ -169,7 +169,7 @@ python examples/visualization/view_tool.py --tool lite6_mounting_plate
 
 | Flag | Meaning |
 |------|---------|
-| `--robot` | Profile key or variant (`default: xarm6`) |
+| `--robot` | Robot key or variant (`default: xarm6`) |
 | `--gripper` | Optional end-effector combo: `gripper_g2` / `bio_gripper_g2` / `robotiq_2f_85` / `robotiq_2f_140` / `vacuum_gripper` / `lite6_gripper` / `lite6_vacuum_gripper` (bare arm when omitted) |
 | `--camera` | `camera_stand`, `d405`, `d435`, `gemini_305` or `zed_x_nano`: the camera stand, alone or with that camera (`gemini_305` / `zed_x_nano` require a source checkout; all robots; bare arm or any end effector except `--gripper bio_gripper_g2`) |
 | `--ft-sensor` | Mount `ft_sensor_ai1500` on the tool flange (`xarm5`, `xarm6`, `xarm7`, `uf850`; optional value defaults to `ft_sensor_ai1500`) |

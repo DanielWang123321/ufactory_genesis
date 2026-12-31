@@ -55,7 +55,7 @@ Task-level RL and Sim2Real training/inference examples live in [`ufactory_genesi
 - [Contributing and project checks](https://github.com/xArm-Developer/ufactory_genesis/blob/main/CONTRIBUTING.md)
 - [Current entry points](https://github.com/xArm-Developer/ufactory_genesis/blob/main/ROADMAP.md#current-entry-points) · [Roadmap](https://github.com/xArm-Developer/ufactory_genesis/blob/main/ROADMAP.md) · [Changelog](https://github.com/xArm-Developer/ufactory_genesis/blob/main/CHANGELOG.md)
 
-Real-robot motion requires per-unit calibration, trajectory safety checks, and explicit `--confirm-real` (task-specific safety gates and limits are detailed in [SECURITY.md](https://github.com/xArm-Developer/ufactory_genesis/blob/main/SECURITY.md) and the [hardware guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#hardware--real-robot)).
+Real-robot motion requires per-unit calibration, trajectory safety checks, and explicit `--confirm-real` (task-specific safety checks and limits are detailed in [SECURITY.md](https://github.com/xArm-Developer/ufactory_genesis/blob/main/SECURITY.md) and the [hardware guide](https://github.com/xArm-Developer/ufactory_genesis/blob/main/examples/README.md#hardware--real-robot)).
 
 ## License and citation
 

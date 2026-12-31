@@ -21,7 +21,7 @@
 | `--playback-speed`                         | 仿真播放倍率（`>1` 更快）                    |
 | `--table-height`                           | 仅覆盖仿真展示高度，不改变基座系几何                 |
 | `--visual`                                 | 可选：保持最终查看器画面                       |
-| `--config` / `--print-config` / `--report` | 含义与[抓放](../pick_place/README_zh.md#参数)相同；SDK 证据默认 `reports/sdk_sim_<robot>_packaging.json` |
+| `--config` / `--print-config` / `--report` | 含义与[抓放](../pick_place/README_zh.md#参数)相同；SDK 仿真报告默认 `reports/sdk_sim_<robot>_packaging.json` |
 | `--csv` / `--sim-report` | 仅 `sim`：逐步执行采样（CSV）/ 执行报告（JSON） |
 | `--position-mm` / `--speed-percent` / `--force-percent` | 仅 `sim`：Gripper G2 / Robotiq 指令（目标开口 mm，默认 0；速度与力 %，默认 50），覆盖 `simulation.g2.*` / `simulation.robotiq.*` |
 | `--allow-approx-motion` / `--arm-servo-delay` / `--arm-feedforward` | 含义与[抓放](../pick_place/README_zh.md#参数)相同 |

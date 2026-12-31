@@ -97,7 +97,7 @@ Tests are grouped under `tests/` by `ufactory` module:
 |--------------|--------|----------|
 | `tests/cameras/` | `ufactory.cameras`, `ufactory.hardware.cameras` | `test_camera_specs_and_intrinsics.py`, `test_genesis_camera_projection.py` |
 | `tests/cli/` | `ufactory.cli` | `test_cli_conventions.py`, `test_example_wrapper_scripts.py` |
-| `tests/config/` | `ufactory.config` | `test_runtime_config.py` |
+| `tests/config/` | `ufactory.config` | `test_robot_config.py` |
 | `tests/control/` | `ufactory.control` | `test_arm_controller.py`, `test_collision_detection.py`, `test_dynamics_chain.py` |
 | `tests/dynamics/` | `ufactory.dynamics` | `test_dynamics_reports.py`, `test_dynamics_hardware_check.py`, `test_dynamics_sim_regression.py` |
 | `tests/grippers/` | `ufactory.grippers` | `test_g2_sim2real.py` |
@@ -146,7 +146,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 |-----------|---------|
 | `ufactory/cameras/` | Pure-CPU camera optical specs, distortion/rectification, URDF extrinsics, and alignment helpers |
 | `ufactory/cli/` | Console entry points (`ufactory-pick-place`, `ufactory-packaging`, dynamics, F/T, kinematics export) |
-| `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
+| `ufactory/config/` | Versioned robot/task/safety YAML loading and validation |
 | `ufactory/control/` | Unified `ArmController`, LSPB trajectories, and C31 collision detection |
 | `ufactory/dynamics/` | Dynamics simulation, validation, reports (format v6), and CLIs |
 | `ufactory/grippers/` | Gripper command conversions, linkage geometry, and controllers |
@@ -154,7 +154,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | `ufactory/kinematics/` | Calibration, pure-NumPy SO(3)/RPY orientation helpers, and Genesis FK/IK validation |
 | `ufactory/manipulation/`, `ufactory/trajectory/` | Trajectory planning/checking/execution and reusable task helpers |
 | `ufactory/quality/` | Local `project-check` reports and packaging checks |
-| `ufactory/robots/` | Robot registry, asset paths, runtime profiles, and runtime URDF composition |
+| `ufactory/robots/` | Robot registry, asset paths, robot parameters, and runtime URDF composition |
 | `ufactory/safety/` | `SafetyChecker`, `CheckedProgram`, Cartesian clearance checks, MuJoCo collision backend, and `sdk-sim` validation |
 | `ufactory/simulation/` | Shared Genesis runtime ownership, contact/torque/collision monitors, and wrist-camera simulation adapters |
 | `ufactory/training/` | Task-agnostic RL framework layer: env protocol, RSL-RL/SB3 wrappers, generic train-config builders, runner, asymmetric observation helpers, and safe checkpoints (task examples and task checks live in `ufactory_genesis_examples`) |

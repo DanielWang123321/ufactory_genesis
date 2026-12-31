@@ -40,7 +40,7 @@ pip install "ufactory-genesis[rl]"
 
 ## 强化学习
 
-`ufactory-genesis[rl]` 提供任务无关的通用 RL 框架（`ufactory.training`）：`BatchedEnvProtocol`、RSL-RL（`>=5.5.0,<7`）与 Stable-Baselines3（`PPO`/`SAC`）薄适配层、检查点元数据与契约校验、`Asymmetric PPO` 零特权泄露守卫，以及共享 Sim2Real 通用原语（`ufactory.grippers.g2`、`ufactory.safety.cartesian`）。
+`ufactory-genesis[rl]` 提供任务无关的通用 RL 框架（`ufactory.training`）：`BatchedEnvProtocol`、RSL-RL（`>=5.5.0,<7`）与 Stable-Baselines3（`PPO`/`SAC`）薄适配层、检查点元数据与配置校验、`Asymmetric PPO` 零特权泄露守卫，以及共享 Sim2Real 通用原语（`ufactory.grippers.g2`、`ufactory.safety.cartesian`）。
 
 任务级 RL 与 Sim2Real 训练、推理示例位于独立仓库 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples)（已验证 Linux/NVIDIA GPU，仿真 RL 示例亦支持 `--backend cpu`）：
 

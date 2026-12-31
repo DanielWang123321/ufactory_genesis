@@ -26,7 +26,7 @@ bio_gripper_g2/
 ```
 
 - `bio_gripper_g2_movable_visual.urdf` is the composition source, the standalone preview model (its `world` link raises the base 0.12 m) and the default model of `BioGripperG2Model.load()`. Masses: base with adapter 0.765827 kg, fingers 0.012105 / 0.012068 kg, 0.79 kg in total.
-- `bio_gripper_g2.urdf` has the same inertials, joints and hulls, with the STL visuals. Its parent link `link_tool` is not defined in the file, so it is not a Genesis standalone model. Bio G2 replay reports record its SHA-256 (`ufactory/trajectory/bio_g2_replay.py`).
+- `bio_gripper_g2.urdf` has the same inertials, joints and hulls, with the STL visuals. Its parent link `link_tool` is not defined in the file, so it is not a Genesis standalone model.
 - The GLBs are compressed with the native `draco_encoder`: 0.27 MB in total (test budget < 1 MB). Collision STLs keep full density.
 - Collision STLs need unique `bio_gripper_g2_*` basenames. Genesis reads URDF collision meshes through MuJoCo, which keys mesh assets by basename, and the arms also have a `link_base.stl` (`test_bio_gripper_g2_collision_mesh_basenames_are_unique_in_combos`).
 
