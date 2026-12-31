@@ -856,7 +856,7 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
         def set_quat(self, *_args, **_kwargs) -> None:
             return None
 
-    cfg = load_robot_config("xarm6", task="packaging_showcase")
+    cfg = load_robot_config("xarm6", task="packaging")
     layout = make_layout(robot_config=cfg)
     pkg_robot = _FakeGripperRobot(
         7, damping=np.r_[ctrl.dynamics.damping, 0.0], frictionloss=np.r_[ctrl.dynamics.frictionloss, 0.0]
@@ -868,7 +868,7 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
     pkg_adapter.observe_step(dt_s=0.004)
     assert pkg_adapter.last_reading is not None
 
-    showcase_ctx = pkg_sim.ShowcaseRobotCtx(
+    packaging_ctx = pkg_sim.PackagingRobotCtx(
         ik_link=SimpleNamespace(),
         left_finger=_FakeFinger(),
         right_finger=_FakeFinger(),
@@ -883,9 +883,9 @@ def test_build_arm_torque_adapter_and_rebind_and_packaging_wiring(monkeypatch) -
     )
     monkeypatch.setitem(pkg_sim.__dict__, "gs", SimpleNamespace(device="cpu", tc_float=torch.float32))
     monkeypatch.setattr(pkg_sim, "hold_robot_home", lambda *_args, **_kwargs: None)
-    pkg_sim.prepare_packaging_cycle(_FakeScene(), pkg_robot, _FakeBlock(), layout, showcase_ctx)
+    pkg_sim.prepare_packaging_cycle(_FakeScene(), pkg_robot, _FakeBlock(), layout, packaging_ctx)
     assert pkg_adapter.last_reading is None
-    traj_ctx = pkg_sim.trajectory_context(_FakeScene(), pkg_robot, _FakeBlock(), layout, showcase_ctx, cfg)
+    traj_ctx = pkg_sim.trajectory_context(_FakeScene(), pkg_robot, _FakeBlock(), layout, packaging_ctx, cfg)
     assert traj_ctx.arm_torque_adapter is pkg_adapter
     code_pkg, pkg_torques = traj_ctx.get_joints_torque(dt_s=0.004)
     assert code_pkg == ERROR_NONE

@@ -14,7 +14,7 @@ from ufactory.safety.adapters import EnvironmentObstacle
 from ufactory.trajectory.planner import CartesianWaypoint, JointWaypoint, TrajectoryPlannerConfig, plan_mixed_waypoints
 from ufactory.types import FloatArray
 
-PACKAGING_TASK_NAME = "packaging_showcase"
+PACKAGING_TASK_NAME = "packaging"
 OBJECT_RELOCATED_STAGES = ("post-release-settle", "return-transit", "return-home")
 
 
@@ -123,7 +123,7 @@ def packaging_layout(config: RobotConfig) -> PackagingLayout:
     p = config.task.parameters
     obj = resolve_manipulation_object_spec(config)
     if config.gripper is None:
-        raise ValueError("packaging showcase requires a configured gripper")
+        raise ValueError("packaging requires a configured gripper")
     object_position_m = _vec3(p["fixed_object_position_m"])
     home_position_m = _vec3(p["default_ee_position_m"])
     pregrasp_clearance_m = float(p["pregrasp_clearance_m"])
@@ -223,7 +223,7 @@ def build_packaging_program(
     layout = packaging_layout(config)
     validate_payload_box_clearance(layout, margin_m=float(config.safety.min_collision_distance_m))
     if config.gripper is None:
-        raise ValueError("packaging showcase requires a configured gripper")
+        raise ValueError("packaging requires a configured gripper")
 
     offset = np.asarray(cartesian_xy_offset_m, dtype=np.float64).reshape(-1)
     if offset.shape != (2,) or not np.all(np.isfinite(offset)):

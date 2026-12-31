@@ -47,7 +47,7 @@ _ENV_PREFIX_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*")
 
 _ROBOT_PARSERS = (
     ("ufactory-pick-place", pick_place.build_parser),
-    ("ufactory-packaging-showcase", packaging.build_parser),
+    ("ufactory-packaging", packaging.build_parser),
     ("dynamics-sim-check", dynamics.build_sim_check_parser),
     ("dynamics-sim-collision-check", dynamics.build_sim_collision_check_parser),
     ("dynamics-hardware-check", dynamics.build_hardware_check_parser),
@@ -160,7 +160,7 @@ def _extract_doc_commands() -> list[tuple[str, str, list[str]]]:
     parsers = {
         "ufactory-pick-place": pick_place.build_parser,
         "examples/simulation/pick_place/run.py": pick_place.build_parser,
-        "ufactory-packaging-showcase": packaging.build_parser,
+        "ufactory-packaging": packaging.build_parser,
         "examples/simulation/packaging/run.py": packaging.build_parser,
         "dynamics-sim-check": dynamics.build_sim_check_parser,
         "dynamics-sim-collision-check": dynamics.build_sim_collision_check_parser,
@@ -229,7 +229,7 @@ def test_all_readme_cli_commands_parse_with_real_parsers() -> None:
     parser_map = {
         "ufactory-pick-place": pick_place.build_parser,
         "examples/simulation/pick_place/run.py": pick_place.build_parser,
-        "ufactory-packaging-showcase": packaging.build_parser,
+        "ufactory-packaging": packaging.build_parser,
         "examples/simulation/packaging/run.py": packaging.build_parser,
         "dynamics-sim-check": dynamics.build_sim_check_parser,
         "dynamics-sim-collision-check": dynamics.build_sim_collision_check_parser,

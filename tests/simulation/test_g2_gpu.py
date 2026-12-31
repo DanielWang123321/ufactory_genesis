@@ -122,17 +122,17 @@ def test_packaging_timing_and_cycle_reset(robot, executor, cycles, tmp_path):
     from ufactory.manipulation.packaging.simulation import (
         SETTLE_STEPS,
         hold_robot_home,
-        init_showcase_robot,
+        init_packaging_robot,
         prepare_packaging_cycle,
         run_pick_place_cycle,
     )
     from ufactory.simulation import GenesisRuntimeManager
 
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         scene, arm, block, layout = build_packaging_scene(show_viewer=False, robot_config=config)
-        ctx = init_showcase_robot(arm, layout, scene, robot_config=config)
+        ctx = init_packaging_robot(arm, layout, scene, robot_config=config)
         hold_robot_home(arm, scene, ctx, steps=SETTLE_STEPS)
         for cycle in range(cycles):
             csv, report_path, check_path = _paths(tmp_path, "pack-matrix", f"{robot}_{executor}_cycle{cycle + 1}")

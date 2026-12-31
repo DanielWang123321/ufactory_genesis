@@ -121,9 +121,9 @@ _G2_CAPABILITY = EndEffectorCapability(
     contact_collision_backend="g2",
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(),
-    tasks=frozenset({"pick_place", "packaging_showcase"}),
+    tasks=frozenset({"pick_place", "packaging"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
-    hardware_validated_tasks=frozenset({("pick_place", "xarm6"), ("packaging_showcase", "xarm6")}),
+    hardware_validated_tasks=frozenset({("pick_place", "xarm6"), ("packaging", "xarm6")}),
     real_packaging_robots=frozenset({"xarm6"}),
 )
 
@@ -165,7 +165,7 @@ _ROBOTIQ_2F_85_CAPABILITY = EndEffectorCapability(
     contact_collision_backend="robotiq",
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(),
-    tasks=frozenset({"pick_place", "packaging_showcase"}),
+    tasks=frozenset({"pick_place", "packaging"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     blocked_controller_modes=frozenset({"sdk-sim", "real"}),
     hardware_validated_tasks=frozenset({("pick_place", "xarm6")}),
@@ -187,7 +187,7 @@ _ROBOTIQ_2F_140_CAPABILITY = EndEffectorCapability(
     contact_collision_backend="robotiq",
     supports_viewer_demo=True,
     demo_tuning=DemoTuningSpec(),
-    tasks=frozenset({"pick_place", "packaging_showcase"}),
+    tasks=frozenset({"pick_place", "packaging"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
     blocked_controller_modes=frozenset({"sdk-sim", "real"}),
     hardware_validated_tasks=frozenset(),
@@ -220,9 +220,9 @@ _LITE6_GRIPPER_CAPABILITY = EndEffectorCapability(
     is_base_default_adapter=True,
     actuation_kind=GripperActuationKind.PNEUMATIC_BINARY,
     supports_viewer_demo=True,
-    tasks=frozenset({"pick_place", "packaging_showcase"}),
+    tasks=frozenset({"pick_place", "packaging"}),
     supported_modes=frozenset({"sim", "dry-run", "sdk-sim", "real"}),
-    hardware_validated_tasks=frozenset({("pick_place", "lite6"), ("packaging_showcase", "lite6")}),
+    hardware_validated_tasks=frozenset({("pick_place", "lite6"), ("packaging", "lite6")}),
     real_packaging_robots=frozenset({"lite6"}),
 )
 
@@ -301,7 +301,7 @@ def get_end_effector_capability(name: str) -> EndEffectorCapability:
 def task_gripper_choices(task: str, *, include_default: bool = True) -> tuple[str, ...]:
     """Return CLI ``--gripper`` choices supported by ``task`` in resolved_key order."""
     matches: list[str] = ["default"] if include_default else []
-    # Preserve established CLI choice ordering for pick_place / packaging_showcase.
+    # Preserve established CLI choice ordering for pick_place / packaging.
     preferred = (
         ("gripper_g2", "bio_gripper_g2", "lite6_gripper", "robotiq_2f_85", "robotiq_2f_140", "vacuum_gripper")
         if task == "pick_place"

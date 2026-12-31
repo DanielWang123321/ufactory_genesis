@@ -228,7 +228,7 @@ def test_removed_sim_rate_and_substeps_cli_flags_are_rejected(capsys, fn, argv):
 
 def _packaging_spec(config, **overrides):
     kwargs = dict(
-        task="packaging_showcase",
+        task="packaging",
         gripper="g2",
         config_path=None,
         overrides={"motion.allow_approx_motion": True},
@@ -241,7 +241,7 @@ def _packaging_spec(config, **overrides):
 def test_mirror_config_spec_reproduces_parent_config_across_pickle():
     parent = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         gripper="g2",
         overrides={"motion.allow_approx_motion": True},
     )
@@ -257,7 +257,7 @@ def test_mirror_config_spec_reproduces_parent_config_across_pickle():
 
 def test_mirror_refuses_a_config_that_differs_from_the_executing_process():
     parent = override_simulation_backend(
-        load_robot_config("xarm6", task="packaging_showcase", gripper="g2"),
+        load_robot_config("xarm6", task="packaging", gripper="g2"),
         "cpu",
     )
     # The pre-fix mirror dropped --backend and CLI overrides; that must now be detected.

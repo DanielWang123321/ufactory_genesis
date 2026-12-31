@@ -1,4 +1,4 @@
-"""Scene builders for the multi-robot packaging showcase."""
+"""Scene builders for the multi-robot packaging task."""
 
 from __future__ import annotations
 
@@ -115,13 +115,13 @@ def color_rough(color: tuple[float, float, float]) -> Any:
 
 
 def _base_xy_to_world(pos_xy: tuple[float, float]) -> tuple[float, float]:
-    """Apply the showcase's fixed +90 degree base yaw and translation."""
+    """Apply the packaging scene's fixed +90 degree base yaw and translation."""
 
     return ROBOT_XY[0] - float(pos_xy[1]), ROBOT_XY[1] + float(pos_xy[0])
 
 
 def make_layout(table_top_z: float = DEFAULT_TABLE_TOP_Z, robot_config=None) -> PackagingSceneLayout:
-    config = robot_config or load_robot_config("xarm6", task="packaging_showcase")
+    config = robot_config or load_robot_config("xarm6", task="packaging")
     core = packaging_layout(config)
     obj_xy = _base_xy_to_world(core.object_position_m[:2])
     box_xy = _base_xy_to_world(core.box_center_xy_m)
@@ -224,9 +224,9 @@ def _add_packaging_robot(scene: Any, layout: PackagingSceneLayout, urdf_path: st
 
 
 def resolve_packaging_base_urdf(config: Any) -> str:
-    """Resolve the GLB-visual composed base URDF path for packaging showcase."""
+    """Resolve the GLB-visual composed base URDF path for packaging."""
     if config.gripper is None:
-        raise ValueError(f"{config.robot.key} packaging showcase requires a configured gripper")
+        raise ValueError(f"{config.robot.key} packaging requires a configured gripper")
     adapter_name = config.gripper.adapter
     end_effector = (
         "lite6_gripper"
@@ -250,7 +250,7 @@ def build_packaging_scene(
     robot_urdf_path: str | None = None,
     robot_config=None,
 ):
-    config = robot_config or load_robot_config("xarm6", task="packaging_showcase")
+    config = robot_config or load_robot_config("xarm6", task="packaging")
     resolved_sim_dt = 1.0 / float(config.simulation.rate_hz) if sim_dt is None else float(sim_dt)
     layout = make_layout(table_top_z, config)
     substeps = int(config.simulation.substeps)

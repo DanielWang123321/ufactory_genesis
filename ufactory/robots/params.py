@@ -72,7 +72,7 @@ class DynamicsValidationParams:
 
 @dataclass(frozen=True)
 class GripperControlParams:
-    """Optional gripper-control parameters for task and showcase examples.
+    """Optional gripper-control parameters for task examples.
 
     ``open_pos``/``close_pos`` are the Genesis drive-DOF values (native units:
     radians for Gripper G2's angled ``drive_joint``, metres for Lite6's

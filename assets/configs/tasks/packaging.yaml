@@ -1,6 +1,6 @@
 format_version: 1
 task:
-  name: packaging_showcase
+  name: packaging
   parameters:
     # All task geometry is expressed in the xArm base frame. The simulated
     # display rotates the base +90 degrees in world Z, but the real path uses

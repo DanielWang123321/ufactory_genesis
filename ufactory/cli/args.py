@@ -14,7 +14,7 @@ END_EFFECTOR_NAMES: Final[tuple[str, ...]] = registered_end_effectors()
 
 PICK_PLACE_GRIPPER_CHOICES: Final[tuple[str, ...]] = task_gripper_choices("pick_place")
 
-PACKAGING_GRIPPER_CHOICES: Final[tuple[str, ...]] = task_gripper_choices("packaging_showcase")
+PACKAGING_GRIPPER_CHOICES: Final[tuple[str, ...]] = task_gripper_choices("packaging")
 
 BACKEND_CHOICES: Final[tuple[str, ...]] = ("cpu", "gpu")
 EXECUTION_MODES: Final[tuple[str, ...]] = ("sim", "dry-run", "sdk-sim", "real")

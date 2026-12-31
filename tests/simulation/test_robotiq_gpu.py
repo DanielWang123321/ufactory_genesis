@@ -120,19 +120,19 @@ def test_robotiq_packaging_timing_and_cycle_reset(robot, variant, executor, cycl
     from ufactory.config import load_robot_config
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
-        init_showcase_robot,
+        init_packaging_robot,
         make_layout,
         prepare_packaging_cycle,
         run_pick_place_cycle,
     )
     from ufactory.simulation import GenesisRuntimeManager
 
-    config = load_robot_config(robot, task="packaging_showcase", gripper=variant)
+    config = load_robot_config(robot, task="packaging", gripper=variant)
     with GenesisRuntimeManager(config.simulation):
         assert str(gs.device).startswith("cuda")
         table_top = make_layout(robot_config=config).table_top_z
         scene, robot_ent, block, layout = build_packaging_scene(table_top, show_viewer=False, robot_config=config)
-        ctx = init_showcase_robot(robot_ent, layout, scene, robot_config=config)
+        ctx = init_packaging_robot(robot_ent, layout, scene, robot_config=config)
         for c in range(1, cycles + 1):
             prepare_packaging_cycle(scene, robot_ent, block, layout, ctx)
             csv, report_path, check_path = _paths(tmp_path, "packaging", f"{robot}_{variant}_{executor}_c{c}")

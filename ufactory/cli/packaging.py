@@ -1,4 +1,4 @@
-"""Safe configuration-driven packaging showcase command."""
+"""Safe configuration-driven packaging command."""
 
 from __future__ import annotations
 
@@ -116,7 +116,7 @@ def _start_real_mirror(
         checked.program,
         config_spec=MirrorConfigSpec.for_config(
             config,
-            task="packaging_showcase",
+            task="packaging",
             gripper=selected_gripper,
             config_path=args.config,
             overrides=cli_overrides,
@@ -182,7 +182,7 @@ def _sdk_report_path(report: Path | None, robot_key: str) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ufactory-packaging-showcase", allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="ufactory-packaging", allow_abbrev=False)
     add_robot_arg(parser, default="xarm6")
     add_gripper_arg(
         parser,
@@ -275,7 +275,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         config = load_robot_config(
             robot_name,
-            task="packaging_showcase",
+            task="packaging",
             gripper=selected_gripper,
             config_path=args.config,
             overrides=cli_overrides,

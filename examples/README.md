@@ -212,7 +212,7 @@ python examples/simulation/pick_place/run.py \
   --robot lite6 --mode sim --executor servo_cartesian --visual
 ```
 
-## Packaging Showcase Simulation
+## Packaging Simulation
 
 Multi-robot box packing with trajectory control. Flags and more commands are in the [packaging guide](simulation/packaging/README.md).
 
@@ -226,7 +226,7 @@ python examples/simulation/packaging/run.py \
 
 This repository's `examples/` directory covers visualization, kinematics, and trajectory-controlled simulation, while `ufactory.training` (`pip install -e ".[rl]"`) provides the task-agnostic RL framework layer.
 
-Task-level RL and Sim2Real examples (`Reach`, `Pick & Place`, `Sim2Real Pick & Place`) live in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README.md) (validated on Linux/NVIDIA GPUs; simulation RL examples also support `--backend cpu`). The packaging showcase above uses trajectory control.
+Task-level RL and Sim2Real examples (`Reach`, `Pick & Place`, `Sim2Real Pick & Place`) live in [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README.md) (validated on Linux/NVIDIA GPUs; simulation RL examples also support `--backend cpu`). The packaging simulation above uses trajectory control.
 
 ## Hardware & Real Robot
 

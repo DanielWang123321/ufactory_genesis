@@ -406,7 +406,7 @@ def _build_resolved(
     task_parameters = task_data["parameters"]
     if not isinstance(task_parameters, Mapping):
         raise ConfigError("task.parameters must be a mapping")
-    if task_name in {"pick_place", "packaging_showcase"}:
+    if task_name in {"pick_place", "packaging"}:
         object_size = _tuple_floats(
             task_parameters["object_size_m"],
             field="task.parameters.object_size_m",
@@ -464,7 +464,7 @@ def _build_resolved(
             raise ConfigError(
                 "task.parameters.target_position_lower_m must be below target_position_upper_m on every axis"
             )
-    if task_name == "packaging_showcase":
+    if task_name == "packaging":
         table_size = _tuple_floats(task_parameters["table_size_m"], field="task.parameters.table_size_m", size=3)
         box_size = _tuple_floats(task_parameters["box_outer_size_m"], field="task.parameters.box_outer_size_m", size=3)
         if any(value <= 0.0 for value in (*table_size, *box_size)):
@@ -500,7 +500,7 @@ def _build_resolved(
         ):
             raise ConfigError("configured object plus safety margin does not fit through the box opening")
         if gripper is None:
-            raise ConfigError("packaging_showcase requires a configured gripper")
+            raise ConfigError("packaging requires a configured gripper")
         grasp_gap = float(task_parameters["grasp_gap_m"])
         relax_gap = float(task_parameters["simulation_pre_release_relax_gap_m"])
         for field_name, gap in (("grasp_gap_m", grasp_gap), ("simulation_pre_release_relax_gap_m", relax_gap)):

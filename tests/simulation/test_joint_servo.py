@@ -261,7 +261,7 @@ def test_degenerate_bias_and_apply_batch_shapes() -> None:
 
 
 def test_resolved_runtime_config_and_shared_helpers() -> None:
-    cfg = load_robot_config("xarm6", task="packaging_showcase")
+    cfg = load_robot_config("xarm6", task="packaging")
 
     drv = JointServoDrive.from_robot_params(cfg, enable_delay=False, dtype=torch.float64)
     expected_kp = torch.tensor(cfg.arm.kp, dtype=torch.float64)

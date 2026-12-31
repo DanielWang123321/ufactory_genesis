@@ -860,7 +860,7 @@ def _make_movej_program(n_samples: int, *, rate: float = 50.0, label: str = "mov
 def test_replay_sim_failure_report_metrics_and_stop_gate(monkeypatch: pytest.MonkeyPatch) -> None:
     import genesis as gs
 
-    from ufactory.manipulation.packaging.simulation import ShowcaseRobotCtx, prepare_packaging_cycle
+    from ufactory.manipulation.packaging.simulation import PackagingRobotCtx, prepare_packaging_cycle
     from ufactory.trajectory.sim_executor import replay_sim
 
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
@@ -897,7 +897,7 @@ def test_replay_sim_failure_report_metrics_and_stop_gate(monkeypatch: pytest.Mon
             robot,
             dummy_obj,
             SimpleNamespace(),
-            ShowcaseRobotCtx(
+            PackagingRobotCtx(
                 ik_link=dummy_link,
                 left_finger=dummy_link,
                 right_finger=dummy_link,
@@ -1236,7 +1236,7 @@ def test_clean_error_invalidates_rebound_and_respects_rebound_switch() -> None:
 def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.MonkeyPatch) -> None:
     import genesis as gs
 
-    from ufactory.manipulation.packaging.simulation import ShowcaseRobotCtx, hold_robot_home, run_pick_place_cycle
+    from ufactory.manipulation.packaging.simulation import PackagingRobotCtx, hold_robot_home, run_pick_place_cycle
 
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
     monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
@@ -1267,7 +1267,7 @@ def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.Monkey
 
     scene = _Scene()
     dummy = SimpleNamespace()
-    showcase_ctx = ShowcaseRobotCtx(
+    packaging_ctx = PackagingRobotCtx(
         ik_link=dummy,
         left_finger=dummy,
         right_finger=dummy,
@@ -1283,7 +1283,7 @@ def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.Monkey
 
     robot.commands.clear()
     with pytest.raises(RuntimeError, match="clean_error"):
-        hold_robot_home(robot, scene, showcase_ctx, steps=200)
+        hold_robot_home(robot, scene, packaging_ctx, steps=200)
     assert scene.steps == 0
     # hold_stopped only issues current position q_cur, never q_home
     assert len(robot.commands) == 1
@@ -1297,7 +1297,7 @@ def test_packaging_hold_and_phase0_refuse_when_halted(monkeypatch: pytest.Monkey
             robot,
             dummy,
             SimpleNamespace(robot_key="xarm6_1305"),
-            ctx=showcase_ctx,
+            ctx=packaging_ctx,
             stop_after_phase0=True,
             on_capture=captures.append,
         )
@@ -1492,7 +1492,7 @@ def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(
 ) -> None:
     import genesis as gs
 
-    from ufactory.manipulation.packaging.simulation import ShowcaseRobotCtx, hold_robot_home
+    from ufactory.manipulation.packaging.simulation import PackagingRobotCtx, hold_robot_home
 
     monkeypatch.setattr(gs, "device", torch.device("cpu"), raising=False)
     monkeypatch.setattr(gs, "tc_float", torch.float32, raising=False)
@@ -1515,7 +1515,7 @@ def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(
         res = mon_m.observe_step(dt_s=0.004)
         assert not res.triggered
     scene_m = SimpleNamespace(steps=0, step=lambda: setattr(scene_m, "steps", scene_m.steps + 1))
-    ctx_m = ShowcaseRobotCtx(
+    ctx_m = PackagingRobotCtx(
         ik_link=SimpleNamespace(),
         left_finger=SimpleNamespace(),
         right_finger=SimpleNamespace(),
@@ -1555,7 +1555,7 @@ def test_hold_robot_home_midrun_c31_stops_immediately_with_and_without_monitor(
                 break
 
     scene_nom.step = _step_and_trip
-    ctx_nom = ShowcaseRobotCtx(
+    ctx_nom = PackagingRobotCtx(
         ik_link=SimpleNamespace(),
         left_finger=SimpleNamespace(),
         right_finger=SimpleNamespace(),

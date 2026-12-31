@@ -216,7 +216,7 @@ python examples/simulation/pick_place/run.py \
   --robot lite6 --mode sim --executor servo_cartesian --visual
 ```
 
-## 装箱展示仿真
+## 装箱仿真
 
 多机型轨迹控制装箱。参数及更多指令见[装箱指南](simulation/packaging/README_zh.md)。
 
@@ -230,7 +230,7 @@ python examples/simulation/packaging/run.py \
 
 本仓库 `examples/` 目录涵盖可视化、运动学与轨迹控制仿真；`ufactory.training`（`pip install -e ".[rl]"`）提供任务无关的通用 RL 框架层。
 
-任务级 RL 与 Sim2Real 示例（`Reach`、`Pick & Place`、`Sim2Real Pick & Place`）位于 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README_zh.md)（已验证 Linux/NVIDIA GPU，仿真 RL 示例亦支持 `--backend cpu`）。上面的装箱展示采用轨迹控制。
+任务级 RL 与 Sim2Real 示例（`Reach`、`Pick & Place`、`Sim2Real Pick & Place`）位于 [`ufactory_genesis_examples`](https://github.com/DanielWang123321/ufactory_genesis_examples/blob/main/examples/rl/README_zh.md)（已验证 Linux/NVIDIA GPU，仿真 RL 示例亦支持 `--backend cpu`）。上面的装箱仿真采用轨迹控制。
 
 ## 真机操作与硬件校验
 

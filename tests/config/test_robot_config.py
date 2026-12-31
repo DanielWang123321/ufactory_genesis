@@ -106,7 +106,7 @@ def test_default_calibrated_g2_contact_profile_is_explicit() -> None:
 @pytest.mark.parametrize("robot", ["xarm5", "xarm6", "xarm7", "uf850"])
 def test_g2_robots_use_unified_noslip_default(robot: str) -> None:
     assert load_robot_config(robot).simulation.noslip_iterations == G2_NOSLIP_ITERATIONS == 0
-    assert load_robot_config(robot, task="packaging_showcase").simulation.noslip_iterations == G2_NOSLIP_ITERATIONS == 0
+    assert load_robot_config(robot, task="packaging").simulation.noslip_iterations == G2_NOSLIP_ITERATIONS == 0
     assert load_robot_config("lite6").simulation.noslip_iterations == 0
 
 
@@ -130,7 +130,7 @@ def test_simulation_substeps_must_be_a_positive_integer(tmp_path: Path, value: o
 
 @pytest.mark.parametrize(
     ("task", "legacy_field"),
-    [("pick_place", "substeps"), ("packaging_showcase", "simulation_substeps")],
+    [("pick_place", "substeps"), ("packaging", "simulation_substeps")],
 )
 def test_legacy_task_substep_fields_are_rejected(tmp_path: Path, task: str, legacy_field: str) -> None:
     path = tmp_path / "legacy_substeps.yaml"
@@ -219,7 +219,7 @@ def test_robotiq_gripper_config_resolution_and_validation(variant: str, open_m: 
     assert cfg.robot.urdf == f"assembly:{variant}"
     assert float(cfg.task.parameters["default_ee_position_m"][2]) == pytest.approx(default_z)
 
-    pack_cfg = load_robot_config("uf850", task="packaging_showcase", gripper=variant)
+    pack_cfg = load_robot_config("uf850", task="packaging", gripper=variant)
     assert pack_cfg.gripper is not None and pack_cfg.gripper.adapter == variant
 
     with pytest.raises(ConfigError, match="not supported"):
@@ -422,7 +422,7 @@ def test_reach_uses_unified_2_substeps_without_g2_time_constant_leak(robot: str)
     assert cfg.simulation.noslip_iterations == 0
     assert load_robot_config(robot, task="pick_place").simulation.substeps == 2
     if robot != "lite6":
-        assert load_robot_config(robot, task="packaging_showcase").simulation.substeps == 2
+        assert load_robot_config(robot, task="packaging").simulation.substeps == 2
 
 
 def test_reach_substeps_can_be_overridden_by_yaml_and_dotted_overrides(tmp_path: Path) -> None:
@@ -480,8 +480,8 @@ def test_packaging_example_override_doubles_release_settle_on_every_robot(robot:
     override_yaml = (
         Path(__file__).resolve().parents[2] / "examples" / "simulation" / "packaging" / "config.example.yaml"
     )
-    baseline = load_robot_config(robot, task="packaging_showcase")
-    resolved = load_robot_config(robot, task="packaging_showcase", config_path=override_yaml)
+    baseline = load_robot_config(robot, task="packaging")
+    resolved = load_robot_config(robot, task="packaging", config_path=override_yaml)
 
     assert baseline.task.parameters["post_release_settle_s"] == pytest.approx(0.500)
     expected = _config_values(baseline)

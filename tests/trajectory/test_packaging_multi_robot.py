@@ -21,10 +21,10 @@ G2_ROBOTS = ("xarm5", "xarm6", "xarm7", "uf850")
 
 @pytest.mark.parametrize("robot", ROBOTS)
 def test_packaging_profiles_are_available_for_all_supported_robots(robot: str) -> None:
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
     layout = packaging_layout(config)
 
-    assert load_robot_config(robot, task="packaging_showcase").task.name == "packaging_showcase"
+    assert load_robot_config(robot, task="packaging").task.name == "packaging"
     assert config.gripper is not None
     assert layout.object_size_m == pytest.approx((0.030, 0.030, 0.030))
     assert layout.object_mass_kg == pytest.approx(0.017)
@@ -34,7 +34,7 @@ def test_packaging_profiles_are_available_for_all_supported_robots(robot: str) -
 
 @pytest.mark.parametrize("robot", G2_ROBOTS)
 def test_g2_packaging_profiles_preserve_reference_geometry(robot: str) -> None:
-    layout = packaging_layout(load_robot_config(robot, task="packaging_showcase"))
+    layout = packaging_layout(load_robot_config(robot, task="packaging"))
 
     assert layout.object_position_m == pytest.approx((0.300, 0.000, 0.015))
     assert layout.target_position_m == pytest.approx((0.300, 0.300, 0.018))
@@ -48,7 +48,7 @@ def test_g2_packaging_scene_rejects_unsafe_global_substeps_before_build() -> Non
 
     config = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={"simulation.substeps": 1},
     )
     with pytest.raises(ValueError, match=r"2\.5 ms.*substeps=1.*at least 2"):
@@ -56,10 +56,10 @@ def test_g2_packaging_scene_rejects_unsafe_global_substeps_before_build() -> Non
 
 
 def test_lite6_packaging_profile_uses_lite6_gripper_geometry_and_safe_box_center() -> None:
-    config = load_robot_config("lite6", task="packaging_showcase")
+    config = load_robot_config("lite6", task="packaging")
     layout = packaging_layout(config)
 
-    assert "assets/configs/tasks/robots/lite6_packaging_showcase.yaml" in config.sources
+    assert "assets/configs/tasks/robots/lite6_packaging.yaml" in config.sources
     assert layout.object_position_m == pytest.approx((0.200, 0.000, 0.015))
     assert layout.target_position_m == pytest.approx((0.200, 0.280, 0.018))
     assert layout.box_center_xy_m == pytest.approx((0.200, 0.280))
@@ -76,7 +76,7 @@ def test_lite6_packaging_profile_uses_lite6_gripper_geometry_and_safe_box_center
     [("xarm6", True), ("lite6", True), ("xarm5", False), ("xarm7", False), ("uf850", False)],
 )
 def test_real_packaging_capability_matches_installed_end_effector(robot: str, expected: bool) -> None:
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
 
     assert config.gripper is not None
     assert config.gripper.real_command is expected
@@ -84,7 +84,7 @@ def test_real_packaging_capability_matches_installed_end_effector(robot: str, ex
 
 @pytest.mark.parametrize("robot", ROBOTS)
 def test_packaging_program_transits_to_configured_target(robot: str) -> None:
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
     layout = packaging_layout(config)
     program = build_packaging_program(config)
     transit = next(segment for segment in program.segments if segment.label == "transit")
@@ -98,7 +98,7 @@ def test_packaging_program_transits_to_configured_target(robot: str) -> None:
 def test_box_floor_top_is_consumed_as_physical_floor_geometry() -> None:
     config = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={
             "task.parameters.box_floor_top_z_m": 0.006,
             "task.parameters.fixed_target_position_m": [0.300, 0.300, 0.021],
@@ -113,7 +113,7 @@ def test_box_floor_top_is_consumed_as_physical_floor_geometry() -> None:
 def test_box_floor_thickness_is_relative_to_nonzero_table_height() -> None:
     config = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={
             "task.parameters.table_center_m": [0.337, 0.000, 0.180],
             "task.parameters.fixed_object_position_m": [0.300, 0.000, 0.215],
@@ -130,11 +130,11 @@ def test_box_floor_thickness_is_relative_to_nonzero_table_height() -> None:
 
 
 def test_packaging_gripper_override_updates_effective_configuration() -> None:
-    baseline = load_robot_config("xarm6", task="packaging_showcase")
+    baseline = load_robot_config("xarm6", task="packaging")
     assert baseline.gripper is not None
     tuned = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={"gripper.kp": baseline.gripper.kp + 1.0},
     )
 
@@ -144,7 +144,7 @@ def test_packaging_gripper_override_updates_effective_configuration() -> None:
 @pytest.mark.slow
 @pytest.mark.parametrize("robot", ROBOTS)
 def test_servo_cartesian_packaging_trajectory_check_passes_for_all_robots(robot: str) -> None:
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
     urdf = _resolve_model_urdf(config, None, None)
     kinematics, collision = _backends(config, urdf)
     program = build_packaging_program(config, kinematics=kinematics)
@@ -182,7 +182,7 @@ def test_invalid_packaging_yaml_is_rejected(
     path.write_text(f"format_version: 1\ntask:\n  parameters:\n    {body}\n", encoding="utf-8")
 
     with pytest.raises(ConfigError, match=message):
-        load_robot_config(robot, task="packaging_showcase", config_path=path)
+        load_robot_config(robot, task="packaging", config_path=path)
 
 
 @pytest.mark.parametrize("robot", ("xarm5", "xarm7", "uf850"))
@@ -239,7 +239,7 @@ def test_packaging_simulation_receives_resolved_options_once(monkeypatch, robot,
     assert packaging.main(["--mode", "sim", "--robot", robot, *extra]) == 0
     assert len(load_calls) == len(received) == 1
     options, config = received[0]
-    assert config.robot.key == load_robot_config(robot, task="packaging_showcase").robot.key
+    assert config.robot.key == load_robot_config(robot, task="packaging").robot.key
     assert options.cycles == (3 if "--cycles" in extra else None)
     assert options.visual == ("--visual" in extra)
     if "--backend" in extra:
@@ -260,10 +260,10 @@ def test_packaging_speed_scaling_preserves_resolved_overrides_and_hash(monkeypat
         "motion.cartesian_speed_m_s": 0.12,
         "safety.min_collision_distance_m": 0.004,
     }
-    base = load_robot_config("xarm6", task="packaging_showcase", overrides=overrides)
+    base = load_robot_config("xarm6", task="packaging", overrides=overrides)
     expected = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={
             **overrides,
             "motion.joint_speed_rad_s": base.motion.joint_speed_rad_s * speed,
@@ -287,20 +287,20 @@ def _run_packaging_physics_cycles(robot: str, executor: str, cycles: int) -> Non
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
         _cycle_failure_reason,
-        init_showcase_robot,
+        init_packaging_robot,
         prepare_packaging_cycle,
         run_pick_place_cycle,
     )
     from ufactory.simulation import GenesisRuntimeManager
 
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
     task_layout = packaging_layout(config)
     with GenesisRuntimeManager(config.simulation):
         scene, robot_entity, block, display_layout = build_packaging_scene(
             show_viewer=False,
             robot_config=config,
         )
-        context = init_showcase_robot(
+        context = init_packaging_robot(
             robot_entity,
             display_layout,
             scene,
@@ -366,11 +366,11 @@ def test_multi_robot_packaging_physics_one_cycle(robot: str) -> None:
 
 @pytest.mark.parametrize("gripper", ("gripper_g2", "robotiq_2f_85", "robotiq_2f_140"))
 def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_trajectory_check(gripper: str) -> None:
-    base_config = load_robot_config("xarm6", gripper=gripper, task="packaging_showcase")
+    base_config = load_robot_config("xarm6", gripper=gripper, task="packaging")
     ft_config = load_robot_config(
         "xarm6",
         gripper=gripper,
-        task="packaging_showcase",
+        task="packaging",
         overrides={"robot.urdf": f"assembly:{gripper}+ft_sensor_ai1500"},
     )
     base_layout = packaging_layout(base_config)
@@ -398,10 +398,10 @@ def test_packaging_ft_sensor_layout_lifts_tip_and_home_z_and_passes_trajectory_c
 
 
 def test_packaging_tcp_offset_and_clearance_overrides_update_layout_program_and_hash() -> None:
-    base_cfg = load_robot_config("xarm6", task="packaging_showcase")
+    base_cfg = load_robot_config("xarm6", task="packaging")
     custom_cfg = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={
             "gripper.tcp_offset": [10.0, -5.0, 190.0, 0.0, 0.0, 0.0],
             "gripper.grasp_height_extra_m": 0.008,

@@ -70,7 +70,7 @@ def test_runtime_profile_matches_yaml_control_params() -> None:
     from ufactory.simulation.robotiq_model import robotiq_default_pd_gains
 
     robots = ("lite6", "xarm5", "xarm6", "xarm7", "uf850")
-    tasks = ("pick_place", "packaging_showcase")
+    tasks = ("pick_place", "packaging")
     candidates = ("default", *registered_end_effectors())
     for robot in robots:
         supported = set(supported_end_effectors(robot))

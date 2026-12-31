@@ -19,11 +19,11 @@ from ufactory.trajectory.sim_executor import PhaseStatus, SimReport
 
 
 def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
-    config = load_robot_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging")
     grasp_config = load_robot_config("xarm6")
     layout = packaging_layout(config)
 
-    assert config.task.name == "packaging_showcase"
+    assert config.task.name == "packaging"
     assert resolve_manipulation_object_spec(config).size_m == pytest.approx((0.03, 0.03, 0.03))
     assert resolve_manipulation_object_spec(config) == resolve_manipulation_object_spec(grasp_config)
     assert layout.object_position_m == pytest.approx((0.300, 0.0, 0.015))
@@ -41,7 +41,7 @@ def test_packaging_config_is_versioned_in_robot_base_frame() -> None:
 
 
 def test_packaging_program_uses_shared_lspb_phases_without_box_descent() -> None:
-    config = load_robot_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging")
     layout = packaging_layout(config)
     program = build_packaging_program(config)
     labels = [segment.label for segment in program.segments]
@@ -198,7 +198,7 @@ def test_cardboard_box_uses_five_solid_box_primitives(monkeypatch: pytest.Monkey
         assert material["friction"] == pytest.approx(0.8)
         assert surface == packaging_scene.CARDBOARD_COLOR
 
-    assert not (Path(__file__).resolve().parents[2] / "assets" / "scenes" / "packaging_showcase").exists()
+    assert not (Path(__file__).resolve().parents[2] / "assets" / "scenes" / "packaging").exists()
 
 
 def test_display_home_is_directly_above_cube_center() -> None:
@@ -214,7 +214,7 @@ def test_display_home_is_directly_above_cube_center() -> None:
 
 
 def test_packaging_obstacles_include_hollow_box_and_object() -> None:
-    layout = packaging_layout(load_robot_config("xarm6", task="packaging_showcase"))
+    layout = packaging_layout(load_robot_config("xarm6", task="packaging"))
     obstacles = packaging_obstacles(layout)
     names = {obstacle.name for obstacle in obstacles}
 
@@ -231,7 +231,7 @@ def test_packaging_obstacles_include_hollow_box_and_object() -> None:
 
 
 def test_payload_clearance_rejects_excessive_margin() -> None:
-    layout = packaging_layout(load_robot_config("xarm6", task="packaging_showcase"))
+    layout = packaging_layout(load_robot_config("xarm6", task="packaging"))
     with pytest.raises(ValueError, match="does not fit"):
         validate_payload_box_clearance(layout, margin_m=0.2)
 
@@ -251,7 +251,7 @@ def test_packaging_cli_print_config_does_not_start_simulation(capsys: pytest.Cap
 
     assert main(["--print-config"]) == 0
     output = capsys.readouterr().out
-    assert "name: packaging_showcase" in output
+    assert "name: packaging" in output
     assert "release_object_bottom_clearance_m: 0.05" in output
 
 
@@ -354,7 +354,7 @@ def test_packaging_cli_passes_repetition_and_records_directly(monkeypatch, cycle
     assert config.simulation.g2.position_mm == 20
 
 
-def test_packaging_showcase_resolves_default_and_explicit_repetition() -> None:
+def test_packaging_resolves_default_and_explicit_repetition() -> None:
     from ufactory.manipulation.packaging.simulation import _cycle_indices, _cycle_limit
 
     assert _cycle_limit(None) == 1
@@ -365,9 +365,9 @@ def test_packaging_showcase_resolves_default_and_explicit_repetition() -> None:
 
 def test_packaging_cycle_reset_restores_position_orientation_and_velocity(monkeypatch: pytest.MonkeyPatch) -> None:
     torch = pytest.importorskip("torch")
-    from ufactory.manipulation.packaging import simulation as showcase
+    from ufactory.manipulation.packaging import simulation as pkg_sim
 
-    monkeypatch.setitem(showcase.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
+    monkeypatch.setitem(pkg_sim.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
 
     class _Block:
         def __init__(self) -> None:
@@ -383,7 +383,7 @@ def test_packaging_cycle_reset_restores_position_orientation_and_velocity(monkey
     block = _Block()
     layout = SimpleNamespace(obj_spawn_xy=(0.65, -0.037), table_top_z=0.75, obj_spawn_center_z=0.015)
 
-    showcase._reset_block(block, layout)
+    pkg_sim._reset_block(block, layout)
 
     assert block.pos_call is not None
     assert block.quat_call is not None
@@ -397,9 +397,9 @@ def test_packaging_cycle_preparation_clears_release_control_and_restores_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     torch = pytest.importorskip("torch")
-    from ufactory.manipulation.packaging import simulation as showcase
+    from ufactory.manipulation.packaging import simulation as pkg_sim
 
-    monkeypatch.setitem(showcase.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
+    monkeypatch.setitem(pkg_sim.__dict__, "gs", SimpleNamespace(device=torch.device("cpu"), tc_float=torch.float32))
     held: dict[str, object] = {}
 
     class _Robot:
@@ -423,21 +423,21 @@ def test_packaging_cycle_preparation_clears_release_control_and_restores_block(
     def _fake_hold(robot, scene, ctx, *, steps: int) -> None:
         held.update(robot=robot, scene=scene, ctx=ctx, steps=steps)
 
-    monkeypatch.setattr(showcase, "hold_robot_home", _fake_hold)
+    monkeypatch.setattr(pkg_sim, "hold_robot_home", _fake_hold)
     robot = _Robot()
     block = _Block()
     scene = object()
     ctx = SimpleNamespace(gripper_dof_idx=[10], all_gripper_dof_idx=[10, 11, 12, 13, 14, 15])
     layout = SimpleNamespace(obj_spawn_xy=(0.65, -0.037), table_top_z=0.75, obj_spawn_center_z=0.015)
 
-    showcase.prepare_packaging_cycle(scene, robot, block, layout, ctx, speed=1.0)
+    pkg_sim.prepare_packaging_cycle(scene, robot, block, layout, ctx, speed=1.0)
 
     assert robot.force_call is not None
     assert robot.force_call[0].tolist() == [[0.0, 0.0, 0.0, 0.0, 0.0]]
     assert robot.force_call[1] == [11, 12, 13, 14, 15]
     assert block.pos_call is not None and block.pos_call[1] is True
     assert block.quat_call is not None and block.quat_call[1] is True
-    assert held == {"robot": robot, "scene": scene, "ctx": ctx, "steps": showcase.SETTLE_STEPS}
+    assert held == {"robot": robot, "scene": scene, "ctx": ctx, "steps": pkg_sim.SETTLE_STEPS}
 
 
 def test_packaging_sim_skips_preload_relax_and_steps_release_target() -> None:
@@ -545,7 +545,7 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
     torch = pytest.importorskip("torch")
     from ufactory.manipulation.packaging.scene import build_packaging_scene
     from ufactory.manipulation.packaging.simulation import (
-        init_showcase_robot,
+        init_packaging_robot,
         prepare_packaging_cycle,
         trajectory_context,
     )
@@ -554,12 +554,12 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
     from ufactory.trajectory.ik import compile_cartesian_program_to_joint_stream
     from ufactory.trajectory.sim_executor import replay_sim
 
-    config = load_robot_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging")
     with GenesisRuntimeManager(config.simulation):
         scene, robot, block, display_layout = build_packaging_scene(show_viewer=False)
-        showcase_ctx = init_showcase_robot(robot, display_layout, scene)
-        prepare_packaging_cycle(scene, robot, block, display_layout, showcase_ctx)
-        traj_ctx = trajectory_context(scene, robot, block, display_layout, showcase_ctx, config)
+        packaging_ctx = init_packaging_robot(robot, display_layout, scene)
+        prepare_packaging_cycle(scene, robot, block, display_layout, packaging_ctx)
+        traj_ctx = trajectory_context(scene, robot, block, display_layout, packaging_ctx, config)
         source = build_packaging_program(
             config,
             q_home=traj_ctx.home_qpos[traj_ctx.arm_dof_idx],
@@ -640,7 +640,7 @@ def test_packaging_physics_grasp_and_drop_regression() -> None:
         assert abs(final[1] - display_layout.box_center_xy[1]) < half_y
 
 
-def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapter(
+def test_init_packaging_robot_validates_collision_args_and_wires_arm_torque_adapter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from ufactory.manipulation.packaging import simulation as pkg_sim
@@ -649,15 +649,15 @@ def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapt
     layout = make_layout()
     for bad_sens in (True, -1, 6):
         with pytest.raises(ValueError, match="collision_sensitivity"):
-            pkg_sim.init_showcase_robot(object(), layout, object(), collision_sensitivity=bad_sens)
+            pkg_sim.init_packaging_robot(object(), layout, object(), collision_sensitivity=bad_sens)
     with pytest.raises(TypeError, match="collision_rebound"):
-        pkg_sim.init_showcase_robot(object(), layout, object(), collision_rebound=1)  # type: ignore[arg-type]
+        pkg_sim.init_packaging_robot(object(), layout, object(), collision_rebound=1)  # type: ignore[arg-type]
 
     torch = pytest.importorskip("torch")
     from ufactory.robots.paths import robot_urdf
     from ufactory.simulation import ArmJointTorqueAdapter, JointServoDrive
 
-    cfg = load_robot_config("xarm6", task="packaging_showcase")
+    cfg = load_robot_config("xarm6", task="packaging")
     urdf_path = str(robot_urdf("xarm6"))
 
     class _FakeRobot:
@@ -695,7 +695,7 @@ def test_init_showcase_robot_validates_collision_args_and_wires_arm_torque_adapt
     monkeypatch.setattr(JointServoDrive, "from_robot_params", lambda *_a, **_kw: object())
     monkeypatch.setattr("ufactory.simulation.reset_arm_servo", lambda *_a, **_kw: None)
 
-    ctx = pkg_sim.init_showcase_robot(
+    ctx = pkg_sim.init_packaging_robot(
         _FakeRobot(),
         layout,
         SimpleNamespace(step=lambda: None),
@@ -775,14 +775,14 @@ def test_packaging_sim_rejects_invalid_calibration_before_genesis(
     monkeypatch.setattr(pkg_sim, "require_genesis_capabilities", _forbid)
     monkeypatch.setattr(pkg_sim, "GenesisRuntimeManager", _forbid)
 
-    xarm6_cfg = load_robot_config("xarm6", task="packaging_showcase")
+    xarm6_cfg = load_robot_config("xarm6", task="packaging")
     with pytest.raises(FileNotFoundError):
         pkg_sim.run_packaging_simulation(
             pkg_sim.PackagingSimulationOptions(calibration=tmp_path / "missing.yaml"),
             xarm6_cfg,
         )
 
-    lite6_cfg = load_robot_config("lite6", task="packaging_showcase")
+    lite6_cfg = load_robot_config("lite6", task="packaging")
     wrong_cal, _x = _write_synthetic_calibration(
         tmp_path,
         Path(resolve_packaging_base_urdf(lite6_cfg)),
@@ -804,7 +804,7 @@ def test_packaging_sim_resolves_calibrated_glb_urdf(tmp_path: Path, robot: str) 
     from ufactory.manipulation.packaging.scene import resolve_packaging_base_urdf
     from ufactory.manipulation.packaging.simulation import _resolve_sim_robot_model
 
-    config = load_robot_config(robot, task="packaging_showcase")
+    config = load_robot_config(robot, task="packaging")
     base_urdf = Path(resolve_packaging_base_urdf(config))
 
     nom_urdf, nom_yaml = _resolve_sim_robot_model(config, None)
@@ -852,7 +852,7 @@ def test_packaging_sim_body_wires_calibration_to_checker_and_context(
     from ufactory.manipulation.packaging.scene import make_layout, resolve_packaging_base_urdf
     from ufactory.trajectory import trajectory_check as check_mod
 
-    config = load_robot_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging")
     base_urdf = Path(resolve_packaging_base_urdf(config))
     cal_path, _ = _write_synthetic_calibration(
         tmp_path,
@@ -903,7 +903,7 @@ def test_packaging_sim_body_wires_calibration_to_checker_and_context(
 
     def _fake_init_robot(robot, _layout, _scene, *, kinematics_yaml_path=None, **_kwargs):
         captured["init_yaml_path"] = kinematics_yaml_path
-        return pkg_sim.ShowcaseRobotCtx(
+        return pkg_sim.PackagingRobotCtx(
             ik_link=_FakeLink([0.0, 0.0, 0.3]),
             left_finger=_FakeLink([0.0, 0.04, 0.1]),
             right_finger=_FakeLink([0.0, -0.04, 0.1]),
@@ -929,7 +929,7 @@ def test_packaging_sim_body_wires_calibration_to_checker_and_context(
         return ctx
 
     monkeypatch.setattr(pkg_sim, "build_packaging_scene", _fake_build_scene)
-    monkeypatch.setattr(pkg_sim, "init_showcase_robot", _fake_init_robot)
+    monkeypatch.setattr(pkg_sim, "init_packaging_robot", _fake_init_robot)
     monkeypatch.setattr(pkg_sim, "hold_robot_home", lambda *_a, **_kw: None)
     monkeypatch.setattr(pkg_sim, "prepare_packaging_cycle", lambda *_a, **_kw: None)
     monkeypatch.setattr(pkg_sim, "trajectory_context", _spy_traj_ctx)

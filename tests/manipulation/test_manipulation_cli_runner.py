@@ -101,9 +101,7 @@ def _prepare_cli_env(
     if not use_real_program:
         prog_attr = "_build_program" if cli_name == "pick_place" else "build_packaging_program"
         monkeypatch.setattr(module, prog_attr, _build_mini_program)
-    config = (
-        load_robot_config(robot) if cli_name == "pick_place" else load_robot_config(robot, task="packaging_showcase")
-    )
+    config = load_robot_config(robot) if cli_name == "pick_place" else load_robot_config(robot, task="packaging")
     urdf = Path(resolve_robot_urdf(config.robot.key, config.robot.urdf, assets_dir=config.robot.assets_dir))
     arm_ctrl = build_arm_controller(config, urdf)
 

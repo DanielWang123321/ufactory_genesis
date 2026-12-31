@@ -145,7 +145,7 @@ Before release, run the fast tier plus the asset integrity tests. They verify ev
 | Directory | Purpose |
 |-----------|---------|
 | `ufactory/cameras/` | Pure-CPU camera optical specs, distortion/rectification, URDF extrinsics, and alignment helpers |
-| `ufactory/cli/` | Console entry points (`ufactory-pick-place`, `ufactory-packaging-showcase`, dynamics, F/T, kinematics export) |
+| `ufactory/cli/` | Console entry points (`ufactory-pick-place`, `ufactory-packaging`, dynamics, F/T, kinematics export) |
 | `ufactory/config/` | Versioned runtime YAML loading, validation, and hashes |
 | `ufactory/control/` | Unified `ArmController`, LSPB trajectories, and C31 collision detection |
 | `ufactory/dynamics/` | Dynamics simulation, validation, reports (format v6), and CLIs |

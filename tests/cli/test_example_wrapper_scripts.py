@@ -147,7 +147,7 @@ def _cases() -> list[tuple[str, str, str, str, tuple[str, ...]]]:
             args = ("--robot", robot, "--gripper", gripper, "--mode", "dry-run", "--executor", "servo_j")
             cases.append((PICK_PLACE, "pick_place", robot, gripper, args))
         for gripper in PACKAGING_GRIPPERS:
-            cases.append((PACKAGING, "packaging_showcase", robot, gripper, ("--robot", robot, "--gripper", gripper)))
+            cases.append((PACKAGING, "packaging", robot, gripper, ("--robot", robot, "--gripper", gripper)))
     for robot in XARM_FAMILY:  # Bio G2 sim resolves its configuration without Genesis (P0 #3)
         args = ("--robot", robot, "--gripper", "bio_gripper_g2", "--mode", "sim")
         cases.append((PICK_PLACE, "pick_place", robot, "bio_gripper_g2", args))

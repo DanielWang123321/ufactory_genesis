@@ -101,10 +101,10 @@ def test_registry_syncs_with_yaml_configs_runtime_params_and_standalone_specs() 
     assert calibrated_adaptive_adapters() == frozenset({"g2", "robotiq_2f_85", "robotiq_2f_140"})
     assert set(CALIBRATED_DEMO_GRIPPERS) <= set(viewer_demo_grippers())
     assert set(task_gripper_choices("pick_place", include_default=False)) <= set(registered_end_effectors())
-    assert set(task_gripper_choices("packaging_showcase", include_default=False)) <= set(registered_end_effectors())
+    assert set(task_gripper_choices("packaging", include_default=False)) <= set(registered_end_effectors())
 
     for robot in _ROBOTS:
-        cfg = load_robot_config(robot, task="packaging_showcase")
+        cfg = load_robot_config(robot, task="packaging")
         assert cfg.gripper is not None
         assert cfg.gripper.real_command is (
             robot in get_end_effector_capability(cfg.gripper.adapter).real_packaging_robots

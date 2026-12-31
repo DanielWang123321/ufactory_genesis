@@ -75,7 +75,7 @@ observe-hold-current = "ufactory.cli.observe:main"
 ufactory-ft-sensor-check = "ufactory.cli.ft_sensor:main"
 ufactory-gen-kinematics-params = "ufactory.cli.kinematics_export:main"
 ufactory-pick-place = "ufactory.cli.pick_place:main"
-ufactory-packaging-showcase = "ufactory.cli.packaging:main"
+ufactory-packaging = "ufactory.cli.packaging:main"
 project-check = "ufactory.quality.project_check:main"
 
 [tool.coverage.run]

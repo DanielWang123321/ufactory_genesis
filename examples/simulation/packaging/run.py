@@ -1,4 +1,4 @@
-"""Run the configuration-driven multi-robot packaging showcase."""
+"""Run the configuration-driven multi-robot packaging task."""
 
 from __future__ import annotations
 

@@ -177,7 +177,7 @@ assert pkg_after == pkg_before, f"site-packages modified: {set(pkg_after) ^ set(
 scripts_checked: list[str] = []
 for script_name, robot in (
     ("ufactory-pick-place", "xarm6"),
-    ("ufactory-packaging-showcase", "xarm7"),
+    ("ufactory-packaging", "xarm7"),
 ):
     exe = shutil.which(script_name, path=str(VENV_BIN))
     assert exe is not None, f"console script not found: {script_name}"

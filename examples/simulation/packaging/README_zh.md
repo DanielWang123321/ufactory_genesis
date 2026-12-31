@@ -1,10 +1,10 @@
-# 装箱展示仿真
+# 装箱仿真
 
 [English](README.md) · [仿真索引](../README_zh.md) · [示例指南](../../README_zh.md)
 
 多机型轨迹控制装箱的 Genesis 物理仿真与离线轨迹检查。安装方式及运行目录见[前置条件](../../README_zh.md#前置条件)。
 
-`examples/simulation/packaging/run.py` 委托给 `ufactory-packaging-showcase`。
+`examples/simulation/packaging/run.py` 委托给 `ufactory-packaging`。
 
 方块在箱口上方 50 mm 释放后自然下落。GPU 回归允许弹跳，以最终碰撞包围盒位于箱内为准（接触容差 1 mm），不再要求落点距目标中心小于 25 mm；保留抓取、搬运、释放与回零检查。
 

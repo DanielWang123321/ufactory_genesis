@@ -11,7 +11,7 @@ from ufactory.safety.adapters import EnvironmentObstacle, MujocoCollisionBackend
 @pytest.fixture()
 def collision_backend() -> tuple[object, MujocoCollisionBackend]:
     pytest.importorskip("mujoco")
-    config = load_robot_config("xarm6", task="packaging_showcase")
+    config = load_robot_config("xarm6", task="packaging")
     urdf = resolve_robot_urdf(
         config.robot.key,
         config.robot.urdf,

@@ -300,7 +300,7 @@ def resolve_manipulation_object_spec(config: RobotConfig | TaskConfig) -> GraspO
     """Resolve the shared manipulation-object spec from task configuration."""
 
     task = config.task if isinstance(config, RobotConfig) else config
-    if task.name not in {"pick_place", "packaging_showcase"}:
+    if task.name not in {"pick_place", "packaging"}:
         raise ValueError(f"task {task.name!r} has no manipulation-object specification")
     size = tuple(float(value) for value in task.parameters["object_size_m"])
     return GraspObjectSpec(

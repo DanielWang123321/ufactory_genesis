@@ -1,10 +1,10 @@
-# Packaging Showcase Simulation
+# Packaging Simulation
 
 [中文](README_zh.md) · [Simulation index](../README.md) · [Examples guide](../../README.md)
 
 Multi-robot box packing with trajectory control, in Genesis physics simulation or offline trajectory check. Install the package and run commands from the repository root as described in [Prerequisites](../../README.md#prerequisites).
 
-`examples/simulation/packaging/run.py` delegates to `ufactory-packaging-showcase`.
+`examples/simulation/packaging/run.py` delegates to `ufactory-packaging`.
 
 The cube is released 50 mm above the box rim and falls naturally. GPU regressions
 allow rebound and require its final collision bounds to remain inside the box

@@ -1,4 +1,4 @@
-"""Configuration-driven UFACTORY packaging showcase physics execution.
+"""Configuration-driven UFACTORY packaging physics execution.
 
 Build a robot-specific movable-gripper scene, physically grasp a red block,
 and drop it into the configured open cardboard box.
@@ -6,10 +6,10 @@ and drop it into the configured open cardboard box.
 Usage:
     export NUMBA_CACHE_DIR=~/.cache/numba
     # Windows PowerShell: $env:NUMBA_CACHE_DIR="$env:USERPROFILE\\.cache\\numba"
-    ufactory-packaging-showcase --robot xarm6 --mode sim
-    ufactory-packaging-showcase --robot lite6 --mode sim --cycles 3
+    ufactory-packaging --robot xarm6 --mode sim
+    ufactory-packaging --robot lite6 --mode sim --cycles 3
     # Without a Genesis-supported GPU:
-    ufactory-packaging-showcase --robot xarm6 --mode sim --backend cpu
+    ufactory-packaging --robot xarm6 --mode sim --backend cpu
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ SETTLE_STEPS = 200
 
 
 @dataclass
-class ShowcaseRobotCtx:
+class PackagingRobotCtx:
     ik_link: object
     left_finger: object
     right_finger: object
@@ -163,7 +163,7 @@ def _setup_robot(
 ):
     gripper = config.gripper
     if gripper is None:
-        raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
+        raise RuntimeError(f"{config.robot.key} packaging requires a configured gripper")
     import torch
 
     from ufactory.simulation import JointServoDrive
@@ -297,7 +297,7 @@ def _measure_finger_offset(ik_link, left_finger, right_finger):
     return (link6_pos[2] - fc_pos[2]).item()
 
 
-def init_showcase_robot(
+def init_packaging_robot(
     robot,
     layout,
     scene,
@@ -311,7 +311,7 @@ def init_showcase_robot(
     collision_sensitivity: int = 0,
     collision_rebound: bool = False,
     kinematics_yaml_path: str | None = None,
-) -> ShowcaseRobotCtx:
+) -> PackagingRobotCtx:
     """Apply PD gains, set home qpos via IK, and prime finger geometry."""
     if isinstance(collision_sensitivity, bool) or not isinstance(collision_sensitivity, int):
         raise ValueError("collision_sensitivity must be an integer in [0, 5]")
@@ -322,12 +322,12 @@ def init_showcase_robot(
     from ufactory.simulation import JointServoDrive, build_arm_torque_adapter, reset_arm_servo
 
     gs = _genesis()
-    config = robot_config or load_robot_config(layout.robot_key, task="packaging_showcase")
+    config = robot_config or load_robot_config(layout.robot_key, task="packaging")
     resolved_dynamics_mode = dynamics_mode or config.arm.dynamics_mode
     task_layout = packaging_layout(config)
     gripper = config.gripper
     if gripper is None:
-        raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
+        raise RuntimeError(f"{config.robot.key} packaging requires a configured gripper")
     ik_link, left_finger, right_finger, arm_dof_idx, gripper_dof_idx, all_gripper_dof_idx, down_quat = _setup_robot(
         robot,
         layout,
@@ -447,7 +447,7 @@ def init_showcase_robot(
             ),
         )
     arm_torque_adapter = build_arm_torque_adapter(robot, arm_dof_idx, arm_controller)
-    return ShowcaseRobotCtx(
+    return PackagingRobotCtx(
         ik_link=ik_link,
         left_finger=left_finger,
         right_finger=right_finger,
@@ -479,7 +479,7 @@ def init_showcase_robot(
     )
 
 
-def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx, *, robot: Any | None = None) -> None:
+def _ensure_packaging_controller_ready(ctx: PackagingRobotCtx, *, robot: Any | None = None) -> None:
     monitor = getattr(ctx, "arm_collision_monitor", None)
     effective_ctrl = getattr(ctx, "arm_controller", None) or getattr(monitor, "arm_controller", None)
     blocked = controller_not_ready_error(effective_ctrl)
@@ -500,7 +500,7 @@ def _ensure_packaging_controller_ready(ctx: ShowcaseRobotCtx, *, robot: Any | No
         raise RuntimeError(msg)
 
 
-def hold_robot_home(robot, scene, ctx: ShowcaseRobotCtx, *, steps: int = 1) -> None:
+def hold_robot_home(robot, scene, ctx: PackagingRobotCtx, *, steps: int = 1) -> None:
     _ensure_packaging_controller_ready(ctx, robot=robot)
     import torch
 
@@ -575,7 +575,7 @@ def prepare_packaging_cycle(
     robot,
     block,
     layout,
-    ctx: ShowcaseRobotCtx,
+    ctx: PackagingRobotCtx,
     *,
     speed: float = 1.0,
 ) -> None:
@@ -618,7 +618,7 @@ def prepare_packaging_cycle(
 def _with_sim_release_timing(program, *, speed: float, task_layout=None):
     """Return a copy with YAML-configured packaging-simulation release timing."""
     if task_layout is None:
-        task_layout = packaging_layout(load_robot_config("xarm6", task="packaging_showcase"))
+        task_layout = packaging_layout(load_robot_config("xarm6", task="packaging"))
     speed_scale = max(0.25, float(speed))
     duration = task_layout.simulation_release_duration_s / speed_scale
     relax_duration = task_layout.simulation_pre_release_relax_duration_s / speed_scale
@@ -653,7 +653,7 @@ def _with_sim_release_timing(program, *, speed: float, task_layout=None):
 def _speed_config(robot_key: str, speed: float, config_path: Path | None = None, *, base_config=None):
     """Scale the resolved task without reloading or losing user overrides."""
     mult = max(0.25, float(speed))
-    base = base_config or load_robot_config(robot_key, task="packaging_showcase", config_path=config_path)
+    base = base_config or load_robot_config(robot_key, task="packaging", config_path=config_path)
     p = base.task.parameters
     scaled = replace(
         base,
@@ -683,7 +683,7 @@ def trajectory_context(
     robot,
     block,
     layout,
-    ctx: ShowcaseRobotCtx,
+    ctx: PackagingRobotCtx,
     config,
 ) -> TrajSceneContext:
     from ufactory.simulation import build_arm_torque_adapter
@@ -693,7 +693,7 @@ def trajectory_context(
     runtime = get_robot_params(config.robot.key, gripper=gripper_name)
     gripper = resolve_gripper_control_params(runtime.gripper, config)
     if gripper is None:
-        raise RuntimeError(f"{config.robot.key} packaging showcase requires a configured gripper")
+        raise RuntimeError(f"{config.robot.key} packaging requires a configured gripper")
     left = ctx.left_finger.get_pos()[0]
     right = ctx.right_finger.get_pos()[0]
     finger_span = max(abs(float(left[0] - right[0])), abs(float(left[1] - right[1])))
@@ -769,14 +769,14 @@ def trajectory_context(
 
 
 def build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = False) -> TrajSceneContext:
-    """Build a Genesis packaging showcase scene + trajectory context for real-mode mirroring."""
+    """Build a Genesis packaging scene + trajectory context for real-mode mirroring."""
     scene, robot, block, display_layout = build_packaging_scene(
         sim_dt=1.0 / float(config.simulation.rate_hz),
         show_viewer=show_viewer,
         robot_urdf_path=str(urdf),
         robot_config=config,
     )
-    showcase_ctx = init_showcase_robot(
+    packaging_ctx = init_packaging_robot(
         robot,
         display_layout,
         scene,
@@ -788,7 +788,7 @@ def build_packaging_context(config: Any, urdf: Path, *, show_viewer: bool = Fals
         robot,
         block,
         display_layout,
-        showcase_ctx,
+        packaging_ctx,
         config,
     )
 
@@ -800,7 +800,7 @@ def run_pick_place_cycle(
     layout,
     *,
     speed: float = 1.0,
-    ctx: ShowcaseRobotCtx | None = None,
+    ctx: PackagingRobotCtx | None = None,
     stop_after_phase0: bool = False,
     on_capture: Callable[[str], None] | None = None,
     config_path: Path | None = None,
@@ -814,10 +814,8 @@ def run_pick_place_cycle(
     """Replay the shared physical trajectory without kinematic object carry."""
     selected_robot = robot_key or layout.robot_key
     if ctx is None:
-        base_config = robot_config or load_robot_config(
-            selected_robot, task="packaging_showcase", config_path=config_path
-        )
-        ctx = init_showcase_robot(robot, layout, scene, robot_config=base_config)
+        base_config = robot_config or load_robot_config(selected_robot, task="packaging", config_path=config_path)
+        ctx = init_packaging_robot(robot, layout, scene, robot_config=base_config)
         robot_config = base_config
     if stop_after_phase0:
         _ensure_packaging_controller_ready(ctx, robot=robot)
@@ -1037,7 +1035,7 @@ def _run_packaging_sim_body(
         robot_config=robot_config,
     )
 
-    print(f"{robot_config.robot.key} packaging showcase — Ctrl+C to exit")
+    print(f"{robot_config.robot.key} packaging — Ctrl+C to exit")
     print(f"  simulation.backend={robot_config.simulation.backend}")
     if kinematics_yaml_path is not None:
         print(f"  calibration={kinematics_yaml_path}")
@@ -1045,7 +1043,7 @@ def _run_packaging_sim_body(
     task_layout = packaging_layout(robot_config)
     print(f"  table_top_z={layout.table_top_z:.2f}m  speed={args.speed}  cycles={cycle_limit}")
 
-    ctx = init_showcase_robot(
+    ctx = init_packaging_robot(
         robot,
         layout,
         scene,

@@ -889,7 +889,7 @@ def test_scene_defaults_and_dry_heights_consume_runtime_config_without_reloading
     )
     pkg_custom_cfg = load_robot_config(
         "xarm6",
-        task="packaging_showcase",
+        task="packaging",
         overrides={
             "gripper.tcp_offset": [12.0, -5.0, 195.0, 0.0, 0.0, 0.0],
             "gripper.grasp_table_clearance_m": 0.018,
