@@ -102,6 +102,7 @@ _D405_RESOLUTIONS: Final[tuple[StreamResolutionSpec, ...]] = (
 
 _GEMINI_305_RESOLUTIONS: Final[tuple[StreamResolutionSpec, ...]] = (
     StreamResolutionSpec(1280, 800, 94.1, 68.2, (30, 15), "Full 16:10 sensor; D2C FOV ~88x65 deg @ 20 cm"),
+    StreamResolutionSpec(1280, 720, 94.1, 62.4, (30, 15), "16:9 vertical crop"),
     StreamResolutionSpec(848, 530, 94.1, 68.2, (60, 30, 15), "Close-range 16:10 stereo mode"),
     StreamResolutionSpec(848, 480, 94.1, 62.4, (60, 30, 15), "16:9 vertical crop"),
     StreamResolutionSpec(640, 480, 81.0, 66.3, (60, 30, 15), "4:3 horizontal crop"),

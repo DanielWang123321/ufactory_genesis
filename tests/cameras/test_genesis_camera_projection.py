@@ -7,7 +7,7 @@ import pytest
 
 from ufactory.cameras import project_points
 from ufactory.config import load_robot_config
-from ufactory.robots.assembly import compose_robot_urdf
+from ufactory.robots.assembly import AssemblyError, compose_robot_urdf
 from ufactory.simulation import (
     GenesisRuntimeManager,
     apply_stereo_depth_model,
@@ -23,11 +23,23 @@ Q_READY = (0.0, -0.63088336, -0.837867545, 0.0, 1.468750905, 0.0)
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("ft_sensor", [None, "ft_sensor_ai1500"])
-def test_genesis_rasterizer_and_depth_camera_projection_alignment(ft_sensor: str | None) -> None:
+@pytest.mark.parametrize(
+    ("camera", "ft_sensor"),
+    [
+        ("d435", None),
+        ("d435", "ft_sensor_ai1500"),
+        ("gemini_305", None),
+    ],
+)
+def test_genesis_rasterizer_and_depth_camera_projection_alignment(camera: str, ft_sensor: str | None) -> None:
     gs = pytest.importorskip("genesis")
 
-    urdf = compose_robot_urdf("xarm6", "gripper_g2", accessory="d435", ft_sensor=ft_sensor)
+    try:
+        urdf = compose_robot_urdf("xarm6", "gripper_g2", accessory=camera, ft_sensor=ft_sensor)
+    except AssemblyError as exc:
+        if "excluded from PyPI wheel" in str(exc):
+            pytest.skip(str(exc))
+        raise
     cfg = load_robot_config("xarm6")
     with GenesisRuntimeManager(cfg.simulation):
         scene = gs.Scene(
@@ -48,8 +60,8 @@ def test_genesis_rasterizer_and_depth_camera_projection_alignment(ft_sensor: str
             scene,
             None,
             urdf,
-            "d435",
-            stream="color",
+            camera,
+            stream=None,
             res=(848, 480),
             near=0.01,
             far=5.0,
@@ -99,7 +111,7 @@ def test_genesis_rasterizer_and_depth_camera_projection_alignment(ft_sensor: str
         d_ray_z = float(ds_z[int(round(uv_expected[1])), int(round(uv_expected[0]))])
         assert abs(d_ray_z - expected_z) < 0.002, f"DepthCamera Z={d_ray_z:.4f} vs exp={expected_z:.4f}"
 
-        # Verify stereo depth model masks out close G2 fingers while keeping the tabletop valid.
-        masked = apply_stereo_depth_model(depth_arr, "d435", mount.intrinsics)
+        # Verify stereo depth model preserves target depth while masking disparity blind-zone pixels.
+        masked = apply_stereo_depth_model(depth_arr, camera, mount.intrinsics)
         assert float(masked[int(round(uv_expected[1])), int(round(uv_expected[0]))]) > 0.2
         assert int(np.sum(masked == 0.0)) > 0

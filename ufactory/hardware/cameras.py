@@ -207,6 +207,20 @@ class RealSenseCamera:
             metrics={"device_name": self._device_name, "fps": self.fps},
         )
 
+    def flush_frames(self, *, max_frames: int = 32) -> int:
+        """Drain already-queued framesets without blocking so the next read_frame() is live."""
+        if self._pipeline is None:
+            raise RuntimeError("RealSenseCamera is not open.")
+        poll_fn = getattr(self._pipeline, "poll_for_frames", None)
+        if not callable(poll_fn):
+            return 0
+        drained = 0
+        for _ in range(max(0, int(max_frames))):
+            if not poll_fn():
+                break
+            drained += 1
+        return drained
+
     def read_frame(self, *, align_to_color: bool = True, timeout_ms: int = 5000) -> RealCameraFrame:
         if self._pipeline is None or self._profile is None or self._rs is None:
             raise RuntimeError("RealSenseCamera is not open.")
@@ -293,6 +307,27 @@ def _orbbec_depth_scale_m(depth_frame: Any) -> float:
     return raw_scale_mm * _ORBBEC_DEPTH_SCALE_MM_TO_M
 
 
+def _configure_orbbec_logger(ob: Any) -> None:
+    """Suppress Orbbec SDK default ./Log/OrbbecSDK.log.txt creation in the working directory."""
+    level_enum = getattr(ob, "OBLogLevel", None)
+    none_level = getattr(level_enum, "NONE", None)
+    if none_level is None:
+        return
+    ctx_cls = getattr(ob, "Context", None)
+    if ctx_cls is None:
+        return
+    set_file = getattr(ctx_cls, "set_logger_to_file", None)
+    if callable(set_file):
+        from ufactory.robots.asset_root import default_user_cache_root
+
+        log_dir = default_user_cache_root() / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        set_file(none_level, str(log_dir))
+    set_console = getattr(ctx_cls, "set_logger_to_console", None)
+    if callable(set_console):
+        set_console(none_level)
+
+
 class OrbbecCamera:
     """Orbbec Gemini 305 adapter powered by ``pyorbbecsdk`` v2."""
 
@@ -303,11 +338,13 @@ class OrbbecCamera:
         color_res: tuple[int, int] = (1280, 800),
         depth_res: tuple[int, int] = (1280, 800),
         fps: int = 30,
+        ae_reference: int | None = 1,
     ) -> None:
         self.serial = serial.strip() if serial else None
         self.color_res = (int(color_res[0]), int(color_res[1]))
         self.depth_res = (int(depth_res[0]), int(depth_res[1]))
         self.fps = int(fps)
+        self.ae_reference = None if ae_reference is None else int(ae_reference)
         self._ob: Any = None
         self._pipeline: Any = None
         self._align_filter: Any = None
@@ -318,6 +355,7 @@ class OrbbecCamera:
     def list_devices() -> list[dict[str, str]]:
         import pyorbbecsdk as ob
 
+        _configure_orbbec_logger(ob)
         ctx = ob.Context()
         dev_list = ctx.query_devices()
         out: list[dict[str, str]] = []
@@ -330,6 +368,7 @@ class OrbbecCamera:
         import pyorbbecsdk as ob
 
         self._ob = ob
+        _configure_orbbec_logger(ob)
         ctx = ob.Context()
         dev_list = ctx.query_devices()
         count = int(dev_list.get_count())
@@ -353,7 +392,27 @@ class OrbbecCamera:
         d_profiles = pipeline.get_stream_profile_list(ob.OBSensorType.DEPTH_SENSOR)
         d_sp = d_profiles.get_video_stream_profile(self.depth_res[0], self.depth_res[1], ob.OBFormat.Y16, self.fps)
         config.enable_stream(d_sp)
+        agg_enum = getattr(ob, "OBFrameAggregateOutputMode", None)
+        full_req = getattr(agg_enum, "FULL_FRAME_REQUIRE", None)
+        set_agg = getattr(config, "set_frame_aggregate_output_mode", None)
+        if full_req is not None and callable(set_agg):
+            set_agg(full_req)
+        enable_sync = getattr(pipeline, "enable_frame_sync", None)
+        if callable(enable_sync):
+            try:
+                enable_sync()
+            except Exception:
+                pass
         pipeline.start(config)
+        if self.ae_reference is not None:
+            prop_enum = getattr(ob, "OBPropertyID", None)
+            ae_prop = getattr(prop_enum, "OB_PROP_DEVICE_AE_REFERENCE_INT", None)
+            get_dev = getattr(pipeline, "get_device", None)
+            if ae_prop is not None and callable(get_dev):
+                try:
+                    get_dev().set_int_property(ae_prop, int(self.ae_reference))
+                except Exception:
+                    pass
         self._pipeline = pipeline
         self._align_filter = ob.AlignFilter(align_to_stream=ob.OBStreamType.COLOR_STREAM)
         self._depth_scale = None
@@ -421,18 +480,45 @@ class OrbbecCamera:
             metrics={"fps": self.fps},
         )
 
+    def flush_frames(self, *, max_frames: int = 32) -> int:
+        """Drain pyorbbecsdk's internal FIFO buffer non-blockingly so the next read_frame() is live."""
+        if self._pipeline is None:
+            raise RuntimeError("OrbbecCamera is not open.")
+        drained = 0
+        for _ in range(max(0, int(max_frames))):
+            if self._pipeline.wait_for_frames(0) is None:
+                break
+            drained += 1
+        return drained
+
     def read_frame(self, *, align_to_color: bool = True, timeout_ms: int = 5000) -> RealCameraFrame:
         if self._pipeline is None:
             raise RuntimeError("OrbbecCamera is not open.")
-        frameset = self._pipeline.wait_for_frames(timeout_ms)
+        deadline = time.monotonic() + max(0.05, float(timeout_ms) / 1000.0)
+        frameset = None
+        color_frame = None
+        depth_frame = None
+        for _ in range(5):
+            remaining_ms = max(1, int(round((deadline - time.monotonic()) * 1000.0)))
+            cand = self._pipeline.wait_for_frames(min(int(timeout_ms), remaining_ms))
+            if cand is None:
+                continue
+            frameset = cand
+            cf = cand.get_color_frame()
+            df = cand.get_depth_frame()
+            if cf is not None:
+                color_frame = cf
+                depth_frame = df
+                if df is not None:
+                    break
+            if time.monotonic() >= deadline:
+                break
         if frameset is None:
             raise RuntimeError("Timed out waiting for Orbbec frames.")
-        color_frame = frameset.get_color_frame()
         if color_frame is None:
             raise RuntimeError("Missing Orbbec color frame.")
         w, h = int(color_frame.get_width()), int(color_frame.get_height())
         rgb = np.frombuffer(color_frame.get_data(), dtype=np.uint8).reshape(h, w, 3).copy()
-        depth_frame = frameset.get_depth_frame()
         depth_m: NDArray[np.float32] | None = None
         if depth_frame is not None:
             self._depth_scale = _orbbec_depth_scale_m(depth_frame)
@@ -443,6 +529,9 @@ class OrbbecCamera:
         aligned_depth_m: NDArray[np.float32] | None = None
         if align_to_color and self._align_filter is not None and depth_frame is not None:
             aligned_fs = self._align_filter.process(frameset)
+            if aligned_fs is not None and not hasattr(aligned_fs, "get_depth_frame"):
+                as_fs = getattr(aligned_fs, "as_frame_set", None)
+                aligned_fs = as_fs() if callable(as_fs) else None
             af = aligned_fs.get_depth_frame() if aligned_fs is not None else None
             if af is not None:
                 aw, ah = int(af.get_width()), int(af.get_height())

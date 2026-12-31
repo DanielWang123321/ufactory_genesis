@@ -70,6 +70,7 @@ def test_specs_aliases_and_resolutions() -> None:
     assert resolve_stream_name("d435", "infra1") == "depth"
     assert resolve_stream_name("d405", "color") == "left"
     assert resolve_stream_name("gemini_305", "depth") == "left"
+    assert get_stream_spec("gemini_305", "left").resolution_spec((1280, 720)).res == (1280, 720)
     assert resolve_stream_name("zed_x_nano", "rgb") == "left"
     with pytest.raises(KeyError):
         resolve_camera_name("unknown_cam")
@@ -1144,3 +1145,129 @@ def test_orbbec_depth_scale_stability_across_scales_missing_frames_and_reopen(
     active_scale[0] = 0.1
     with cam:
         assert cam.get_calibration().depth_scale_m == pytest.approx(0.0001, abs=1e-9)
+
+
+def test_orbbec_frame_aggregation_sync_ae_logger_and_partial_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    from ufactory.hardware.cameras import OrbbecCamera
+
+    events: list[tuple[str, Any]] = []
+    intr = types.SimpleNamespace(width=2, height=2, fx=1.0, fy=1.0, cx=0.5, cy=0.5)
+    dist = types.SimpleNamespace(model="OBCameraDistortionModel.NONE")
+    params = types.SimpleNamespace(rgb_intrinsic=intr, rgb_distortion=dist, depth_intrinsic=intr, depth_distortion=dist)
+    color = types.SimpleNamespace(get_width=lambda: 2, get_height=lambda: 2, get_data=lambda: bytes(12))
+    depth = types.SimpleNamespace(
+        get_width=lambda: 2,
+        get_height=lambda: 2,
+        get_depth_scale=lambda: 0.1,
+        get_data=lambda: np.full((2, 2), 3000, dtype=np.uint16).tobytes(),
+    )
+    partial_fs = types.SimpleNamespace(get_color_frame=lambda: None, get_depth_frame=lambda: depth)
+    full_fs = types.SimpleNamespace(get_color_frame=lambda: color, get_depth_frame=lambda: depth)
+    wait_seq = [full_fs, partial_fs, full_fs]  # 1st for open() depth probe, 2nd partial, 3rd full in read_frame()
+
+    class _FakeCtx:
+        @staticmethod
+        def set_logger_to_file(level: Any, path: str) -> None:
+            events.append(("log_file", (level, path)))
+
+        @staticmethod
+        def set_logger_to_console(level: Any) -> None:
+            events.append(("log_console", level))
+
+        def query_devices(self) -> Any:
+            info = types.SimpleNamespace(get_name=lambda: "Gemini 305", get_serial_number=lambda: "OB-AGG-01")
+            dev = types.SimpleNamespace(get_device_info=lambda: info)
+            return types.SimpleNamespace(get_count=lambda: 1, get_device_by_index=lambda _i: dev)
+
+    class _FakeCfg:
+        def enable_stream(self, _sp: Any) -> None:
+            events.append(("enable_stream", True))
+
+        def set_frame_aggregate_output_mode(self, mode: Any) -> None:
+            events.append(("aggregate_mode", mode))
+
+    class _FakePipe:
+        def __init__(self, _dev: Any) -> None:
+            pass
+
+        def get_stream_profile_list(self, _t: str) -> Any:
+            return types.SimpleNamespace(get_video_stream_profile=lambda *a: object())
+
+        def enable_frame_sync(self) -> None:
+            events.append(("frame_sync", True))
+
+        def start(self, _c: Any) -> None:
+            events.append(("start", True))
+
+        def stop(self) -> None:
+            events.append(("stop", True))
+
+        def get_device(self) -> Any:
+            return types.SimpleNamespace(set_int_property=lambda prop, val: events.append(("set_int", (prop, val))))
+
+        def get_camera_param(self) -> Any:
+            return params
+
+        def wait_for_frames(self, _t: int) -> Any:
+            return wait_seq.pop(0) if wait_seq else full_fs
+
+    fake_ob: Any = types.ModuleType("pyorbbecsdk")
+    fake_ob.OBLogLevel = types.SimpleNamespace(NONE="none")
+    fake_ob.OBSensorType = types.SimpleNamespace(COLOR_SENSOR="c", DEPTH_SENSOR="d")
+    fake_ob.OBFormat = types.SimpleNamespace(RGB="rgb", Y16="y16")
+    fake_ob.OBStreamType = types.SimpleNamespace(COLOR_STREAM="c")
+    fake_ob.OBFrameAggregateOutputMode = types.SimpleNamespace(FULL_FRAME_REQUIRE="full_req")
+    fake_ob.OBPropertyID = types.SimpleNamespace(OB_PROP_DEVICE_AE_REFERENCE_INT="ae_ref")
+    fake_ob.Context = _FakeCtx
+    fake_ob.Config = _FakeCfg
+    fake_ob.Pipeline = _FakePipe
+    fake_ob.AlignFilter = lambda align_to_stream: types.SimpleNamespace(
+        process=lambda fs: types.SimpleNamespace(as_frame_set=lambda: fs)
+    )
+    monkeypatch.setitem(sys.modules, "pyorbbecsdk", fake_ob)
+
+    with OrbbecCamera(serial="OB-AGG-01", color_res=(848, 480), depth_res=(848, 480), ae_reference=1) as cam:
+        frame = cam.read_frame(align_to_color=True)
+        assert frame.rgb.shape == (2, 2, 3)
+        assert frame.aligned_depth_m is not None and float(frame.aligned_depth_m[0, 0]) == pytest.approx(0.3, abs=1e-4)
+
+    assert any(k == "log_file" and v[0] == "none" for k, v in events)
+    assert ("log_console", "none") in events
+    assert ("aggregate_mode", "full_req") in events
+    assert ("frame_sync", True) in events
+    assert ("set_int", ("ae_ref", 1)) in events
+
+
+def test_camera_flush_frames_drains_stale_queues() -> None:
+    from ufactory.hardware.cameras import OrbbecCamera, RealSenseCamera
+
+    ob_cam = OrbbecCamera(serial="OB-FLUSH")
+    with pytest.raises(RuntimeError, match="not open"):
+        ob_cam.flush_frames()
+
+    wait_calls: list[int] = []
+    ob_queue: list[object | None] = [object(), object(), object(), None, object()]
+
+    class _ObFlushPipe:
+        def wait_for_frames(self, timeout_ms: int) -> object | None:
+            wait_calls.append(timeout_ms)
+            return ob_queue.pop(0) if ob_queue else None
+
+    ob_cam._pipeline = _ObFlushPipe()
+    assert ob_cam.flush_frames() == 3
+    assert wait_calls == [0, 0, 0, 0]
+    assert len(ob_queue) == 1  # fresh frame after None remains queued for read_frame()
+
+    rs_cam = RealSenseCamera(serial="RS-FLUSH")
+    with pytest.raises(RuntimeError, match="not open"):
+        rs_cam.flush_frames()
+
+    rs_queue: list[bool] = [True, True, False]
+
+    class _RsFlushPipe:
+        def poll_for_frames(self) -> bool:
+            return rs_queue.pop(0) if rs_queue else False
+
+    rs_cam._pipeline = _RsFlushPipe()
+    assert rs_cam.flush_frames() == 2
+    assert rs_queue == []
